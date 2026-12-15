@@ -29,7 +29,7 @@ const formatDate = (timestamp: string | undefined): string => {
 
 const getSortDirection = (sortBy: string | undefined, sortOrder: string | undefined): 'asc' | 'desc' => {
   if (!sortBy) return 'desc';
-  return sortOrder || 'desc';
+  return sortOrder === 'asc' ? 'asc' : 'desc';
 };
 
 const getAriaSort = (sortBy: string | undefined, sortOrder: string | undefined, column: string): string => {
@@ -48,6 +48,7 @@ const FraudTransactionTable: React.FC<FraudTransactionTableProps> = ({
   limit = 10,
   total = transactions.length,
   onPageChange,
+  currency,
 }) => {
   const sortedTransactions = useMemo(() => {
     const direction = getSortDirection(sortBy, sortOrder);
@@ -126,12 +127,6 @@ const FraudTransactionTable: React.FC<FraudTransactionTableProps> = ({
       </div>
     );
   }
-
-  return (
-    <div className="overflow-x-auto" aria-label="Fraud transactions table">
-      <table className="w-full rounded border border-slate-200" aria-rowindex="1">
-        <thead>
-          <tr className="border-b border-slate-300 bg-slate-50">
 
   if (isLoading) {
     return (

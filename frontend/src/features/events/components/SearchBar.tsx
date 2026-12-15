@@ -114,7 +114,7 @@ const SearchBar = ({
                 Searching…
               </div>
             ) : (
-              {suggestions.map((suggestion) => (
+              suggestions.map((suggestion) => (
               <div
                 key={suggestion.id}
                 className="search-bar__dropdown-item"
@@ -136,7 +136,8 @@ const SearchBar = ({
                     : ''}
                 </span>
               </div>
-            ))}
+            ))
+            )}
           </div>
         )}
       </div>

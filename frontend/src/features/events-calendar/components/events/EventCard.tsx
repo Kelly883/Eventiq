@@ -47,7 +47,7 @@ interface EventCardProps {
   wishlistUrl?: string;
 }
 
-const EventCard = ({ event, onClick, onAddToCart, onFavorite, onShare, onWishlist, isWished, wishlistUrl }: EventCardProps) => {
+const EventCard = ({ event, onClick, onAddToCart, onFavorite, onShare, onWishlist, isWished: isWishedProp, wishlistUrl }: EventCardProps) => {
   const {
     title,
     organizer,
@@ -89,7 +89,7 @@ const EventCard = ({ event, onClick, onAddToCart, onFavorite, onShare, onWishlis
   const [imageFailed, setImageFailed] = React.useState(false);
   const [isTouching, setIsTouching] = React.useState(false);
   const [isFavorite, setIsFavorite] = React.useState(false);
-  const [isWished, setIsWished] = React.useState(false);
+  const [isWished, setIsWished] = React.useState(isWishedProp ?? false);
   const { user, isAuthenticated } = useAuthContext();
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -256,21 +256,5 @@ const EventCard = ({ event, onClick, onAddToCart, onFavorite, onShare, onWishlis
   );
 };
 
-    window.dispatchEvent(
-      new CustomEvent('eventiq:event-id-changed', {
-        detail: { eventId: eventId },
-      })
-    );
-  }
-}, [useSearchParams()]);
-
 export default React.memo(EventCard);
-
-    window.dispatchEvent(
-      new CustomEvent('eventiq:event-id-changed', {
-        detail: { eventId: eventId },
-      })
-    );
-  }
-}, [useSearchParams()]);
 

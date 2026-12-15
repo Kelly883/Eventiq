@@ -27,7 +27,7 @@ const Breadcrumb = ({
             </a>
           ) : (
             <span className="text-gray-500 truncate max-w-xs">{item.label}</span>
-          ))}
+          )}
           {index < items.length - 1 && separator && (
             <span className="mx-2 text-gray-400">
               {separator}

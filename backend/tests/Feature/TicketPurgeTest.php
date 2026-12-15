@@ -150,6 +150,7 @@ class TicketPurgeTest extends TestCase
             $table->string('email')->unique();
             $table->string('passwordHash');
             $table->string('role')->default('attendee');
+            $table->unsignedBigInteger('role_id')->nullable();
             $table->boolean('emailVerified')->default(false);
             $table->timestamps();
         });

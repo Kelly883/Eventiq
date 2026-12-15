@@ -451,6 +451,7 @@ describe('FraudTransactionTable', () => {
     expect(screen.getByText('N/A')).toBeInTheDocument();
   });
 
+  it('supports keyboard navigation on table rows', () => {
     renderTable();
     const row = screen.getByRole('button', { name: /Transaction: txn_101 - Suspicious velocity/ });
     expect(row).toBeInTheDocument();
@@ -466,6 +467,7 @@ describe('FraudTransactionTable', () => {
     expect(onRowClick).toHaveBeenCalledTimes(1);
   });
 
+  it('renders only the transactions for the current page', () => {
     renderTable({ page: 1, limit: 2, total: mockTransactions.length });
 
     // Page 1 shows first 2 transactions
@@ -483,6 +485,7 @@ describe('FraudTransactionTable', () => {
     expect(screen.getByText('25,000')).toBeInTheDocument();
   });
 
+  it('adds a title tooltip to the reason cell', () => {
     renderTable();
     const reasonCell = screen.getByRole('gridcell', { name: /Suspicious velocity and device mismatch/ });
     expect(reasonCell).toBeInTheDocument();
@@ -491,6 +494,7 @@ describe('FraudTransactionTable', () => {
     expect(reasonCell).toHaveAttribute('title', 'Suspicious velocity and device mismatch');
   });
 
+  it('renders fallbacks for missing transaction fields', () => {
     const txnWithMissing: FraudTransaction = {
       id: 'txn_missing',
       amount: 0,
@@ -518,6 +522,7 @@ describe('FraudTransactionTable', () => {
     expect(screen.getByText('N/A')).toBeInTheDocument();
   });
 
+  it('re-renders with the correct slice when the page changes', () => {
     // page 1, limit 2 -> first 2 transactions
     renderTable({ page: 1, limit: 2, total: mockTransactions.length });
     expect(screen.getByText('25,000')).toBeInTheDocument();

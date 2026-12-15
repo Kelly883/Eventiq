@@ -64,7 +64,6 @@ const CalendarGrid = ({
   filters,
 }: CalendarGridProps) => {
   const [currentView, setCurrentView] = useState(view);
-  const [isLoading, setIsLoading] = useState(false);
 
   const handleDateSelect = React.useCallback(
     (startDate: Date) => {
@@ -207,7 +206,7 @@ const CalendarGrid = ({
     <div>
       {isLoading && (<>
         <div className="skeleton-grid animate-pulse" />
-      </>)
+      </>)}
       {events.length === 0 && (
         <div
           className="empty-state text-center py-12"

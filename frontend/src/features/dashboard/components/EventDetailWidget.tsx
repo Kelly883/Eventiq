@@ -22,21 +22,8 @@ interface PricingPoint {
   status?: 'active' | 'upcoming' | 'past';
 }
 
-const [hasError, setHasError] = useState(false);
-const useReducedMotion = useReducedMotion();
-
-const onErrorDismiss = useCallback(() => {
-  setHasError(false);
-}, []);
-
 const getStatusLabel = (status?: string) => {
   const normalized = (status || 'active').toLowerCase();
-  if (normalized === 'draft') return 'Draft';
-  if (normalized === 'live' || normalized === 'published') return 'Active';
-  if (normalized === 'past' || normalized === 'completed') return 'Completed';
-  if (normalized === 'cancelled') return 'Cancelled';
-  return 'Active';
-};
   if (normalized === 'draft') return 'Draft';
   if (normalized === 'live' || normalized === 'published') return 'Active';
   if (normalized === 'past' || normalized === 'completed') return 'Completed';

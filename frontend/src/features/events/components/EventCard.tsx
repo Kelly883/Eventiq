@@ -174,7 +174,7 @@ const EventCard = ({
         <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/60 via-black/40 to-transparent p-3">
           <h3
             className="line-clamp-2 text-white text-sm font-medium"
-            style={{ lineHeight: 1.2em }}
+            style={{ lineHeight: '1.2em' }}
             title={event.title}
           >
             {event.title.length > 40 ? event.title.slice(0, 40) + '...' : event.title}
