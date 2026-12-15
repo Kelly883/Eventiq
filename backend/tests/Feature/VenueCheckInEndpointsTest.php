@@ -1251,4 +1251,128 @@ class VenueCheckInEndpointsTest extends TestCase
             ->assertJsonPath('data.failure_count', 0);
         $this->assertSame(1, $seed['tickets'][99]->fresh()->qr_code_scanned_count);
     }
+
+    public function test_full_venue_check_in_flow_search_bulk_stats_duplicate_offline_export(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 8);
+        $eventId = (string) $seed['event']->id;
+        $seed['event']->update(['start_datetime' => now()->subDays(1)->toDateTimeString()]);
+        $staff = $seed['staff'];
+
+        // 1. Search: partial name match finds the right ticket, exact code match too.
+        $byName = $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/venue/check-in/search?event_id=' . $eventId . '&query=' . urlencode('Attendee 1'));
+        $byName->assertOk()->assertJsonPath('data.results_count', 1);
+        $this->assertSame(
+            $seed['tickets'][1]->id,
+            collect($byName->json('data.results'))->firstWhere('attendee_name', 'Attendee 1')['ticket_id']
+        );
+
+        $byCode = $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/venue/check-in/search?event_id=' . $eventId . '&query=' . $seed['tickets'][2]->ticket_id);
+        $byCode->assertOk();
+        $this->assertContains(
+            $seed['tickets'][2]->id,
+            collect($byCode->json('data.results'))->pluck('ticket_id')->all()
+        );
+
+        // 2. Baseline stats.
+        $statsBefore = $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/venue/check-in/stats/' . $eventId);
+        $statsBefore->assertOk()
+            ->assertJsonPath('data.total_checked_in', 0)
+            ->assertJsonPath('data.total_capacity', 8)
+            ->assertJsonPath('data.check_in_rate', 0);
+        $watermark = $statsBefore->json('data.last_update_at');
+
+        // Advance past the watermark's second: incremental stats compares
+        // second-precision timestamps with strict >, so check-ins in the
+        // same second as the watermark are not counted as new.
+        $this->travel(2)->seconds();
+
+        // 3. Bulk check-in 5 tickets, then repeat (idempotent: no double scan counts).
+        $bulkIds = array_map(fn ($t) => $t->id, array_slice($seed['tickets'], 0, 5));
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/venue/check-in/bulk', ['event_id' => $eventId, 'ticket_ids' => $bulkIds])
+            ->assertOk()
+            ->assertJsonPath('data.success_count', 5)
+            ->assertJsonPath('data.failure_count', 0);
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/venue/check-in/bulk', ['event_id' => $eventId, 'ticket_ids' => $bulkIds])
+            ->assertOk()
+            ->assertJsonPath('data.success_count', 5);
+        $this->assertSame(1, $seed['tickets'][0]->fresh()->qr_code_scanned_count);
+
+        // 4. Stats increased; incremental watermark reports the 5 new check-ins.
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/venue/check-in/stats/' . $eventId)
+            ->assertOk()
+            ->assertJsonPath('data.total_checked_in', 5)
+            ->assertJsonPath('data.check_in_rate', 62.5);
+
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/venue/check-in/stats/' . $eventId . '?lastUpdateAt=' . urlencode($watermark))
+            ->assertOk()
+            ->assertJsonPath('data.total_checked_in', 5)
+            ->assertJsonPath('data.new_check_ins_since', 5);
+
+        // 5. Duplicate detection via real QR payload returns previous details.
+        $detect = $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/venue/check-in/detect-duplicate', [
+                'event_id' => $eventId,
+                'qr_code_data' => $this->makeQrPayload($seed['tickets'][0]),
+            ]);
+        $detect->assertOk()
+            ->assertJsonPath('data.is_duplicate', true)
+            ->assertJsonPath('data.previous_check_in_by', (string) $staff->id);
+        $this->assertNotNull($detect->json('data.previous_check_in_at'));
+
+        // 6. Offline episode: ticket 6 was checked in at the door (manual) while
+        // ticket 5 was scanned offline on a device. Sync must accept 5 and
+        // conflict 6 with the server's check-in time.
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/venue/check-in/manual', [
+                'event_id' => $eventId,
+                'ticket_id' => $seed['tickets'][6]->ticket_id,
+            ])
+            ->assertOk();
+
+        $sync = $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/venue/check-in/offline-sync', [
+                'event_id' => $eventId,
+                'local_check_ins' => [
+                    ['ticket_id' => $seed['tickets'][5]->id, 'checked_in_at' => now()->subMinutes(30)->toDateTimeString(), 'scan_id' => 'flow-scan-5'],
+                    ['ticket_id' => $seed['tickets'][6]->id, 'checked_in_at' => now()->subMinutes(30)->toDateTimeString(), 'scan_id' => 'flow-scan-6'],
+                ],
+            ]);
+        $sync->assertOk()
+            ->assertJsonPath('data.synced', 1)
+            ->assertJsonPath('data.conflicts', 1);
+        $resultsByTicket = collect($sync->json('data.results'))->keyBy('ticket_id');
+        $this->assertSame('synced', $resultsByTicket[$seed['tickets'][5]->id]['status']);
+        $this->assertSame('conflict', $resultsByTicket[$seed['tickets'][6]->id]['status']);
+        $this->assertNotNull($resultsByTicket[$seed['tickets'][6]->id]['server_checked_in_at'] ?? null);
+        $this->assertContains(
+            $seed['tickets'][5]->id,
+            collect($sync->json('data.server_check_ins'))->pluck('ticket_id')->all()
+        );
+        $this->assertSame('flow-scan-5', $seed['tickets'][5]->fresh()->device_scan_id);
+
+        // 7. Export CSV contains the 7 checked-in tickets, not the no-show.
+        $export = $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/venue/check-in/export/' . $eventId . '?format=csv');
+        $export->assertOk();
+        $this->assertStringStartsWith('text/csv', $export->headers->get('Content-Type'));
+        $csv = method_exists($export, 'streamedContent') ? $export->streamedContent() : $export->getContent();
+        $this->assertStringContainsString($seed['tickets'][0]->id, $csv);
+        $this->assertStringContainsString($seed['tickets'][5]->id, $csv);
+        $this->assertStringNotContainsString($seed['tickets'][7]->id, $csv);
+
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/venue/check-in/stats/' . $eventId)
+            ->assertOk()
+            ->assertJsonPath('data.total_checked_in', 7);
+    }
 }

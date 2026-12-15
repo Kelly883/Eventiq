@@ -254,6 +254,9 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('venue-offline-sync', function ($request) {
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
         });
+        RateLimiter::for('venue-manual-check-in', function ($request) {
+            return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
+        });
         RateLimiter::for('delivery-resend', function ($request) {
             return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
         });

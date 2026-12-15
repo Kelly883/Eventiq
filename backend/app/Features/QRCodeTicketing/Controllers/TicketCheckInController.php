@@ -744,7 +744,18 @@ class TicketCheckInController extends Controller
             ]);
         }
 
-        if (!$ticket->event || !$this->checkInPolicy->canAccessEvent($user, $ticket->event)) {
+        if (!$ticket->event) {
+            return response()->json([
+                'data' => [
+                    'ticket_id' => $resolvedTicketId,
+                    'is_duplicate' => false,
+                    'risk_level' => 'high',
+                    'message' => 'Ticket not found.',
+                ],
+            ], 404);
+        }
+
+        if (!$this->checkInPolicy->canAccessEvent($user, $ticket->event)) {
             return response()->json([
                 'data' => [
                     'ticket_id' => $resolvedTicketId,
@@ -874,18 +885,13 @@ class TicketCheckInController extends Controller
                 continue;
             }
 
-        if (!$ticket->event) {
-            return response()->json([
-                'data' => [
-                    'ticket_id' => $resolvedTicketId,
-                    'is_duplicate' => false,
-                    'risk_level' => 'high',
-                    'message' => 'Ticket not found.',
-                ],
-            ], 404);
-        }
+            if (!$ticket->event) {
+                $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'not_found'];
+                $conflicts++;
+                continue;
+            }
 
-        if (!$this->checkInPolicy->canAccessEvent($user, $ticket->event)) {
+            if (!$this->checkInPolicy->canAccessEvent($user, $ticket->event)) {
                 $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'forbidden'];
                 $conflicts++;
                 continue;
