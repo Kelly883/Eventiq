@@ -205,6 +205,16 @@ class VenueCheckInEndpointsTest extends TestCase
 
         $this->actingAs($seed['staff'], 'sanctum')
             ->getJson('/api/venue/check-in/search?event_id=' . $seed['event']->id . '&query=a')
+            ->assertStatus(400);
+    }
+
+    public function test_search_rejects_limit_above_10(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user);
+
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->getJson('/api/venue/check-in/search?event_id=' . $seed['event']->id . '&query=Attendee&limit=11')
             ->assertStatus(422);
     }
 
@@ -298,7 +308,7 @@ class VenueCheckInEndpointsTest extends TestCase
             ]);
 
         $response->assertOk()
-            ->assertJsonPath('data.success_count', 3);
+            ->assertJsonPath('data.success_count', 2);
     }
 
     public function test_bulk_check_in_returns_per_ticket_results(): void
@@ -356,7 +366,7 @@ class VenueCheckInEndpointsTest extends TestCase
             ->assertJsonPath('data.total_capacity', 10)
             ->assertJsonPath('data.total_checked_in', 4)
             ->assertJsonPath('data.total_remaining', 6)
-            ->assertJsonPath('data.check_in_rate', 40);
+            ->assertJsonPath('data.check_in_rate', 40.0);
     }
 
     public function test_stats_incremental_with_last_update_at(): void
@@ -371,10 +381,14 @@ class VenueCheckInEndpointsTest extends TestCase
             $checkInResponse->assertOk();
         }
 
+        // Capture the watermark a full second later so the first two
+        // check-ins fall strictly before the watermark's second (>=
+        // comparison recounts boundary-second check-ins by design).
+        sleep(1);
         $lastUpdate = now()->toDateTimeString();
 
-        // Check in 1 more ticket
-        sleep(1);
+        // Check in 1 more ticket (same second as the watermark or later —
+        // the >= comparison must count it as new).
         $this->actingAs($seed['staff'], 'sanctum')
             ->postJson('/api/tickets/' . $seed['tickets'][2]->id . '/check-in', [])
             ->assertOk();
@@ -386,7 +400,7 @@ class VenueCheckInEndpointsTest extends TestCase
             ->assertJsonPath('data.total_checked_in', 3)
             ->assertJsonPath('data.new_check_ins_since', 1)
             ->assertJsonPath('data.total_remaining', 2)
-            ->assertJsonPath('data.check_in_rate', 60);
+            ->assertJsonPath('data.check_in_rate', 60.0);
     }
 
     // ------------------------------------------------------------------
@@ -623,6 +637,42 @@ class VenueCheckInEndpointsTest extends TestCase
         );
     }
 
+    public function test_offline_sync_resync_without_scan_id_same_device_time_is_idempotent(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 2);
+        $seed['event']->update(['start_datetime' => now()->subDays(1)]);
+
+        $deviceTime = now()->subMinutes(5)->toDateTimeString();
+        $payload = [
+            'event_id' => (string) $seed['event']->id,
+            'local_check_ins' => [
+                ['ticket_id' => $seed['tickets'][0]->id, 'checked_in_at' => $deviceTime],
+            ],
+        ];
+
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->postJson('/api/venue/check-in/offline-sync', $payload)
+            ->assertOk()
+            ->assertJsonPath('data.synced', 1)
+            ->assertJsonPath('data.conflicts', 0);
+
+        // Legacy retry (same device timestamp, no scan_id) is idempotent...
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->postJson('/api/venue/check-in/offline-sync', $payload)
+            ->assertOk()
+            ->assertJsonPath('data.synced', 1)
+            ->assertJsonPath('data.conflicts', 0);
+
+        // ...but a different device timestamp for the same ticket conflicts.
+        $otherPayload = $payload;
+        $otherPayload['local_check_ins'][0]['checked_in_at'] = now()->subMinutes(4)->toDateTimeString();
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->postJson('/api/venue/check-in/offline-sync', $otherPayload)
+            ->assertOk()
+            ->assertJsonPath('data.conflicts', 1);
+    }
+
     public function test_get_ticket_check_in_route_is_not_allowed(): void
     {
         $user = $this->makeUser();
@@ -778,6 +828,28 @@ class VenueCheckInEndpointsTest extends TestCase
         $this->assertEquals(5, count($response->json('data.records')));
     }
 
+    public function test_export_include_no_shows_with_time_filter_still_includes_no_shows(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 4);
+
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->postJson('/api/tickets/' . $seed['tickets'][0]->id . '/check-in', [])
+            ->assertOk();
+
+        // Range in the future excludes the checked-in ticket, but no-shows
+        // are included regardless of the range when includeNoShows is set.
+        $futureStart = now()->addHour()->toDateTimeString();
+
+        $response = $this->actingAs($seed['staff'], 'sanctum')
+            ->getJson('/api/venue/check-in/export/' . $seed['event']->id . '?format=json&include_no_shows=1&start_time=' . urlencode($futureStart));
+
+        $response->assertOk();
+        $this->assertEquals(3, $response->json('data.total_records'));
+        $recordIds = collect($response->json('data.records'))->pluck('ticket_id')->all();
+        $this->assertNotContains($seed['tickets'][0]->id, $recordIds);
+    }
+
     public function test_export_json_supports_pagination(): void
     {
         $user = $this->makeUser();
@@ -830,7 +902,7 @@ class VenueCheckInEndpointsTest extends TestCase
         $statsResponse->assertOk()
             ->assertJsonPath('data.total_checked_in', 3)
             ->assertJsonPath('data.total_capacity', 5)
-            ->assertJsonPath('data.check_in_rate', 60);
+            ->assertJsonPath('data.check_in_rate', 60.0);
 
         // 4. Try checking in a duplicate
         $dupResponse = $this->actingAs($staff, 'sanctum')
@@ -1065,7 +1137,7 @@ class VenueCheckInEndpointsTest extends TestCase
             ->assertJsonPath('data.total_checked_in', 3)
             ->assertJsonPath('data.total_remaining', 1)
             ->assertJsonPath('data.total_void', 1)
-            ->assertJsonPath('data.check_in_rate', 75);
+            ->assertJsonPath('data.check_in_rate', 75.0);
     }
 
     public function test_stats_forbidden_for_staff_of_other_event(): void
@@ -1234,6 +1306,28 @@ class VenueCheckInEndpointsTest extends TestCase
             ->assertStatus(429);
     }
 
+    public function test_bulk_duplicate_ids_in_payload_counted_once(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 3);
+
+        $response = $this->actingAs($seed['staff'], 'sanctum')
+            ->postJson('/api/venue/check-in/bulk', [
+                'event_id' => (string) $seed['event']->id,
+                'ticket_ids' => [
+                    $seed['tickets'][0]->id,
+                    $seed['tickets'][0]->id,
+                    $seed['tickets'][1]->id,
+                ],
+            ]);
+
+        $response->assertOk()
+            ->assertJsonPath('data.total_processed', 3)
+            ->assertJsonPath('data.success_count', 2)
+            ->assertJsonPath('data.failure_count', 0);
+        $this->assertSame(1, $seed['tickets'][0]->fresh()->qr_code_scanned_count);
+    }
+
     public function test_bulk_check_in_100_tickets(): void
     {
         $user = $this->makeUser();
@@ -1283,12 +1377,11 @@ class VenueCheckInEndpointsTest extends TestCase
         $statsBefore->assertOk()
             ->assertJsonPath('data.total_checked_in', 0)
             ->assertJsonPath('data.total_capacity', 8)
-            ->assertJsonPath('data.check_in_rate', 0);
+            ->assertJsonPath('data.check_in_rate', 0.0);
         $watermark = $statsBefore->json('data.last_update_at');
 
-        // Advance past the watermark's second: incremental stats compares
-        // second-precision timestamps with strict >, so check-ins in the
-        // same second as the watermark are not counted as new.
+        // Advance past the watermark's second so the delta is unambiguous
+        // under the >= boundary-second semantics.
         $this->travel(2)->seconds();
 
         // 3. Bulk check-in 5 tickets, then repeat (idempotent: no double scan counts).

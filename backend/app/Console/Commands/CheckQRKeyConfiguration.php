@@ -3,22 +3,28 @@
 namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Log;
 
 class CheckQRKeyConfiguration extends Command
 {
     protected $signature = 'qr:check-key-config';
 
-    protected $description = 'Verify QR_ENCRYPTION_KEY is set and warn if falling back to APP_KEY';
+    protected $description = 'Verify QR_ENCRYPTION_KEY is set, well-formed, and separate from APP_KEY';
 
     public function handle(): int
     {
         $qrKey = env('QR_ENCRYPTION_KEY');
 
+        // QRCodeEncryptionService is fail-closed: without a valid dedicated
+        // key it throws, so QR generation/verification is unavailable
+        // rather than silently falling back to APP_KEY.
         if (!$qrKey) {
-            $this->warn('QR_ENCRYPTION_KEY is not set. QR codes are using APP_KEY as fallback.');
-            $this->warn('Set QR_ENCRYPTION_KEY in your .env file for proper key separation.');
-            Log::warning('QR_ENCRYPTION_KEY not set — falling back to APP_KEY');
+            $this->error('QR_ENCRYPTION_KEY is not set. QR generation will fail until a dedicated 32-byte base64 key is configured.');
+            return 1;
+        }
+
+        $decoded = base64_decode($qrKey, true);
+        if ($decoded === false || strlen($decoded) !== 32) {
+            $this->error('QR_ENCRYPTION_KEY must base64-decode to exactly 32 bytes.');
             return 1;
         }
 
@@ -27,7 +33,7 @@ class CheckQRKeyConfiguration extends Command
             return 1;
         }
 
-        $this->info('QR_ENCRYPTION_KEY is configured and separate from APP_KEY.');
+        $this->info('QR_ENCRYPTION_KEY is configured, well-formed, and separate from APP_KEY.');
         return 0;
     }
 }

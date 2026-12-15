@@ -155,9 +155,13 @@ class VenueCheckInController extends Controller
 
         $validated = $request->validate([
             'event_id' => ['required', 'string'],
-            'query' => ['required', 'string', 'min:2'],
-            'limit' => ['nullable', 'integer', 'min:1', 'max:50'],
+            'query' => ['required', 'string'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:10'],
         ]);
+
+        if (mb_strlen($validated['query']) < 2) {
+            return response()->json(['success' => false, 'message' => 'Query must be at least 2 characters.'], 400);
+        }
 
         $eventId = $validated['event_id'];
         $query = $validated['query'];
@@ -254,9 +258,15 @@ class VenueCheckInController extends Controller
 
         $newCheckInsSince = $totalCheckedIn;
         if ($lastUpdateAt) {
+            // >= (start of the watermark's second) rather than >: with
+            // second-precision timestamps, a strict > permanently misses
+            // check-ins recorded in the same second as the watermark.
+            // Tradeoff: boundary-second check-ins already included in the
+            // previous poll's totals are recounted once in this delta.
+            // total_checked_in always remains authoritative.
             $newCheckInsSince = Ticket::where('event_id', $eventId)
                 ->where('status', 'checked_in')
-                ->where('checked_in_at', '>', $lastUpdateAt)
+                ->where('checked_in_at', '>=', $lastUpdateAt)
                 ->count();
         }
 
@@ -276,7 +286,7 @@ class VenueCheckInController extends Controller
                 'check_in_rate' => $checkInRate,
                 'last_update_at' => now()->toDateTimeString(),
             ],
-        ]);
+        ], 200, [], JSON_PRESERVE_ZERO_FRACTION);
     }
 
     /**
@@ -319,24 +329,37 @@ class VenueCheckInController extends Controller
         $page = $validated['page'] ?? 1;
         $perPage = $validated['per_page'] ?? 20;
 
+        $endBound = null;
+        $endExclusive = false;
+        if ($endTime) {
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string) $endTime))) {
+                $endBound = \Carbon\Carbon::parse($endTime)->addDay();
+                $endExclusive = true;
+            } else {
+                $endBound = $endTime;
+            }
+        }
+
+        // Time-range filters constrain checked-in tickets only; no-shows
+        // (status=valid, checked_in_at null) are included whenever
+        // includeNoShows is set, regardless of the range.
         $query = Ticket::where('event_id', $eventId)
-            ->where(function ($q) use ($includeNoShows) {
-                $q->where('status', 'checked_in');
+            ->where(function ($q) use ($includeNoShows, $startTime, $endBound, $endExclusive) {
+                $q->where(function ($checked) use ($startTime, $endBound, $endExclusive) {
+                    $checked->where('status', 'checked_in');
+                    if ($startTime) {
+                        $checked->where('checked_in_at', '>=', $startTime);
+                    }
+                    if ($endBound) {
+                        $endExclusive
+                            ? $checked->where('checked_in_at', '<', $endBound)
+                            : $checked->where('checked_in_at', '<=', $endBound);
+                    }
+                });
                 if ($includeNoShows) {
                     $q->orWhere('status', 'valid');
                 }
             });
-
-        if ($startTime) {
-            $query->where('checked_in_at', '>=', $startTime);
-        }
-        if ($endTime) {
-            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string) $endTime))) {
-                $query->where('checked_in_at', '<', \Carbon\Carbon::parse($endTime)->addDay());
-            } else {
-                $query->where('checked_in_at', '<=', $endTime);
-            }
-        }
 
         if ($format === 'json') {
             $tickets = $query->orderBy('checked_in_at', 'desc')->paginate($perPage, ['*'], 'page', $page);
@@ -381,7 +404,8 @@ class VenueCheckInController extends Controller
             ]);
         }
 
-        $tickets = $query->orderBy('checked_in_at', 'desc')->limit(5000)->get();
+        $totalMatching = (clone $query)->count();
+        $exportCap = 5000;
 
         \App\Models\AuditLog::create([
             'action' => 'check_in_export',
@@ -390,7 +414,8 @@ class VenueCheckInController extends Controller
             'user_id' => $user->id,
             'metadata' => [
                 'format' => 'csv',
-                'total_records' => $tickets->count(),
+                'total_records' => min($totalMatching, $exportCap),
+                'total_matching' => $totalMatching,
                 'include_no_shows' => $includeNoShows,
                 'start_time' => $startTime,
                 'end_time' => $endTime,
@@ -398,41 +423,41 @@ class VenueCheckInController extends Controller
             'ip_address' => request()->ip(),
         ]);
 
-        $data = $tickets->map(fn ($t) => [
-            'ticket_id' => $t->id,
-            'ticket_reference' => $t->ticket_id,
-            'attendee_name' => $t->attendee_name,
-            'attendee_email' => $t->attendee_email,
-            'status' => $t->status,
-            'checked_in_at' => $t->checked_in_at?->toDateTimeString(),
-            'checked_in_by' => $t->checked_in_by,
-        ]);
-
-        // CSV export
         $filename = 'checkins_' . $eventId . '_' . now()->format('Y-m-d_His') . '.csv';
 
-        return response()->stream(function () use ($data) {
+        $csvSafe = function ($value) {
+            $value = (string) ($value ?? '');
+            return preg_match('/^\s*[=+\-@|]/', $value) ? "'" . $value : $value;
+        };
+
+        // Stream in chunks instead of materializing the whole export in
+        // memory; stops after the export cap.
+        return response()->stream(function () use ($query, $csvSafe, $exportCap) {
             $output = fopen('php://output', 'w');
 
             // Header row
             fputcsv($output, ['Ticket ID', 'Ticket Reference', 'Attendee Name', 'Attendee Email', 'Status', 'Checked In At', 'Checked In By']);
 
-            $csvSafe = function ($value) {
-                $value = (string) ($value ?? '');
-                return preg_match('/^\s*[=+\-@|]/', $value) ? "'" . $value : $value;
-            };
-
-            foreach ($data as $row) {
-                fputcsv($output, [
-                    $csvSafe($row['ticket_id']),
-                    $csvSafe($row['ticket_reference']),
-                    $csvSafe($row['attendee_name']),
-                    $csvSafe($row['attendee_email']),
-                    $csvSafe($row['status']),
-                    $csvSafe($row['checked_in_at'] ?? ''),
-                    $csvSafe($row['checked_in_by'] ?? ''),
-                ]);
-            }
+            $written = 0;
+            $query->orderBy('checked_in_at', 'desc')
+                ->chunk(500, function ($tickets) use ($output, $csvSafe, &$written, $exportCap) {
+                    foreach ($tickets as $t) {
+                        if ($written >= $exportCap) {
+                            return false;
+                        }
+                        fputcsv($output, [
+                            $csvSafe($t->id),
+                            $csvSafe($t->ticket_id),
+                            $csvSafe($t->attendee_name),
+                            $csvSafe($t->attendee_email),
+                            $csvSafe($t->status),
+                            $csvSafe($t->checked_in_at?->toDateTimeString() ?? ''),
+                            $csvSafe($t->checked_in_by ?? ''),
+                        ]);
+                        $written++;
+                    }
+                    return $written < $exportCap;
+                });
 
             fclose($output);
         }, 200, [

@@ -548,18 +548,18 @@ class TicketCheckInController extends Controller
         }
 
         $results = [];
-        $successCount = 0;
-        $failureCount = 0;
 
         // Deduplicate ticket IDs to avoid double-processing
         $uniqueTicketIds = array_values(array_unique($ticketIds));
 
+        DB::transaction(function () use ($uniqueTicketIds, $ticketIds, $eventId, $user, &$results) {
+        // Fraud flags are loaded inside the transaction (same freshness
+        // guarantee as the locked ticket fetch) to avoid a stale-read window.
         $fraudTicketIds = FraudEvent::whereIn('ticket_id', $uniqueTicketIds)
             ->whereIn('status', ['flagged', 'auto_blocked'])
             ->pluck('ticket_id')
             ->all();
 
-        DB::transaction(function () use ($uniqueTicketIds, $ticketIds, $eventId, $user, $fraudTicketIds, &$results, &$successCount, &$failureCount) {
         // Bulk fetch all tickets in a single query to avoid N+1
         $tickets = Ticket::whereIn('id', $uniqueTicketIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
 
@@ -568,36 +568,30 @@ class TicketCheckInController extends Controller
 
             if (!$ticket) {
                 $results[] = ['ticket_id' => $tid, 'success' => false, 'message' => 'Ticket not found'];
-                $failureCount++;
                 continue;
             }
 
             if ($ticket->event_id != $eventId) {
                 $results[] = ['ticket_id' => $tid, 'success' => false, 'message' => 'Ticket does not belong to this event'];
-                $failureCount++;
                 continue;
             }
 
             if ($ticket->checked_in || $ticket->status === 'checked_in') {
                 $results[] = ['ticket_id' => $tid, 'success' => true, 'message' => 'Already checked in'];
-                $successCount++;
                 continue;
             }
 
             if (in_array($ticket->id, $fraudTicketIds, true)) {
                 $results[] = ['ticket_id' => $tid, 'success' => false, 'message' => 'Ticket blocked due to fraud investigation'];
-                $failureCount++;
                 continue;
             }
 
             if ($ticket->status !== 'valid') {
                 $results[] = ['ticket_id' => $tid, 'success' => false, 'message' => 'Ticket is not valid'];
-                $failureCount++;
                 continue;
             }
 
             $results[] = ['ticket_id' => $tid, 'success' => true, 'message' => 'Checked in', 'pending' => true];
-            $successCount++;
         }
 
         // Perform all updates in the same transaction as the locked fetch
@@ -640,6 +634,11 @@ class TicketCheckInController extends Controller
             unset($r['pending']);
             return $r;
         }, $results);
+
+        // Counts reflect unique tickets, so duplicated IDs in one payload
+        // do not inflate totals (results still carry one entry per input).
+        $successCount = collect($results)->where('success', true)->pluck('ticket_id')->unique()->count();
+        $failureCount = collect($results)->where('success', false)->pluck('ticket_id')->unique()->count();
 
         return response()->json([
             'data' => [
@@ -936,6 +935,19 @@ class TicketCheckInController extends Controller
             if ($scanId !== null && $ticket->device_scan_id !== null && hash_equals((string) $ticket->device_scan_id, (string) $scanId)
                 && ($ticket->checked_in || $ticket->status === 'checked_in')) {
                 $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'synced', 'message' => 'Already synced (idempotent)', 'scan_id' => $scanId];
+                $synced++;
+                continue;
+            }
+
+            // Legacy clients without scan_id: a retry of the same offline
+            // scan by the same staff user carries the identical device
+            // timestamp stored on the first sync — treat it as idempotent
+            // instead of a conflict so flaky connections can safely retry.
+            if ($scanId === null && $ticket->device_checked_in_at !== null
+                && $ticket->device_checked_in_at->equalTo($localCheckedInAt)
+                && (string) $ticket->checked_in_by === (string) $user->id
+                && ($ticket->checked_in || $ticket->status === 'checked_in')) {
+                $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'synced', 'message' => 'Already synced (idempotent)'];
                 $synced++;
                 continue;
             }
