@@ -30,28 +30,39 @@ class BearerTokenAuth
             $sanctumUser = Auth::guard('sanctum')->user();
 
             if ($sanctumUser) {
-                // CRITICAL: Even if Sanctum authenticated, check for idle timeout
-                // on the custom session. This prevents Sanctum from bypassing
-                // the idle timeout when both auth mechanisms are active.
                 $header = $request->header('Authorization', '');
                 if (str_starts_with($header, 'Bearer ')) {
                     $plainToken = substr($header, 7);
-                    $session = Session::where('token', hash('sha256', $plainToken))
-                        ->whereNull('revokedAt')
-                        ->first();
 
-                    if ($session) {
-                        // Check idle timeout — Sanctum must NOT bypass this
+                    if (str_contains($plainToken, '|')) {
+                        $accessToken = \Laravel\Sanctum\PersonalAccessToken::findToken($plainToken);
+
+                        if (!$accessToken
+                            || ($accessToken->expires_at && $accessToken->expires_at->isPast())
+                            || (string) $accessToken->tokenable_id !== (string) $sanctumUser->getKey()) {
+                            return response()->json(['message' => 'Unauthorized'], 401);
+                        }
+                    } else {
+                        $session = Session::where('token', hash('sha256', $plainToken))
+                            ->whereNull('revokedAt')
+                            ->first();
+
+                        if (!$session) {
+                            return response()->json(['message' => 'Unauthorized'], 401);
+                        }
+
+                        if ((string) $session->userId !== (string) $sanctumUser->getKey()) {
+                            return response()->json(['message' => 'Unauthorized'], 401);
+                        }
+
                         if ($session->isIdleExpired()) {
                             $session->revoke();
                             return response()->json(['message' => 'Session expired due to inactivity'], 401);
                         }
-                        // Check absolute expiration
                         if (!$session->expiresAt->isFuture()) {
                             $session->revoke();
                             return response()->json(['message' => 'Session expired'], 401);
                         }
-                        // Record activity and continue
                         $session->recordActivity();
                     }
                 }

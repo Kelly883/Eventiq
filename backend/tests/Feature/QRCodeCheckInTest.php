@@ -52,7 +52,8 @@ class QRCodeCheckInTest extends TestCase
 
     private function makeUser(string $role = 'attendee'): User
     {
-        $user = User::factory()->create(['emailVerified' => true]);
+        Role::firstOrCreate(['name' => $role], ['description' => $role]);
+        $user = User::factory()->create(['emailVerified' => true, 'role' => $role]);
         $user->organizer()->firstOrCreate([], ['displayName' => $user->name ?? 'Test User']);
 
         if ($role === 'admin') {
@@ -130,6 +131,8 @@ class QRCodeCheckInTest extends TestCase
         ];
         $payload['signature'] = \App\Features\QRCodeTicketing\Services\QRCodeEncryptionService::sign($payload);
 
+        $ticket->updateQuietly(['qr_nonce' => $nonce]);
+
         return \App\Features\QRCodeTicketing\Services\QRCodeEncryptionService::encrypt($payload);
     }
 
@@ -206,14 +209,13 @@ class QRCodeCheckInTest extends TestCase
     {
         $user = $this->makeUser();
         $ticket = $this->seedTicket($user);
-        $encryptedPayload = $this->generateEncryptedPayload($ticket);
 
-        // Generate QR first
-        $this->actingAs($user, 'sanctum')
+        $genResponse = $this->actingAs($user, 'sanctum')
             ->postJson('/api/tickets/generate-qr', ['ticket_id' => $ticket->id]);
+        $genResponse->assertOk();
 
         $response = $this->actingAs($user, 'sanctum')
-            ->postJson('/api/tickets/verify-qr', ['qr_code_data' => $encryptedPayload]);
+            ->postJson('/api/tickets/verify-qr', ['qr_code_data' => $genResponse->json('data.qr_code_data')]);
 
         $response->assertOk()
             ->assertJsonPath('success', true)
@@ -669,5 +671,263 @@ class QRCodeCheckInTest extends TestCase
         $analyticsResponse->assertOk()
             ->assertJsonPath('data.total_checked_in', 1)
             ->assertJsonPath('data.check_in_rate', 100);
+    }
+
+    // ------------------------------------------------------------------
+    // Regression tests: nonce storage, encryption format, venue authz,
+    // capacity restore, sync aliases, analytics accuracy, audit, limits
+    // ------------------------------------------------------------------
+
+    public function test_generate_qr_stores_payload_nonce_and_uses_v2_encryption(): void
+    {
+        $user = $this->makeUser();
+        $ticket = $this->seedTicket($user);
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/tickets/generate-qr', ['ticket_id' => $ticket->id]);
+
+        $response->assertOk();
+        $encrypted = $response->json('data.qr_code_data');
+        $this->assertStringStartsWith('v2:', $encrypted);
+
+        $payload = \App\Features\QRCodeTicketing\Services\QRCodeEncryptionService::decrypt($encrypted);
+        $this->assertNotNull($payload);
+        $this->assertSame($ticket->fresh()->qr_nonce, $payload['nonce']);
+        $this->assertNotNull($ticket->fresh()->qr_code_expires_at);
+    }
+
+    public function test_regenerated_qr_supersedes_previous_qr_code(): void
+    {
+        $user = $this->makeUser();
+        $ticket = $this->seedTicket($user);
+
+        $first = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/tickets/generate-qr', ['ticket_id' => $ticket->id])
+            ->assertOk();
+        $oldPayload = $first->json('data.qr_code_data');
+
+        $ticket->updateQuietly(['qr_code_generated_at' => now()->subMinutes(2)]);
+
+        $second = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/tickets/generate-qr', ['ticket_id' => $ticket->id])
+            ->assertOk();
+        $newPayload = $second->json('data.qr_code_data');
+        $this->assertNotSame($oldPayload, $newPayload);
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/tickets/verify-qr', ['qr_code_data' => $oldPayload])
+            ->assertForbidden()
+            ->assertJsonPath('message', 'QR code has been superseded. Please scan the latest QR code.');
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/tickets/verify-qr', ['qr_code_data' => $newPayload])
+            ->assertOk();
+    }
+
+    public function test_legacy_cbc_payload_still_verifies(): void
+    {
+        $user = $this->makeUser();
+        $ticket = $this->seedTicket($user);
+
+        $nonce = bin2hex(random_bytes(32));
+        $ticket->updateQuietly(['qr_nonce' => $nonce]);
+        $payload = [
+            'ticket_id' => $ticket->id,
+            'event_id' => $ticket->event_id,
+            'nonce' => $nonce,
+            'scanned_count' => 0,
+            'generated_at' => now()->toIso8601String(),
+        ];
+        $payload['signature'] = \App\Features\QRCodeTicketing\Services\QRCodeEncryptionService::sign($payload);
+
+        $key = base64_decode(env('QR_ENCRYPTION_KEY'));
+        $iv = random_bytes(16);
+        $legacy = base64_encode($iv . openssl_encrypt(json_encode($payload), 'AES-256-CBC', $key, OPENSSL_RAW_DATA, $iv));
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/tickets/verify-qr', ['qr_code_data' => $legacy])
+            ->assertOk()
+            ->assertJsonPath('data.ticket_id', $ticket->id);
+    }
+
+    public function test_venue_verify_rejects_staff_not_assigned_to_event(): void
+    {
+        $user = $this->makeUser();
+        $ticket = $this->seedTicket($user);
+        $encryptedPayload = $this->generateEncryptedPayload($ticket);
+
+        $unassignedStaff = $this->makeUser('venue_staff');
+
+        $this->actingAs($unassignedStaff, 'sanctum')
+            ->postJson('/api/venue/check-in/qr', ['encrypted_payload' => $encryptedPayload])
+            ->assertForbidden();
+    }
+
+    public function test_void_restores_tier_capacity_once(): void
+    {
+        $admin = $this->makeUser('admin');
+        $ticket = $this->seedTicket($admin);
+        $ticket->ticketTier->update(['sold_count' => 3]);
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/tickets/' . $ticket->id . '/void', ['reason' => 'fraud'])
+            ->assertOk();
+        $this->assertSame(2, $ticket->ticketTier->fresh()->sold_count);
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/tickets/' . $ticket->id . '/void', ['reason' => 'fraud again'])
+            ->assertOk()
+            ->assertJsonPath('message', 'Ticket is already void.');
+        $this->assertSame(2, $ticket->ticketTier->fresh()->sold_count);
+    }
+
+    public function test_sync_accepts_camel_case_last_sync_at_and_excludes_void_from_capacity(): void
+    {
+        $user = $this->makeUser();
+        $staff = $this->makeUser('venue_staff');
+        $ticket1 = $this->seedTicket($user);
+        $ticket2 = $this->seedTicket($user);
+        $ticket3 = $this->seedTicket($user);
+        $ticket2->updateQuietly(['event_id' => $ticket1->event_id]);
+        $ticket3->updateQuietly(['event_id' => $ticket1->event_id, 'status' => 'void']);
+        $ticket1->event->venueStaff()->attach($staff->id);
+
+        $ticket1->updateQuietly(['status' => 'checked_in', 'checked_in' => true, 'checked_in_at' => now()->subMinutes(10)]);
+        $ticket2->updateQuietly(['status' => 'checked_in', 'checked_in' => true, 'checked_in_at' => now()->subMinutes(1)]);
+
+        $cutoff = now()->subMinutes(5)->toDateTimeString();
+        $response = $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/venue/check-in/sync?event_id=' . $ticket1->event_id . '&lastSyncAt=' . urlencode($cutoff));
+
+        $response->assertOk()
+            ->assertJsonPath('data.counters.total_capacity', 2)
+            ->assertJsonPath('data.counters.total_checked_in', 2)
+            ->assertJsonPath('data.counters.remaining_capacity', 0);
+        $this->assertCount(1, $response->json('data.check_ins'));
+        $this->assertSame($ticket2->id, $response->json('data.check_ins.0.id'));
+    }
+
+    public function test_analytics_peak_hour_average_and_by_hour_are_accurate(): void
+    {
+        $user = $this->makeUser('organizer');
+        $eventStart = now()->startOfDay()->addHours(18);
+        $ticket1 = $this->seedTicket($user, $eventStart->toDateTimeString());
+        $ticket2 = $this->seedTicket($user);
+        $ticket3 = $this->seedTicket($user);
+        $ticket2->updateQuietly(['event_id' => $ticket1->event_id]);
+        $ticket3->updateQuietly(['event_id' => $ticket1->event_id]);
+
+        $ticket1->updateQuietly(['status' => 'checked_in', 'checked_in' => true, 'checked_in_at' => $eventStart->copy()->addMinutes(30)]);
+        $ticket2->updateQuietly(['status' => 'checked_in', 'checked_in' => true, 'checked_in_at' => $eventStart->copy()->addMinutes(90)]);
+        $ticket3->updateQuietly(['status' => 'checked_in', 'checked_in' => true, 'checked_in_at' => $eventStart->copy()->addMinutes(105)]);
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->getJson('/api/organizer/events/' . $ticket1->event_id . '/check-in-analytics');
+
+        $response->assertOk()
+            ->assertJsonPath('data.total_checked_in', 3)
+            ->assertJsonPath('data.check_in_rate', 100)
+            ->assertJsonPath('data.peak_check_in_hour', 19);
+        $this->assertEquals(75.0, $response->json('data.average_check_in_time_minutes'));
+        $byHour = $response->json('data.check_ins_by_hour');
+        $this->assertSame(1, $byHour['18'] ?? null);
+        $this->assertSame(2, $byHour['19'] ?? null);
+    }
+
+    public function test_check_in_ticket_of_soft_deleted_event_returns_404(): void
+    {
+        $user = $this->makeUser();
+        $staff = $this->makeUser('venue_staff');
+        $ticket = $this->seedTicket($user);
+        $ticket->event->venueStaff()->attach($staff->id);
+        $ticket->event->delete();
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/tickets/' . $ticket->id . '/check-in', [])
+            ->assertNotFound();
+    }
+
+    public function test_double_check_in_does_not_increment_scan_count(): void
+    {
+        $user = $this->makeUser();
+        $staff = $this->makeUser('venue_staff');
+        $ticket = $this->seedTicket($user);
+        $ticket->event->venueStaff()->attach($staff->id);
+
+        $this->actingAs($staff, 'sanctum')->postJson('/api/tickets/' . $ticket->id . '/check-in', [])->assertOk();
+        $afterFirst = $ticket->fresh()->qr_code_scanned_count;
+
+        $this->actingAs($staff, 'sanctum')->postJson('/api/tickets/' . $ticket->id . '/check-in', [])->assertOk();
+        $this->assertSame($afterFirst, $ticket->fresh()->qr_code_scanned_count);
+    }
+
+    public function test_failed_and_already_checked_in_verifications_are_audit_logged(): void
+    {
+        $user = $this->makeUser();
+        $staff = $this->makeUser('venue_staff');
+        $ticket = $this->seedTicket($user);
+        $ticket->event->venueStaff()->attach($staff->id);
+
+        $gen = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/tickets/generate-qr', ['ticket_id' => $ticket->id])
+            ->assertOk();
+        $payload = $gen->json('data.qr_code_data');
+
+        $ticket->update(['qr_code_expires_at' => now()->subDay()]);
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/tickets/verify-qr', ['qr_code_data' => $payload])
+            ->assertStatus(410);
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'qr_verification_failed',
+            'target_id' => $ticket->id,
+            'user_id' => $user->id,
+        ]);
+
+        $ticket->update(['qr_code_expires_at' => now()->addDays(1)]);
+        $this->actingAs($staff, 'sanctum')->postJson('/api/tickets/' . $ticket->id . '/check-in', [])->assertOk();
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/tickets/verify-qr', ['qr_code_data' => $payload])
+            ->assertOk();
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'qr_verified',
+            'target_id' => $ticket->id,
+            'user_id' => $user->id,
+        ]);
+    }
+
+    public function test_verify_qr_is_rate_limited(): void
+    {
+        RateLimiter::for('qr-verify', fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(60)->by($request->user()?->id ?: $request->ip()));
+
+        $user = $this->makeUser();
+
+        for ($i = 0; $i < 60; $i++) {
+            $this->actingAs($user, 'sanctum')
+                ->postJson('/api/tickets/verify-qr', ['qr_code_data' => 'garbage'])
+                ->assertStatus(422);
+        }
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/tickets/verify-qr', ['qr_code_data' => 'garbage'])
+            ->assertStatus(429);
+    }
+
+    public function test_generate_qr_is_rate_limited(): void
+    {
+        RateLimiter::for('qr-generate', fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(10)->by($request->user()?->id ?: $request->ip()));
+
+        $user = $this->makeUser();
+
+        for ($i = 0; $i < 10; $i++) {
+            $ticket = $this->seedTicket($user);
+            $this->actingAs($user, 'sanctum')
+                ->postJson('/api/tickets/generate-qr', ['ticket_id' => $ticket->id])
+                ->assertOk();
+        }
+
+        $ticket = $this->seedTicket($user);
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/tickets/generate-qr', ['ticket_id' => $ticket->id])
+            ->assertStatus(429);
     }
 }

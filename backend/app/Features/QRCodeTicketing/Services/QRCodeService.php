@@ -19,6 +19,11 @@ class QRCodeService
 {
     public function generateForTicket(Ticket $ticket): string
     {
+        return $this->generateForTicketWithMeta($ticket)['encrypted_payload'];
+    }
+
+    public function generateForTicketWithMeta(Ticket $ticket): array
+    {
         $nonce = bin2hex(random_bytes(32));
         $payload = [
             'ticket_id' => $ticket->id,
@@ -46,6 +51,6 @@ class QRCodeService
             Log::error('QRCodeService: SVG generation failed for ticket ' . $ticket->id . ': ' . $e->getMessage());
         }
 
-        return $encryptedPayload;
+        return ['encrypted_payload' => $encryptedPayload, 'nonce' => $nonce];
     }
 }

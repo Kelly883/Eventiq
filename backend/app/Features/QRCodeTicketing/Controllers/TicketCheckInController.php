@@ -7,6 +7,7 @@ use App\Features\CheckIn\Policies\CheckInPolicy;
 use App\Features\Delivery\Models\DeliveryEvent;
 use App\Features\Fraud\Models\FraudEvent;
 use App\Http\Controllers\Controller;
+use App\Models\TicketTier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -36,52 +37,67 @@ class TicketCheckInController extends Controller
             'qr_code_data' => ['nullable', 'string'],
         ]);
 
-        $ticket = Ticket::with(['event'])->lockForUpdate()->find($ticketId);
+        $outcome = null;
 
-        if (!$ticket) {
-            return response()->json(['message' => 'Ticket not found.'], 404);
-        }
-
-        // Authorization: must have access to the event
-        if (!$this->checkInPolicy->canAccessEvent($user, $ticket->event)) {
-            return response()->json(['message' => 'You are not authorized to check in tickets for this event.'], 403);
-        }
-
-        // Check if already checked in (idempotent)
-        if ($ticket->checked_in || $ticket->status === 'checked_in') {
-            return response()->json([
-                'success' => true,
-                'message' => 'Ticket already checked in.',
-                'checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
-                'is_duplicate' => true,
-            ]);
-        }
-
-        // Validate ticket status
-        if ($ticket->status !== 'valid') {
-            return response()->json([
-                'success' => false,
-                'message' => 'Ticket is not valid for check-in.',
-                'reason' => $ticket->status === 'void' ? 'ticket_voided' : 'invalid_status',
-            ], 422);
-        }
-
-        // Check for fraud flags
-        $hasFraud = FraudEvent::where('ticket_id', $ticket->id)
-            ->whereIn('status', ['flagged', 'auto_blocked'])
-            ->exists();
-
-        if ($hasFraud) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Ticket blocked due to fraud investigation.',
-                'reason' => 'fraud_flagged',
-            ], 403);
-        }
-
-        // Perform check-in
         try {
-            DB::transaction(function () use ($ticket, $user) {
+            DB::transaction(function () use ($ticketId, $user, &$outcome) {
+                $ticket = Ticket::with(['event'])->lockForUpdate()->find($ticketId);
+
+                if (!$ticket || !$ticket->event) {
+                    $outcome = ['status' => 404, 'body' => ['message' => 'Ticket not found.']];
+                    return;
+                }
+
+                if (!$this->checkInPolicy->canAccessEvent($user, $ticket->event)) {
+                    $outcome = ['status' => 403, 'body' => ['message' => 'You are not authorized to check in tickets for this event.']];
+                    return;
+                }
+
+                if ($ticket->checked_in || $ticket->status === 'checked_in') {
+                    \App\Models\AuditLog::create([
+                        'action' => 'check_in_duplicate',
+                        'target_type' => Ticket::class,
+                        'target_id' => $ticket->id,
+                        'user_id' => $user->id,
+                        'metadata' => [
+                            'ticket_id' => $ticket->ticket_id,
+                            'event_id' => $ticket->event_id,
+                            'method' => 'api',
+                            'previous_checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
+                        ],
+                        'ip_address' => request()->ip(),
+                    ]);
+                    $outcome = ['status' => 200, 'body' => [
+                        'success' => true,
+                        'message' => 'Ticket already checked in.',
+                        'checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
+                        'is_duplicate' => true,
+                    ]];
+                    return;
+                }
+
+                if ($ticket->status !== 'valid') {
+                    $outcome = ['status' => 422, 'body' => [
+                        'success' => false,
+                        'message' => 'Ticket is not valid for check-in.',
+                        'reason' => $ticket->status === 'void' ? 'ticket_voided' : 'invalid_status',
+                    ]];
+                    return;
+                }
+
+                $hasFraud = FraudEvent::where('ticket_id', $ticket->id)
+                    ->whereIn('status', ['flagged', 'auto_blocked'])
+                    ->exists();
+
+                if ($hasFraud) {
+                    $outcome = ['status' => 403, 'body' => [
+                        'success' => false,
+                        'message' => 'Ticket blocked due to fraud investigation.',
+                        'reason' => 'fraud_flagged',
+                    ]];
+                    return;
+                }
+
                 $now = now();
                 $ticket->update([
                     'status' => 'checked_in',
@@ -89,11 +105,10 @@ class TicketCheckInController extends Controller
                     'checked_in_at' => $now,
                     'checked_in_by' => $user->id,
                     'last_qr_scan_at' => $now,
-                    'qr_nonce' => null, // Clear nonce so QR can't be replayed
+                    'qr_nonce' => null,
                     'sync_status' => 'synced',
                 ]);
 
-                // Increment scan count
                 \Illuminate\Support\Facades\DB::table('tickets')
                     ->where('id', $ticket->id)
                     ->increment('qr_code_scanned_count');
@@ -110,26 +125,28 @@ class TicketCheckInController extends Controller
                     ],
                     'ip_address' => request()->ip(),
                 ]);
+
+                $outcome = ['status' => 200, 'body' => [
+                    'success' => true,
+                    'message' => 'Check-in processed successfully.',
+                    'data' => [
+                        'ticket_id' => $ticket->id,
+                        'ticket_reference' => $ticket->ticket_id,
+                        'status' => 'checked_in',
+                        'checked_in_at' => $now->toDateTimeString(),
+                        'checked_in_by' => $user->id,
+                    ],
+                ]];
             });
         } catch (\Throwable $e) {
             Log::error('Check-in failed: ' . $e->getMessage());
             return response()->json(['message' => 'Check-in failed. Please try again.'], 500);
         }
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Check-in processed successfully.',
-            'data' => [
-                'ticket_id' => $ticket->id,
-                'ticket_reference' => $ticket->ticket_id,
-                'status' => 'checked_in',
-                'checked_in_at' => now()->toDateTimeString(),
-                'checked_in_by' => $user->id,
-            ],
-        ]);
+        return response()->json($outcome['body'], $outcome['status']);
     }
 
-    /**
+        /**
      * POST /api/tickets/:ticketId/void
      */
     public function void(Request $request, string $ticketId)
@@ -148,40 +165,51 @@ class TicketCheckInController extends Controller
             'fraud_event_id' => ['nullable', 'string'],
         ]);
 
-        $ticket = Ticket::with(['event', 'order'])->find($ticketId);
-
-        if (!$ticket) {
-            return response()->json(['message' => 'Ticket not found.'], 404);
-        }
-
-        // Organizers can only void tickets for their own events
-        if ($user->hasRole('organizer') && !$user->hasRole('admin')) {
-            $event = $ticket->event;
-            if (!$event || (string) $event->organizer->user_id !== (string) $user->id) {
-                return response()->json(['message' => 'You can only void tickets for your own events.'], 403);
-            }
-        }
-
-        if ($ticket->status === 'void') {
-            return response()->json(['message' => 'Ticket is already void.'], 200);
-        }
+        $outcome = null;
 
         try {
-            DB::transaction(function () use ($ticket, $user, $validated) {
+            DB::transaction(function () use ($ticketId, $user, $validated, &$outcome) {
+                $ticket = Ticket::with(['event', 'order'])->lockForUpdate()->find($ticketId);
+
+                if (!$ticket) {
+                    $outcome = ['status' => 404, 'body' => ['message' => 'Ticket not found.']];
+                    return;
+                }
+
+                if ($user->hasRole('organizer') && !$user->hasRole('admin')) {
+                    $event = $ticket->event;
+                    if (!$event || !$event->organizer || (string) $event->organizer->user_id !== (string) $user->id) {
+                        $outcome = ['status' => 403, 'body' => ['message' => 'You can only void tickets for your own events.']];
+                        return;
+                    }
+                }
+
+                if ($ticket->status === 'void') {
+                    $outcome = ['status' => 200, 'body' => ['message' => 'Ticket is already void.']];
+                    return;
+                }
+
                 $oldStatus = $ticket->status;
 
                 $ticket->update([
                     'status' => 'void',
                     'refund_status' => 'voided',
+                    'qr_nonce' => null,
                 ]);
 
-                // If there's a fraud event, update it
+                if ($ticket->ticket_tier_id) {
+                    $tier = TicketTier::whereKey($ticket->ticket_tier_id)->lockForUpdate()->first();
+                    if ($tier && $tier->sold_count > 0) {
+                        $tier->decrement('sold_count');
+                    }
+                }
+
                 if (!empty($validated['fraud_event_id'])) {
                     FraudEvent::where('id', $validated['fraud_event_id'])
+                        ->where('ticket_id', $ticket->id)
                         ->update(['status' => 'confirmed_fraud']);
                 }
 
-                // Create delivery event to block future delivery
                 DeliveryEvent::create([
                     'ticket_id' => $ticket->id,
                     'user_id' => $ticket->user_id,
@@ -205,24 +233,26 @@ class TicketCheckInController extends Controller
                     ],
                     'ip_address' => request()->ip(),
                 ]);
+
+                $outcome = ['status' => 200, 'body' => [
+                    'success' => true,
+                    'message' => 'Ticket has been voided.',
+                    'data' => [
+                        'ticket_id' => $ticket->id,
+                        'status' => 'void',
+                        'reason' => $validated['reason'],
+                    ],
+                ]];
             });
         } catch (\Throwable $e) {
             Log::error('Void ticket failed: ' . $e->getMessage());
             return response()->json(['message' => 'Failed to void ticket.'], 500);
         }
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Ticket has been voided.',
-            'data' => [
-                'ticket_id' => $ticket->id,
-                'status' => 'void',
-                'reason' => $validated['reason'],
-            ],
-        ]);
+        return response()->json($outcome['body'], $outcome['status']);
     }
 
-    /**
+        /**
      * GET /api/venue/check-in/sync
      */
     public function syncCheckIns(Request $request)
@@ -239,10 +269,13 @@ class TicketCheckInController extends Controller
         $validated = $request->validate([
             'event_id' => ['required', 'string'],
             'last_sync_at' => ['nullable', 'date'],
+            'lastSyncAt' => ['nullable', 'date'],
+            'lastSync' => ['nullable', 'date'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:500'],
         ]);
 
         $eventId = $validated['event_id'];
-        $lastSyncAt = $validated['last_sync_at'] ?? null;
+        $lastSyncAt = $validated['last_sync_at'] ?? $validated['lastSyncAt'] ?? $validated['lastSync'] ?? null;
 
         $event = \App\Models\Event::withTrashed()->find($eventId);
         if (!$event) {
@@ -253,7 +286,7 @@ class TicketCheckInController extends Controller
             return response()->json(['message' => 'You are not authorized to access this event.'], 403);
         }
 
-        $perPage = min((int) $request->input('per_page', 100), 500);
+        $perPage = (int) ($validated['per_page'] ?? 100);
         $query = Ticket::where('event_id', $eventId)
             ->where('status', 'checked_in')
             ->with(['event', 'user']);
@@ -262,9 +295,17 @@ class TicketCheckInController extends Controller
             $query->where('checked_in_at', '>', $lastSyncAt);
         }
 
-        $checkIns = $query->orderBy('checked_in_at', 'desc')->paginate($perPage);
+        if ($lastSyncAt) {
+            $checkIns = $query->orderBy('checked_in_at', 'asc')->orderBy('id', 'asc')->paginate($perPage);
+        } else {
+            $checkIns = $query->orderBy('checked_in_at', 'desc')->orderBy('id', 'desc')->paginate($perPage);
+        }
 
-        $totalCapacity = Ticket::where('event_id', $eventId)->count();
+        $totalCapacity = Ticket::where('event_id', $eventId)
+            ->where(function ($q) {
+                $q->whereNull('status')->orWhereNotIn('status', ['void', 'purged', 'refunded']);
+            })
+            ->count();
         $totalCheckedIn = Ticket::where('event_id', $eventId)->where('status', 'checked_in')->count();
         $remainingCapacity = max(0, $totalCapacity - $totalCheckedIn);
 
@@ -324,57 +365,64 @@ class TicketCheckInController extends Controller
         $startDate = $validated['start_date'] ?? null;
         $endDate = $validated['end_date'] ?? null;
 
-        $query = Ticket::where('event_id', $eventId)->where('status', 'checked_in');
+        $rowsQuery = Ticket::where('event_id', $eventId)
+            ->where('status', 'checked_in')
+            ->select(['checked_in_at', 'tier']);
 
         if ($startDate) {
-            $query->where('checked_in_at', '>=', $startDate);
+            $rowsQuery->where('checked_in_at', '>=', \Carbon\Carbon::parse($startDate));
         }
         if ($endDate) {
-            $query->where('checked_in_at', '<=', $endDate);
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string) $endDate))) {
+                $rowsQuery->where('checked_in_at', '<', \Carbon\Carbon::parse($endDate)->addDay());
+            } else {
+                $rowsQuery->where('checked_in_at', '<=', \Carbon\Carbon::parse($endDate));
+            }
         }
 
-        $totalCheckedIn = $query->count();
-        $totalTickets = Ticket::where('event_id', $eventId)->count();
+        $rows = $rowsQuery->get();
+        $totalCheckedIn = $rows->count();
+        $totalTickets = Ticket::where('event_id', $eventId)
+            ->where(function ($q) {
+                $q->whereNull('status')->orWhereNotIn('status', ['void', 'purged', 'refunded']);
+            })
+            ->count();
         $checkInRate = $totalTickets > 0 ? round(($totalCheckedIn / $totalTickets) * 100, 1) : 0;
 
-        // Peak check-in hour - use DB grouping for efficiency
-        $byHour = Ticket::where('event_id', $eventId)
-            ->where('status', 'checked_in')
-            ->when($startDate, fn ($q) => $q->where('checked_in_at', '>=', $startDate))
-            ->when($endDate, fn ($q) => $q->where('checked_in_at', '<=', $endDate))
-            ->selectRaw("strftime('%H', checked_in_at) as hour, COUNT(*) as cnt")
-            ->groupBy('hour')
-            ->orderByRaw('cnt desc')
-            ->limit(1)
-            ->pluck('cnt', 'hour');
+        $byHourCounts = [];
+        foreach ($rows as $row) {
+            if ($row->checked_in_at) {
+                $hour = $row->checked_in_at->format('H');
+                $byHourCounts[$hour] = ($byHourCounts[$hour] ?? 0) + 1;
+            }
+        }
+        ksort($byHourCounts);
+        $byHour = collect($byHourCounts);
 
-        $peakCheckInHour = $byHour->isNotEmpty() ? (int) $byHour->keys()->first() : 0;
+        $peakCheckInHour = 0;
+        $peakCount = 0;
+        foreach ($byHourCounts as $hour => $cnt) {
+            if ($cnt > $peakCount) {
+                $peakCount = $cnt;
+                $peakCheckInHour = (int) $hour;
+            }
+        }
 
-        // Group by tier for breakdown - use DB grouping
-        $byTier = Ticket::where('event_id', $eventId)
-            ->where('status', 'checked_in')
-            ->when($startDate, fn ($q) => $q->where('checked_in_at', '>=', $startDate))
-            ->when($endDate, fn ($q) => $q->where('checked_in_at', '<=', $endDate))
-            ->select('tier')
-            ->get()
-            ->groupBy('tier')
+        $byTier = $rows
+            ->groupBy(fn ($row) => (string) ($row->tier ?? ''))
             ->map(fn ($group) => [
                 'count' => $group->count(),
                 'percentage' => $totalCheckedIn > 0 ? round(($group->count() / $totalCheckedIn) * 100, 1) : 0,
             ]);
 
-        // Average check-in time (minutes from event start) - use DB avg via DB::table for SQLite compatibility
         $eventStart = $event->start_datetime;
-        $averageCheckInTime = $totalCheckedIn > 0
-            ? round(
-                DB::table('tickets')
-                    ->where('event_id', $eventId)
-                    ->where('status', 'checked_in')
-                    ->when($startDate, fn ($q) => $q->where('checked_in_at', '>=', $startDate))
-                    ->when($endDate, fn ($q) => $q->where('checked_in_at', '<=', $endDate))
-                    ->avg(DB::raw("(julianday(checked_in_at) - julianday('$eventStart')) * 24 * 60"))
-            )
-            : 0;
+        $averageCheckInTime = 0;
+        if ($totalCheckedIn > 0 && $eventStart) {
+            $diffs = $rows
+                ->filter(fn ($row) => $row->checked_in_at !== null)
+                ->map(fn ($row) => (float) $eventStart->diffInMinutes($row->checked_in_at, false));
+            $averageCheckInTime = $diffs->isNotEmpty() ? round($diffs->avg(), 1) : 0;
+        }
 
         return response()->json([
             'data' => [
@@ -392,7 +440,7 @@ class TicketCheckInController extends Controller
         ]);
     }
 
-    /**
+        /**
      * GET /api/venue/check-in/pending-sync
      *
      * Returns tickets that still need to be synced (sync_status != 'synced').
@@ -506,6 +554,12 @@ class TicketCheckInController extends Controller
         // Deduplicate ticket IDs to avoid double-processing
         $uniqueTicketIds = array_values(array_unique($ticketIds));
 
+        $fraudTicketIds = FraudEvent::whereIn('ticket_id', $uniqueTicketIds)
+            ->whereIn('status', ['flagged', 'auto_blocked'])
+            ->pluck('ticket_id')
+            ->all();
+
+        DB::transaction(function () use ($uniqueTicketIds, $ticketIds, $eventId, $user, $fraudTicketIds, &$results, &$successCount, &$failureCount) {
         // Bulk fetch all tickets in a single query to avoid N+1
         $tickets = Ticket::whereIn('id', $uniqueTicketIds)->lockForUpdate()->get()->keyBy('id');
 
@@ -530,6 +584,12 @@ class TicketCheckInController extends Controller
                 continue;
             }
 
+            if (in_array($ticket->id, $fraudTicketIds, true)) {
+                $results[] = ['ticket_id' => $tid, 'success' => false, 'message' => 'Ticket blocked due to fraud investigation'];
+                $failureCount++;
+                continue;
+            }
+
             if ($ticket->status !== 'valid') {
                 $results[] = ['ticket_id' => $tid, 'success' => false, 'message' => 'Ticket is not valid'];
                 $failureCount++;
@@ -540,10 +600,10 @@ class TicketCheckInController extends Controller
             $successCount++;
         }
 
-        // Perform all updates in a single transaction
-        $pendingIds = collect($results)->where('pending', true)->pluck('ticket_id')->toArray();
+        // Perform all updates in the same transaction as the locked fetch
+        $pendingIds = array_values(array_unique(collect($results)->where('pending', true)->pluck('ticket_id')->toArray()));
         if (!empty($pendingIds)) {
-            DB::transaction(function () use ($pendingIds, $user) {
+            {
                 $now = now();
                 Ticket::whereIn('id', $pendingIds)->update([
                     'status' => 'checked_in',
@@ -571,8 +631,9 @@ class TicketCheckInController extends Controller
                     'updated_at' => $now,
                 ], $pendingIds);
                 \App\Models\AuditLog::insert($auditLogs);
-            });
+            }
         }
+        });
 
         // Remove pending flag from results
         $results = array_map(function ($r) {
@@ -735,10 +796,16 @@ class TicketCheckInController extends Controller
         $warnings = [];
 
         $ticketIds = array_values(array_unique(array_map(fn ($local) => $local['ticket_id'], $localCheckIns)));
-        $tickets = Ticket::whereIn('id', $ticketIds)->lockForUpdate()->get()->keyBy('id');
 
         $serverNow = now();
-        $clockSkewTolerance = 10; // minutes
+        $clockSkewTolerance = 10;
+
+        DB::transaction(function () use ($ticketIds, $localCheckIns, $eventId, $event, $user, $serverNow, $clockSkewTolerance, &$results, &$synced, &$conflicts, &$warnings) {
+        $tickets = Ticket::whereIn('id', $ticketIds)->lockForUpdate()->get()->keyBy('id');
+        $fraudTicketIds = FraudEvent::whereIn('ticket_id', $ticketIds)
+            ->whereIn('status', ['flagged', 'auto_blocked'])
+            ->pluck('ticket_id')
+            ->all();
 
         foreach ($localCheckIns as $local) {
             $ticket = $tickets->get($local['ticket_id']);
@@ -749,7 +816,7 @@ class TicketCheckInController extends Controller
                 continue;
             }
 
-            if (!$this->checkInPolicy->canAccessEvent($user, $ticket->event)) {
+            if (!$ticket->event || !$this->checkInPolicy->canAccessEvent($user, $ticket->event)) {
                 $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'forbidden'];
                 $conflicts++;
                 continue;
@@ -761,9 +828,7 @@ class TicketCheckInController extends Controller
                 continue;
             }
 
-            $hasFraud = FraudEvent::where('ticket_id', $ticket->id)
-                ->whereIn('status', ['flagged', 'auto_blocked'])
-                ->exists();
+            $hasFraud = in_array($ticket->id, $fraudTicketIds, true);
 
             if ($hasFraud) {
                 $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'conflict', 'message' => 'Ticket blocked due to fraud'];
@@ -825,9 +890,9 @@ class TicketCheckInController extends Controller
             $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'pending'];
         }
 
-        $pendingIds = collect($results)->where('status', 'pending')->pluck('ticket_id')->toArray();
+        $pendingIds = array_values(array_unique(collect($results)->where('status', 'pending')->pluck('ticket_id')->toArray()));
         if (!empty($pendingIds)) {
-            DB::transaction(function () use ($pendingIds, $user, $serverNow) {
+            {
                 foreach ($pendingIds as $pid) {
                     Ticket::where('id', $pid)->update([
                         'status' => 'checked_in',
@@ -852,8 +917,9 @@ class TicketCheckInController extends Controller
                     'updated_at' => $serverNow,
                 ], $pendingIds);
                 \App\Models\AuditLog::insert($auditLogs);
-            });
+            }
         }
+        });
 
         foreach ($results as $idx => $result) {
             if ($result['status'] === 'pending') {

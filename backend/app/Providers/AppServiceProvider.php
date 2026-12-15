@@ -163,6 +163,18 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('dashboard-preferences', function ($request) {
             return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
         });
+        RateLimiter::for('my-tickets', function ($request) {
+            return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
+        });
+        RateLimiter::for('dashboard-overview', function ($request) {
+            return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
+        });
+        RateLimiter::for('ticket-details', function ($request) {
+            return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
+        });
+        RateLimiter::for('dashboard-preferences-write', function ($request) {
+            return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
+        });
         RateLimiter::for('dashboard-activity', function ($request) {
             return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
         });

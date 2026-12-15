@@ -2,11 +2,13 @@
 
 namespace App\Observers;
 
+use App\Features\Checkout\Models\Ticket;
 use App\Models\AnalyticsEventsMetric;
 use App\Models\Event;
 use App\Models\EventsCalendarSummary;
 use App\Services\AdminDashboardCacheService;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 class EventObserver
@@ -53,6 +55,10 @@ class EventObserver
             );
         }
 
+        if ($event->wasChanged(['start_datetime', 'end_datetime', 'title', 'venue_name'])) {
+            $this->forgetDashboardForTicketOwners($event);
+        }
+
         AdminDashboardCacheService::invalidateOverview();
     }
 
@@ -61,6 +67,8 @@ class EventObserver
         if ($event->start_datetime) {
             EventsCalendarSummary::refreshForDate($event->start_datetime->format('Y-m-d'));
         }
+
+        $this->forgetDashboardForTicketOwners($event);
 
         AdminDashboardCacheService::invalidateOverview();
     }
@@ -71,6 +79,17 @@ class EventObserver
             EventsCalendarSummary::refreshForDate($event->start_datetime->format('Y-m-d'));
         }
 
+        $this->forgetDashboardForTicketOwners($event);
+
         AdminDashboardCacheService::invalidateOverview();
+    }
+
+    private function forgetDashboardForTicketOwners(Event $event): void
+    {
+        Ticket::where('event_id', $event->id)
+            ->distinct()
+            ->pluck('user_id')
+            ->filter()
+            ->each(fn ($userId) => Cache::forget('dashboard-overview:' . $userId));
     }
 }

@@ -15,6 +15,22 @@ class QRVerificationController extends Controller
     {
     }
 
+    private function auditVerification(string $action, $targetId, $user, array $metadata): void
+    {
+        try {
+            \App\Models\AuditLog::create([
+                'action' => $action,
+                'target_type' => Ticket::class,
+                'target_id' => $targetId,
+                'user_id' => $user->id,
+                'metadata' => $metadata,
+                'ip_address' => request()->ip(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('QR verification audit log failed: ' . $e->getMessage());
+        }
+    }
+
     /**
      * Decrypt and verify an incoming ticket QR code payload.
      * Requires the caller to be authenticated (auth:sanctum) and to be a
@@ -61,6 +77,13 @@ class QRVerificationController extends Controller
             $signature = $payload['signature'] ?? '';
             unset($payload['signature']);
             if (!\App\Features\QRCodeTicketing\Services\QRCodeEncryptionService::verifySignature($payload, $signature)) {
+                if (isset($payload['ticket_id'])) {
+                    $this->auditVerification('qr_verification_failed', $payload['ticket_id'], $user, [
+                        'event_id' => $payload['event_id'] ?? null,
+                        'reason' => 'signature_mismatch',
+                        'method' => 'venue_staff',
+                    ]);
+                }
                 return response()->json([
                     'success' => false,
                     'message' => 'QR Code signature mismatch. Counterfeit attempt suspected.',
@@ -84,11 +107,24 @@ class QRVerificationController extends Controller
                 ], 403);
             }
 
-            // Check ticket ownership/origin — venue staff may only verify
-            // tickets that belong to events they have access to (already checked
-            // above), but we also ensure the ticket is in a valid state for
-            // verification.
+            if (!$ticket->event || !$this->checkInPolicy->canAccessEvent($user, $ticket->event)) {
+                $this->auditVerification('qr_verification_failed', $ticket->id, $user, [
+                    'event_id' => $payload['event_id'],
+                    'reason' => 'event_not_accessible',
+                    'method' => 'venue_staff',
+                ]);
+                return response()->json([
+                    'success' => false,
+                    'message' => 'You are not authorized to verify tickets for this event.',
+                ], 403);
+            }
+
             if ($ticket->isVoid()) {
+                $this->auditVerification('qr_verification_failed', $ticket->id, $user, [
+                    'event_id' => $payload['event_id'],
+                    'reason' => 'ticket_void',
+                    'method' => 'venue_staff',
+                ]);
                 return response()->json([
                     'success' => false,
                     'message' => 'This ticket is invalid',
@@ -96,6 +132,12 @@ class QRVerificationController extends Controller
             }
 
             if ($ticket->isCheckedIn()) {
+                $this->auditVerification('qr_verified', $ticket->id, $user, [
+                    'event_id' => $payload['event_id'],
+                    'nonce' => $payload['nonce'] ?? null,
+                    'method' => 'venue_staff',
+                    'outcome' => 'already_checked_in',
+                ]);
                 return response()->json([
                     'success' => true,
                     'message' => 'Already checked in at ' . ($ticket->checked_in_at ? $ticket->checked_in_at->format('H:i') : 'unknown'),
@@ -110,6 +152,11 @@ class QRVerificationController extends Controller
             }
 
             if ($ticket->isQrExpired()) {
+                $this->auditVerification('qr_verification_failed', $ticket->id, $user, [
+                    'event_id' => $payload['event_id'],
+                    'reason' => 'expired',
+                    'method' => 'venue_staff',
+                ]);
                 return response()->json([
                     'success' => false,
                     'message' => 'QR code expired'
@@ -122,9 +169,26 @@ class QRVerificationController extends Controller
                 ->exists();
 
             if ($hasFraud) {
+                $this->auditVerification('qr_verification_failed', $ticket->id, $user, [
+                    'event_id' => $payload['event_id'],
+                    'reason' => 'fraud_flagged',
+                    'method' => 'venue_staff',
+                ]);
                 return response()->json([
                     'success' => false,
                     'message' => 'Ticket blocked due to fraud investigation.',
+                ], 403);
+            }
+
+            if ($ticket->qr_nonce && isset($payload['nonce']) && !hash_equals((string) $ticket->qr_nonce, (string) $payload['nonce'])) {
+                $this->auditVerification('qr_verification_failed', $ticket->id, $user, [
+                    'event_id' => $payload['event_id'],
+                    'reason' => 'superseded',
+                    'method' => 'venue_staff',
+                ]);
+                return response()->json([
+                    'success' => false,
+                    'message' => 'QR code has been superseded. Please scan the latest QR code.',
                 ], 403);
             }
 
@@ -203,6 +267,13 @@ class QRVerificationController extends Controller
             $signature = $payload['signature'] ?? '';
             unset($payload['signature']);
             if (!\App\Features\QRCodeTicketing\Services\QRCodeEncryptionService::verifySignature($payload, $signature)) {
+                if (isset($payload['ticket_id'])) {
+                    $this->auditVerification('qr_verification_failed', $payload['ticket_id'], $user, [
+                        'event_id' => $payload['event_id'] ?? null,
+                        'reason' => 'signature_mismatch',
+                        'method' => 'user',
+                    ]);
+                }
                 return response()->json([
                     'success' => false,
                     'message' => 'QR Code signature mismatch.',
@@ -226,16 +297,13 @@ class QRVerificationController extends Controller
                 ], 403);
             }
 
-            // Verify nonce to prevent replay attacks
-            if (isset($payload['nonce']) && $ticket->qr_nonce && hash_equals($ticket->qr_nonce, $payload['nonce'])) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'QR code has already been used.',
-                ], 403);
-            }
-
             // Ownership check — only the ticket owner can verify their own QR
             if ((string) $ticket->user_id !== (string) $user->id && !$user->hasRole('admin')) {
+                $this->auditVerification('qr_verification_failed', $ticket->id, $user, [
+                    'event_id' => $ticket->event_id,
+                    'reason' => 'not_owner',
+                    'method' => 'user',
+                ]);
                 return response()->json([
                     'success' => false,
                     'message' => 'You do not have access to this ticket.',
@@ -244,6 +312,11 @@ class QRVerificationController extends Controller
 
             // Check expiry
             if ($ticket->qr_code_expires_at && now()->gt($ticket->qr_code_expires_at)) {
+                $this->auditVerification('qr_verification_failed', $ticket->id, $user, [
+                    'event_id' => $ticket->event_id,
+                    'reason' => 'expired',
+                    'method' => 'user',
+                ]);
                 return response()->json([
                     'success' => false,
                     'message' => 'QR code expired'
@@ -252,6 +325,12 @@ class QRVerificationController extends Controller
 
             // Check if already checked in
             if ($ticket->checked_in || $ticket->status === 'checked_in') {
+                $this->auditVerification('qr_verified', $ticket->id, $user, [
+                    'event_id' => $ticket->event_id,
+                    'nonce' => $payload['nonce'] ?? null,
+                    'method' => 'user',
+                    'outcome' => 'already_checked_in',
+                ]);
                 $checkedInAt = $ticket->checked_in_at;
                 return response()->json([
                     'success' => true,
@@ -268,6 +347,11 @@ class QRVerificationController extends Controller
 
             // Check ticket status
             if ($ticket->status === 'void') {
+                $this->auditVerification('qr_verification_failed', $ticket->id, $user, [
+                    'event_id' => $ticket->event_id,
+                    'reason' => 'ticket_void',
+                    'method' => 'user',
+                ]);
                 return response()->json([
                     'success' => false,
                     'message' => 'This ticket is invalid',
@@ -280,9 +364,26 @@ class QRVerificationController extends Controller
                 ->exists();
 
             if ($hasFraud) {
+                $this->auditVerification('qr_verification_failed', $ticket->id, $user, [
+                    'event_id' => $ticket->event_id,
+                    'reason' => 'fraud_flagged',
+                    'method' => 'user',
+                ]);
                 return response()->json([
                     'success' => false,
                     'message' => 'Ticket blocked due to fraud investigation.',
+                ], 403);
+            }
+
+            if ($ticket->qr_nonce && isset($payload['nonce']) && !hash_equals((string) $ticket->qr_nonce, (string) $payload['nonce'])) {
+                $this->auditVerification('qr_verification_failed', $ticket->id, $user, [
+                    'event_id' => $ticket->event_id,
+                    'reason' => 'superseded',
+                    'method' => 'user',
+                ]);
+                return response()->json([
+                    'success' => false,
+                    'message' => 'QR code has been superseded. Please scan the latest QR code.',
                 ], 403);
             }
 

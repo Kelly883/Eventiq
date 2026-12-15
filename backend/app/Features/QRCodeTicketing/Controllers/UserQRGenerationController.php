@@ -58,17 +58,16 @@ class UserQRGenerationController extends Controller
         }
 
         try {
-            $encryptedPayload = $this->qrCodeService->generateForTicket($ticket);
+            $meta = $this->qrCodeService->generateForTicketWithMeta($ticket);
+            $encryptedPayload = $meta['encrypted_payload'];
 
-            // Update ticket with QR data
             $qrExpiryDays = (int) env('QR_CODE_EXPIRY_DAYS', 30);
             $qrCodeExpiresAt = now()->addDays($qrExpiryDays);
-            $nonce = bin2hex(random_bytes(32));
             $ticket->update([
                 'qr_code_data' => $encryptedPayload,
                 'qr_code_generated_at' => now(),
                 'qr_code_expires_at' => $qrCodeExpiresAt,
-                'qr_nonce' => $nonce,
+                'qr_nonce' => $meta['nonce'],
             ]);
 
             return response()->json([

@@ -19,8 +19,6 @@ class QRGenerationController extends Controller
     public function generate(Request $request, $eventId, $ticketId)
     {
         $user = $request->user();
-        $eventId = (int) $eventId;
-        $ticketId = (int) $ticketId;
 
         // Only the event's owning organizer (or an admin) may mint signed QR codes.
         $event = \App\Models\Event::with('organizer')->find($eventId);
@@ -41,10 +39,10 @@ class QRGenerationController extends Controller
         }
 
         // The ticket must belong to the event being claimed.
-        $ticketExists = \App\Features\Checkout\Models\Ticket::where('id', $ticketId)
+        $ticket = \App\Features\Checkout\Models\Ticket::where('id', $ticketId)
             ->where('event_id', $eventId)
-            ->exists();
-        if (!$ticketExists) {
+            ->first();
+        if (!$ticket) {
             return response()->json([
                 'success' => false,
                 'message' => 'Ticket not found for this event.',
@@ -52,17 +50,15 @@ class QRGenerationController extends Controller
         }
 
         try {
-            // Build the payload with ticket/event properties
-            $payload = [
-                'ticket_id' => $ticketId,
-                'event_id' => $eventId,
-                'scanned_count' => 0,
-                'generated_at' => now()->toIso8601String(),
-                'signature' => hash_hmac('sha256', "{$eventId}-{$ticketId}", config('app.key')),
-            ];
+            $meta = app(\App\Features\QRCodeTicketing\Services\QRCodeService::class)->generateForTicketWithMeta($ticket);
+            $encryptedPayload = $meta['encrypted_payload'];
 
-            // Encrypt using AES-256 via Crypt facade
-            $encryptedPayload = Crypt::encryptString(json_encode($payload));
+            $ticket->update([
+                'qr_code_data' => $encryptedPayload,
+                'qr_nonce' => $meta['nonce'],
+                'qr_code_generated_at' => now(),
+                'qr_code_expires_at' => now()->addDays((int) env('QR_CODE_EXPIRY_DAYS', 30)),
+            ]);
 
             // Generate QR Code SVG or PNG base64 string
             // We use simple-qrcode's standard api

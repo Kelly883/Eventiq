@@ -42,7 +42,8 @@ class VenueCheckInEndpointsTest extends TestCase
 
     private function makeUser(string $role = 'attendee'): User
     {
-        $user = User::factory()->create(['emailVerified' => true]);
+        Role::firstOrCreate(['name' => $role], ['description' => $role]);
+        $user = User::factory()->create(['emailVerified' => true, 'role' => $role]);
         $user->organizer()->firstOrCreate([], ['displayName' => $user->name ?? 'Test User']);
 
         if ($role === 'admin') {

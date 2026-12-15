@@ -14,6 +14,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AnalyticsEventsMetric;
 use App\Models\TicketTier;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -297,7 +298,13 @@ class WebhookController extends Controller
                         'status' => 'valid',
                     ]);
 
-                    $ticket->update(['qr_code_data' => $this->qrCodeService->generateForTicket($ticket)]);
+                    $qrMeta = $this->qrCodeService->generateForTicketWithMeta($ticket);
+                    $ticket->update([
+                        'qr_code_data' => $qrMeta['encrypted_payload'],
+                        'qr_nonce' => $qrMeta['nonce'],
+                        'qr_code_generated_at' => now(),
+                        'qr_code_expires_at' => now()->addDays((int) env('QR_CODE_EXPIRY_DAYS', 30)),
+                    ]);
                 }
 
                 // Atomically increment sold_count on ticket_tier with CHECK constraint enforcing sold_count <= quantity
@@ -582,6 +589,7 @@ class WebhookController extends Controller
                         'status' => 'void',
                         'refund_status' => 'charged_back',
                     ]);
+                    Cache::forget('dashboard-overview:' . $order->user_id);
                 }
                 
                 $this->webhookAlerts->alert('chargeback_received', 'Chargeback/dispute event received, tickets voided', [
@@ -612,6 +620,7 @@ class WebhookController extends Controller
                         'status' => 'void',
                         'refund_status' => 'fully_refunded',
                     ]);
+                    Cache::forget('dashboard-overview:' . $order->user_id);
                 }
                 
                 Log::info("WebhookController: order {$order->id} fully refunded, tickets voided");

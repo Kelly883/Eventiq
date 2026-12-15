@@ -18,6 +18,10 @@ class TicketObserver
             Organizer::where('id', $organizerId)->increment('totalTicketsSold');
         }
 
+        if ($ticket->user_id) {
+            Cache::forget('dashboard-overview:' . $ticket->user_id);
+        }
+
         AdminDashboardCacheService::invalidateOverview();
     }
 
@@ -29,13 +33,22 @@ class TicketObserver
             Organizer::where('id', $organizerId)->decrement('totalTicketsSold');
         }
 
+        if ($ticket->user_id) {
+            Cache::forget('dashboard-overview:' . $ticket->user_id);
+        }
+
         AdminDashboardCacheService::invalidateOverview();
     }
 
     public function updated(Ticket $ticket): void
     {
-        if ($ticket->isDirty('checked_in')) {
+        if ($ticket->user_id) {
             Cache::forget('dashboard-overview:' . $ticket->user_id);
+        }
+
+        $originalUserId = $ticket->getOriginal('user_id');
+        if ($originalUserId && (string) $originalUserId !== (string) $ticket->user_id) {
+            Cache::forget('dashboard-overview:' . $originalUserId);
         }
 
         AdminDashboardCacheService::invalidateOverview();

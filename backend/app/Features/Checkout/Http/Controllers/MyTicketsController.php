@@ -5,46 +5,80 @@ namespace App\Features\Checkout\Http\Controllers;
 use App\Features\Checkout\Models\Ticket;
 use App\Features\Delivery\Models\DeliveryEvent;
 use App\Features\Dashboard\Models\UserDashboardPreference;
-use App\Features\Tickets\Policies\TicketPolicy;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class MyTicketsController extends Controller
 {
+    private const NON_USABLE_STATUSES = ['void', 'purged', 'refunded', 'fraud_flagged', 'suspicious'];
+
     public function index(Request $request)
     {
         $this->authorize('index', Ticket::class);
 
         $validated = $request->validate([
             'filter' => ['nullable', 'string', 'in:upcoming,past,all'],
-            'search' => ['nullable', 'string', 'max:255'],
+            'dateRange' => ['nullable', 'string', 'in:7days,30days,90days,all'],
+            'date_range' => ['nullable', 'string', 'in:7days,30days,90days,all'],
+            'search' => ['nullable', 'string', 'max:100'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
             'page' => ['nullable', 'integer', 'min:1'],
         ]);
 
         $filter = $validated['filter'] ?? 'all';
+        $dateRange = $validated['dateRange'] ?? $validated['date_range'] ?? 'all';
         $search = $validated['search'] ?? null;
-        $perPage = $validated['per_page'] ?? 20;
+        if ($search === '') {
+            $search = null;
+        }
+        $perPage = $validated['limit'] ?? $validated['per_page'] ?? 20;
 
-        $query = Ticket::with(['event', 'ticketTier'])
-            ->where('user_id', $request->user()->id);
+        $query = Ticket::select([
+                'tickets.id',
+                'tickets.ticket_id',
+                'tickets.status',
+                'tickets.user_id',
+                'tickets.event_id',
+                'tickets.ticket_tier_id',
+                'tickets.checked_in',
+                'tickets.created_at',
+            ])
+            ->with([
+                'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'deleted_at']),
+                'ticketTier' => fn ($q) => $q->select(['id', 'name']),
+            ])
+            ->where('tickets.user_id', $request->user()->id);
+
+        $now = now()->toDateTimeString();
 
         if ($filter === 'upcoming') {
-            $query->whereHas('event', fn ($q) => $q->where('start_datetime', '>', now()));
+            $query->whereHas('event', fn ($q) => $q->whereRaw('COALESCE(events.end_datetime, events.start_datetime) > ?', [$now]));
         } elseif ($filter === 'past') {
-            $query->whereHas('event', fn ($q) => $q->where('end_datetime', '<=', now()));
+            $query->whereHas('event', fn ($q) => $q->whereRaw('COALESCE(events.end_datetime, events.start_datetime) <= ?', [$now]));
+        }
+
+        $rangeDays = ['7days' => 7, '30days' => 30, '90days' => 90][$dateRange] ?? null;
+        if ($rangeDays !== null) {
+            $from = now()->subDays($rangeDays)->toDateTimeString();
+            $to = now()->addDays($rangeDays)->toDateTimeString();
+            $query->whereHas('event', fn ($q) => $q->whereRaw('COALESCE(events.start_datetime, events.end_datetime) BETWEEN ? AND ?', [$from, $to]));
         }
 
         if ($search) {
-            $query->where(function ($q) use ($search) {
-                $q->where('ticket_id', 'like', "{$search}%")
-                    ->orWhereHas('event', fn ($eq) => $eq->where('title', 'like', "{$search}%"));
+            $escaped = addcslashes(Str::lower($search), '\\%_');
+            $pattern = '%' . $escaped . '%';
+            $query->where(function ($q) use ($pattern) {
+                $q->whereRaw("LOWER(tickets.ticket_id) LIKE ? ESCAPE '\\'", [$pattern])
+                    ->orWhereHas('event', fn ($eq) => $eq->whereRaw("LOWER(events.title) LIKE ? ESCAPE '\\'", [$pattern]));
             });
         }
 
-        $query->orderBy('created_at', 'desc');
+        $query->orderBy('tickets.created_at', 'desc')
+            ->orderBy('tickets.id', 'desc');
 
         $tickets = $query->paginate($perPage);
 
@@ -66,9 +100,18 @@ class MyTicketsController extends Controller
                 'current_page' => $tickets->currentPage(),
                 'last_page' => $tickets->lastPage(),
                 'filter' => $filter,
+                'date_range' => $dateRange,
                 'search' => $search,
             ],
         ]);
+    }
+
+    private function usableTicketStatusesQuery($query, string $column = 'tickets.status')
+    {
+        return $query->where(function ($q) use ($column) {
+            $q->whereNull($column)
+                ->orWhereNotIn($column, self::NON_USABLE_STATUSES);
+        });
     }
 
     public function dashboardOverview(Request $request)
@@ -77,25 +120,31 @@ class MyTicketsController extends Controller
 
         $cacheKey = 'dashboard-overview:' . $user->id;
         $data = Cache::remember($cacheKey, 600, function () use ($user) {
-            $stats = Ticket::where('tickets.user_id', $user->id)
+            $now = now()->toDateTimeString();
+
+            $statsQuery = Ticket::where('tickets.user_id', $user->id)
                 ->selectRaw('COUNT(*) as total')
                 ->selectRaw('SUM(CASE WHEN tickets.checked_in THEN 1 ELSE 0 END) as checked_in')
-                ->selectRaw('SUM(CASE WHEN EXISTS (SELECT 1 FROM events WHERE events.id = tickets.event_id AND events.start_datetime > ?) THEN 1 ELSE 0 END) as upcoming', [now()])
-                ->selectRaw('SUM(CASE WHEN EXISTS (SELECT 1 FROM events WHERE events.id = tickets.event_id AND events.end_datetime <= ?) THEN 1 ELSE 0 END) as past', [now()])
-                ->first();
+                ->selectRaw('SUM(CASE WHEN EXISTS (SELECT 1 FROM events WHERE events.id = tickets.event_id AND events.deleted_at IS NULL AND COALESCE(events.end_datetime, events.start_datetime) > ?) THEN 1 ELSE 0 END) as upcoming', [$now])
+                ->selectRaw('SUM(CASE WHEN EXISTS (SELECT 1 FROM events WHERE events.id = tickets.event_id AND events.deleted_at IS NULL AND COALESCE(events.end_datetime, events.start_datetime) <= ?) THEN 1 ELSE 0 END) as past', [$now]);
+            $stats = $this->usableTicketStatusesQuery($statsQuery)->first();
 
-            $nextUpcomingEvent = Ticket::where('tickets.user_id', $user->id)
+            $nextUpcomingQuery = Ticket::where('tickets.user_id', $user->id)
                 ->whereHas('event', fn ($q) => $q->where('start_datetime', '>', now()))
-                ->with('event')
+                ->with(['event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'deleted_at'])])
                 ->join('events', 'events.id', '=', 'tickets.event_id')
                 ->orderBy('events.start_datetime', 'asc')
-                ->select('tickets.*')
-                ->first();
+                ->orderBy('tickets.id', 'asc')
+                ->select(['tickets.id', 'tickets.event_id']);
+            $nextUpcomingEvent = $this->usableTicketStatusesQuery($nextUpcomingQuery)->first();
 
-            $recentActivity = Ticket::where('user_id', $user->id)
-                ->with('event')
+            $recentQuery = Ticket::select(['id', 'event_id', 'ticket_id', 'status', 'created_at'])
+                ->where('user_id', $user->id)
+                ->with(['event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'deleted_at'])])
                 ->orderBy('created_at', 'desc')
-                ->limit(5)
+                ->orderBy('id', 'desc')
+                ->limit(5);
+            $recentActivity = $this->usableTicketStatusesQuery($recentQuery, 'status')
                 ->get()
                 ->map(fn ($t) => [
                     'id' => $t->id,
@@ -106,11 +155,11 @@ class MyTicketsController extends Controller
                 ]);
 
             return [
-                'totalTickets' => (int) $stats->total,
-                'upcomingTickets' => (int) $stats->upcoming,
-                'pastTickets' => (int) $stats->past,
-                'checkedIn' => (int) $stats->checked_in,
-                'nextUpcomingEvent' => $nextUpcomingEvent ? [
+                'totalTickets' => (int) ($stats->total ?? 0),
+                'upcomingTickets' => (int) ($stats->upcoming ?? 0),
+                'pastTickets' => (int) ($stats->past ?? 0),
+                'checkedIn' => (int) ($stats->checked_in ?? 0),
+                'nextUpcomingEvent' => $nextUpcomingEvent?->event ? [
                     'id' => $nextUpcomingEvent->event->id,
                     'title' => $nextUpcomingEvent->event->title,
                     'start_datetime' => $nextUpcomingEvent->event->start_datetime?->toDateTimeString(),
@@ -142,6 +191,23 @@ class MyTicketsController extends Controller
 
     public function updateDashboardPreferences(Request $request)
     {
+        $aliases = [
+            'defaultTicketFilter' => 'default_ticket_filter',
+            'defaultDateRange' => 'default_date_range',
+            'showRecommendations' => 'show_recommendations',
+            'showActivityFeed' => 'show_activity_feed',
+            'autoRefreshEnabled' => 'auto_refresh_enabled',
+        ];
+        $normalized = [];
+        foreach ($aliases as $camel => $snake) {
+            if ($request->has($camel) && !$request->has($snake)) {
+                $normalized[$snake] = $request->input($camel);
+            }
+        }
+        if ($normalized !== []) {
+            $request->merge($normalized);
+        }
+
         $validated = $request->validate([
             'default_ticket_filter' => ['nullable', 'string', 'in:all,upcoming,past'],
             'default_date_range' => ['nullable', 'string', 'in:7days,30days,90days,all'],
@@ -169,8 +235,38 @@ class MyTicketsController extends Controller
 
     public function ticketDetails(Request $request, string $ticketId)
     {
-        $ticket = Ticket::with(['event', 'ticketTier'])
-            ->whereKey($ticketId)
+        $isUuid = Str::isUuid($ticketId);
+        $isTicketCode = (bool) preg_match('/^TKT-[A-Za-z0-9]+$/i', $ticketId);
+
+        if (!$isUuid && !$isTicketCode) {
+            return response()->json([
+                'message' => 'Invalid ticket ID format.',
+                'errors' => ['ticketId' => ['The ticketId must be a valid UUID or ticket code.']],
+            ], 400);
+        }
+
+        $ticket = Ticket::select([
+                'id',
+                'ticket_id',
+                'status',
+                'user_id',
+                'event_id',
+                'ticket_tier_id',
+                'order_id',
+                'attendee_name',
+                'attendee_email',
+                'qr_code_data',
+                'checked_in',
+                'checked_in_at',
+                'created_at',
+            ])
+            ->with([
+                'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'venue_address', 'deleted_at']),
+                'ticketTier' => fn ($q) => $q->select(['id', 'name']),
+            ])
+            ->where(function ($q) use ($ticketId) {
+                $q->where('id', $ticketId)->orWhere('ticket_id', $ticketId);
+            })
             ->first();
 
         if (!$ticket) {
@@ -179,8 +275,24 @@ class MyTicketsController extends Controller
 
         $this->authorize('view', $ticket);
 
-        $deliveryHistory = DeliveryEvent::where('ticket_id', $ticket->id)
+        $user = $request->user();
+        if ($user && (string) $ticket->user_id !== (string) $user->id && $user->hasRole('admin')) {
+            Log::info('Admin viewed ticket details', [
+                'admin_user_id' => $user->id,
+                'ticket_pk' => $ticket->id,
+                'owner_user_id' => $ticket->user_id,
+            ]);
+        }
+
+        $deliveryHistory = DeliveryEvent::select([
+                'id', 'ticket_id', 'channel', 'status', 'recipient',
+                'attempt_count', 'max_attempts', 'last_attempt_at',
+                'delivered_at', 'next_retry_at', 'error_message', 'created_at',
+            ])
+            ->with(['eventData' => fn ($q) => $q->select(['id', 'delivery_event_id', 'error_message'])])
+            ->where('ticket_id', $ticket->id)
             ->orderByDesc('created_at')
+            ->orderByDesc('id')
             ->limit(50)
             ->get()
             ->map(fn (DeliveryEvent $d) => [
@@ -190,6 +302,7 @@ class MyTicketsController extends Controller
                 'recipient' => $d->recipient,
                 'attempt_count' => $d->attempt_count,
                 'max_attempts' => $d->max_attempts,
+                'error_message' => $d->error_message ?? $d->eventData?->error_message,
                 'last_attempt_at' => $d->last_attempt_at?->toDateTimeString(),
                 'delivered_at' => $d->delivered_at?->toDateTimeString(),
                 'next_retry_at' => $d->next_retry_at?->toDateTimeString(),
@@ -201,6 +314,7 @@ class MyTicketsController extends Controller
                 'id' => $ticket->id,
                 'ticket_id' => $ticket->ticket_id,
                 'status' => $ticket->status,
+                'order_id' => $ticket->order_id,
                 'tier_name' => $ticket->ticketTier->name ?? null,
                 'attendee_name' => $ticket->attendee_name,
                 'attendee_email' => $ticket->attendee_email,

@@ -26,12 +26,20 @@ class MyTicketsDashboardTest extends TestCase
         parent::setUp();
         RateLimiter::for('dashboard-metrics', fn () => \Illuminate\Cache\RateLimiting\Limit::perMinute(9999));
         RateLimiter::for('dashboard-preferences', fn () => \Illuminate\Cache\RateLimiting\Limit::perMinute(9999));
+        RateLimiter::for('my-tickets', fn () => \Illuminate\Cache\RateLimiting\Limit::perMinute(9999));
+        RateLimiter::for('dashboard-overview', fn () => \Illuminate\Cache\RateLimiting\Limit::perMinute(9999));
+        RateLimiter::for('ticket-details', fn () => \Illuminate\Cache\RateLimiting\Limit::perMinute(9999));
+        RateLimiter::for('dashboard-preferences-write', fn () => \Illuminate\Cache\RateLimiting\Limit::perMinute(9999));
     }
 
     protected function tearDown(): void
     {
         RateLimiter::for('dashboard-metrics', fn () => \Illuminate\Cache\RateLimiting\Limit::perMinute(20)->by('127.0.0.1'));
         RateLimiter::for('dashboard-preferences', fn () => \Illuminate\Cache\RateLimiting\Limit::perMinute(20)->by('127.0.0.1'));
+        RateLimiter::for('my-tickets', fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(20)->by($request->user()?->id ?: $request->ip()));
+        RateLimiter::for('dashboard-overview', fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(20)->by($request->user()?->id ?: $request->ip()));
+        RateLimiter::for('ticket-details', fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(20)->by($request->user()?->id ?: $request->ip()));
+        RateLimiter::for('dashboard-preferences-write', fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(10)->by($request->user()?->id ?: $request->ip()));
         parent::tearDown();
     }
 
@@ -491,7 +499,7 @@ class MyTicketsDashboardTest extends TestCase
         $user = $this->makeUser();
 
         $this->actingAs($user, 'sanctum')
-            ->getJson('/api/tickets/nonexistent-id/details')
+            ->getJson('/api/tickets/' . (string) Str::uuid() . '/details')
             ->assertNotFound();
     }
 
@@ -546,7 +554,7 @@ class MyTicketsDashboardTest extends TestCase
 
     public function test_my_tickets_rate_limited(): void
     {
-        RateLimiter::for('dashboard-metrics', fn () => \Illuminate\Cache\RateLimiting\Limit::perMinute(20)->by('127.0.0.1'));
+        RateLimiter::for('my-tickets', fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(20)->by($request->user()?->id ?: $request->ip()));
 
         $user = $this->makeUser();
 
@@ -563,7 +571,7 @@ class MyTicketsDashboardTest extends TestCase
 
     public function test_dashboard_overview_rate_limited(): void
     {
-        RateLimiter::for('dashboard-metrics', fn () => \Illuminate\Cache\RateLimiting\Limit::perMinute(20)->by('127.0.0.1'));
+        RateLimiter::for('dashboard-overview', fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(20)->by($request->user()?->id ?: $request->ip()));
 
         $user = $this->makeUser();
 
@@ -580,7 +588,7 @@ class MyTicketsDashboardTest extends TestCase
 
     public function test_ticket_details_rate_limited(): void
     {
-        RateLimiter::for('dashboard-metrics', fn () => \Illuminate\Cache\RateLimiting\Limit::perMinute(20)->by('127.0.0.1'));
+        RateLimiter::for('ticket-details', fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(20)->by($request->user()?->id ?: $request->ip()));
 
         $user = $this->makeUser();
         $ticket = $this->seedTicket($user);
@@ -662,5 +670,240 @@ class MyTicketsDashboardTest extends TestCase
         $this->actingAs($other, 'sanctum')
             ->getJson('/api/tickets/' . $ticket->id . '/details')
             ->assertForbidden();
+    }
+
+    // ------------------------------------------------------------------
+    // Regression tests for contract / correctness fixes
+    // ------------------------------------------------------------------
+
+    public function test_my_tickets_limit_alias_paginates(): void
+    {
+        $user = $this->makeUser();
+        $this->seedTicket($user);
+        $this->seedTicket($user);
+        $this->seedTicket($user);
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->getJson('/api/my-tickets?limit=1&page=2');
+
+        $response->assertOk()
+            ->assertJsonPath('meta.per_page', 1)
+            ->assertJsonPath('meta.current_page', 2)
+            ->assertJsonPath('meta.total', 3);
+        $this->assertCount(1, $response->json('data'));
+    }
+
+    public function test_my_tickets_invalid_limit_and_date_range_rejected(): void
+    {
+        $user = $this->makeUser();
+
+        $this->actingAs($user, 'sanctum')->getJson('/api/my-tickets?limit=abc')->assertStatus(422);
+        $this->actingAs($user, 'sanctum')->getJson('/api/my-tickets?dateRange=invalid')->assertStatus(422);
+        $this->actingAs($user, 'sanctum')->getJson('/api/my-tickets?date_range=invalid')->assertStatus(422);
+    }
+
+    public function test_my_tickets_date_range_filters_by_event_date(): void
+    {
+        $user = $this->makeUser();
+        $near = $this->seedTicket($user, now()->addDays(2));
+        $far = $this->seedTicket($user, now()->addDays(60));
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->getJson('/api/my-tickets?dateRange=7days');
+        $response->assertOk()->assertJsonPath('meta.date_range', '7days');
+        $ids = collect($response->json('data'))->pluck('id');
+        $this->assertTrue($ids->contains($near->id));
+        $this->assertFalse($ids->contains($far->id));
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->getJson('/api/my-tickets?dateRange=90days');
+        $ids = collect($response->json('data'))->pluck('id');
+        $this->assertTrue($ids->contains($near->id));
+        $this->assertTrue($ids->contains($far->id));
+    }
+
+    public function test_my_tickets_live_event_is_upcoming_not_past(): void
+    {
+        $user = $this->makeUser();
+        $live = $this->seedTicket($user, now()->subDay(), now()->addDay());
+
+        $upcoming = $this->actingAs($user, 'sanctum')->getJson('/api/my-tickets?filter=upcoming');
+        $this->assertTrue(collect($upcoming->json('data'))->pluck('id')->contains($live->id));
+
+        $past = $this->actingAs($user, 'sanctum')->getJson('/api/my-tickets?filter=past');
+        $this->assertFalse(collect($past->json('data'))->pluck('id')->contains($live->id));
+
+        $overview = $this->actingAs($user, 'sanctum')->getJson('/api/users/me/dashboard-overview');
+        $overview->assertOk()
+            ->assertJsonPath('data.totalTickets', 1)
+            ->assertJsonPath('data.upcomingTickets', 1)
+            ->assertJsonPath('data.pastTickets', 0);
+    }
+
+    public function test_my_tickets_search_is_substring_case_insensitive_and_escaped(): void
+    {
+        $user = $this->makeUser();
+        $ticket = $this->seedTicket($user);
+        $ticket->event->update(['title' => 'Special Unique Concert XYZ']);
+
+        $substring = $this->actingAs($user, 'sanctum')->getJson('/api/my-tickets?search=Unique');
+        $this->assertTrue(collect($substring->json('data'))->pluck('id')->contains($ticket->id));
+
+        $lower = $this->actingAs($user, 'sanctum')->getJson('/api/my-tickets?search=special');
+        $this->assertTrue(collect($lower->json('data'))->pluck('id')->contains($ticket->id));
+
+        $wildcard = $this->actingAs($user, 'sanctum')->getJson('/api/my-tickets?search=' . urlencode('%'));
+        $this->assertFalse(collect($wildcard->json('data'))->pluck('id')->contains($ticket->id));
+    }
+
+    public function test_dashboard_overview_excludes_void_tickets(): void
+    {
+        $user = $this->makeUser();
+        $voidTicket = $this->seedTicket($user, now()->addDays(2));
+        $voidTicket->updateQuietly(['status' => 'void']);
+        $validTicket = $this->seedTicket($user, now()->addDays(10));
+
+        Cache::forget('dashboard-overview:' . $user->id);
+        $response = $this->actingAs($user, 'sanctum')
+            ->getJson('/api/users/me/dashboard-overview');
+
+        $response->assertOk()
+            ->assertJsonPath('data.totalTickets', 1)
+            ->assertJsonPath('data.upcomingTickets', 1);
+        $this->assertSame($validTicket->event->title, $response->json('data.nextUpcomingEvent.title'));
+    }
+
+    public function test_dashboard_overview_cache_invalidated_on_purchase(): void
+    {
+        $user = $this->makeUser();
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson('/api/users/me/dashboard-overview')
+            ->assertOk()
+            ->assertJsonPath('data.totalTickets', 0);
+        $this->assertTrue(Cache::has('dashboard-overview:' . $user->id));
+
+        $this->seedTicket($user);
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson('/api/users/me/dashboard-overview')
+            ->assertOk()
+            ->assertJsonPath('data.totalTickets', 1);
+    }
+
+    public function test_dashboard_overview_cache_invalidated_on_event_reschedule(): void
+    {
+        $user = $this->makeUser();
+        $ticket = $this->seedTicket($user, now()->addDays(30));
+
+        $first = $this->actingAs($user, 'sanctum')->getJson('/api/users/me/dashboard-overview');
+        $first->assertOk();
+        $originalStart = $first->json('data.nextUpcomingEvent.start_datetime');
+
+        $ticket->event->update(['start_datetime' => now()->addDays(3)->toDateTimeString(), 'end_datetime' => now()->addDays(4)->toDateTimeString()]);
+
+        $second = $this->actingAs($user, 'sanctum')->getJson('/api/users/me/dashboard-overview');
+        $second->assertOk();
+        $this->assertNotSame($originalStart, $second->json('data.nextUpcomingEvent.start_datetime'));
+    }
+
+    public function test_dashboard_preferences_accepts_camel_case(): void
+    {
+        $user = $this->makeUser();
+
+        $this->actingAs($user, 'sanctum')
+            ->patchJson('/api/users/me/dashboard-preferences', [
+                'defaultTicketFilter' => 'past',
+                'defaultDateRange' => '7days',
+                'showRecommendations' => false,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.default_ticket_filter', 'past')
+            ->assertJsonPath('data.default_date_range', '7days')
+            ->assertJsonPath('data.show_recommendations', false);
+    }
+
+    public function test_ticket_details_accepts_ticket_code_and_rejects_malformed_id(): void
+    {
+        $user = $this->makeUser();
+        $ticket = $this->seedTicket($user);
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson('/api/tickets/' . $ticket->ticket_id . '/details')
+            ->assertOk()
+            ->assertJsonPath('data.id', $ticket->id);
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson('/api/tickets/not-a-uuid/details')
+            ->assertStatus(400);
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson('/api/tickets/123/details')
+            ->assertStatus(400);
+    }
+
+    public function test_ticket_details_includes_delivery_error_message(): void
+    {
+        $user = $this->makeUser();
+        $ticket = $this->seedTicket($user);
+
+        $event = DeliveryEvent::factory()->create([
+            'ticket_id' => $ticket->id,
+            'user_id' => $user->id,
+            'channel' => 'email',
+            'status' => 'failed',
+            'recipient' => $user->email,
+        ]);
+        $event->updateQuietly(['error_message' => 'SMTP bounce']);
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->getJson('/api/tickets/' . $ticket->id . '/details');
+
+        $response->assertOk();
+        $this->assertSame('SMTP bounce', $response->json('data.delivery_history.0.error_message'));
+    }
+
+    public function test_fake_bearer_token_is_rejected_even_with_sanctum_auth(): void
+    {
+        $user = $this->makeUser();
+
+        $this->actingAs($user, 'sanctum')
+            ->withHeader('Authorization', 'Bearer ' . str_repeat('a', 64))
+            ->getJson('/api/my-tickets')
+            ->assertUnauthorized();
+    }
+
+    public function test_rate_limit_buckets_are_isolated_per_endpoint(): void
+    {
+        RateLimiter::for('my-tickets', fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(20)->by($request->user()?->id ?: $request->ip()));
+        RateLimiter::for('dashboard-overview', fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(20)->by($request->user()?->id ?: $request->ip()));
+
+        $user = $this->makeUser();
+
+        for ($i = 0; $i < 20; $i++) {
+            $this->actingAs($user, 'sanctum')->getJson('/api/my-tickets')->assertOk();
+        }
+        $this->actingAs($user, 'sanctum')->getJson('/api/my-tickets')->assertStatus(429);
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson('/api/users/me/dashboard-overview')
+            ->assertOk();
+    }
+
+    public function test_dashboard_preferences_patch_rate_limited_at_10(): void
+    {
+        RateLimiter::for('dashboard-preferences-write', fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(10)->by($request->user()?->id ?: $request->ip()));
+
+        $user = $this->makeUser();
+
+        for ($i = 0; $i < 10; $i++) {
+            $this->actingAs($user, 'sanctum')
+                ->patchJson('/api/users/me/dashboard-preferences', ['show_recommendations' => true])
+                ->assertOk();
+        }
+
+        $this->actingAs($user, 'sanctum')
+            ->patchJson('/api/users/me/dashboard-preferences', ['show_recommendations' => true])
+            ->assertStatus(429);
     }
 }

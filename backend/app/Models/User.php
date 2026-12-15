@@ -200,18 +200,40 @@ class User extends Authenticatable
 
     public function hasRole(string $roleName): bool
     {
-        // Check loaded roleRelation first (primary role)
-        if ($this->relationLoaded('roleRelation') && $this->roleRelation !== null) {
-            if ($this->roleRelation->name === $roleName) {
-                return true;
-            }
-            // Primary role doesn't match — fall through to check additional roles
-        } elseif ($this->roleRelation()->where('name', $roleName)->exists()) {
+        if ($this->relationLoaded('roleRelation') && $this->roleRelation !== null && $this->roleRelation->name === $roleName) {
             return true;
         }
 
-        // Check additional roles via belongsToMany
-        return $this->roles()->where('name', $roleName)->exists();
+        if ($this->relationLoaded('roles') && $this->roles->contains('name', $roleName)) {
+            return true;
+        }
+
+        if ($this->relationLoaded('roleRelation') && $this->relationLoaded('roles')) {
+            return false;
+        }
+
+        if (!$this->exists) {
+            return false;
+        }
+
+        $userId = $this->getKey();
+
+        return Role::query()
+            ->where('roles.name', $roleName)
+            ->where(function ($query) use ($userId) {
+                $query->whereExists(function ($subquery) use ($userId) {
+                    $subquery->selectRaw('1')
+                        ->from('role_user')
+                        ->whereColumn('role_user.role_id', 'roles.id')
+                        ->where('role_user.user_id', $userId);
+                })->orWhereExists(function ($subquery) use ($userId) {
+                    $subquery->selectRaw('1')
+                        ->from('users')
+                        ->whereColumn('users.role_id', 'roles.id')
+                        ->where('users.id', $userId);
+                });
+            })
+            ->exists();
     }
 
     public function assignRole(string $roleName): self

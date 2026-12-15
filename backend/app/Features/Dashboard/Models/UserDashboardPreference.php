@@ -43,7 +43,7 @@ class UserDashboardPreference extends Model
         }
 
         $id = (string) \Illuminate\Support\Str::uuid();
-        \Illuminate\Support\Facades\DB::table('user_dashboard_preferences')->insert([
+        \Illuminate\Support\Facades\DB::table('user_dashboard_preferences')->insertOrIgnore([
             'id' => $id,
             'user_id' => $user->id,
             'default_ticket_filter' => 'all',
@@ -55,7 +55,22 @@ class UserDashboardPreference extends Model
             'updated_at' => now()->toDateTimeString(),
         ]);
 
-        return static::where('id', $id)->first();
+        $row = static::where('user_id', $user->id)->first();
+        if ($row) {
+            return $row;
+        }
+
+        return static::firstOrCreate(
+            ['user_id' => $user->id],
+            [
+                'id' => (string) \Illuminate\Support\Str::uuid(),
+                'default_ticket_filter' => 'all',
+                'default_date_range' => '30days',
+                'show_recommendations' => true,
+                'show_activity_feed' => true,
+                'auto_refresh_enabled' => true,
+            ]
+        );
     }
 
     public static function updatePreferences(User $user, array $data): self
