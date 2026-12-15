@@ -1083,6 +1083,11 @@ class VenueCheckInEndpointsTest extends TestCase
         $content = $csv->streamedContent();
         $this->assertStringContainsString("'=2+5+cmd|calc", $content);
         $this->assertStringNotContainsString("\n=2+5+cmd|calc", $content);
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'check_in_export',
+            'target_id' => $seed['event']->id,
+            'user_id' => $seed['staff']->id,
+        ]);
     }
 
     public function test_offline_sync_deduplicates_local_entries(): void

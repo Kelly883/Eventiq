@@ -341,6 +341,21 @@ class VenueCheckInController extends Controller
                 'checked_in_by' => $t->checked_in_by,
             ]);
 
+            \App\Models\AuditLog::create([
+                'action' => 'check_in_export',
+                'target_type' => \App\Models\Event::class,
+                'target_id' => $event->id,
+                'user_id' => $user->id,
+                'metadata' => [
+                    'format' => 'json',
+                    'total_records' => $tickets->total(),
+                    'include_no_shows' => $includeNoShows,
+                    'start_time' => $startTime,
+                    'end_time' => $endTime,
+                ],
+                'ip_address' => request()->ip(),
+            ]);
+
             return response()->json([
                 'success' => true,
                 'data' => [
@@ -357,6 +372,21 @@ class VenueCheckInController extends Controller
         }
 
         $tickets = $query->orderBy('checked_in_at', 'desc')->limit(5000)->get();
+
+        \App\Models\AuditLog::create([
+            'action' => 'check_in_export',
+            'target_type' => \App\Models\Event::class,
+            'target_id' => $event->id,
+            'user_id' => $user->id,
+            'metadata' => [
+                'format' => 'csv',
+                'total_records' => $tickets->count(),
+                'include_no_shows' => $includeNoShows,
+                'start_time' => $startTime,
+                'end_time' => $endTime,
+            ],
+            'ip_address' => request()->ip(),
+        ]);
 
         $data = $tickets->map(fn ($t) => [
             'ticket_id' => $t->id,
