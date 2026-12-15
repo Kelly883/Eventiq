@@ -5,6 +5,7 @@ namespace App\Features\Checkout\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
 
 class Ticket extends Model
@@ -61,6 +62,8 @@ class Ticket extends Model
         'qr_code_expires_at',
         'checked_in',
         'checked_in_at',
+        'device_checked_in_at',
+        'device_scan_id',
         'checked_in_by',
         'qr_code_scanned_count',
         'last_qr_scan_at',
@@ -71,6 +74,7 @@ class Ticket extends Model
     protected $casts = [
         'checked_in' => 'boolean',
         'checked_in_at' => 'datetime',
+        'device_checked_in_at' => 'datetime',
         'qr_code_generated_at' => 'datetime',
         'qr_code_expires_at' => 'datetime',
         'last_qr_scan_at' => 'datetime',
@@ -126,6 +130,39 @@ class Ticket extends Model
     public function scopeNotCheckedIn($query)
     {
         return $query->whereNull('checked_in_at');
+    }
+
+    public function scopeByEvent($query, string $eventId)
+    {
+        return $query->where('event_id', $eventId);
+    }
+
+    public function fraudEvents(): HasMany
+    {
+        return $this->hasMany(\App\Features\Fraud\Models\FraudEvent::class, 'ticket_id');
+    }
+
+    public function scopeWithFraudEvents($query)
+    {
+        return $query->with('fraudEvents');
+    }
+
+    public function canCheckIn(): bool
+    {
+        if ($this->id === null || $this->status !== 'valid') {
+            return false;
+        }
+
+        return !$this->fraudEvents()
+            ->where('fraud_type', 'duplicate_checkin')
+            ->exists();
+    }
+
+    public function hasDuplicateFraudCheck(): bool
+    {
+        return $this->fraudEvents()
+            ->where('fraud_type', 'duplicate_checkin')
+            ->exists();
     }
 
     public function isQrExpired(): bool

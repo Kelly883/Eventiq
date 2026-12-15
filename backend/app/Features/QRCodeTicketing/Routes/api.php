@@ -32,7 +32,6 @@ Route::middleware('bearer')->prefix('venue')->group(function () {
 Route::middleware('bearer')->prefix('tickets')->group(function () {
     Route::post('/generate-qr', [UserQRGenerationController::class, 'generate'])->middleware('throttle:qr-generate');
     Route::post('/verify-qr', [QRVerificationController::class, 'verifyForUser'])->middleware('throttle:qr-verify');
-    Route::get('/{ticketId}/check-in', [TicketCheckInController::class, 'checkIn'])->middleware('throttle:qr-check-in');
     Route::post('/{ticketId}/check-in', [TicketCheckInController::class, 'checkIn'])->middleware('throttle:qr-check-in');
     Route::post('/{ticketId}/void', [TicketCheckInController::class, 'void'])->middleware('throttle:qr-void');
 });

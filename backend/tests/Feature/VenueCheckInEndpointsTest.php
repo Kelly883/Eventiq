@@ -560,24 +560,124 @@ class VenueCheckInEndpointsTest extends TestCase
         $this->assertCount(3, $serverCheckIns);
     }
 
-    public function test_offline_sync_rejects_excessive_clock_skew(): void
+    public function test_offline_sync_accepts_past_device_timestamp_and_stores_it_separately(): void
     {
         $user = $this->makeUser();
         $seed = $this->seedEventWithTickets($user, 2);
         $seed['event']->update(['start_datetime' => now()->subDays(1)]);
 
+        $deviceTime = now()->subHours(2);
+
         $response = $this->actingAs($seed['staff'], 'sanctum')
             ->postJson('/api/venue/check-in/offline-sync', [
                 'event_id' => (string) $seed['event']->id,
                 'local_check_ins' => [
-                    ['ticket_id' => $seed['tickets'][0]->id, 'checked_in_at' => now()->subMinutes(10)->toDateTimeString()],
+                    ['ticket_id' => $seed['tickets'][0]->id, 'checked_in_at' => $deviceTime->toDateTimeString(), 'scan_id' => 'scan-past-1'],
                 ],
             ]);
 
         $response->assertOk()
-            ->assertJsonPath('data.conflicts', 1)
-            ->assertJsonPath('data.results.0.status', 'conflict')
-            ->assertJsonPath('data.results.0.message', 'Device clock skew exceeds tolerance');
+            ->assertJsonPath('data.synced', 1)
+            ->assertJsonPath('data.conflicts', 0)
+            ->assertJsonPath('data.results.0.status', 'synced')
+            ->assertJsonPath('data.results.0.scan_id', 'scan-past-1');
+
+        $ticket = $seed['tickets'][0]->fresh();
+        $this->assertEquals('checked_in', $ticket->status);
+        $this->assertEquals('scan-past-1', $ticket->device_scan_id);
+        $this->assertEquals($deviceTime->toDateTimeString(), \Carbon\Carbon::parse($ticket->device_checked_in_at)->toDateTimeString());
+        $this->assertTrue(\Carbon\Carbon::parse($ticket->checked_in_at)->diffInSeconds(now()) <= 5, 'Server timestamp should be close to server now');
+    }
+
+    public function test_offline_sync_resync_with_same_scan_id_is_idempotent(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 2);
+        $seed['event']->update(['start_datetime' => now()->subDays(1)]);
+
+        $payload = [
+            'event_id' => (string) $seed['event']->id,
+            'local_check_ins' => [
+                ['ticket_id' => $seed['tickets'][0]->id, 'checked_in_at' => now()->subMinutes(5)->toDateTimeString(), 'client_scan_id' => 'scan-abc'],
+            ],
+        ];
+
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->postJson('/api/venue/check-in/offline-sync', $payload)
+            ->assertOk()
+            ->assertJsonPath('data.synced', 1)
+            ->assertJsonPath('data.conflicts', 0);
+
+        $firstCheckedInAt = $seed['tickets'][0]->fresh()->checked_in_at;
+
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->postJson('/api/venue/check-in/offline-sync', $payload)
+            ->assertOk()
+            ->assertJsonPath('data.synced', 1)
+            ->assertJsonPath('data.conflicts', 0)
+            ->assertJsonPath('data.results.0.status', 'synced');
+
+        $this->assertEquals(
+            \Carbon\Carbon::parse($firstCheckedInAt)->toDateTimeString(),
+            \Carbon\Carbon::parse($seed['tickets'][0]->fresh()->checked_in_at)->toDateTimeString()
+        );
+    }
+
+    public function test_get_ticket_check_in_route_is_not_allowed(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 1);
+
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->getJson('/api/tickets/' . $seed['tickets'][0]->id . '/check-in')
+            ->assertStatus(405);
+    }
+
+    public function test_search_returns_404_for_trashed_event_but_stats_still_work(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 2);
+        $seed['event']->delete();
+
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->getJson('/api/venue/check-in/search?event_id=' . $seed['event']->id . '&query=Attendee')
+            ->assertStatus(404);
+
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->getJson('/api/venue/check-in/stats/' . $seed['event']->id)
+            ->assertStatus(200);
+    }
+
+    public function test_offline_sync_returns_404_for_trashed_event(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 1);
+        $seed['event']->delete();
+
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->postJson('/api/venue/check-in/offline-sync', [
+                'event_id' => (string) $seed['event']->id,
+                'local_check_ins' => [],
+            ])
+            ->assertStatus(404);
+    }
+
+    public function test_search_masks_email_unless_query_matches_email(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 2);
+
+        $byName = $this->actingAs($seed['staff'], 'sanctum')
+            ->getJson('/api/venue/check-in/search?event_id=' . $seed['event']->id . '&query=' . urlencode('Attendee 0'));
+        $byName->assertOk();
+        $byNameResult = collect($byName->json('data.results'))->firstWhere('ticket_id', $seed['tickets'][0]->id);
+        $this->assertEquals('a***@example.com', $byNameResult['attendee_email']);
+
+        $byEmail = $this->actingAs($seed['staff'], 'sanctum')
+            ->getJson('/api/venue/check-in/search?event_id=' . $seed['event']->id . '&query=attendee0@');
+        $byEmail->assertOk();
+        $byEmailResult = collect($byEmail->json('data.results'))->firstWhere('ticket_id', $seed['tickets'][0]->id);
+        $this->assertEquals('attendee0@example.com', $byEmailResult['attendee_email']);
     }
 
     // ------------------------------------------------------------------

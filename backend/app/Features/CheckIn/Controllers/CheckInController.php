@@ -4,7 +4,7 @@ namespace App\Features\CheckIn\Controllers;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
-use App\Features\CheckIn\Models\Ticket as CheckInTicket;
+use App\Features\Checkout\Models\Ticket as CheckInTicket;
 use App\Features\CheckIn\Models\AuditLog;
 use App\Features\CheckIn\Models\FraudEvent;
 use App\Features\CheckIn\Http\Resources\TicketResource;

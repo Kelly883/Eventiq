@@ -60,6 +60,7 @@ export interface SearchResult {
 export interface StatsResponse {
   readonly totalCapacity: number;
   readonly totalCheckedIn: number;
+  readonly new_check_ins_since?: number;
   readonly totalRemaining: number;
   readonly totalVoid: number;
   readonly checkInRate: number;

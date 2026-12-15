@@ -34,7 +34,7 @@ class VenueCheckInController extends Controller
             'ticket_id' => ['required', 'string'],
         ]);
 
-        $event = \App\Models\Event::withTrashed()->find($validated['event_id']);
+        $event = \App\Models\Event::find($validated['event_id']);
         if (!$event) {
             return response()->json(['success' => false, 'message' => 'Event not found.'], 404);
         }
@@ -163,7 +163,7 @@ class VenueCheckInController extends Controller
         $query = $validated['query'];
         $limit = $validated['limit'] ?? 10;
 
-        $event = \App\Models\Event::withTrashed()->find($eventId);
+        $event = \App\Models\Event::find($eventId);
         if (!$event) {
             return response()->json(['success' => false, 'message' => 'Event not found.'], 404);
         }
@@ -184,15 +184,25 @@ class VenueCheckInController extends Controller
             ->orderBy('checked_in_at', 'desc')
             ->limit($limit)
             ->get()
-            ->map(fn ($t) => [
-                'ticket_id' => $t->id,
-                'ticket_reference' => $t->ticket_id,
-                'attendee_name' => $t->attendee_name,
-                'attendee_email' => $t->attendee_email,
-                'status' => $t->status,
-                'checked_in_at' => $t->checked_in_at?->toDateTimeString(),
-                'checked_in_by' => $t->checked_in_by,
-            ]);
+            ->map(function ($t) use ($query) {
+                $email = $t->attendee_email;
+                if ($email !== null && $email !== '' && stripos($email, $query) === false) {
+                    $atPos = strpos($email, '@');
+                    $email = $atPos !== false
+                        ? substr($email, 0, 1) . '***@' . substr($email, $atPos + 1)
+                        : substr($email, 0, 1) . '***';
+                }
+
+                return [
+                    'ticket_id' => $t->id,
+                    'ticket_reference' => $t->ticket_id,
+                    'attendee_name' => $t->attendee_name,
+                    'attendee_email' => $email,
+                    'status' => $t->status,
+                    'checked_in_at' => $t->checked_in_at?->toDateTimeString(),
+                    'checked_in_by' => $t->checked_in_by,
+                ];
+            });
 
         return response()->json([
             'success' => true,

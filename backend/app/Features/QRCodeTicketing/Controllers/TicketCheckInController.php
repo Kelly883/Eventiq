@@ -277,7 +277,7 @@ class TicketCheckInController extends Controller
         $eventId = $validated['event_id'];
         $lastSyncAt = $validated['last_sync_at'] ?? $validated['lastSyncAt'] ?? $validated['lastSync'] ?? null;
 
-        $event = \App\Models\Event::withTrashed()->find($eventId);
+        $event = \App\Models\Event::find($eventId);
         if (!$event) {
             return response()->json(['message' => 'Event not found.'], 404);
         }
@@ -465,7 +465,7 @@ class TicketCheckInController extends Controller
         $eventId = $validated['event_id'];
         $perPage = $validated['per_page'] ?? 100;
 
-        $event = \App\Models\Event::withTrashed()->find($eventId);
+        $event = \App\Models\Event::find($eventId);
         if (!$event) {
             return response()->json(['message' => 'Event not found.'], 404);
         }
@@ -538,7 +538,7 @@ class TicketCheckInController extends Controller
         $eventId = $validated['event_id'];
         $ticketIds = $validated['ticket_ids'];
 
-        $event = \App\Models\Event::withTrashed()->find($eventId);
+        $event = \App\Models\Event::find($eventId);
         if (!$event) {
             return response()->json(['message' => 'Event not found.'], 404);
         }
@@ -780,10 +780,14 @@ class TicketCheckInController extends Controller
     /**
      * POST /api/venue/check-in/offline-sync
      *
-     * Server-authoritative sync: the device's checked_in_at is used only for
-     * conflict detection and bounded clock-skew validation. The stored
-     * timestamp is always the server time at sync, which prevents device-clock
-     * tampering from corrupting analytics or bypassing time-based fraud checks.
+     * Server-authoritative sync: the stored `checked_in_at` is always the
+     * server time at sync, which prevents device-clock tampering from
+     * corrupting analytics or bypassing time-based fraud checks. The
+     * device-reported time is preserved separately in `device_checked_in_at`
+     * (past device times within the event window are accepted), and the
+     * optional client `scan_id` makes re-syncs idempotent: replaying the
+     * same scan returns `synced` instead of a conflict. Device times more
+     * than the clock-skew tolerance (10 minutes) in the future are rejected.
      */
     public function offlineSync(Request $request)
     {
@@ -796,18 +800,30 @@ class TicketCheckInController extends Controller
             abort(403, 'Only venue staff can sync offline check-ins.');
         }
 
+        $localCheckInsInput = $request->input('local_check_ins', []);
+        if (is_array($localCheckInsInput)) {
+            foreach ($localCheckInsInput as $idx => $entry) {
+                if (is_array($entry)) {
+                    $scanId = $entry['scan_id'] ?? $entry['client_scan_id'] ?? $entry['device_scan_id'] ?? null;
+                    $localCheckInsInput[$idx]['scan_id'] = ($scanId === '' ? null : $scanId);
+                }
+            }
+            $request->merge(['local_check_ins' => $localCheckInsInput]);
+        }
+
         $validated = $request->validate([
             'event_id' => ['required', 'string'],
             'local_check_ins' => ['nullable', 'array', 'max:500'],
             'local_check_ins.*.ticket_id' => ['required', 'string'],
             'local_check_ins.*.checked_in_at' => ['required', 'date'],
+            'local_check_ins.*.scan_id' => ['nullable', 'string', 'max:64'],
             'last_sync_at' => ['nullable', 'date'],
         ]);
 
         $eventId = $validated['event_id'];
         $localCheckIns = $validated['local_check_ins'] ?? [];
 
-        $event = \App\Models\Event::withTrashed()->find($eventId);
+        $event = \App\Models\Event::find($eventId);
         if (!$event) {
             return response()->json(['message' => 'Event not found.'], 404);
         }
@@ -821,12 +837,16 @@ class TicketCheckInController extends Controller
         $results = [];
         $warnings = [];
 
-        $seenTicketIds = [];
-        $localCheckIns = array_values(array_filter($localCheckIns, function ($local) use (&$seenTicketIds) {
-            if (isset($seenTicketIds[$local['ticket_id']])) {
+        $seenKeys = [];
+        $localCheckIns = array_values(array_filter($localCheckIns, function ($local) use (&$seenKeys) {
+            $scanId = $local['scan_id'] ?? null;
+            $key = ($scanId !== null && $scanId !== '')
+                ? 'scan:' . $scanId
+                : 'ticket:' . $local['ticket_id'];
+            if (isset($seenKeys[$key])) {
                 return false;
             }
-            $seenTicketIds[$local['ticket_id']] = true;
+            $seenKeys[$key] = true;
             return true;
         }));
 
@@ -835,7 +855,10 @@ class TicketCheckInController extends Controller
         $serverNow = now();
         $clockSkewTolerance = 10;
 
-        DB::transaction(function () use ($ticketIds, $localCheckIns, $eventId, $event, $user, $serverNow, $clockSkewTolerance, &$results, &$synced, &$conflicts, &$warnings) {
+        $pendingEntries = [];
+        DB::transaction(function () use ($ticketIds, $localCheckIns, $eventId, $event, $user, $serverNow, $clockSkewTolerance, &$results, &$synced, &$conflicts, &$warnings, &$pendingEntries) {
+        $pendingEntries = [];
+        $claimedTicketIds = [];
         $tickets = Ticket::whereIn('id', $ticketIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
         $fraudTicketIds = FraudEvent::whereIn('ticket_id', $ticketIds)
             ->whereIn('status', ['flagged', 'auto_blocked'])
@@ -851,7 +874,18 @@ class TicketCheckInController extends Controller
                 continue;
             }
 
-            if (!$ticket->event || !$this->checkInPolicy->canAccessEvent($user, $ticket->event)) {
+        if (!$ticket->event) {
+            return response()->json([
+                'data' => [
+                    'ticket_id' => $resolvedTicketId,
+                    'is_duplicate' => false,
+                    'risk_level' => 'high',
+                    'message' => 'Ticket not found.',
+                ],
+            ], 404);
+        }
+
+        if (!$this->checkInPolicy->canAccessEvent($user, $ticket->event)) {
                 $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'forbidden'];
                 $conflicts++;
                 continue;
@@ -871,9 +905,11 @@ class TicketCheckInController extends Controller
                 continue;
             }
 
+            $scanId = $local['scan_id'] ?? null;
+            $scanId = ($scanId === '' ? null : $scanId);
             $localCheckedInAt = \Carbon\Carbon::parse($local['checked_in_at']);
 
-            if ($localCheckedInAt->greaterThan($serverNow)) {
+            if ($localCheckedInAt->greaterThan($serverNow->copy()->addMinutes($clockSkewTolerance))) {
                 $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'conflict', 'message' => 'Future check-in time rejected'];
                 $conflicts++;
                 continue;
@@ -885,18 +921,16 @@ class TicketCheckInController extends Controller
                 continue;
             }
 
-            $clockSkewMinutes = $localCheckedInAt->diffInMinutes($serverNow, false); // false = signed diff
-
-            if (abs($clockSkewMinutes) > $clockSkewTolerance) {
-                $results[] = [
-                    'ticket_id' => $local['ticket_id'],
-                    'status' => 'conflict',
-                    'message' => 'Device clock skew exceeds tolerance',
-                    'local_checked_in_at' => $localCheckedInAt->toDateTimeString(),
-                    'server_checked_in_at' => $serverNow->toDateTimeString(),
-                    'clock_skew_minutes' => (int) $clockSkewMinutes,
-                ];
+            if (isset($claimedTicketIds[$ticket->id])) {
+                $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'conflict', 'message' => 'Ticket already claimed in this sync batch'];
                 $conflicts++;
+                continue;
+            }
+
+            if ($scanId !== null && $ticket->device_scan_id !== null && hash_equals((string) $ticket->device_scan_id, (string) $scanId)
+                && ($ticket->checked_in || $ticket->status === 'checked_in')) {
+                $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'synced', 'message' => 'Already synced (idempotent)', 'scan_id' => $scanId];
+                $synced++;
                 continue;
             }
 
@@ -922,35 +956,52 @@ class TicketCheckInController extends Controller
                 continue;
             }
 
-            $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'pending'];
+            $claimedTicketIds[$ticket->id] = true;
+            $pendingEntries[] = [
+                'ticket_id' => $ticket->id,
+                'device_checked_in_at' => $localCheckedInAt,
+                'scan_id' => $scanId,
+            ];
+            $pendingResult = ['ticket_id' => $local['ticket_id'], 'status' => 'pending'];
+            if ($scanId !== null) {
+                $pendingResult['scan_id'] = $scanId;
+            }
+            $results[] = $pendingResult;
         }
 
-        $pendingIds = array_values(array_unique(collect($results)->where('status', 'pending')->pluck('ticket_id')->toArray()));
-        if (!empty($pendingIds)) {
+        if (!empty($pendingEntries)) {
             {
-                foreach ($pendingIds as $pid) {
-                    Ticket::where('id', $pid)->update([
+                foreach ($pendingEntries as $pendingEntry) {
+                    Ticket::where('id', $pendingEntry['ticket_id'])->update([
                         'status' => 'checked_in',
                         'checked_in' => true,
                         'checked_in_at' => $serverNow,
+                        'device_checked_in_at' => $pendingEntry['device_checked_in_at'],
+                        'device_scan_id' => $pendingEntry['scan_id'],
                         'checked_in_by' => $user->id,
                         'sync_status' => 'synced',
                     ]);
                 }
 
+                $pendingIds = array_column($pendingEntries, 'ticket_id');
                 DB::table('tickets')->whereIn('id', $pendingIds)->increment('qr_code_scanned_count');
 
-                $auditLogs = array_map(fn ($id) => [
+                $auditLogs = array_map(fn ($entry) => [
                     'id' => (string) Str::uuid(),
                     'action' => 'offline_sync_check_in',
                     'target_type' => Ticket::class,
-                    'target_id' => $id,
+                    'target_id' => $entry['ticket_id'],
                     'user_id' => $user->id,
-                    'metadata' => json_encode(['method' => 'offline_sync', 'server_authoritative_timestamp' => $serverNow->toDateTimeString()]),
+                    'metadata' => json_encode([
+                        'method' => 'offline_sync',
+                        'server_authoritative_timestamp' => $serverNow->toDateTimeString(),
+                        'device_checked_in_at' => $entry['device_checked_in_at']->toDateTimeString(),
+                        'device_scan_id' => $entry['scan_id'],
+                    ]),
                     'ip_address' => request()->ip(),
                     'created_at' => $serverNow,
                     'updated_at' => $serverNow,
-                ], $pendingIds);
+                ], $pendingEntries);
                 \App\Models\AuditLog::insert($auditLogs);
             }
         }
@@ -958,7 +1009,11 @@ class TicketCheckInController extends Controller
 
         foreach ($results as $idx => $result) {
             if ($result['status'] === 'pending') {
-                $results[$idx] = ['ticket_id' => $result['ticket_id'], 'status' => 'synced'];
+                $syncedResult = ['ticket_id' => $result['ticket_id'], 'status' => 'synced'];
+                if (isset($result['scan_id'])) {
+                    $syncedResult['scan_id'] = $result['scan_id'];
+                }
+                $results[$idx] = $syncedResult;
                 $synced++;
             }
         }
