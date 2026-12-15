@@ -30,7 +30,7 @@ class VenueCheckInController extends Controller
         }
 
         $validated = $request->validate([
-            'event_id' => ['required', 'uuid'],
+            'event_id' => ['required', 'string'],
             'ticket_id' => ['required', 'string'],
         ]);
 
@@ -43,76 +43,100 @@ class VenueCheckInController extends Controller
             return response()->json(['success' => false, 'message' => 'You are not authorized to access this event.'], 403);
         }
 
-        $ticket = Ticket::where('event_id', $validated['event_id'])
-            ->where('ticket_id', $validated['ticket_id'])
-            ->first();
-
-        if (!$ticket) {
-            return response()->json(['success' => false, 'message' => 'Ticket not found.'], 404);
-        }
-
-        if ($ticket->status === 'checked_in' || $ticket->checked_in) {
-            return response()->json([
-                'success' => true,
-                'message' => 'Ticket already checked in.',
-                'data' => [
-                    'ticket_id' => $ticket->id,
-                    'ticket_reference' => $ticket->ticket_id,
-                    'status' => 'checked_in',
-                    'checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
-                    'is_duplicate' => true,
-                ],
-            ]);
-        }
-
-        if ($ticket->status !== 'valid') {
-            return response()->json([
-                'success' => false,
-                'message' => 'Ticket is not valid for check-in.',
-                'data' => ['ticket_id' => $ticket->id, 'status' => $ticket->status],
-            ], 422);
-        }
+        $outcome = null;
 
         try {
-            DB::transaction(function () use ($ticket, $user) {
+            DB::transaction(function () use ($validated, $user, &$outcome) {
+                $ticket = Ticket::where('event_id', $validated['event_id'])
+                    ->where('ticket_id', $validated['ticket_id'])
+                    ->lockForUpdate()
+                    ->first();
+
+                if (!$ticket) {
+                    $outcome = ['status' => 404, 'body' => ['success' => false, 'message' => 'Ticket not found.']];
+                    return;
+                }
+
+                if ($ticket->status === 'checked_in' || $ticket->checked_in) {
+                    $outcome = ['status' => 200, 'body' => [
+                        'success' => true,
+                        'message' => 'Ticket already checked in.',
+                        'data' => [
+                            'ticket_id' => $ticket->id,
+                            'ticket_reference' => $ticket->ticket_id,
+                            'status' => 'checked_in',
+                            'checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
+                            'is_duplicate' => true,
+                        ],
+                    ]];
+                    return;
+                }
+
+                if ($ticket->status !== 'valid') {
+                    $outcome = ['status' => 422, 'body' => [
+                        'success' => false,
+                        'message' => 'Ticket is not valid for check-in.',
+                        'data' => ['ticket_id' => $ticket->id, 'status' => $ticket->status],
+                    ]];
+                    return;
+                }
+
+                $hasFraud = \App\Features\Fraud\Models\FraudEvent::where('ticket_id', $ticket->id)
+                    ->whereIn('status', ['flagged', 'auto_blocked'])
+                    ->exists();
+
+                if ($hasFraud) {
+                    $outcome = ['status' => 403, 'body' => [
+                        'success' => false,
+                        'message' => 'Ticket blocked due to fraud investigation.',
+                        'data' => ['ticket_id' => $ticket->id, 'status' => $ticket->status],
+                    ]];
+                    return;
+                }
+
+                $now = now();
                 $ticket->update([
                     'status' => 'checked_in',
                     'checked_in' => true,
-                    'checked_in_at' => now(),
+                    'checked_in_at' => $now,
                     'checked_in_by' => $user->id,
+                    'last_qr_scan_at' => $now,
+                    'qr_nonce' => null,
+                    'sync_status' => 'synced',
                 ]);
                 $ticket->increment('qr_code_scanned_count');
-                $ticket->update(['last_qr_scan_at' => now()]);
 
                 \App\Models\AuditLog::create([
                     'action' => 'manual_check_in',
                     'target_type' => Ticket::class,
                     'target_id' => $ticket->id,
                     'user_id' => $user->id,
-                    'context' => [
+                    'metadata' => [
                         'ticket_id' => $ticket->ticket_id,
                         'event_id' => $ticket->event_id,
                         'method' => 'manual',
                     ],
                     'ip_address' => request()->ip(),
                 ]);
+
+                $outcome = ['status' => 200, 'body' => [
+                    'success' => true,
+                    'message' => 'Manual check-in processed successfully.',
+                    'data' => [
+                        'ticket_id' => $ticket->id,
+                        'ticket_reference' => $ticket->ticket_id,
+                        'status' => 'checked_in',
+                        'checked_in_at' => $now->toDateTimeString(),
+                        'checked_in_by' => $user->id,
+                    ],
+                ]];
             });
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::error('Manual check-in failed: ' . $e->getMessage());
             return response()->json(['success' => false, 'message' => 'Check-in failed. Please try again.'], 500);
         }
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Manual check-in processed successfully.',
-            'data' => [
-                'ticket_id' => $ticket->id,
-                'ticket_reference' => $ticket->ticket_id,
-                'status' => 'checked_in',
-                'checked_in_at' => now()->toDateTimeString(),
-                'checked_in_by' => $user->id,
-            ],
-        ]);
+        return response()->json($outcome['body'], $outcome['status']);
     }
 
     /**
@@ -148,13 +172,14 @@ class VenueCheckInController extends Controller
             return response()->json(['success' => false, 'message' => 'You are not authorized to access this event.'], 403);
         }
 
-        $query = addcslashes($query, '%_');
+        $escaped = addcslashes(strtolower($query), '\\%_');
+        $pattern = '%' . $escaped . '%';
 
-        $results = Ticket::where('event_id', $eventId)
-            ->where(function ($q) use ($query) {
-                $q->where('ticket_id', $query)
-                    ->orWhere('attendee_email', 'LIKE', "%{$query}%")
-                    ->orWhere('attendee_name', 'LIKE', "%{$query}%");
+        $results = Ticket::where('tickets.event_id', $eventId)
+            ->where(function ($q) use ($pattern, $query) {
+                $q->whereRaw('LOWER(tickets.ticket_id) = ?', [strtolower($query)])
+                    ->orWhereRaw("LOWER(tickets.attendee_email) LIKE ? ESCAPE '\\'", [$pattern])
+                    ->orWhereRaw("LOWER(tickets.attendee_name) LIKE ? ESCAPE '\\'", [$pattern]);
             })
             ->orderBy('checked_in_at', 'desc')
             ->limit($limit)
@@ -202,15 +227,28 @@ class VenueCheckInController extends Controller
             return response()->json(['success' => false, 'message' => 'You are not authorized to access this event.'], 403);
         }
 
-        $lastUpdateAt = $request->query('lastUpdateAt');
+        $validated = $request->validate([
+            'lastUpdateAt' => ['nullable', 'date'],
+            'last_update_at' => ['nullable', 'date'],
+            'lastUpdate' => ['nullable', 'date'],
+        ]);
+        $lastUpdateAt = $validated['lastUpdateAt'] ?? $validated['last_update_at'] ?? $validated['lastUpdate'] ?? null;
 
-        $totalCapacity = Ticket::where('event_id', $eventId)->count();
+        $totalCapacity = Ticket::where('event_id', $eventId)
+            ->where(function ($q) {
+                $q->whereNull('status')->orWhereNotIn('status', ['void', 'purged', 'refunded']);
+            })
+            ->count();
 
-        $checkedInQuery = Ticket::where('event_id', $eventId)->where('status', 'checked_in');
+        $totalCheckedIn = Ticket::where('event_id', $eventId)->where('status', 'checked_in')->count();
+
+        $newCheckInsSince = $totalCheckedIn;
         if ($lastUpdateAt) {
-            $checkedInQuery->where('checked_in_at', '>', $lastUpdateAt);
+            $newCheckInsSince = Ticket::where('event_id', $eventId)
+                ->where('status', 'checked_in')
+                ->where('checked_in_at', '>', $lastUpdateAt)
+                ->count();
         }
-        $totalCheckedIn = $checkedInQuery->count();
 
         $totalVoid = Ticket::where('event_id', $eventId)->where('status', 'void')->count();
         $totalRemaining = max(0, $totalCapacity - $totalCheckedIn);
@@ -222,6 +260,7 @@ class VenueCheckInController extends Controller
                 'event_id' => $eventId,
                 'total_capacity' => $totalCapacity,
                 'total_checked_in' => $totalCheckedIn,
+                'new_check_ins_since' => $newCheckInsSince,
                 'total_remaining' => $totalRemaining,
                 'total_void' => $totalVoid,
                 'check_in_rate' => $checkInRate,
@@ -247,6 +286,7 @@ class VenueCheckInController extends Controller
         $validated = $request->validate([
             'format' => ['nullable', 'in:csv,json'],
             'include_no_shows' => ['nullable', 'boolean'],
+            'includeNoShows' => ['nullable', 'boolean'],
             'start_time' => ['nullable', 'date'],
             'end_time' => ['nullable', 'date'],
             'page' => ['nullable', 'integer', 'min:1'],
@@ -263,7 +303,7 @@ class VenueCheckInController extends Controller
         }
 
         $format = $validated['format'] ?? 'csv';
-        $includeNoShows = $validated['include_no_shows'] ?? false;
+        $includeNoShows = $validated['include_no_shows'] ?? $validated['includeNoShows'] ?? false;
         $startTime = $validated['start_time'] ?? null;
         $endTime = $validated['end_time'] ?? null;
         $page = $validated['page'] ?? 1;
@@ -281,7 +321,11 @@ class VenueCheckInController extends Controller
             $query->where('checked_in_at', '>=', $startTime);
         }
         if ($endTime) {
-            $query->where('checked_in_at', '<=', $endTime);
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string) $endTime))) {
+                $query->where('checked_in_at', '<', \Carbon\Carbon::parse($endTime)->addDay());
+            } else {
+                $query->where('checked_in_at', '<=', $endTime);
+            }
         }
 
         if ($format === 'json') {
@@ -333,15 +377,20 @@ class VenueCheckInController extends Controller
             // Header row
             fputcsv($output, ['Ticket ID', 'Ticket Reference', 'Attendee Name', 'Attendee Email', 'Status', 'Checked In At', 'Checked In By']);
 
+            $csvSafe = function ($value) {
+                $value = (string) ($value ?? '');
+                return preg_match('/^\s*[=+\-@|]/', $value) ? "'" . $value : $value;
+            };
+
             foreach ($data as $row) {
                 fputcsv($output, [
-                    $row['ticket_id'],
-                    $row['ticket_reference'],
-                    $row['attendee_name'],
-                    $row['attendee_email'],
-                    $row['status'],
-                    $row['checked_in_at'] ?? '',
-                    $row['checked_in_by'] ?? '',
+                    $csvSafe($row['ticket_id']),
+                    $csvSafe($row['ticket_reference']),
+                    $csvSafe($row['attendee_name']),
+                    $csvSafe($row['attendee_email']),
+                    $csvSafe($row['status']),
+                    $csvSafe($row['checked_in_at'] ?? ''),
+                    $csvSafe($row['checked_in_by'] ?? ''),
                 ]);
             }
 

@@ -561,7 +561,7 @@ class TicketCheckInController extends Controller
 
         DB::transaction(function () use ($uniqueTicketIds, $ticketIds, $eventId, $user, $fraudTicketIds, &$results, &$successCount, &$failureCount) {
         // Bulk fetch all tickets in a single query to avoid N+1
-        $tickets = Ticket::whereIn('id', $uniqueTicketIds)->lockForUpdate()->get()->keyBy('id');
+        $tickets = Ticket::whereIn('id', $uniqueTicketIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
 
         foreach ($ticketIds as $tid) {
             $ticket = $tickets->get($tid);
@@ -689,9 +689,35 @@ class TicketCheckInController extends Controller
         if ($qrCodeData) {
             try {
                 $payload = \App\Features\QRCodeTicketing\Services\QRCodeEncryptionService::decrypt($qrCodeData);
-                $resolvedTicketId = $payload ? ($payload['ticket_id'] ?? $ticketId) : $ticketId;
+                if (!$payload || !isset($payload['signature'])) {
+                    return response()->json([
+                        'data' => [
+                            'is_duplicate' => false,
+                            'risk_level' => 'high',
+                            'message' => 'QR code signature is invalid.',
+                        ],
+                    ]);
+                }
+                $signature = $payload['signature'];
+                unset($payload['signature']);
+                if (!\App\Features\QRCodeTicketing\Services\QRCodeEncryptionService::verifySignature($payload, $signature)) {
+                    return response()->json([
+                        'data' => [
+                            'is_duplicate' => false,
+                            'risk_level' => 'high',
+                            'message' => 'QR code signature is invalid.',
+                        ],
+                    ]);
+                }
+                $resolvedTicketId = $payload['ticket_id'] ?? $ticketId;
             } catch (\Throwable $e) {
-                // Decryption failed, fall back to ticket_id
+                return response()->json([
+                    'data' => [
+                        'is_duplicate' => false,
+                        'risk_level' => 'high',
+                        'message' => 'QR code signature is invalid.',
+                    ],
+                ]);
             }
         }
 
@@ -705,7 +731,7 @@ class TicketCheckInController extends Controller
             ]);
         }
 
-        $ticket = \App\Features\CheckIn\Models\Ticket::with(['event'])->find($resolvedTicketId);
+        $ticket = Ticket::with(['event'])->find($resolvedTicketId);
 
         if (!$ticket) {
             return response()->json([
@@ -718,7 +744,7 @@ class TicketCheckInController extends Controller
             ]);
         }
 
-        if (!$this->checkInPolicy->canAccessEvent($user, $ticket->event)) {
+        if (!$ticket->event || !$this->checkInPolicy->canAccessEvent($user, $ticket->event)) {
             return response()->json([
                 'data' => [
                     'ticket_id' => $resolvedTicketId,
@@ -795,13 +821,22 @@ class TicketCheckInController extends Controller
         $results = [];
         $warnings = [];
 
+        $seenTicketIds = [];
+        $localCheckIns = array_values(array_filter($localCheckIns, function ($local) use (&$seenTicketIds) {
+            if (isset($seenTicketIds[$local['ticket_id']])) {
+                return false;
+            }
+            $seenTicketIds[$local['ticket_id']] = true;
+            return true;
+        }));
+
         $ticketIds = array_values(array_unique(array_map(fn ($local) => $local['ticket_id'], $localCheckIns)));
 
         $serverNow = now();
         $clockSkewTolerance = 10;
 
         DB::transaction(function () use ($ticketIds, $localCheckIns, $eventId, $event, $user, $serverNow, $clockSkewTolerance, &$results, &$synced, &$conflicts, &$warnings) {
-        $tickets = Ticket::whereIn('id', $ticketIds)->lockForUpdate()->get()->keyBy('id');
+        $tickets = Ticket::whereIn('id', $ticketIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
         $fraudTicketIds = FraudEvent::whereIn('ticket_id', $ticketIds)
             ->whereIn('status', ['flagged', 'auto_blocked'])
             ->pluck('ticket_id')

@@ -383,7 +383,10 @@ class VenueCheckInEndpointsTest extends TestCase
             ->getJson('/api/venue/check-in/stats/' . $seed['event']->id . '?lastUpdateAt=' . $lastUpdate);
 
         $response->assertOk()
-            ->assertJsonPath('data.total_checked_in', 1);
+            ->assertJsonPath('data.total_checked_in', 3)
+            ->assertJsonPath('data.new_check_ins_since', 1)
+            ->assertJsonPath('data.total_remaining', 2)
+            ->assertJsonPath('data.check_in_rate', 60);
     }
 
     // ------------------------------------------------------------------
@@ -904,5 +907,243 @@ class VenueCheckInEndpointsTest extends TestCase
         $this->actingAs($seed['staff'], 'sanctum')
             ->getJson('/api/venue/check-in/search?event_id=' . $seed['event']->id . '&query=Attendee')
             ->assertStatus(429);
+    }
+
+    // ------------------------------------------------------------------
+    // Regression tests: search casing, stats semantics, detect-duplicate
+    // signature, manual fraud/audit, export aliases + CSV safety,
+    // offline dedupe + rate limit, bulk 100
+    // ------------------------------------------------------------------
+
+    private function makeQrPayload(Ticket $ticket, bool $badSignature = false): string
+    {
+        $payload = [
+            'ticket_id' => $ticket->id,
+            'event_id' => $ticket->event_id,
+            'nonce' => bin2hex(random_bytes(32)),
+            'scanned_count' => 0,
+            'generated_at' => now()->toIso8601String(),
+        ];
+        $payload['signature'] = $badSignature
+            ? 'deadbeef'
+            : \App\Features\QRCodeTicketing\Services\QRCodeEncryptionService::sign($payload);
+        return \App\Features\QRCodeTicketing\Services\QRCodeEncryptionService::encrypt($payload);
+    }
+
+    public function test_search_matches_lowercase_ticket_code(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user);
+        $ticket = $seed['tickets'][0];
+
+        $response = $this->actingAs($seed['staff'], 'sanctum')
+            ->getJson('/api/venue/check-in/search?event_id=' . $seed['event']->id . '&query=' . urlencode(strtolower($ticket->ticket_id)));
+
+        $response->assertOk();
+        $results = $response->json('data.results');
+        $this->assertNotEmpty($results);
+        $this->assertSame($ticket->id, $results[0]['ticket_id']);
+    }
+
+    public function test_stats_watermark_keeps_all_time_totals_and_excludes_void_from_capacity(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 5);
+        $seed['tickets'][4]->updateQuietly(['status' => 'void']);
+
+        foreach (array_slice($seed['tickets'], 0, 3) as $ticket) {
+            $this->actingAs($seed['staff'], 'sanctum')
+                ->postJson('/api/tickets/' . $ticket->id . '/check-in', [])
+                ->assertOk();
+        }
+
+        $response = $this->actingAs($seed['staff'], 'sanctum')
+            ->getJson('/api/venue/check-in/stats/' . $seed['event']->id);
+
+        $response->assertOk()
+            ->assertJsonPath('data.total_capacity', 4)
+            ->assertJsonPath('data.total_checked_in', 3)
+            ->assertJsonPath('data.total_remaining', 1)
+            ->assertJsonPath('data.total_void', 1)
+            ->assertJsonPath('data.check_in_rate', 75);
+    }
+
+    public function test_stats_forbidden_for_staff_of_other_event(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 2);
+        $otherSeed = $this->seedEventWithTickets($user, 2);
+
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->getJson('/api/venue/check-in/stats/' . $otherSeed['event']->id)
+            ->assertForbidden();
+    }
+
+    public function test_detect_duplicate_with_valid_qr_payload_returns_previous_details(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 2);
+        $ticket = $seed['tickets'][0];
+
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->postJson('/api/tickets/' . $ticket->id . '/check-in', [])
+            ->assertOk();
+
+        $response = $this->actingAs($seed['staff'], 'sanctum')
+            ->postJson('/api/venue/check-in/detect-duplicate', [
+                'event_id' => (string) $seed['event']->id,
+                'qr_code_data' => $this->makeQrPayload($ticket),
+            ]);
+
+        $response->assertOk()
+            ->assertJsonPath('data.is_duplicate', true)
+            ->assertJsonPath('data.ticket_id', $ticket->id);
+        $this->assertNotNull($response->json('data.previous_check_in_at'));
+    }
+
+    public function test_detect_duplicate_rejects_forged_signature_payload(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 2);
+        $ticket = $seed['tickets'][0];
+
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->postJson('/api/tickets/' . $ticket->id . '/check-in', [])
+            ->assertOk();
+
+        $response = $this->actingAs($seed['staff'], 'sanctum')
+            ->postJson('/api/venue/check-in/detect-duplicate', [
+                'event_id' => (string) $seed['event']->id,
+                'qr_code_data' => $this->makeQrPayload($ticket, true),
+            ]);
+
+        $response->assertOk()
+            ->assertJsonPath('data.is_duplicate', false)
+            ->assertJsonPath('data.risk_level', 'high');
+    }
+
+    public function test_manual_check_in_blocks_fraud_and_audits_metadata(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 3);
+
+        \App\Features\Fraud\Models\FraudEvent::factory()->create([
+            'ticket_id' => $seed['tickets'][0]->id,
+            'user_id' => $user->id,
+            'fraud_type' => 'duplicate_checkin',
+            'status' => 'auto_blocked',
+        ]);
+
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->postJson('/api/venue/check-in/manual', [
+                'event_id' => (string) $seed['event']->id,
+                'ticket_id' => $seed['tickets'][0]->ticket_id,
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->postJson('/api/venue/check-in/manual', [
+                'event_id' => (string) $seed['event']->id,
+                'ticket_id' => $seed['tickets'][1]->ticket_id,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'checked_in');
+
+        $audit = \App\Models\AuditLog::where('action', 'manual_check_in')
+            ->where('target_id', $seed['tickets'][1]->id)
+            ->first();
+        $this->assertNotNull($audit);
+        $this->assertNotEmpty($audit->metadata);
+    }
+
+    public function test_export_camel_case_include_no_shows_and_csv_formula_escaped(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 4);
+
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->postJson('/api/tickets/' . $seed['tickets'][0]->id . '/check-in', [])
+            ->assertOk();
+
+        $response = $this->actingAs($seed['staff'], 'sanctum')
+            ->getJson('/api/venue/check-in/export/' . $seed['event']->id . '?format=json&includeNoShows=1');
+        $response->assertOk();
+        $this->assertSame(4, $response->json('data.total_records'));
+
+        $seed['tickets'][1]->updateQuietly([
+            'attendee_name' => '=2+5+cmd|calc',
+            'status' => 'checked_in',
+            'checked_in' => true,
+            'checked_in_at' => now(),
+        ]);
+
+        $csv = $this->actingAs($seed['staff'], 'sanctum')
+            ->getJson('/api/venue/check-in/export/' . $seed['event']->id . '?format=csv');
+        $csv->assertOk();
+        $content = $csv->streamedContent();
+        $this->assertStringContainsString("'=2+5+cmd|calc", $content);
+        $this->assertStringNotContainsString("\n=2+5+cmd|calc", $content);
+    }
+
+    public function test_offline_sync_deduplicates_local_entries(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 3);
+        $seed['event']->update(['start_datetime' => now()->subMinutes(10)->toDateTimeString()]);
+
+        $local = ['ticket_id' => $seed['tickets'][0]->id, 'checked_in_at' => now()->subMinutes(2)->toDateTimeString()];
+
+        $response = $this->actingAs($seed['staff'], 'sanctum')
+            ->postJson('/api/venue/check-in/offline-sync', [
+                'event_id' => (string) $seed['event']->id,
+                'local_check_ins' => [$local, $local],
+            ]);
+
+        $response->assertOk()
+            ->assertJsonPath('data.synced', 1)
+            ->assertJsonPath('data.conflicts', 0);
+        $this->assertCount(1, $response->json('data.results'));
+    }
+
+    public function test_offline_sync_is_rate_limited(): void
+    {
+        \Illuminate\Support\Facades\RateLimiter::for('venue-offline-sync', fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(10)->by($request->user()?->id ?: $request->ip()));
+
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 1);
+
+        for ($i = 0; $i < 10; $i++) {
+            $this->actingAs($seed['staff'], 'sanctum')
+                ->postJson('/api/venue/check-in/offline-sync', [
+                    'event_id' => (string) $seed['event']->id,
+                    'local_check_ins' => [],
+                ])
+                ->assertOk();
+        }
+
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->postJson('/api/venue/check-in/offline-sync', [
+                'event_id' => (string) $seed['event']->id,
+                'local_check_ins' => [],
+            ])
+            ->assertStatus(429);
+    }
+
+    public function test_bulk_check_in_100_tickets(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 100);
+        $ids = array_map(fn ($t) => $t->id, $seed['tickets']);
+
+        $response = $this->actingAs($seed['staff'], 'sanctum')
+            ->postJson('/api/venue/check-in/bulk', [
+                'event_id' => (string) $seed['event']->id,
+                'ticket_ids' => $ids,
+            ]);
+
+        $response->assertOk()
+            ->assertJsonPath('data.success_count', 100)
+            ->assertJsonPath('data.failure_count', 0);
+        $this->assertSame(1, $seed['tickets'][99]->fresh()->qr_code_scanned_count);
     }
 }
