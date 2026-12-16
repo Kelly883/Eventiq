@@ -284,6 +284,11 @@ class TicketPurgeTest extends TestCase
             $table->integer('qr_code_scanned_count')->default(0);
             $table->timestamp('last_qr_scan_at')->nullable();
             $table->timestamp('first_scanned_at')->nullable();
+            // Mirror production columns (2026_09_23_000001, 2026_12_15_000001).
+            $table->string('qr_nonce', 64)->nullable();
+            $table->string('sync_status')->default('pending');
+            $table->timestamp('device_checked_in_at')->nullable();
+            $table->string('device_scan_id', 64)->nullable();
             $table->timestamps();
 
             $table->foreign('order_id')->references('id')->on('orders')->onDelete('cascade');

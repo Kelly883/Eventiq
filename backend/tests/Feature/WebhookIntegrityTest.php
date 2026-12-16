@@ -530,6 +530,14 @@ class WebhookIntegrityTest extends TestCase
             $table->timestamp('last_qr_scan_at')->nullable();
             $table->timestamp('first_scanned_at')->nullable();
             $table->string('refund_status')->nullable();
+            // Mirror production columns added after this schema was copied:
+            // qr_nonce/sync_status (2026_09_23_000001) and device check-in
+            // columns (2026_12_15_000001). Webhook fulfilment writes
+            // qr_nonce when generating the ticket QR code.
+            $table->string('qr_nonce', 64)->nullable();
+            $table->string('sync_status')->default('pending');
+            $table->timestamp('device_checked_in_at')->nullable();
+            $table->string('device_scan_id', 64)->nullable();
             $table->timestamps();
 
             $table->foreign('order_id')->references('id')->on('orders')->nullOnDelete();
