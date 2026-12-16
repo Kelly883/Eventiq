@@ -71,3 +71,11 @@ Schedule::command('refunds:reconcile --hours=12')
     ->twiceDaily()
     ->name('refunds:reconcile')
     ->withoutOverlapping();
+
+// Settlement generation: daily run settles the last completed period
+// per policy frequency (hold days respected). Idempotent — re-runs
+// and overlapping periods never double-pay (see SettlementService).
+Schedule::command('payouts:generate-settlements')
+    ->dailyAt('04:00')
+    ->name('payouts:generate-settlements')
+    ->withoutOverlapping();

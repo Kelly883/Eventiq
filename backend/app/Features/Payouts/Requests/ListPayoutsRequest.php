@@ -44,6 +44,7 @@ class ListPayoutsRequest extends FormRequest
             Payout::STATUS_PROCESSING,
             Payout::STATUS_COMPLETED,
             Payout::STATUS_FAILED,
+            Payout::STATUS_CANCELLED,
         ]);
 
         return [
@@ -69,7 +70,7 @@ class ListPayoutsRequest extends FormRequest
             'per_page.max'   => 'The per_page may not be greater than 100.',
             'sort_by.in'     => 'The sort_by must be one of: createdAt, payoutAmount.',
             'sort_dir.in'    => 'The sort_dir must be one of: asc, desc.',
-            'status.in'      => 'The status must be one of: pending, calculated, approved, processing, completed, failed.',
+            'status.in'      => 'The status must be one of: pending, calculated, approved, processing, completed, failed, cancelled.',
             'start_date.date_format' => 'start_date must use the YYYY-MM-DD format.',
             'end_date.date_format'   => 'end_date must use the YYYY-MM-DD format.',
             'end_date.after_or_equal' => 'end_date must be on or after start_date.',

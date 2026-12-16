@@ -48,6 +48,8 @@ class OrganizerPayout extends Model
         'approved_by',
         'approved_at',
         'settlement_id',
+        'attempt_count',
+        'last_attempt_at',
     ];
 
     protected $casts = [
@@ -59,6 +61,8 @@ class OrganizerPayout extends Model
         'paid_at' => 'datetime',
         'approved_at' => 'datetime',
         'metadata' => 'array',
+        'attempt_count' => 'integer',
+        'last_attempt_at' => 'datetime',
     ];
 
     public function organizer(): BelongsTo

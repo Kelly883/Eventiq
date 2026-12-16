@@ -83,12 +83,18 @@ class PayoutListEndpointTest extends TestCase
         return [];
     }
 
+    private static int $payoutPeriodSequence = 0;
+
     private function makePayout(Organizer $organizer, array $overrides = []): Payout
     {
+        // Distinct period per payout: one active payout per
+        // organizer+period is enforced by a unique index.
+        $offset = self::$payoutPeriodSequence++ * 7;
+
         return Payout::factory()->create(array_merge([
             'organizer_id' => $organizer->id,
-            'settlement_period_start_date' => now()->subDays(14),
-            'settlement_period_end_date' => now()->subDays(7),
+            'settlement_period_start_date' => now()->subDays(14 + $offset),
+            'settlement_period_end_date' => now()->subDays(7 + $offset),
         ], $overrides));
     }
 
@@ -431,6 +437,7 @@ class PayoutListEndpointTest extends TestCase
             'currency' => 'USD',
             'payout_method' => 'bank_transfer',
             'status' => Payout::STATUS_COMPLETED,
+            'completed_at' => now(),
         ]);
 
         $response = $this->getJson('/api/organizer/payouts/list', $this->bearer($organizer))

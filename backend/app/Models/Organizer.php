@@ -126,9 +126,27 @@ class Organizer extends Model
         return $this->hasMany(\App\Features\Payment\Models\Transaction::class, 'organizer_id');
     }
 
+    /** Transfer execution records (Features\Payment). */
     public function payouts(): HasMany
     {
         return $this->hasMany(\App\Features\Payment\Models\OrganizerPayout::class);
+    }
+
+    /** Settlement ledger entries (Features\Payouts). */
+    public function settlementPayouts(): HasMany
+    {
+        return $this->hasMany(\App\Features\Payouts\Models\Payout::class);
+    }
+
+    public function settlementPolicies(): HasMany
+    {
+        return $this->hasMany(\App\Features\Payouts\Models\SettlementPolicy::class);
+    }
+
+    public function activeSettlementPolicy(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(\App\Features\Payouts\Models\SettlementPolicy::class)
+            ->where('is_active', true);
     }
 
     public function isPaystackConnected(): bool

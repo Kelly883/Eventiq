@@ -2,14 +2,37 @@
 
 namespace App\Features\Payouts\Models;
 
+use App\Features\Payouts\Support\Money;
+use App\Models\Organizer;
+use Database\Factories\SettlementPolicyFactory;
+use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
 
 class SettlementPolicy extends Model
 {
     use HasFactory;
+
+    protected static function newFactory(): Factory
+    {
+        return SettlementPolicyFactory::new();
+    }
+
+    public $incrementing = false;
+    protected $keyType = 'string';
+
+    protected static function boot()
+    {
+        parent::boot();
+        static::creating(function ($model) {
+            if (empty($model->{$model->getKeyName()})) {
+                $model->{$model->getKeyName()} = (string) Str::uuid();
+            }
+        });
+    }
 
     protected $fillable = [
         'organizer_tier',
@@ -38,6 +61,16 @@ class SettlementPolicy extends Model
         'allowed_payout_methods' => 'array',
         'requires_approval' => 'boolean',
         'is_active' => 'boolean',
+        'payout_hold_days' => 'integer',
+        'max_retries' => 'integer',
+    ];
+
+    protected $attributes = [
+        'organizer_tier' => 'standard',
+        'payout_frequency' => 'weekly',
+        'requires_approval' => true,
+        'is_active' => true,
+        'max_retries' => 3,
     ];
 
     public const FREQUENCY_DAILY = 'daily';
@@ -46,9 +79,14 @@ class SettlementPolicy extends Model
     public const FREQUENCY_MONTHLY = 'monthly';
     public const FREQUENCY_ON_DEMAND = 'on_demand';
 
+    public function organizer(): BelongsTo
+    {
+        return $this->belongsTo(Organizer::class);
+    }
+
     public function payouts(): HasMany
     {
-        return $this->hasMany(Payout::class);
+        return $this->hasMany(Payout::class, 'settlement_policy_id');
     }
 
     public function scopeActive($query)
@@ -61,19 +99,71 @@ class SettlementPolicy extends Model
         return $query->where('organizer_tier', $tier);
     }
 
-    public function canAutoApprove(float $amount): bool
+    /**
+     * Resolve the policy for an organizer: their own active policy
+     * first, then the active tier policy (organizer_id null), then
+     * any active 'standard' tier policy.
+     */
+    public static function resolveFor(Organizer $organizer): ?static
     {
-        return $amount <= (float) $this->auto_approve_threshold;
+        return static::active()->where('organizer_id', $organizer->id)->first()
+            ?? static::active()->whereNull('organizer_id')
+                ->where('organizer_tier', $organizer->tier ?? 'standard')->first()
+            ?? static::active()->whereNull('organizer_id')
+                ->where('organizer_tier', 'standard')->first();
     }
 
-    public function calculatePlatformFee(float $amount): float
+    /**
+     * Auto-approval rules:
+     * - inactive policy or non-positive amount: never;
+     * - requires_approval = false: always;
+     * - requires_approval with null threshold: never (manual only);
+     * - otherwise amount <= threshold (boundary inclusive).
+     */
+    public function canAutoApprove(string|int|float $amount): bool
     {
-        return ($amount * (float) $this->platform_commission_percentage) / 100;
+        if (!$this->is_active || !Money::isPositive(Money::normalize($amount))) {
+            return false;
+        }
+        if (!$this->requires_approval) {
+            return true;
+        }
+        if ($this->auto_approve_threshold === null) {
+            return false;
+        }
+        return Money::compare(Money::normalize($amount), (string) $this->auto_approve_threshold) <= 0;
     }
 
-    public function meetsMinimumPayout(float $amount): bool
+    /** Decimal-string platform fee, rounded half-up to 2dp. */
+    public function calculatePlatformFee(string|int|float $amount): string
     {
-        return $amount >= (float) $this->minimum_payout_threshold;
+        return Money::percent(Money::normalize($amount), $this->platform_commission_percentage ?? 0);
+    }
+
+    public function meetsMinimumPayout(string|int|float $amount): bool
+    {
+        return Money::compare(Money::normalize($amount), (string) ($this->minimum_payout_threshold ?? 0)) >= 0;
+    }
+
+    public function snapshot(): array
+    {
+        return [
+            'settlement_policy_id' => $this->id,
+            'organizer_tier' => $this->organizer_tier,
+            'platform_commission_percentage' => (string) $this->platform_commission_percentage,
+            'processing_fee_percentage' => (string) $this->processing_fee_percentage,
+            'tax_withholding_percentage' => $this->tax_withholding_percentage !== null
+                ? (string) $this->tax_withholding_percentage : null,
+            'payout_frequency' => $this->payout_frequency,
+            'minimum_payout_threshold' => (string) $this->minimum_payout_threshold,
+            'payout_hold_days' => $this->payout_hold_days,
+            'requires_approval' => (bool) $this->requires_approval,
+            'auto_approve_threshold' => $this->auto_approve_threshold !== null
+                ? (string) $this->auto_approve_threshold : null,
+            'max_retries' => $this->max_retries,
+            'retry_backoff_multiplier' => (string) $this->retry_backoff_multiplier,
+            'allowed_payout_methods' => $this->allowed_payout_methods,
+        ];
     }
 
     public function getFrequencyLabel(): string

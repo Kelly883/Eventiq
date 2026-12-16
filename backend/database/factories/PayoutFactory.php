@@ -2,10 +2,10 @@
 
 namespace Database\Factories;
 
+use App\Features\Payouts\Enums\PayoutStatus;
 use App\Features\Payouts\Models\Payout;
 use App\Models\Organizer;
 use Illuminate\Database\Eloquent\Factories\Factory;
-use Illuminate\Support\Str;
 
 /**
  * @extends Factory<Payout>
@@ -14,47 +14,66 @@ class PayoutFactory extends Factory
 {
     protected $model = Payout::class;
 
+    private static int $periodSequence = 0;
+
     public function definition(): array
     {
+        // Distinct period per instance: one active payout per
+        // organizer+period is a unique index.
+        $offset = self::$periodSequence++ * 7;
+
         return [
-            'id'                           => (string) Str::uuid(),
-            'organizer_id'                 => Organizer::factory(),
-            'settlement_period_start_date' => now()->subDays(14),
-            'settlement_period_end_date'   => now()->subDays(7),
-            'gross_revenue'                => $this->faker->randomFloat(2, 1000, 10000),
-            'refunds_deducted'             => $this->faker->randomFloat(2, 0, 500),
-            'net_revenue'                  => $this->faker->randomFloat(2, 500, 9500),
-            'platform_commission_percentage' => 10.00,
-            'platform_commission_amount'      => $this->faker->randomFloat(2, 50, 1000),
-            'processing_fee_percentage'       => 2.50,
-            'processing_fee_amount'           => $this->faker->randomFloat(2, 10, 250),
-            'tax_withholding_percentage'      => 0.00,
-            'tax_withholding_amount'          => 0.00,
-            'payout_amount'                   => $this->faker->randomFloat(2, 100, 9000),
-            'currency'                        => 'USD',
-            'payout_method'                   => $this->faker->randomElement(['bank_transfer', 'paystack', 'flutterwave']),
-            'status'                          => Payout::STATUS_COMPLETED,
-            'completed_at'                    => now(),
+            'organizer_id' => Organizer::factory(),
+            'settlement_period_start_date' => now()->subDays(14 + $offset)->startOfDay(),
+            'settlement_period_end_date' => now()->subDays(8 + $offset)->endOfDay(),
+            'gross_revenue' => '10000.00',
+            'refunds_deducted' => '0.00',
+            'net_revenue' => '10000.00',
+            'platform_commission_percentage' => '10.00',
+            'platform_commission_amount' => '1000.00',
+            'processing_fee_percentage' => '2.50',
+            'processing_fee_amount' => '250.00',
+            'tax_withholding_percentage' => '0.00',
+            'tax_withholding_amount' => '0.00',
+            'payout_amount' => '8750.00',
+            'currency' => 'NGN',
+            'payout_method' => 'bank_transfer',
+            'status' => PayoutStatus::Pending,
         ];
     }
 
     public function pending(): self
     {
-        return $this->state(['status' => Payout::STATUS_PENDING, 'completed_at' => null]);
+        return $this->state(['status' => PayoutStatus::Pending]);
     }
 
-    public function processing(): self
+    public function calculated(): self
     {
-        return $this->state(['status' => Payout::STATUS_PROCESSING, 'completed_at' => null]);
+        return $this->state(['status' => PayoutStatus::Calculated, 'calculated_at' => now()]);
     }
 
     public function approved(): self
     {
-        return $this->state(['status' => Payout::STATUS_APPROVED, 'completed_at' => null]);
+        return $this->state(['status' => PayoutStatus::Approved, 'approved_at' => now()]);
+    }
+
+    public function processing(): self
+    {
+        return $this->state(['status' => PayoutStatus::Processing, 'processing_started_at' => now()]);
+    }
+
+    public function completed(): self
+    {
+        return $this->state(['status' => PayoutStatus::Completed, 'completed_at' => now()]);
     }
 
     public function failed(): self
     {
-        return $this->state(['status' => Payout::STATUS_FAILED, 'completed_at' => null]);
+        return $this->state(['status' => PayoutStatus::Failed, 'failure_reason' => 'Gateway error']);
+    }
+
+    public function cancelled(): self
+    {
+        return $this->state(['status' => PayoutStatus::Cancelled, 'cancelled_at' => now()]);
     }
 }

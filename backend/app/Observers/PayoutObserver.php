@@ -2,6 +2,7 @@
 
 namespace App\Observers;
 
+use App\Features\Payouts\Enums\PayoutStatus;
 use App\Features\Payouts\Models\Payout;
 use App\Services\AdminDashboardCacheService;
 
@@ -9,7 +10,7 @@ class PayoutObserver
 {
     public function created(Payout $payout): void
     {
-        if ($payout->status === Payout::STATUS_FAILED) {
+        if ($payout->status === PayoutStatus::Failed) {
             AdminDashboardCacheService::invalidateAlerts();
         }
         AdminDashboardCacheService::invalidateOverview();
@@ -17,7 +18,7 @@ class PayoutObserver
 
     public function updated(Payout $payout): void
     {
-        if ($payout->status === Payout::STATUS_FAILED) {
+        if ($payout->status === PayoutStatus::Failed) {
             AdminDashboardCacheService::invalidateAlerts();
         }
         AdminDashboardCacheService::invalidateOverview();

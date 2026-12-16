@@ -3,31 +3,32 @@
 namespace App\Features\Payouts\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
+/**
+ * Manual settlement creation by an admin. Amounts are computed by
+ * the controller from gross/refunds + policy percentages; callers
+ * cannot set status or approval fields.
+ */
 class StorePayoutRequest extends FormRequest
 {
     public function authorize()
     {
-        return $this->user()->hasRole('admin');
+        return $this->user()?->hasRole('admin') || $this->user()?->hasRole('super-admin');
     }
 
     public function rules()
     {
         return [
-            'organizer_id' => ['required', 'exists:organizers,id'],
-            'event_id' => ['required', 'exists:events,id'],
-            'settlement_policy_id' => ['required', 'exists:settlement_policies,id'],
-            'amount' => ['required', 'numeric', 'min:0'],
-            'currency' => ['sometimes', 'string', 'max:3'],
-            'payout_method' => ['required', 'string', 'in:bank_transfer,paystack,flutterwave'],
+            'organizer_id' => ['required', 'integer', 'exists:organizers,id'],
+            'settlement_policy_id' => ['sometimes', 'nullable', 'uuid', 'exists:settlement_policies,id'],
+            'settlement_period_start_date' => ['required', 'date'],
+            'settlement_period_end_date' => ['required', 'date', 'after_or_equal:settlement_period_start_date'],
+            'gross_revenue' => ['required', 'numeric', 'min:0'],
+            'refunds_deducted' => ['sometimes', 'numeric', 'min:0'],
+            'currency' => ['sometimes', 'string', 'size:3'],
+            'payout_method' => ['sometimes', Rule::in(['bank_transfer', 'paystack', 'flutterwave'])],
             'notes' => ['sometimes', 'nullable', 'string', 'max:1000'],
-            'calculation' => ['sometimes', 'array'],
-            'calculation.total_revenue' => ['required_with:calculation', 'numeric', 'min:0'],
-            'calculation.platform_fee' => ['required_with:calculation', 'numeric', 'min:0'],
-            'calculation.organizer_share' => ['required_with:calculation', 'numeric', 'min:0'],
-            'calculation.tax_amount' => ['sometimes', 'numeric', 'min:0'],
-            'calculation.refund_amount' => ['sometimes', 'numeric', 'min:0'],
-            'calculation.breakdown' => ['sometimes', 'array'],
         ];
     }
 }
