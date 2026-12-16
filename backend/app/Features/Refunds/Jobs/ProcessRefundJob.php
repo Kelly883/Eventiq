@@ -2,18 +2,29 @@
 
 namespace App\Features\Refunds\Jobs;
 
-use App\Features\Refunds\Models\RefundRequest;
 use App\Features\Compliance\Services\AuditLogService;
+use App\Features\Refunds\Enums\RefundStatusEnum;
+use App\Features\Refunds\Models\RefundRequest;
 use App\Services\PaymentGatewayService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
+/**
+ * Processes an approved (or previously failed) refund through the
+ * payment gateway.
+ *
+ * Claim is atomic: a single conditional UPDATE moves approved|failed
+ * -> processing and increments processing_attempts; only the worker
+ * that wins the update calls the gateway, so concurrent jobs cannot
+ * double-refund. Gateway idempotency is keyed by the refund request
+ * (see PaymentGatewayService::processRefund). Queue retries re-enter
+ * from 'failed' until config('refunds.max_processing_attempts').
+ */
 class ProcessRefundJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
@@ -22,94 +33,104 @@ class ProcessRefundJob implements ShouldQueue
     public $backoff = 60;
     public $timeout = 120;
 
-    /**
-     * Create a new job instance.
-     */
     public function __construct(
         public string $refundRequestId
     ) {}
 
-    /**
-     * Execute the job.
-     */
     public function handle(): void
     {
-        // Prevent concurrent processing of the same refund request
-        // Using pessimistic locking on the refund request record
-        $refundRequest = DB::transaction(function () {
-            // Lock the refund request row to prevent race conditions
-            $request = RefundRequest::where('id', $this->refundRequestId)
-                ->where('status', 'approved')
-                ->lockForUpdate()
-                ->first();
+        $maxAttempts = (int) config('refunds.max_processing_attempts', 3);
 
-            if (!$request) {
-                // Request not found or already processed (status not approved)
-                return null;
-            }
+        $claimed = RefundRequest::where('id', $this->refundRequestId)
+            ->whereIn('status', [RefundStatusEnum::APPROVED->value, RefundStatusEnum::FAILED->value])
+            ->where('processing_attempts', '<', $maxAttempts)
+            ->update([
+                'status' => RefundStatusEnum::PROCESSING->value,
+                'processing_started_at' => now(),
+                'processing_attempts' => DB::raw('processing_attempts + 1'),
+                'updated_at' => now(),
+            ]);
 
-            return $request;
-        });
-
-        if (!$refundRequest) {
-            Log::info("ProcessRefundJob: Refund request {$this->refundRequestId} not found or already processed");
+        if ($claimed === 0) {
+            Log::info("ProcessRefundJob: refund {$this->refundRequestId} not claimable (not approved/failed, already processing/completed, or attempt cap reached)");
             return;
         }
 
-        // Update status to processing
-        $refundRequest->update([
-            'status' => 'processing',
-            'processing_started_at' => now(),
-        ]);
+        $refundRequest = RefundRequest::findOrFail($this->refundRequestId);
 
         try {
-            // Process the refund through the payment gateway
-            $paymentGatewayService = app(PaymentGatewayService::class);
-            $result = $paymentGatewayService->processRefund($refundRequest->id);
+            $result = app(PaymentGatewayService::class)->processRefund($refundRequest->id);
 
-            // Update to completed
-            DB::transaction(function () use ($refundRequest, $result) {
-                $refundRequest->update([
-                    'status' => 'completed',
+            RefundRequest::where('id', $this->refundRequestId)
+                ->where('status', RefundStatusEnum::PROCESSING->value)
+                ->update([
+                    'status' => RefundStatusEnum::COMPLETED->value,
                     'completed_at' => now(),
-                    'payment_gateway_refund_id' => $result['id'] ?? $result['refund_id'] ?? null,
-                    'payment_gateway_response' => $result,
+                    'payment_gateway_refund_id' => $result['id'] ?? $result['refund_id'] ?? $refundRequest->payment_gateway_refund_id,
+                    'payment_gateway_response' => json_encode($result),
+                    'updated_at' => now(),
                 ]);
-            });
 
+            $this->markTicketRefunded($refundRequest);
             $this->logAudit('refund.completed', 'Refund successfully processed through payment gateway');
-
         } catch (\Throwable $e) {
             Log::error("ProcessRefundJob failed for refund request {$this->refundRequestId}: " . $e->getMessage(), [
                 'exception' => $e,
             ]);
 
-            // Update status to failed for tracking
-            DB::transaction(function () use ($e) {
-                RefundRequest::where('id', $this->refundRequestId)
-                    ->where('status', 'processing')
-                    ->update([
-                        'status' => 'failed',
-                        'payment_gateway_response' => json_encode([
-                            'error' => $e->getMessage(),
-                            'failed_at' => now()->toDateTimeString(),
-                        ]),
-                    ]);
-            });
+            RefundRequest::where('id', $this->refundRequestId)
+                ->where('status', RefundStatusEnum::PROCESSING->value)
+                ->update([
+                    'status' => RefundStatusEnum::FAILED->value,
+                    'payment_gateway_response' => json_encode([
+                        'error' => $e->getMessage(),
+                        'failed_at' => now()->toDateTimeString(),
+                    ]),
+                    'updated_at' => now(),
+                ]);
 
             $this->logAudit('refund.failed', 'Refund processing failed: ' . $e->getMessage());
 
-            // Re-throw to trigger retry mechanism
-            throw $e;
+            // Re-throw for queue retry while attempts remain; the retry
+            // re-claims from 'failed'. Once the cap is hit, stop retrying.
+            if ($refundRequest->fresh()->processing_attempts < $maxAttempts) {
+                throw $e;
+            }
+        }
+    }
+
+    private function markTicketRefunded(RefundRequest $refundRequest): void
+    {
+        try {
+            $ticket = $refundRequest->ticket;
+            if ($ticket && $ticket->status === 'valid') {
+                $attrs = ['status' => 'void'];
+                if (\Illuminate\Support\Facades\Schema::hasColumn('tickets', 'refund_status')) {
+                    $attrs['refund_status'] = 'refunded';
+                }
+                $ticket->forceFill($attrs)->save();
+            }
+            // Order is only marked refunded when every ticket on it is
+            // void/refunded; partial refunds leave the order completed.
+            $order = $refundRequest->order;
+            if ($order && $order->status === 'completed'
+                && !$order->tickets()->where('status', 'valid')->exists()) {
+                $order->forceFill(['status' => 'refunded'])->save();
+            }
+        } catch (\Throwable $e) {
+            Log::warning('ProcessRefundJob: ticket/order status update failed: ' . $e->getMessage());
         }
     }
 
     private function logAudit(string $action, string $message): void
     {
-        $auditLogService = app(AuditLogService::class);
-        $auditLogService->log($action, 'refund_request', $this->refundRequestId, [
-            'message' => $message,
-            'processed_at' => now()->toDateTimeString(),
-        ]);
+        try {
+            app(AuditLogService::class)->log($action, 'refund_request', $this->refundRequestId, [
+                'message' => $message,
+                'processed_at' => now()->toDateTimeString(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('ProcessRefundJob: audit log failed: ' . $e->getMessage());
+        }
     }
 }

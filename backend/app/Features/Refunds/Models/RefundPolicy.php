@@ -18,23 +18,17 @@ class RefundPolicy extends Model
     protected $keyType = 'string';
 
     protected $fillable = [
-        'event_id',
-        'organizer_id',
-        'refund_window_days',
-        'refund_percentage_before_event',
-        'refund_percentage_after_event_start',
-        'allow_refunds_after_event_start',
-        'processing_time_business_days',
-        'allowed_refund_methods',
-        'requires_approval',
-        'auto_approve_threshold',
-        'max_refunds_per_user',
-        'refund_reasons',
-        'cancellation_policy',
-        'is_active',
+        'event_id', 'organizer_id', 'description', 'refund_window_days',
+        'refund_percentage_before_event', 'refund_percentage_after_event_start',
+        'allow_refunds_after_event_start', 'processing_time_business_days',
+        'allowed_refund_methods', 'requires_approval', 'auto_approve_threshold',
+        'max_refunds_per_user', 'refund_reasons', 'cancellation_policy', 'is_active',
     ];
 
     protected $casts = [
+        'refund_window_days' => 'integer',
+        'processing_time_business_days' => 'integer',
+        'max_refunds_per_user' => 'integer',
         'refund_percentage_before_event' => 'decimal:2',
         'refund_percentage_after_event_start' => 'decimal:2',
         'auto_approve_threshold' => 'decimal:2',
@@ -45,36 +39,48 @@ class RefundPolicy extends Model
         'refund_reasons' => 'array',
     ];
 
-    /**
-     * Create a new factory instance for the model.
-     */
     public static function newFactory()
     {
         return \Database\Factories\RefundPolicyFactory::new();
     }
 
-    public function event(): BelongsTo
-    {
-        return $this->belongsTo(Event::class);
-    }
+    public function event(): BelongsTo { return $this->belongsTo(Event::class); }
+    public function organizer(): BelongsTo { return $this->belongsTo(Organizer::class); }
+    public function refundRequests(): HasMany { return $this->hasMany(RefundRequest::class, 'refund_policy_id'); }
 
-    public function organizer(): BelongsTo
+    /** Frozen copy of the terms applied to a refund request. */
+    public function snapshot(): array
     {
-        return $this->belongsTo(Organizer::class);
-    }
-
-    public function refundRequests(): HasMany
-    {
-        return $this->hasMany(RefundRequest::class, 'event_id');
+        return [
+            'refund_policy_id' => $this->id,
+            'refund_window_days' => $this->refund_window_days,
+            'refund_percentage_before_event' => $this->refund_percentage_before_event,
+            'refund_percentage_after_event_start' => $this->refund_percentage_after_event_start,
+            'allow_refunds_after_event_start' => (bool) $this->allow_refunds_after_event_start,
+            'processing_time_business_days' => $this->processing_time_business_days,
+            'allowed_refund_methods' => $this->allowed_refund_methods,
+            'refund_reasons' => $this->refund_reasons,
+            'max_refunds_per_user' => $this->max_refunds_per_user,
+            'captured_at' => now()->toIso8601String(),
+        ];
     }
 
     public function getFormattedWindowAttribute(): string
     {
-        return "Refunds allowed within {$this->refund_window_days} days";
+        $days = $this->refund_window_days;
+        if ($days === null) {
+            return 'Refunds allowed until the event starts';
+        }
+        return 'Refunds allowed within ' . $days . ' ' . ($days === 1 ? 'day' : 'days') . ' of purchase';
     }
 
     public function scopeActive($query)
     {
         return $query->where('is_active', true);
+    }
+
+    public function scopeForEvent($query, string|int $eventId)
+    {
+        return $query->where('event_id', $eventId);
     }
 }

@@ -155,6 +155,23 @@ class Event extends Model
         return $this->hasOne(AnalyticsEventsMetric::class);
     }
 
+    public function refundRequests(): HasMany
+    {
+        return $this->hasMany(\App\Features\Refunds\Models\RefundRequest::class);
+    }
+
+    public function refundPolicies(): HasMany
+    {
+        return $this->hasMany(\App\Features\Refunds\Models\RefundPolicy::class);
+    }
+
+    public function activeRefundPolicy(): HasOne
+    {
+        return $this->hasOne(\App\Features\Refunds\Models\RefundPolicy::class)
+            ->where('is_active', true)
+            ->latestOfMany();
+    }
+
     public function scopeWhereNotDeleted($query)
     {
         return $query->whereNull('deleted_at');

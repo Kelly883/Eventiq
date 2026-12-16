@@ -10,27 +10,34 @@ interface CheckResult {
   extraInTs: string[];
 }
 
-const BACKEND_ENUMS_DIR = join(process.cwd(), '../backend/app/Features/Compliance/Enums');
-const TS_FILE = join(process.cwd(), 'src/features/compliance/types/audit.ts');
+interface EnumGroup {
+  backendDir: string;
+  tsFile: string;
+  enums: Record<string, string>; // PHP enum name => TS union type name
+}
 
-const ENUM_MAP: Record<string, { tsTypeName: string; tsUnionName: string }> = {
-  AuditLogAction: {
-    tsTypeName: 'AuditLogAction',
-    tsUnionName: 'AuditLogAction',
+const ENUM_GROUPS: EnumGroup[] = [
+  {
+    backendDir: join(process.cwd(), '../backend/app/Features/Compliance/Enums'),
+    tsFile: join(process.cwd(), 'src/features/compliance/types/audit.ts'),
+    enums: {
+      AuditLogAction: 'AuditLogAction',
+      AuditLogTargetType: 'AuditLogTargetType',
+      AuditLogStatus: 'AuditLogStatus',
+      ComplianceClassification: 'ComplianceClassification',
+    },
   },
-  AuditLogTargetType: {
-    tsTypeName: 'AuditLogTargetType',
-    tsUnionName: 'AuditLogTargetType',
+  {
+    backendDir: join(process.cwd(), '../backend/app/Features/Refunds/Enums'),
+    tsFile: join(process.cwd(), 'src/features/refunds/types/enums.ts'),
+    enums: {
+      RefundStatusEnum: 'RefundStatus',
+      RefundReasonEnum: 'RefundReason',
+      RefundMethodEnum: 'RefundMethod',
+      RefundAppealStatusEnum: 'AppealStatus',
+    },
   },
-  AuditLogStatus: {
-    tsTypeName: 'AuditLogStatus',
-    tsUnionName: 'AuditLogStatus',
-  },
-  ComplianceClassification: {
-    tsTypeName: 'ComplianceClassification',
-    tsUnionName: 'ComplianceClassification',
-  },
-};
+];
 
 function extractPhpEnumCases(filePath: string): string[] {
   const content = readFileSync(filePath, 'utf-8');
@@ -70,34 +77,36 @@ function extractTsUnionCases(tsContent: string, typeName: string): string[] {
 
 function checkEnumSync(): CheckResult[] {
   const results: CheckResult[] = [];
-  const tsContent = readFileSync(TS_FILE, 'utf-8');
 
-  const phpFiles = readdirSync(BACKEND_ENUMS_DIR)
-    .filter((file) => file.endsWith('.php'))
-    .map((file) => join(BACKEND_ENUMS_DIR, file));
+  for (const group of ENUM_GROUPS) {
+    const tsContent = readFileSync(group.tsFile, 'utf-8');
+    const phpFiles = readdirSync(group.backendDir)
+      .filter((file) => file.endsWith('.php'))
+      .map((file) => join(group.backendDir, file));
 
-  for (const [phpEnumName, { tsTypeName }] of Object.entries(ENUM_MAP)) {
-    const phpFile = phpFiles.find((f) => f.endsWith(`${phpEnumName}.php`));
+    for (const [phpEnumName, tsTypeName] of Object.entries(group.enums)) {
+      const phpFile = phpFiles.find((f) => f.endsWith(`${phpEnumName}.php`));
 
-    if (!phpFile) {
-      console.error(`Missing PHP enum file for: ${phpEnumName}`);
-      process.exit(1);
+      if (!phpFile) {
+        console.error(`Missing PHP enum file for: ${phpEnumName}`);
+        process.exit(1);
+      }
+
+      const phpCases = extractPhpEnumCases(phpFile);
+      const tsCases = extractTsUnionCases(tsContent, tsTypeName);
+
+      const missingInTs = phpCases.filter((c) => !tsCases.includes(c));
+      const extraInTs = tsCases.filter((c) => !phpCases.includes(c));
+
+      results.push({
+        passed: missingInTs.length === 0 && extraInTs.length === 0,
+        enumName: phpEnumName,
+        phpCases,
+        tsCases,
+        missingInTs,
+        extraInTs,
+      });
     }
-
-    const phpCases = extractPhpEnumCases(phpFile);
-    const tsCases = extractTsUnionCases(tsContent, tsTypeName);
-
-    const missingInTs = phpCases.filter((c) => !tsCases.includes(c));
-    const extraInTs = tsCases.filter((c) => !phpCases.includes(c));
-
-    results.push({
-      passed: missingInTs.length === 0 && extraInTs.length === 0,
-      enumName: phpEnumName,
-      phpCases,
-      tsCases,
-      missingInTs,
-      extraInTs,
-    });
   }
 
   return results;

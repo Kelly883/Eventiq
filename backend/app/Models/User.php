@@ -198,6 +198,16 @@ class User extends Authenticatable
         return $this->hasMany(PasswordResetToken::class, 'userId');
     }
 
+    public function refundRequests(): HasMany
+    {
+        return $this->hasMany(\App\Features\Refunds\Models\RefundRequest::class);
+    }
+
+    public function refundAppeals(): HasMany
+    {
+        return $this->hasMany(\App\Features\Refunds\Models\RefundAppeal::class);
+    }
+
     public function hasRole(string $roleName): bool
     {
         if ($this->relationLoaded('roleRelation') && $this->roleRelation !== null && $this->roleRelation->name === $roleName) {

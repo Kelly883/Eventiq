@@ -2,28 +2,29 @@
 
 namespace App\Features\Refunds\Services;
 
+use App\Features\Checkout\Models\Payment;
 use App\Features\Checkout\Models\Ticket;
 use App\Features\Compliance\Services\AuditLogService;
 use App\Features\Fraud\Models\FraudEvent;
+use App\Features\Refunds\Enums\RefundAppealStatusEnum;
 use App\Features\Refunds\Enums\RefundMethodEnum;
-use App\Features\Refunds\Enums\RefundReasonEnum;
+use App\Features\Refunds\Enums\RefundStatusEnum;
 use App\Features\Refunds\Jobs\ProcessRefundJob;
+use App\Features\Refunds\Models\RefundAppeal;
 use App\Features\Refunds\Models\RefundPolicy;
 use App\Features\Refunds\Models\RefundRequest;
-use App\Mail\RefundStatusUpdated;
 use App\Mail\RefundRequested;
-use App\Services\PaymentGatewayService;
-use Illuminate\Support\Facades\Bus;
+use App\Mail\RefundRequestedOrganizer;
+use App\Mail\RefundStatusUpdated;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
-use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 
 class RefundService
 {
     public function __construct(
-        private PaymentGatewayService $paymentGatewayService,
         private AuditLogService $auditLogService
     ) {
     }
@@ -31,9 +32,14 @@ class RefundService
     /**
      * Request a refund for a ticket.
      *
-     * Supports guest tickets (user_id can be null) by verifying order email.
-     * Validates payment method for original_payment_method refund method.
-     * Supports idempotency keys for safe retries.
+     * Guest tickets (tickets.user_id null) are verified against the
+     * attendee/order email; the authenticated caller still needs an
+     * account (route is behind bearer auth) but the refund row itself
+     * is stored with user_id = null and guest_email set.
+     *
+     * Idempotency: replaying the same key returns the original request.
+     * The key is accepted via the X-Idempotency-Key header or the
+     * idempotency_key body field (header wins).
      */
     public function requestRefund(
         string $userId,
@@ -43,37 +49,36 @@ class RefundService
         ?string $explanation = null,
         ?string $idempotencyKey = null,
         ?string $guestEmail = null
-    ): RefundRequest
-    {
-        $ticket = Ticket::with(['order', 'ticketTier', 'event.organizer.user'])->findOrFail($ticketId);
+    ): RefundRequest {
+        // Fast-path idempotent replay (also re-checked under lock below).
+        if ($idempotencyKey) {
+            $existing = RefundRequest::where('idempotency_key', $idempotencyKey)->first();
+            if ($existing) {
+                return $existing;
+            }
+        }
 
-        // Handle guest tickets (user_id can be null in tickets table)
+        $ticket = Ticket::with(['order.items', 'ticketTier', 'event.organizer.user'])->findOrFail($ticketId);
         $isGuestTicket = $ticket->user_id === null;
 
-        // Ownership check - handle guest tickets
-        if (!$isGuestTicket && $ticket->user_id !== $userId) {
+        if (!$isGuestTicket && (string) $ticket->user_id !== $userId) {
             throw new \RuntimeException('This ticket does not belong to you.', 403);
         }
 
-        // For guest tickets, verify ownership via order email
-        if ($isGuestTicket && $guestEmail) {
-            $ticketEmail = $ticket->attendee_email ?? $ticket->order->billing_email ?? null;
-            if ($ticketEmail && !strcasecmp($ticketEmail, $guestEmail)) {
+        if ($isGuestTicket) {
+            $ticketEmail = $ticket->attendee_email ?? $ticket->order?->billing_email;
+            if (!$guestEmail || !$ticketEmail || strcasecmp($ticketEmail, $guestEmail) !== 0) {
                 throw new \RuntimeException('Guest ticket email mismatch.', 403);
             }
         }
 
-        // Ticket status check
-        if (!in_array($ticket->status, ['valid'])) {
+        if ($ticket->status !== 'valid') {
             throw new \RuntimeException('This ticket is not eligible for refund. Current status: ' . $ticket->status, 403);
         }
 
-        // Fraud check - block refunds for fraud-flagged tickets or orders
         $fraudEvent = FraudEvent::where(function ($q) use ($ticketId, $ticket) {
-            $q->where('ticket_id', $ticketId)
-                ->orWhere('order_id', $ticket->order_id);
-        })
-            ->where('status', 'auto_blocked')
+            $q->where('ticket_id', $ticketId)->orWhere('order_id', $ticket->order_id);
+        })->where('status', 'auto_blocked')
             ->where('created_at', '>', now()->subDays(30))
             ->first();
 
@@ -81,168 +86,263 @@ class RefundService
             throw new \RuntimeException('This ticket is not eligible for refund due to a fraud investigation.', 403);
         }
 
-        // Refund window check
         $event = $ticket->event;
-        $policy = RefundPolicy::where('event_id', $event->id)->where('is_active', true)->first();
+        $policy = RefundPolicy::where('event_id', $event->id)->where('is_active', true)
+            ->latest('created_at')->first();
+
+        $this->enforcePolicy($policy, $ticket, $reason, $refundMethod, $isGuestTicket ? null : $userId, $guestEmail);
+
+        try {
+            return DB::transaction(function () use ($userId, $ticketId, $reason, $refundMethod, $explanation, $ticket, $event, $policy, $idempotencyKey, $isGuestTicket, $guestEmail) {
+                if ($idempotencyKey) {
+                    $existingIdempotent = RefundRequest::where('idempotency_key', $idempotencyKey)
+                        ->lockForUpdate()->first();
+                    if ($existingIdempotent) {
+                        return $existingIdempotent;
+                    }
+                }
+
+                $existing = RefundRequest::where('ticket_id', $ticketId)
+                    ->whereIn('status', RefundStatusEnum::activeValues())
+                    ->lockForUpdate()->first();
+                if ($existing) {
+                    throw new \RuntimeException('A refund request for this ticket is already in progress.', 409);
+                }
+
+                if ($refundMethod === RefundMethodEnum::ORIGINAL_PAYMENT_METHOD->value && $ticket->order) {
+                    $userModel = $isGuestTicket ? null : \App\Models\User::find($userId);
+                    if ($userModel && !$userModel->hasPaymentMethod()) {
+                        throw new \RuntimeException('Cannot issue refund to original payment: no valid payment method on file. Choose ' . RefundMethodEnum::STORE_CREDIT->value . ' or ' . RefundMethodEnum::ALTERNATIVE_PAYMENT_METHOD->value . '.', 422);
+                    }
+                    if (!$ticket->order->payment_gateway || !$ticket->order->gateway_transaction_id) {
+                        throw new \RuntimeException('Cannot process refund to original payment: no gateway transaction found.', 422);
+                    }
+                }
+
+                $originalAmount = $this->amountPaidForTicket($ticket);
+                $refundPercentage = $policy ? (float) $policy->refund_percentage_before_event : 100.00;
+                if ($event->start_datetime->isPast() && $policy && $policy->refund_percentage_after_event_start !== null) {
+                    $refundPercentage = (float) $policy->refund_percentage_after_event_start;
+                }
+                $refundAmount = round($originalAmount * ($refundPercentage / 100), 2);
+
+                $requiresApproval = $policy ? (bool) $policy->requires_approval : true;
+                $autoApproveThreshold = $policy?->auto_approve_threshold;
+                $status = (!$requiresApproval || ($autoApproveThreshold !== null && $refundAmount <= (float) $autoApproveThreshold))
+                    ? RefundStatusEnum::APPROVED : RefundStatusEnum::PENDING;
+
+                $payment = $ticket->order
+                    ? Payment::where('order_id', $ticket->order_id)
+                        ->where('status', 'success')->orderByDesc('created_at')->first()
+                    : null;
+
+                $refundRequest = RefundRequest::create([
+                    'ticket_id' => $ticketId,
+                    'order_id' => $ticket->order_id,
+                    'user_id' => $isGuestTicket ? null : $userId,
+                    'guest_email' => $isGuestTicket ? $guestEmail : null,
+                    'event_id' => $event->id,
+                    'refund_policy_id' => $policy?->id,
+                    'policy_version_id' => $policy ? (string) $policy->id : null,
+                    'policy_snapshot' => $policy?->snapshot(),
+                    'payment_id' => $payment?->id,
+                    'original_amount' => $originalAmount,
+                    'refund_amount' => $refundAmount,
+                    'refund_percentage' => $refundPercentage,
+                    'requested_amount' => $refundAmount,
+                    'currency' => $ticket->order?->currency ?? $event->currency ?? 'NGN',
+                    'reason' => $reason,
+                    'explanation' => $explanation,
+                    'refund_method' => $refundMethod,
+                    'status' => $status,
+                    'reference_number' => 'REF-' . strtoupper(Str::random(10)),
+                    'expected_processing_days' => $policy ? $policy->processing_time_business_days : 3,
+                    'idempotency_key' => $idempotencyKey,
+                ]);
+
+                $this->auditLogService->log('refund.requested', 'refund_request', $refundRequest->id, [
+                    'ticket_id' => $ticketId,
+                    'original_amount' => $originalAmount,
+                    'refund_amount' => $refundAmount,
+                    'refund_percentage' => $refundPercentage,
+                    'status' => $status->value,
+                    'refund_method' => $refundMethod,
+                    'is_guest_ticket' => $isGuestTicket,
+                ], $isGuestTicket ? null : $userId);
+
+                if ($status === RefundStatusEnum::APPROVED) {
+                    ProcessRefundJob::dispatch($refundRequest->id);
+                }
+
+                $recipientEmail = $ticket->attendee_email ?? $guestEmail ?? $ticket->user?->email;
+                if ($recipientEmail) {
+                    try {
+                        Mail::to($recipientEmail)->queue(new RefundRequested($refundRequest));
+                    } catch (\Throwable $e) {
+                        Log::warning('Failed to queue refund requested email: ' . $e->getMessage());
+                    }
+                }
+                try {
+                    $organizerEmail = $event->organizer?->email;
+                    if ($organizerEmail) {
+                        Mail::to($organizerEmail)->queue(new RefundRequestedOrganizer($refundRequest));
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning('Failed to queue organizer refund notification: ' . $e->getMessage());
+                }
+
+                return $refundRequest;
+            });
+        } catch (QueryException $e) {
+            // Concurrent duplicate (partial unique index) or idempotency race:
+            // surface as a friendly conflict / replay, never a 500.
+            if ($idempotencyKey) {
+                $existing = RefundRequest::where('idempotency_key', $idempotencyKey)->first();
+                if ($existing) {
+                    return $existing;
+                }
+            }
+            if ($this->isUniqueViolation($e)) {
+                throw new \RuntimeException('A refund request for this ticket is already in progress.', 409);
+            }
+            throw $e;
+        }
+    }
+
+    private function enforcePolicy(?RefundPolicy $policy, Ticket $ticket, string $reason, string $refundMethod, ?string $userId, ?string $guestEmail): void
+    {
+        $event = $ticket->event;
 
         if ($event->start_datetime->isPast() && (!$policy || !$policy->allow_refunds_after_event_start)) {
             throw new \RuntimeException('The event has already started and refunds are not allowed after the event begins.', 403);
         }
 
-        // Duplicate check — use lockForUpdate for race condition protection
-        return DB::transaction(function () use ($userId, $ticketId, $reason, $refundMethod, $explanation, $ticket, $event, $policy, $idempotencyKey, $isGuestTicket) {
-            // Check for existing refund with same idempotency key (for safe retries)
-            if ($idempotencyKey) {
-                $existingIdempotent = RefundRequest::where('idempotency_key', $idempotencyKey)
-                    ->lockForUpdate()
-                    ->first();
+        if (!$policy) {
+            return;
+        }
 
-                if ($existingIdempotent) {
-                    return $existingIdempotent;
-                }
+        if ($policy->refund_window_days !== null && $ticket->order?->created_at) {
+            $deadline = $ticket->order->created_at->copy()->addDays((int) $policy->refund_window_days);
+            if (now()->greaterThan($deadline)) {
+                throw new \RuntimeException(
+                    "The refund window for this event ({$policy->refund_window_days} days from purchase) has closed.",
+                    403
+                );
             }
+        }
 
-            $existing = RefundRequest::where('ticket_id', $ticketId)
-                ->whereIn('status', ['pending', 'approved', 'processing'])
-                ->lockForUpdate()
-                ->first();
+        if (!empty($policy->allowed_refund_methods)
+            && !in_array($refundMethod, $policy->allowed_refund_methods, true)) {
+            throw new \RuntimeException(
+                'Refund method "' . $refundMethod . '" is not allowed for this event. Allowed methods: '
+                . implode(', ', $policy->allowed_refund_methods),
+                422
+            );
+        }
 
-            if ($existing) {
-                throw new \RuntimeException('A refund request for this ticket is already in progress.', 409);
+        if (!empty($policy->refund_reasons)
+            && !in_array($reason, $policy->refund_reasons, true)) {
+            throw new \RuntimeException(
+                'Refund reason "' . $reason . '" is not allowed for this event. Allowed reasons: '
+                . implode(', ', $policy->refund_reasons),
+                422
+            );
+        }
+
+        if ($policy->max_refunds_per_user !== null) {
+            $count = RefundRequest::where('event_id', $event->id)
+                ->whereIn('status', [...RefundStatusEnum::activeValues(), RefundStatusEnum::COMPLETED->value])
+                ->when($userId, fn ($q) => $q->where('user_id', $userId))
+                ->when(!$userId && $guestEmail, fn ($q) => $q->where('guest_email', $guestEmail))
+                ->count();
+            if ($count >= (int) $policy->max_refunds_per_user) {
+                throw new \RuntimeException(
+                    "You have reached the maximum number of refunds ({$policy->max_refunds_per_user}) for this event.",
+                    403
+                );
             }
-
-            // Validate refund_method against policy allowed methods
-            if ($policy && !empty($policy->allowed_refund_methods)) {
-                if (!in_array($refundMethod, $policy->allowed_refund_methods)) {
-                    throw new \RuntimeException('Refund method "' . $refundMethod . '" is not allowed for this event. Allowed methods: ' . implode(', ', $policy->allowed_refund_methods), 422);
-                }
-            }
-
-            // Payment method validation for original_payment_method refund method
-            if ($refundMethod === RefundMethodEnum::ORIGINAL_PAYMENT_METHOD->value && $ticket->order) {
-                $userModel = $isGuestTicket ? null : app('App\Models\User')->find($userId);
-                if ($userModel && !$userModel->hasPaymentMethod()) {
-                    throw new \RuntimeException('Cannot issue refund to original payment: no valid payment method on file. Choose ' . RefundMethodEnum::STORE_CREDIT->value . ' or ' . RefundMethodEnum::ALTERNATIVE_PAYMENT_METHOD->value . '.', 422);
-                }
-                if (!$ticket->order->payment_gateway || !$ticket->order->gateway_transaction_id) {
-                    throw new \RuntimeException('Cannot process refund to original payment: no gateway transaction found.', 422);
-                }
-            }
-
-            // Calculate refund amount based on policy
-            $originalAmount = $ticket->ticketTier->price ?? $ticket->order->total_amount ?? 0;
-            $refundPercentage = $policy ? $policy->refund_percentage_before_event : 100.00;
-
-            // If event started, check if different percentage applies.
-            // Only override if the policy has an explicit after-event percentage;
-            // otherwise keep the before-event percentage as the safe default.
-            if ($event->start_datetime->isPast() && $policy && $policy->refund_percentage_after_event_start !== null) {
-                $refundPercentage = $policy->refund_percentage_after_event_start;
-            }
-
-            $refundAmount = round($originalAmount * ($refundPercentage / 100), 2);
-
-            // Determine if auto-approve
-            $requiresApproval = $policy ? $policy->requires_approval : true;
-            $autoApproveThreshold = $policy ? $policy->auto_approve_threshold : null;
-            $status = 'pending';
-
-            if (!$requiresApproval || ($autoApproveThreshold && $refundAmount <= $autoApproveThreshold)) {
-                $status = 'approved';
-            }
-
-            // Get expected processing days
-            $expectedProcessingDays = $policy ? $policy->processing_time_business_days : 3;
-
-            // Get policy version for audit trail (policy versioning)
-            $policyVersion = $policy ? $policy->version ?? null : null;
-
-            $refundRequest = RefundRequest::create([
-                'ticket_id' => $ticketId,
-                'order_id' => $ticket->order_id,
-                'user_id' => $isGuestTicket ? null : $userId,
-                'event_id' => $event->id,
-                'original_amount' => $originalAmount,
-                'refund_amount' => $refundAmount,
-                'refund_percentage' => $refundPercentage,
-                'requested_amount' => $refundAmount,
-                'reason' => $reason,
-                'explanation' => $explanation,
-                'refund_method' => $refundMethod,
-                'status' => $status,
-                'reference_number' => 'REF-' . strtoupper(Str::random(10)),
-                'expected_processing_days' => $expectedProcessingDays,
-                'idempotency_key' => $idempotencyKey,
-                'policy_version_id' => $policyVersion,
-            ]);
-
-            $this->auditLogService->log('refund.requested', 'refund_request', $refundRequest->id, [
-                'ticket_id' => $ticketId,
-                'original_amount' => $originalAmount,
-                'refund_amount' => $refundAmount,
-                'refund_percentage' => $refundPercentage,
-                'status' => $status,
-                'refund_method' => $refundMethod,
-                'is_guest_ticket' => $isGuestTicket,
-            ], $isGuestTicket ? null : $userId);
-
-            // For auto-approved refunds, queue the gateway processing
-            if ($status === 'approved') {
-                ProcessRefundJob::dispatch($refundRequest->id);
-            }
-
-            // Send email notification to user
-            $recipientEmail = $ticket->attendee_email ?? $ticket->user?->email;
-            if ($recipientEmail) {
-                try {
-                    Mail::to($recipientEmail)
-                        ->queue(new RefundRequested($refundRequest));
-                } catch (\Throwable $e) {
-                    Log::warning('Failed to queue refund requested email: ' . $e->getMessage());
-                }
-            }
-
-            // Send notification to organizer
-            try {
-                $organizerEmail = $event->organizer?->email;
-                if ($organizerEmail) {
-                    Mail::to($organizerEmail)
-                        ->queue(new \App\Mail\RefundRequestedOrganizer($refundRequest));
-                }
-            } catch (\Throwable $e) {
-                Log::warning('Failed to queue organizer refund notification: ' . $e->getMessage());
-            }
-
-            return $refundRequest;
-        });
+        }
     }
 
     /**
-     * Approve a pending refund request, then queue processing through the payment gateway.
+     * Amount actually paid for this ticket. The order item's unit price
+     * is scaled by total/subtotal so discounts, tax and fees are shared
+     * proportionally; falls back to tier price, then order total split
+     * across its tickets. (Per-ticket paid amount is not stored directly.)
      */
-    public function approve(string $refundRequestId, int $adminUserId, ?float $approvedAmount, ?string $adminNotes = null): RefundRequest
+    private function amountPaidForTicket(Ticket $ticket): float
     {
-        $refundRequest = RefundRequest::findOrFail($refundRequestId);
+        $order = $ticket->order;
+        $item = $order?->items?->firstWhere('ticket_tier_id', $ticket->ticket_tier_id)
+            ?? $order?->items?->first();
 
-        $previousStatus = $refundRequest->status;
+        if ($item && (float) $item->unit_price > 0) {
+            $unit = (float) $item->unit_price;
+            $subtotal = (float) ($order->subtotal ?? 0);
+            if ($subtotal > 0 && (float) $order->total_amount > 0) {
+                $unit = $unit * ((float) $order->total_amount / $subtotal);
+            }
+            return round($unit, 2);
+        }
 
-        // Update to approved status
-        $refundRequest->update([
-            'status' => 'approved',
-            'approved_amount' => $approvedAmount ?? $refundRequest->refund_amount,
-            'admin_notes' => $adminNotes,
-            'reviewed_at' => now(),
-            'reviewed_by' => $adminUserId,
-            'approved_at' => now(),
-            'approved_by' => $adminUserId,
-        ]);
+        if ($ticket->ticketTier && (float) $ticket->ticketTier->price > 0) {
+            return round((float) $ticket->ticketTier->price, 2);
+        }
 
-        // Queue the gateway processing asynchronously
+        if ($order && (float) $order->total_amount > 0) {
+            $ticketCount = max(1, $order->tickets()->count());
+            return round((float) $order->total_amount / $ticketCount, 2);
+        }
+
+        return 0.0;
+    }
+
+    /**
+     * Approve a pending refund request, then queue gateway processing.
+     * Only pending requests can be approved (appealed requests return to
+     * pending). Approved amount must be > 0 and <= the refund amount.
+     */
+    public function approve(string $refundRequestId, string $adminUserId, ?float $approvedAmount = null, ?string $adminNotes = null): RefundRequest
+    {
+        $refundRequest = DB::transaction(function () use ($refundRequestId, $adminUserId, $approvedAmount, $adminNotes) {
+            $refundRequest = RefundRequest::where('id', $refundRequestId)->lockForUpdate()->firstOrFail();
+
+            if ($refundRequest->status !== RefundStatusEnum::PENDING) {
+                throw new \RuntimeException(
+                    "Only pending refund requests can be approved (current status: {$refundRequest->status->value}).",
+                    422
+                );
+            }
+
+            $amount = $approvedAmount ?? (float) $refundRequest->refund_amount;
+            $cap = (float) $refundRequest->refund_amount;
+            if ($amount <= 0 || $amount > $cap) {
+                throw new \RuntimeException(
+                    "Approved amount must be greater than 0 and no more than the refund amount ({$cap}).",
+                    422
+                );
+            }
+
+            $refundRequest->forceFill([
+                'status' => RefundStatusEnum::APPROVED,
+                'approved_amount' => $amount,
+                'admin_notes' => $adminNotes,
+                'reviewed_at' => now(),
+                'reviewed_by' => $adminUserId,
+                'approved_at' => now(),
+                'approved_by' => $adminUserId,
+            ])->save();
+
+            $this->resolvePendingAppeals($refundRequest, RefundAppealStatusEnum::APPROVED, $adminUserId, $adminNotes);
+
+            return $refundRequest;
+        });
+
         ProcessRefundJob::dispatch($refundRequest->id);
 
         $this->auditLogService->log('refund.approved', 'refund_request', $refundRequest->id, [
-            'previous_status' => $previousStatus,
-            'status' => 'approved',
+            'previous_status' => RefundStatusEnum::PENDING->value,
+            'status' => RefundStatusEnum::APPROVED->value,
             'approved_amount' => $refundRequest->approved_amount,
             'processing_queued' => true,
         ], $adminUserId);
@@ -250,73 +350,155 @@ class RefundService
         return $refundRequest->fresh();
     }
 
-    public function reject(string $refundRequestId, int $adminUserId, string $adminNotes): RefundRequest
+    public function reject(string $refundRequestId, string $adminUserId, string $adminNotes): RefundRequest
     {
-        $refundRequest = RefundRequest::findOrFail($refundRequestId);
+        $refundRequest = DB::transaction(function () use ($refundRequestId, $adminUserId, $adminNotes) {
+            $refundRequest = RefundRequest::where('id', $refundRequestId)->lockForUpdate()->firstOrFail();
 
-        $previousStatus = $refundRequest->status;
+            if ($refundRequest->status !== RefundStatusEnum::PENDING) {
+                throw new \RuntimeException(
+                    "Only pending refund requests can be rejected (current status: {$refundRequest->status->value}).",
+                    422
+                );
+            }
 
-        $refundRequest->update([
-            'status' => 'rejected',
-            'rejection_reason' => $adminNotes,
-            'admin_notes' => $adminNotes,
-            'reviewed_at' => now(),
-            'reviewed_by' => $adminUserId,
-        ]);
+            $refundRequest->forceFill([
+                'status' => RefundStatusEnum::REJECTED,
+                'rejection_reason' => $adminNotes,
+                'admin_notes' => $adminNotes,
+                'reviewed_at' => now(),
+                'reviewed_by' => $adminUserId,
+            ])->save();
+
+            $this->resolvePendingAppeals($refundRequest, RefundAppealStatusEnum::REJECTED, $adminUserId, $adminNotes);
+
+            return $refundRequest;
+        });
 
         $this->auditLogService->log('refund.rejected', 'refund_request', $refundRequest->id, [
-            'previous_status' => $previousStatus,
-            'status' => 'rejected',
+            'previous_status' => RefundStatusEnum::PENDING->value,
+            'status' => RefundStatusEnum::REJECTED->value,
         ], $adminUserId);
 
-        // Send refund rejected email
         $this->sendStatusEmail($refundRequest);
-
-        return $refundRequest;
-    }
-
-    /**
-     * Appeal a rejected refund request.
-     */
-    public function appeal(string $refundRequestId, string $userId, string $appealReason): RefundRequest
-    {
-        $refundRequest = RefundRequest::findOrFail($refundRequestId);
-
-        if ($refundRequest->user_id !== $userId) {
-            throw new \RuntimeException('This refund request does not belong to you.', 403);
-        }
-
-        if ($refundRequest->status !== 'rejected') {
-            throw new \RuntimeException('Only rejected refund requests can be appealed.', 422);
-        }
-
-        if ($refundRequest->appeal_count >= 3) {
-            throw new \RuntimeException('Maximum number of appeals (3) reached.', 422);
-        }
-
-        $refundRequest->update([
-            'status' => 'pending',
-            'appeal_count' => $refundRequest->appeal_count + 1,
-            'last_appeal_at' => now(),
-        ]);
-
-        $this->auditLogService->log('refund.appealed', 'refund_request', $refundRequest->id, [
-            'appeal_count' => $refundRequest->appeal_count,
-            'appeal_reason' => $appealReason,
-        ], $userId);
 
         return $refundRequest->fresh();
     }
 
+    private function resolvePendingAppeals(RefundRequest $refundRequest, RefundAppealStatusEnum $status, string $adminUserId, ?string $notes): void
+    {
+        if (!\Illuminate\Support\Facades\Schema::hasTable('refund_appeals')) {
+            return;
+        }
+        $refundRequest->appeals()
+            ->where('status', RefundAppealStatusEnum::PENDING->value)
+            ->update([
+                'status' => $status->value,
+                'reviewed_by' => $adminUserId,
+                'review_notes' => $notes,
+                'reviewed_at' => now(),
+            ]);
+    }
+
     /**
-     * Send status update email to the refund requester.
+     * Appeal a rejected refund request. Creates a real RefundAppeal row
+     * and returns the request to pending for re-review. Limited to
+     * config('refunds.max_appeals') appeals within
+     * config('refunds.appeal_deadline_days') days of the rejection.
+     * Guest requests are matched by guest_email instead of user_id.
      */
+    public function appeal(string $refundRequestId, string $userId, string $appealReason, ?string $guestEmail = null): RefundRequest
+    {
+        return DB::transaction(function () use ($refundRequestId, $userId, $appealReason, $guestEmail) {
+            $refundRequest = RefundRequest::where('id', $refundRequestId)->lockForUpdate()->firstOrFail();
+
+            $isOwner = $refundRequest->user_id !== null
+                ? (string) $refundRequest->user_id === $userId
+                : ($guestEmail !== null && $refundRequest->guest_email !== null
+                    && strcasecmp($refundRequest->guest_email, $guestEmail) === 0);
+            if (!$isOwner) {
+                throw new \RuntimeException('This refund request does not belong to you.', 403);
+            }
+
+            if ($refundRequest->status !== RefundStatusEnum::REJECTED) {
+                throw new \RuntimeException('Only rejected refund requests can be appealed.', 422);
+            }
+
+            $maxAppeals = (int) config('refunds.max_appeals', 3);
+            if ($refundRequest->appeal_count >= $maxAppeals) {
+                throw new \RuntimeException("Maximum number of appeals ({$maxAppeals}) reached.", 422);
+            }
+
+            $deadline = $refundRequest->appealDeadline();
+            if ($deadline && now()->greaterThan($deadline)) {
+                throw new \RuntimeException(
+                    'The appeal deadline (' . config('refunds.appeal_deadline_days', 14)
+                    . ' days from rejection) has passed.',
+                    422
+                );
+            }
+
+            RefundAppeal::create([
+                'refund_request_id' => $refundRequest->id,
+                'user_id' => $refundRequest->user_id,
+                'appeal_reason' => $appealReason,
+                'status' => RefundAppealStatusEnum::PENDING,
+            ]);
+
+            $refundRequest->forceFill([
+                'status' => RefundStatusEnum::PENDING,
+                'appeal_count' => $refundRequest->appeal_count + 1,
+                'last_appeal_at' => now(),
+            ])->save();
+
+            $this->auditLogService->log('refund.appealed', 'refund_request', $refundRequest->id, [
+                'appeal_count' => $refundRequest->appeal_count,
+                'appeal_reason' => $appealReason,
+            ], $refundRequest->user_id);
+
+            return $refundRequest->fresh();
+        });
+    }
+
+    /**
+     * Re-queue a failed refund for gateway processing (admin retry).
+     * The job claims failed -> processing atomically; attempts are capped.
+     */
+    public function retryProcessing(string $refundRequestId, string $adminUserId): RefundRequest
+    {
+        $refundRequest = RefundRequest::findOrFail($refundRequestId);
+
+        if ($refundRequest->status !== RefundStatusEnum::FAILED) {
+            throw new \RuntimeException(
+                "Only failed refund requests can be retried (current status: {$refundRequest->status->value}).",
+                422
+            );
+        }
+        if ($refundRequest->processing_attempts >= (int) config('refunds.max_processing_attempts', 3)) {
+            throw new \RuntimeException('Maximum processing attempts reached for this refund.', 422);
+        }
+
+        ProcessRefundJob::dispatch($refundRequest->id);
+
+        $this->auditLogService->log('refund.retry_requested', 'refund_request', $refundRequest->id, [
+            'processing_attempts' => $refundRequest->processing_attempts,
+        ], $adminUserId);
+
+        return $refundRequest;
+    }
+
+    private function isUniqueViolation(QueryException $e): bool
+    {
+        return in_array((string) $e->getCode(), ['23000', '23505'], true)
+            || str_contains($e->getMessage(), 'UNIQUE constraint')
+            || str_contains($e->getMessage(), 'Duplicate entry');
+    }
+
     private function sendStatusEmail(RefundRequest $refundRequest): void
     {
         try {
             $ticket = $refundRequest->ticket;
-            $email = $ticket?->attendee_email ?? $refundRequest->user?->email;
-
+            $email = $ticket?->attendee_email ?? $refundRequest->guest_email ?? $refundRequest->user?->email;
             if ($email) {
                 Mail::to($email)->queue(new RefundStatusUpdated($refundRequest));
             }

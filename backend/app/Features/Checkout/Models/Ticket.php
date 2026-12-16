@@ -142,6 +142,11 @@ class Ticket extends Model
         return $this->hasMany(\App\Features\Fraud\Models\FraudEvent::class, 'ticket_id');
     }
 
+    public function refundRequests(): HasMany
+    {
+        return $this->hasMany(\App\Features\Refunds\Models\RefundRequest::class);
+    }
+
     public function scopeWithFraudEvents($query)
     {
         return $query->with('fraudEvents');

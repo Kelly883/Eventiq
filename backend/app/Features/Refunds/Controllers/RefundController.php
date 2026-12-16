@@ -2,10 +2,13 @@
 
 namespace App\Features\Refunds\Controllers;
 
+use App\Features\Refunds\Models\RefundRequest;
+use App\Features\Refunds\Requests\StoreRefundAppealRequest;
 use App\Features\Refunds\Requests\StoreRefundRequest;
 use App\Features\Refunds\Resources\RefundRequestResource;
 use App\Features\Refunds\Services\RefundService;
 use App\Http\Controllers\Controller;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 
 class RefundController extends Controller
@@ -14,12 +17,12 @@ class RefundController extends Controller
     {
     }
 
-    /**
-     * POST /api/refunds/request
-     */
+    /** POST /api/refunds/request */
     public function requestRefund(StoreRefundRequest $request): JsonResponse
     {
-        $idempotencyKey = $request->header('X-Idempotency-Key');
+        // Idempotency key: header wins, body field is the fallback.
+        $idempotencyKey = $request->header('X-Idempotency-Key')
+            ?? $request->validated('idempotency_key');
 
         try {
             $refundRequest = $this->refundService->requestRefund(
@@ -28,52 +31,62 @@ class RefundController extends Controller
                 $request->validated('reason'),
                 $request->validated('refund_method'),
                 $request->validated('explanation'),
-                $idempotencyKey
+                $idempotencyKey,
+                $request->validated('guest_email')
             );
-        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+        } catch (ModelNotFoundException $e) {
             return response()->json(['message' => 'Ticket not found.'], 404);
         } catch (\RuntimeException $e) {
-            $code = $e->getCode() >= 400 && $e->getCode() < 600 ? $e->getCode() : 422;
-            return response()->json(['message' => $e->getMessage()], $code);
+            return $this->runtimeError($e);
         }
 
-        return (new RefundRequestResource($refundRequest))
+        return (new RefundRequestResource($refundRequest->loadMissing(['ticket.event', 'appeals'])))
             ->response()
             ->setStatusCode(201);
     }
 
-    /**
-     * GET /api/refunds/status/{id}
-     */
+    /** GET /api/refunds/status/{id} (owner or guest-email match) */
     public function getStatus(string $id)
     {
-        $refundRequest = RefundRequest::where('id', $id)
-            ->where('user_id', request()->user()->id)
+        $user = request()->user();
+        $guestEmail = request()->query('guest_email');
+
+        $refundRequest = RefundRequest::with(['ticket.event', 'appeals'])
+            ->where('id', $id)
+            ->where(function ($q) use ($user, $guestEmail) {
+                $q->where('user_id', $user->id);
+                if ($guestEmail) {
+                    $q->orWhere('guest_email', $guestEmail);
+                }
+            })
             ->firstOrFail();
 
         return new RefundRequestResource($refundRequest);
     }
 
-    /**
-     * POST /api/refunds/{id}/appeal
-     */
-    public function appeal(string $id, \Illuminate\Http\Request $request): JsonResponse
+    /** POST /api/refunds/{id}/appeal */
+    public function appeal(string $id, StoreRefundAppealRequest $request)
     {
-        $validated = $request->validate([
-            'reason' => ['required', 'string', 'max:1000'],
-        ]);
-
         try {
             $refundRequest = $this->refundService->appeal(
                 $id,
                 $request->user()->id,
-                $validated['reason']
+                $request->validated('reason'),
+                $request->validated('guest_email')
             );
+        } catch (ModelNotFoundException $e) {
+            return response()->json(['message' => 'Refund request not found.'], 404);
         } catch (\RuntimeException $e) {
-            $code = $e->getCode() >= 400 && $e->getCode() < 600 ? $e->getCode() : 422;
-            return response()->json(['message' => $e->getMessage()], $code);
+            return $this->runtimeError($e);
         }
 
-        return new RefundRequestResource($refundRequest);
+        return new RefundRequestResource($refundRequest->loadMissing(['ticket.event', 'appeals']));
+    }
+
+    private function runtimeError(\RuntimeException $e): JsonResponse
+    {
+        $code = $e->getCode() >= 400 && $e->getCode() < 600 ? $e->getCode() : 422;
+
+        return response()->json(['message' => $e->getMessage()], $code);
     }
 }

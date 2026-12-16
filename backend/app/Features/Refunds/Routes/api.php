@@ -19,4 +19,5 @@ Route::middleware(['bearer', 'role:admin'])->prefix('admin/refunds')->group(func
     Route::get('/', [AdminRefundController::class, 'index']);
     Route::put('/{id}/approve', [AdminRefundController::class, 'approve']);
     Route::put('/{id}/reject', [AdminRefundController::class, 'reject']);
+    Route::post('/{id}/retry', [AdminRefundController::class, 'retry']);
 });

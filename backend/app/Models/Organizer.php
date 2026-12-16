@@ -84,6 +84,11 @@ class Organizer extends Model
         return $this->hasMany(Event::class);
     }
 
+    public function refundPolicies(): HasMany
+    {
+        return $this->hasMany(\App\Features\Refunds\Models\RefundPolicy::class);
+    }
+
     public function tickets(): HasManyThrough
     {
         return $this->hasManyThrough(

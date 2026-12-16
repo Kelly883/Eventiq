@@ -32,7 +32,7 @@ class RefundProcessingTest extends TestCase
             'Approved in integration test'
         );
 
-        $this->assertSame('completed', $result->status);
+        $this->assertSame('completed', $result->status->value);
 
         $this->assertDatabaseHas('refund_requests', [
             'id' => $seed['refund_request_id'],
@@ -163,7 +163,7 @@ class RefundProcessingTest extends TestCase
             'original_amount' => 5000.00,
             'refund_amount' => 5000.00,
             'refund_percentage' => 100.00,
-            'reason' => 'Unable to attend',
+            'reason' => 'personal_circumstances',
             'created_at' => $now,
             'updated_at' => $now,
         ]);
@@ -182,7 +182,7 @@ class RefundProcessingTest extends TestCase
             'refund_request_id' => $refundRequestId,
             'order_id' => $orderId,
             'ticket_id' => $ticketId,
-            'admin_user_id' => $adminUserId,
+            'admin_user_id' => (string) $adminUserId,
         ];
     }
 
@@ -344,7 +344,22 @@ class RefundProcessingTest extends TestCase
             $table->string('refund_method')->nullable();
             $table->integer('appeal_count')->default(0);
             $table->timestamp('last_appeal_at')->nullable();
+            // Mirror production columns (2026_12_16_000002 converge refund schema).
+            $table->unsignedBigInteger('event_id')->nullable();
+            $table->unsignedBigInteger('order_id')->nullable();
+            $table->string('refund_policy_id')->nullable();
+            $table->unsignedBigInteger('payment_id')->nullable();
+            $table->string('currency', 3)->default('NGN');
+            $table->string('guest_email')->nullable();
+            $table->json('policy_snapshot')->nullable();
+            $table->integer('processing_attempts')->default(0);
+            $table->string('explanation')->nullable();
+            $table->string('reference_number')->nullable();
+            $table->integer('expected_processing_days')->default(3);
+            $table->string('idempotency_key')->nullable();
+            $table->string('policy_version_id')->nullable();
             $table->timestamps();
+            $table->softDeletes();
         });
     }
 }

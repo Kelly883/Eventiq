@@ -130,6 +130,11 @@ class Payment extends Model
         return $this->belongsTo(\App\Features\Checkout\Models\Ticket::class);
     }
 
+    public function refundRequests(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(\App\Features\Refunds\Models\RefundRequest::class);
+    }
+
     public function isSuccessful(): bool
     {
         return $this->status === PaymentStatus::SUCCESS;

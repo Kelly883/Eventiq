@@ -75,7 +75,18 @@ class PaymentGatewayService
             throw new \RuntimeException("Refund request {$refundRequestId}: no gateway transaction identifier found.");
         }
 
-        $reason = (string) ($refundRequest->reason ?? '');
+        $reason = $refundRequest->reason instanceof \BackedEnum
+            ? $refundRequest->reason->value
+            : (string) ($refundRequest->reason ?? '');
+
+        // Idempotency: the refund request id is the gateway refund
+        // reference. If this payment was already refunded for this
+        // request (job retry after a crash post-gateway-call), do not
+        // call the gateway again.
+        if ($payment && ($payment->refund_reference ?? null) === $refundRequest->id
+            && $refundRequest->payment_gateway_refund_id) {
+            return $refundRequest->payment_gateway_response ?? ['id' => $refundRequest->payment_gateway_refund_id];
+        }
 
         try {
             $result = $this->resolveGateway($order->payment_gateway)->refund($gatewayTransactionId, $amount, $reason);
@@ -84,12 +95,34 @@ class PaymentGatewayService
             throw $e;
         }
 
-        $refundRequest->update([
+        $refundAttrs = [
             'payment_gateway_refund_id' => $this->parseRefundId($order->payment_gateway, $result),
             'payment_gateway_response' => $result,
-        ]);
+        ];
+        if (\Illuminate\Support\Facades\Schema::hasColumn('refund_requests', 'payment_id')) {
+            $refundAttrs['payment_id'] = $payment?->id ?? $refundRequest->payment_id;
+        }
+        $refundRequest->forceFill($refundAttrs)->save();
 
-        Payment::where('order_id', $order->id)->update(['status' => 'refunded']);
+        // Mark only the payment that funded this refund — not every
+        // payment on the order (partial / multi-ticket orders).
+        if ($payment) {
+            $refundedTotal = round((float) ($payment->refunded_amount ?? 0) + $amount, 2);
+            $fullyRefunded = $refundedTotal >= (float) $payment->amount;
+            $attrs = ['status' => $fullyRefunded ? 'refunded' : $payment->status];
+            foreach ([
+                'refunded_amount' => $refundedTotal,
+                'is_fully_refunded' => $fullyRefunded,
+                'refunded_at' => now(),
+                'refund_reference' => $refundRequest->id,
+                'refund_reason' => $reason,
+            ] as $col => $value) {
+                if (\Illuminate\Support\Facades\Schema::hasColumn('payments', $col)) {
+                    $attrs[$col] = $value;
+                }
+            }
+            $payment->forceFill($attrs)->save();
+        }
 
         return $result;
     }
