@@ -16,9 +16,9 @@ class PushNotificationController extends Controller
 
     public function preferences()
     {
-        $preferences = DeliveryPreferences::firstOrCreate(
-            ['user_id' => request()->user()->id]
-        );
+        // Restores a soft-deleted row instead of colliding with the
+        // unique user_id index (see DeliveryPreferences::firstOrCreateForUser).
+        $preferences = DeliveryPreferences::firstOrCreateForUser(request()->user()->id);
 
         // ->json(new JsonResource(...)) serializes WITHOUT the `data`
         // wrapper; the SPA api client reads response.data.data.* and the
@@ -32,9 +32,7 @@ class PushNotificationController extends Controller
 
     public function updatePreferences(Request $request)
     {
-        $preferences = DeliveryPreferences::firstOrCreate(
-            ['user_id' => $request->user()->id]
-        );
+        $preferences = DeliveryPreferences::firstOrCreateForUser($request->user()->id);
 
         $validated = $request->validate([
             'push_notifications_enabled' => ['boolean'],
@@ -76,18 +74,26 @@ class PushNotificationController extends Controller
         }
 
         $rendered = $template->render($validated['variables']);
+        $parts = $template->renderParts($validated['variables']);
 
         try {
-            $this->pushNotificationService->sendToUser(
+            // Send the RENDERED title/body (previously the raw template
+            // with literal {{placeholders}} was sent). This is an
+            // explicit test to the user's own devices, so it bypasses
+            // preference/quiet-hours/cap enforcement.
+            $result = $this->pushNotificationService->sendToUser(
                 $request->user()->id,
-                $template->title,
-                $template->body,
-                $validated['variables']
+                $parts['title'],
+                $parts['body'],
+                $validated['variables'],
+                type: $template->type,
+                bypassPreferences: true,
             );
 
             return response()->json([
                 'message' => 'Test notification sent successfully',
                 'rendered' => $rendered,
+                'result' => $result,
             ]);
         } catch (\Throwable $e) {
             Log::error('Push notification test failed: ' . $e->getMessage());

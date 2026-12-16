@@ -30,6 +30,10 @@ class PushNotificationHistory extends Model
 
     protected $casts = [
         'data' => 'array',
+        // gateway_response is a JSON column; without this cast, passing
+        // an array (as PushNotificationService does) throws
+        // "Array to string conversion" on insert.
+        'gateway_response' => 'array',
         'sent_at' => 'datetime',
         'delivered_at' => 'datetime',
         'opened_at' => 'datetime',

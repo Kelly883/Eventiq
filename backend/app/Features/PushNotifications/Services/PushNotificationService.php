@@ -2,17 +2,28 @@
 
 namespace App\Features\PushNotifications\Services;
 
+use App\Features\OfflineSync\Services\OfflineSyncEngine;
+use App\Features\PushNotifications\Models\DeliveryPreferences;
 use App\Features\PushNotifications\Models\PushNotificationDevice;
 use App\Features\PushNotifications\Models\PushNotificationHistory;
-use App\Features\OfflineSync\Services\OfflineSyncEngine;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 use Kreait\Firebase\Contract\Messaging;
 use Kreait\Firebase\Messaging\CloudMessage;
 use Kreait\Firebase\Messaging\Notification as FirebaseNotification;
 
 class PushNotificationService
 {
+    /**
+     * Why the most recent sendToToken() call was skipped due to user
+     * preferences ('preferences_disabled', 'type_disabled',
+     * 'quiet_hours', 'daily_cap'), or null when it was not skipped.
+     * sendToToken() keeps its bool return for backwards compatibility;
+     * sendToUser() reports skips distinctly in its result array.
+     */
+    public ?string $lastSkipReason = null;
+
     public function __construct(private ?Messaging $messaging)
     {
     }
@@ -22,83 +33,177 @@ class PushNotificationService
         return $this->messaging !== null;
     }
 
-    public function sendToToken(string $token, string $title, string $body, array $data = []): bool
-    {
+    /**
+     * Send a push to a single device token.
+     *
+     * When the token belongs to a known device/user, the user's
+     * DeliveryPreferences are enforced (master switch, per-$type
+     * toggle, quiet hours, daily cap) unless $bypassPreferences is
+     * set. Unknown tokens have no user, so no preferences apply; the
+     * history row is recorded with a null user_id.
+     *
+     * History recording is failure-safe: a history-write failure is
+     * logged and never masks or duplicates the actual send result.
+     */
+    public function sendToToken(
+        string $token,
+        string $title,
+        string $body,
+        array $data = [],
+        ?string $type = null,
+        bool $bypassPreferences = false,
+    ): bool {
+        $this->lastSkipReason = null;
+
+        $device = PushNotificationDevice::where('token_hash', hash('sha256', $token))
+            ->first();
+
+        if (! $bypassPreferences && $device) {
+            $skipReason = $this->preferenceSkipReason($device->user_id, $type ?? $this->inferType($data));
+            if ($skipReason !== null) {
+                $this->lastSkipReason = $skipReason;
+                Log::info('PushNotificationService::sendToToken skipped by preferences', [
+                    'user_id' => $device->user_id,
+                    'reason' => $skipReason,
+                ]);
+
+                return false;
+            }
+        }
+
         if (! $this->isConfigured()) {
             Log::warning('PushNotificationService::sendToToken skipped - Firebase not configured.');
             return false;
         }
 
-        $device = PushNotificationDevice::where('token_hash', hash('sha256', $token))
-            ->first();
-
         try {
             $message = CloudMessage::withTarget('token', $token)
                 ->withNotification(FirebaseNotification::create($title, $body))
-                ->withData($data);
+                ->withData($this->normalizeDataForFirebase($data));
 
             $this->messaging->send($message);
-
-            if ($device) {
-                $device->update(['last_used_at' => now()]);
-            }
-
-            PushNotificationHistory::create([
-                'user_id' => $device->user_id ?? null,
-                'device_id' => $device->id ?? null,
-                'title' => $title,
-                'body' => $body,
-                'data' => $data,
-                'status' => 'sent',
-                'sent_at' => now(),
-                'gateway_response' => ['provider' => 'firebase'],
-            ]);
-
-            return true;
         } catch (\Throwable $e) {
             Log::error('PushNotificationService::sendToToken failed: ' . $e->getMessage());
 
             if ($device) {
-                $device->recordError($e->getMessage());
+                $this->guarded(fn () => $device->recordError($e->getMessage()), 'record device error');
             }
 
-            PushNotificationHistory::create([
-                'user_id' => $device->user_id ?? null,
-                'device_id' => $device->id ?? null,
-                'title' => $title,
-                'body' => $body,
-                'data' => $data,
-                'status' => 'failed',
-                'sent_at' => now(),
-                'error_message' => $e->getMessage(),
-                'gateway_response' => ['provider' => 'firebase', 'error' => $e->getMessage()],
-            ]);
+            $this->recordHistory($device, $title, $body, $data, 'failed', $e->getMessage());
 
             return false;
         }
+
+        if ($device) {
+            $this->guarded(fn () => $device->update(['last_used_at' => now()]), 'mark device used');
+        }
+
+        $this->recordHistory($device, $title, $body, $data, 'sent');
+
+        return true;
     }
 
-    public function sendToUser(string $userId, string $title, string $body, array $data = []): array
-    {
+    /**
+     * Send a push to all of a user's active devices.
+     *
+     * Preferences policy:
+     * - No DeliveryPreferences record => send is allowed. Records are
+     *   only created lazily when the user opens the preferences
+     *   endpoint (nothing creates one at registration), and a fresh
+     *   record defaults to all-off; default-denying record-less users
+     *   would silently stop pushes for every existing user who never
+     *   opened that screen.
+     * - Record exists => master switch, per-type toggle (for known
+     *   types), quiet hours and the daily cap are enforced.
+     * - $bypassPreferences skips all of the above. Reserved for
+     *   explicit test sends (user testing their own device, admin
+     *   send-test), never for regular notifications.
+     *
+     * @return array{sent: int, failed: int, skipped: int, skip_reason: ?string, total_devices: int}
+     */
+    public function sendToUser(
+        string $userId,
+        string $title,
+        string $body,
+        array $data = [],
+        ?string $type = null,
+        bool $bypassPreferences = false,
+    ): array {
         $devices = PushNotificationDevice::where('user_id', $userId)
             ->whereNull('deleted_at')
             ->get();
 
-        $sent = 0;
-        $failed = 0;
+        $result = [
+            'sent' => 0,
+            'failed' => 0,
+            'skipped' => 0,
+            'skip_reason' => null,
+            'total_devices' => $devices->count(),
+        ];
 
-        foreach ($devices as $device) {
-            $token = $device->getDecryptedToken();
-            if ($this->sendToToken($token, $title, $body, $data)) {
-                $sent++;
-            } else {
-                $failed++;
+        $remainingAllowance = null;
+        if (! $bypassPreferences) {
+            $preferences = DeliveryPreferences::where('user_id', $userId)->first();
+            if ($preferences) {
+                $skipReason = $preferences->pushSkipReason($type ?? $this->inferType($data));
+                if ($skipReason !== null) {
+                    $result['skipped'] = $devices->count();
+                    $result['skip_reason'] = $skipReason;
+                    Log::info('PushNotificationService::sendToUser skipped by preferences', [
+                        'user_id' => $userId,
+                        'reason' => $skipReason,
+                        'devices' => $devices->count(),
+                    ]);
+
+                    return $result;
+                }
+                $remainingAllowance = $preferences->remainingDailyAllowance();
             }
         }
 
-        return ['sent' => $sent, 'failed' => $failed, 'total_devices' => $devices->count()];
+        foreach ($devices as $device) {
+            if ($remainingAllowance !== null && $remainingAllowance <= 0) {
+                $result['skipped']++;
+                $result['skip_reason'] = 'daily_cap';
+                continue;
+            }
+
+            try {
+                $token = $device->getDecryptedToken();
+            } catch (\Throwable $e) {
+                Log::error('PushNotificationService: could not decrypt device token', [
+                    'device_id' => $device->id,
+                    'error' => $e->getMessage(),
+                ]);
+                $result['failed']++;
+                continue;
+            }
+
+            // Preferences were already gated above for the whole user;
+            // bypass per-token so the daily cap is counted once here.
+            if ($this->sendToToken($token, $title, $body, $data, $type, bypassPreferences: true)) {
+                $result['sent']++;
+                if ($remainingAllowance !== null) {
+                    $remainingAllowance--;
+                }
+            } else {
+                $result['failed']++;
+            }
+        }
+
+        return $result;
     }
 
+    /**
+     * Register (or re-register) a device token.
+     *
+     * Restore-and-reassign policy: if a row with this token exists —
+     * including soft-deleted — it is restored and reassigned to
+     * $userId instead of inserting a duplicate. This keeps token
+     * rotation (previous token soft-deleted, new token registered,
+     * or the same token coming back) from colliding with the unique
+     * token_hash index.
+     */
     public function registerDevice(string $userId, string $token, string $provider, string $deviceType, ?string $previousToken = null): PushNotificationDevice
     {
         if ($previousToken && $previousToken !== $token) {
@@ -109,40 +214,34 @@ class PushNotificationService
 
         $tokenHash = hash('sha256', $token);
 
-        $existing = PushNotificationDevice::where('token_hash', $tokenHash)
+        $existing = PushNotificationDevice::withTrashed()
+            ->where('token_hash', $tokenHash)
             ->first();
 
         if ($existing) {
-            $existing->update([
-                'user_id' => $userId,
-                'provider' => $provider,
-                'device_type' => $deviceType,
-            ]);
-            return $existing;
+            return $this->restoreAndReassign($existing, $userId, $provider, $deviceType, $token);
         }
 
         try {
-            $device = PushNotificationDevice::create([
+            return PushNotificationDevice::create([
                 'user_id' => $userId,
                 'provider' => $provider,
                 'device_type' => $deviceType,
                 'token' => $token,
             ]);
-
-            return $device;
-        } catch (UniqueConstraintViolationException $e) {
-            $device = PushNotificationDevice::where('token_hash', $tokenHash)
+        } catch (UniqueConstraintViolationException|ValidationException $e) {
+            // Lost a race with a concurrent registration of the same
+            // token (DB unique index, or the model validator seeing
+            // the winner's live row). Reuse that row instead of 500ing.
+            $device = PushNotificationDevice::withTrashed()
+                ->where('token_hash', $tokenHash)
                 ->first();
 
-            if ($device) {
-                $device->update([
-                    'user_id' => $userId,
-                    'provider' => $provider,
-                    'device_type' => $deviceType,
-                ]);
+            if (! $device) {
+                throw $e;
             }
 
-            return $device;
+            return $this->restoreAndReassign($device, $userId, $provider, $deviceType, $token);
         }
     }
 
@@ -151,5 +250,119 @@ class PushNotificationService
         PushNotificationDevice::where('token_hash', hash('sha256', $token))
             ->delete();
         (new OfflineSyncEngine())->purgeDeviceOperations([strtolower($token)]);
+    }
+
+    private function restoreAndReassign(
+        PushNotificationDevice $device,
+        string $userId,
+        string $provider,
+        string $deviceType,
+        string $token,
+    ): PushNotificationDevice {
+        if ($device->trashed()) {
+            $device->restore();
+        }
+
+        $device->forceFill([
+            'user_id' => $userId,
+            'provider' => $provider,
+            'device_type' => $deviceType,
+            // Refresh the encrypted copy in case it was missing/stale;
+            // the mutator also recomputes token_hash (same value).
+            'token' => $token,
+            'last_error' => null,
+            'error_count' => 0,
+            'last_used_at' => now(),
+        ])->save();
+
+        return $device;
+    }
+
+    private function preferenceSkipReason(string $userId, ?string $type): ?string
+    {
+        $preferences = DeliveryPreferences::where('user_id', $userId)->first();
+
+        // No record = never opted in/out via the preferences screen;
+        // allow (see sendToUser docblock for the reasoning).
+        return $preferences?->pushSkipReason($type);
+    }
+
+    private function inferType(array $data): ?string
+    {
+        foreach (['notification_type', 'type'] as $key) {
+            if (isset($data[$key]) && is_string($data[$key])) {
+                return $data[$key];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Record a history row without ever letting its failure affect
+     * the send result. Unknown tokens record a null user_id/device_id
+     * (both columns are nullable).
+     */
+    private function recordHistory(
+        ?PushNotificationDevice $device,
+        string $title,
+        string $body,
+        array $data,
+        string $status,
+        ?string $errorMessage = null,
+    ): void {
+        try {
+            PushNotificationHistory::create([
+                'user_id' => $device?->user_id,
+                'device_id' => $device?->id,
+                'title' => $title,
+                'body' => $body,
+                'data' => $data,
+                'status' => $status,
+                'sent_at' => now(),
+                'error_message' => $errorMessage,
+                'gateway_response' => $errorMessage === null
+                    ? ['provider' => 'firebase']
+                    : ['provider' => 'firebase', 'error' => $errorMessage],
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('PushNotificationService: failed to record push history', [
+                'status' => $status,
+                'device_id' => $device?->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    private function guarded(callable $callback, string $what): void
+    {
+        try {
+            $callback();
+        } catch (\Throwable $e) {
+            Log::error("PushNotificationService: failed to {$what}", ['error' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Firebase data payloads must be string=>string. Normalize scalars
+     * and JSON-encode anything nested instead of letting the SDK throw.
+     *
+     * @return array<string, string>
+     */
+    private function normalizeDataForFirebase(array $data): array
+    {
+        $normalized = [];
+        foreach ($data as $key => $value) {
+            if ($value === null) {
+                continue;
+            }
+            $normalized[(string) $key] = match (true) {
+                is_bool($value) => $value ? 'true' : 'false',
+                is_scalar($value) => (string) $value,
+                default => json_encode($value) ?: '',
+            };
+        }
+
+        return $normalized;
     }
 }

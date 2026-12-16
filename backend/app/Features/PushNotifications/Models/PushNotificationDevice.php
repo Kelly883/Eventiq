@@ -147,7 +147,15 @@ class PushNotificationDevice extends Model
                 'token_hash' => $model->token_hash,
                 'user_id' => $model->user_id,
             ], [
-                'token_hash' => ['required', 'string', 'size:64', 'unique:push_notification_devices,token_hash'],
+                // Unique among live rows only. A soft-deleted row with the
+                // same token must not block re-registration: the service
+                // restores/reassigns that row instead of creating a new
+                // one (the DB unique index still guards true duplicates).
+                'token_hash' => [
+                    'required', 'string', 'size:64',
+                    \Illuminate\Validation\Rule::unique('push_notification_devices', 'token_hash')
+                        ->whereNull('deleted_at'),
+                ],
                 'user_id' => ['required', 'string', 'exists:users,id'],
             ]);
         });

@@ -97,10 +97,16 @@ class PushTemplateManagementController extends Controller
         $body = $validated['body'] ?? 'This is a test notification.';
 
         foreach ($devices as $device) {
+            // Admin-initiated test send: bypass preference enforcement
+            // so the test reaches the device even if the user has
+            // pushes disabled / is in quiet hours.
             SendPushNotificationJob::dispatch(
                 $validated['user_id'],
                 $title,
                 $body,
+                [],
+                null,
+                true,
             );
         }
 

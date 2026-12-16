@@ -284,6 +284,16 @@ class User extends Authenticatable
         return $this->hasOne(LanguagePreference::class);
     }
 
+    public function pushNotificationDevices(): HasMany
+    {
+        return $this->hasMany(\App\Features\PushNotifications\Models\PushNotificationDevice::class);
+    }
+
+    public function deliveryPreferences(): HasOne
+    {
+        return $this->hasOne(\App\Features\PushNotifications\Models\DeliveryPreferences::class);
+    }
+
     public function paymentMethods(): \Illuminate\Database\Eloquent\Relations\HasMany
     {
         return $this->hasMany(\App\Features\Payment\Models\PaymentMethod::class);
