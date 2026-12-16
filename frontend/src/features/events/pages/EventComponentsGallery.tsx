@@ -1,12 +1,12 @@
 import React, { useState, useCallback, useEffect } from 'react';
-import EventCard from './EventCard';
-import FilterSidebar from './FilterSidebar';
-import SearchBar from './SearchBar';
-import TicketTierCard from './TicketTierCard';
-import EventGrid from './EventGrid';
-import PricingWindow from './PricingWindow';
-import OrganizerCard from './OrganizerCard';
-import AvailabilityBadge from './AvailabilityBadge';
+import EventCard from '../components/EventCard';
+import FilterSidebar from '../components/FilterSidebar';
+import SearchBar from '../components/SearchBar';
+import TicketTierCard from '../components/TicketTierCard';
+import EventGrid from '../components/EventGrid';
+import PricingWindow from '../components/PricingWindow';
+import OrganizerCard from '../components/OrganizerCard';
+import AvailabilityBadge from '../components/AvailabilityBadge';
 
 type LogEntry = { timestamp: string; component: string; action: string; data?: unknown };
 

@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useEvent } from '../../hooks/useEvents';
-import { toast } from '@/lib/toast';
 
 interface BottomSheetProps {
   eventId: number | string;

@@ -13,13 +13,14 @@ export function useCsrfToken(): CsrfTokenResult {
 
   const refreshToken = useCallback(async () => {
     setIsLoading(true);
+    let csrfToken: string | null = null;
     try {
       const response = await fetch('/sanctum/csrf-cookie', {
         method: 'GET',
         credentials: 'include',
       });
       if (response.ok) {
-        const csrfToken = response.headers.get('X-XSRF-TOKEN');
+        csrfToken = response.headers.get('X-XSRF-TOKEN');
         if (csrfToken) {
           setTokenState(csrfToken);
         }

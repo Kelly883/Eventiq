@@ -3,6 +3,7 @@ import React, { Component, ReactNode } from 'react';
 interface ErrorBoundaryProps {
   fallback: ReactNode;
   onError?: (error: Error) => void;
+  children?: ReactNode;
 }
 
 interface ErrorBoundaryState {
@@ -11,7 +12,7 @@ interface ErrorBoundaryState {
   errorInfo?: React.ErrorInfo;
 }
 
-class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+class ErrorBoundaryClass extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
     super(props);
     this.state = { hasError: false };
@@ -47,7 +48,11 @@ export const ErrorBoundary: React.FC<ErrorBoundaryProps> = ({
   onError,
   children,
 }) => {
-  return <ErrorBoundary onError={onError}>{children}</ErrorBoundary>;
+  return (
+    <ErrorBoundaryClass fallback={fallback} onError={onError}>
+      {children}
+    </ErrorBoundaryClass>
+  );
 };
 
 export default ErrorBoundary;

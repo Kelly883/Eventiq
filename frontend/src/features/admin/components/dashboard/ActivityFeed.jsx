@@ -92,7 +92,7 @@ export const ActivityFeed = ({ loading, data, filter = '' }) => {
       </div>
       {filteredActivity.length > 0 && (
         <p className="mt-2 text-xs text-gray-500" aria-describedby="trends-description">
-          Showing {filteredActivity.length} activity item{s} filtered from recent admin actions
+          Showing {filteredActivity.length} activity item{filteredActivity.length === 1 ? '' : 's'} filtered from recent admin actions
           <span id="trends-description" className="sr-only">(last 30s polling interval, sortable columns available)</span>
         </p>
       )}

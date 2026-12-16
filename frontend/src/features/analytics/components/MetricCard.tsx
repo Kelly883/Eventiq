@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { LineChart, Line, ResponsiveContainer } from 'recharts';
 import { useReducedMotion } from '@/features/dashboard/hooks/useReducedMotion';
 
@@ -58,11 +58,10 @@ interface TrendIndicatorProps {
 
 /**
  * Displays an arrow and coloured badge based on the trend direction.
-/**
- * Displays an arrow and coloured badge based on the trend direction.
  * Always shows a subtle indicator for neutral trends, even without an explicit percentage.
  * Shows colored arrows and badges for up/down trends with percentage.
  */
+const TrendIndicator = ({ direction, percentage }: TrendIndicatorProps) => {
   // Always show a subtle indicator for neutral trends, even without explicit percentage
   // For up/down trends, show the arrow and percentage if available
   const isUp = direction === 'up';

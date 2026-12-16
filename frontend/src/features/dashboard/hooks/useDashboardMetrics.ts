@@ -5,7 +5,7 @@ import { api } from '../../../lib/api';
 // Debounce function to limit the rate of callbacks
 const debounce = (func: Function, wait: number) => {
   let timeout: ReturnType<typeof setTimeout>;
-  return function executedFunction(...args: any[]) => {
+  return (...args: any[]) => {
     const later = () => {
       clearTimeout(timeout);
       func(...args);
@@ -222,16 +222,30 @@ const SSE_MAX_BACKOFF_MS = 30_000;
  * never log a stream error); polling keeps the feed current. When a stream
  * IS configured we still fall back to polling if it keeps failing.
  */
-export function useSalesActivitySSE(onMessage: (activities: SalesActivityItem[]) => void) {
+export interface SalesActivitySseError {
+  message: string;
+  consecutiveFailures: number;
+  totalFailures: number;
+}
+
+export function useSalesActivitySSE(
+  onMessage: (activities: SalesActivityItem[]) => void,
+  onSseError?: (error: SalesActivitySseError) => void,
+) {
   const eventSourceRef = useRef<EventSource | null>(null);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onMessageRef = useRef(onMessage);
+  const onSseErrorRef = useRef(onSseError);
   const isOnlineRef = useRef(true);
 
   // Keep callback ref current without triggering effect re-run
   useEffect(() => {
     onMessageRef.current = onMessage;
   }, [onMessage]);
+
+  useEffect(() => {
+    onSseErrorRef.current = onSseError;
+  }, [onSseError]);
 
   // Handle online/offline events to trigger reconnection on network recovery
   useEffect(() => {
@@ -265,11 +279,12 @@ export function useSalesActivitySSE(onMessage: (activities: SalesActivityItem[])
           eventSourceRef.current = null;
         }
       } else {
-        // Tab is visible - try to reconnect if connection was closed while hidden
+        // Tab is visible again - ask the main effect to reconnect if the
+        // connection was closed while hidden (it owns connect()).
         const streamUrl = (import.meta as unknown as { env?: Record<string, string> }).env
           ?.VITE_ACTIVITY_STREAM_URL;
         if (streamUrl && !eventSourceRef.current) {
-          connect();
+          window.dispatchEvent(new CustomEvent('network-recovered'));
         }
       }
     };
@@ -328,7 +343,7 @@ export function useSalesActivitySSE(onMessage: (activities: SalesActivityItem[])
         if (disposed) return;
 
         consecutiveFailures += 1;
-        onSseError?.({
+        onSseErrorRef.current?.({
           message: '[activity-stream] stream unavailable',
           consecutiveFailures,
           totalFailures: consecutiveFailures,

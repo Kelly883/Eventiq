@@ -3,7 +3,7 @@ import { Link, useParams, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../../../lib/api';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { toast } from '@/lib/toast';
-import Breadcrumb from '../../components/Breadcrumb';
+import Breadcrumb from '../components/Breadcrumb';
 
 const EventDetailPage = () => {
   const { eventId } = useParams();
@@ -134,8 +134,9 @@ const EventDetailPage = () => {
               </div>
             ) : null}
           </div>
+        ) : null}
 
-          {event && (
+        {event && (
             <div className="mb-4 flex items-center gap-2">
               <button
                 onClick={(e) => {
@@ -156,8 +157,7 @@ const EventDetailPage = () => {
                 Share
               </button>
             </div>
-          )}
-        </div>
+        )}
 
         {/* Related Events Section */}
           {relatedEvents.length > 0 && !isLoadingRelated && (
@@ -205,7 +205,6 @@ const EventDetailPage = () => {
               </Link>
             </div>
           )}
-        )}
       </div>
     </div>
   );

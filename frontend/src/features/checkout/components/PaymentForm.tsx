@@ -194,7 +194,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
           }`}
           placeholder="you@example.com"
           aria-invalid={errors.email ? 'true' : 'false'}
-          aria-describedBy={errors.email ? 'email-error' : undefined}
+          aria-describedby={errors.email ? 'email-error' : undefined}
           disabled={isLoading}
         />
         {errors.email && (

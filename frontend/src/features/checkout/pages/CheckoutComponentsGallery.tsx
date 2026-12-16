@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useEffect } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   CartItemRow,
   OrderConfirmation,
@@ -91,20 +91,8 @@ export default function CheckoutComponentsGallery() {
     setPayLoading(false);
   }, []);
 
-  // Runtime accessibility audit via react-axe (development only)
-  useEffect(() => {
-    if (import.meta.env.DEV) {
-      const axe = require('react-axe');
-      const { React, ReactDOM } = require('react');
-      const root = ReactDOM.createRoot(document.body);
-      axe(React, ReactDOM, 1000).then((results) => {
-        if (results && results.length > 0) {
-          console.warn('[react-axe] Accessibility violations:', results);
-        }
-      });
-    }
-    return () => {};
-  }, []);
+  // Runtime accessibility audit (react-axe, development only) is wired up
+  // once in src/main.jsx; no per-page setup needed here.
 
   return (
     <div className="max-w-5xl mx-auto p-6 space-y-12 font-sans">

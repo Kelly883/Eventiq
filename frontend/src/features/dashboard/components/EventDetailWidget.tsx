@@ -396,18 +396,13 @@ const EventDetailWidget = ({
     );
   }
 
-  const onErrorDismiss = useCallback(() => {
-  reset();
-  setHasError(false);
-}, [reset]);
-
-return (
+  return (
     <ErrorBoundary
       fallbackRender={(error, reset) => (
         <ErrorFallback
           error={error}
           reset={reset}
-          onDismiss={onErrorDismiss}
+          onDismiss={reset}
         />
       )}
     >

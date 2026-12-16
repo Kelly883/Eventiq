@@ -1,5 +1,5 @@
 import React from 'react';
-import { useTheme } from './useTheme';
+import { useTheme, type Theme } from '../hooks/useTheme';
 
 export interface ThemeToggleProps {
   className?: string;

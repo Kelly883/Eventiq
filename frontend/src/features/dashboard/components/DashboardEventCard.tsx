@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { useReducedMotion } from '../hooks/useReducedMotion';
 import { track } from '@/lib/analytics';
 
@@ -100,68 +100,6 @@ const CategoryBadge = ({ category }: { category?: string }) => {
   return (
     <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${info.bg} ${info.color}`}>
       {info.label}
-    </span>
-  );
-};
-
-const SkeletonCard = () => (
-  <div className="border border-slate-200 rounded-xl overflow-hidden bg-white animate-pulse" aria-hidden="true">
-    <div className="h-40 bg-slate-200" />
-    <div className="p-4 space-y-3">
-      <div className="h-4 w-3/4 bg-slate-200 rounded" />
-      <div className="h-3 w-1/2 bg-slate-200 rounded" />
-      <div className="grid grid-cols-3 gap-4">
-        {[1, 2, 3].map((i) => (
-          <div key={i} className="space-y-2">
-            <div className="h-3 w-full bg-slate-200 rounded" />
-            <div className="h-6 w-full bg-slate-200 rounded" />
-          </div>
-        ))}
-      </div>
-      <div className="h-8 w-24 bg-slate-200 rounded" />
-    </div>
-  </div>
-);
-
-const STATUS_COLORS: Record<string, string> = {
-  active: 'bg-emerald-100 text-emerald-700 border-emerald-200',
-  completed: 'bg-blue-100 text-blue-700 border-blue-200',
-  cancelled: 'bg-rose-100 text-rose-700 border-rose-200',
-  draft: 'bg-slate-100 text-slate-700 border-slate-200',
-  pending: 'bg-amber-100 text-amber-700 border-amber-200',
-};
-
-const formatCurrency = (value: number): string => {
-  return new Intl.NumberFormat('en-NG', {
-    style: 'currency',
-    currency: 'NGN',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  }).format(value);
-};
-
-const formatNumber = (value: number): string => {
-  return new Intl.NumberFormat('en-US').format(value);
-};
-
-const formatDate = (value?: string): string => {
-  if (!value) return 'Date TBA';
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return new Intl.DateTimeFormat('en-GB', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  }).format(parsed);
-};
-
-const getStatusBadge = (status?: string) => {
-  const normalized = (status || 'active').toLowerCase();
-  const classes = STATUS_COLORS[normalized] || STATUS_COLORS.active;
-  return (
-    <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border shadow-sm ${classes}`}>
-      {normalized.charAt(0).toUpperCase() + normalized.slice(1)}
     </span>
   );
 };

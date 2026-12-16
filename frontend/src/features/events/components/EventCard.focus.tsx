@@ -33,7 +33,7 @@ const EventCard = ({
     if (onCheckFavorite && isFavorite === false) {
       onCheckFavorite(event.id).then(setFavoriteState).catch(() => {});
     }
-  }, [event.id, onCheckFavorite]);
+  }, [event.id, onCheckFavorite, isFavorite]);
 
   // Sync with prop changes
   React.useEffect(() => {
@@ -79,7 +79,7 @@ const EventCard = ({
 
   // Hover preview state
   const [showPreview, setShowPreview] = useState(false);
-  const previewTimeout = useRef<NodeJS.Timeout>();
+  const previewTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const showPreviewHandler = () => {
     clearTimeout(previewTimeout.current);

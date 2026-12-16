@@ -4,10 +4,10 @@ import autoTable from 'jspdf-autotable';
 import { formatCurrency } from '../../../lib/currencyUtils';
 import { useOrderContext } from '../../../checkout/context/OrderContext';
 
-const InvoiceGenerator = ({ orderId }: { orderId?: string }) => {
+const InvoiceGenerator = ({ orderId }) => {
   const { order, isLoading } = useOrderContext();
   const [pdfGenerated, setPdfGenerated] = useState(false);
-  const [pdfError, setPdfError] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState(null);
 
   const generateInvoice = useCallback(async () => {
     if (!order) {
@@ -46,7 +46,7 @@ const InvoiceGenerator = ({ orderId }: { orderId?: string }) => {
       const invoiceHeaders = [
         ['Item', 'Quantity', 'Price', 'Total'],
       ];
-      const invoiceBody = items.map((item: any) => [
+      const invoiceBody = items.map((item) => [
         item.tierName || 'Ticket',
         item.quantity || 1,
         formatCurrency(item.unitPrice, order.currency || 'NGN'),
@@ -68,7 +68,7 @@ const InvoiceGenerator = ({ orderId }: { orderId?: string }) => {
       });
 
       // Totals
-      const subtotal = items.reduce((sum: number, item: any) => sum + (item.unitPrice || 0) * (item.quantity || 1), 0);
+      const subtotal = items.reduce((sum, item) => sum + (item.unitPrice || 0) * (item.quantity || 1), 0);
       const tax = subtotal * 0.05; // 5% tax
       const total = subtotal + tax;
 

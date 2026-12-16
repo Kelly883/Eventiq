@@ -221,7 +221,14 @@ export const SalesActivityFeed = ({
     setLastRefresh(new Date());
   }, []);
 
-  useSalesActivitySSE(handleNewActivities, onSseError);
+  const handleSseError = useCallback(
+    (sseFailure: { message: string; consecutiveFailures: number; totalFailures: number }) => {
+      setSSEError(sseFailure);
+    },
+    [],
+  );
+
+  useSalesActivitySSE(handleNewActivities, handleSseError);
 
   // Stamp refresh time when a successful fetch settles. Keyed on the query's
   // `dataUpdatedAt` (a primitive) so this never loops on array identity.
@@ -350,7 +357,7 @@ export const SalesActivityFeed = ({
     } finally {
       setIsExporting(false);
     }
-  }, [sortedActivities, filters, onDownloadCsv]);
+  }, [sortedActivities, filters]);
 
   const hasActiveFilters = Boolean(filters.event || filters.tier || filters.dateFrom || filters.dateTo);
 
@@ -638,7 +645,7 @@ export const SalesActivityFeed = ({
             </svg>
             <p className="text-base font-semibold text-rose-700 mb-1">SSE Stream Unavailable</p>
             <p className="text-sm text-rose-500 mb-3">{sseError?.message || 'Connection issue'}</p>
-            {sseError?.consecutiveFailures > 5 ? 'The real-time activity stream has encountered repeated issues.' : 'Connection unstable.'}
+            {(sseError?.consecutiveFailures ?? 0) > 5 ? 'The real-time activity stream has encountered repeated issues.' : 'Connection unstable.'}
             <button
               type="button"
               onClick={() => setSSEError(null)}

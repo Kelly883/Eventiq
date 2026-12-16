@@ -32,7 +32,7 @@ export const useAuditLogs = () => {
     } finally {
       setLoading(false);
     }
-  }, [complianceService, filters]);
+  }, [filters]);
 
   const filtersString = useMemo(() => JSON.stringify(filters), [filters]);
 

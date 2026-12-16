@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import type { Event } from '../types/shared';
 import { api } from '../../../lib/api';
 import { getCategoryIcon } from '../utils/categoryIcons';
-import AvailabilityIndicator from '../events/AvailabilityIndicator';
+import AvailabilityIndicator from '../../events-calendar/components/events/AvailabilityIndicator';
 
 const fallbackImage =
   'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?w=600&h=400&fit=crop';
@@ -48,7 +48,7 @@ const EventCard = ({
     if (onCheckFavorite && isFavorite === false) {
       onCheckFavorite(event.id).then(setFavoriteState).catch(() => {});
     }
-  }, [event.id, onCheckFavorite]);
+  }, [event.id, onCheckFavorite, isFavorite]);
 
   // Sync with prop changes
   React.useEffect(() => {
@@ -110,7 +110,7 @@ const EventCard = ({
 
   // Hover preview state
   const [showPreview, setShowPreview] = useState(false);
-  const previewTimeout = useRef<NodeJS.Timeout>();
+  const previewTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const showPreviewHandler = () => {
     clearTimeout(previewTimeout.current);

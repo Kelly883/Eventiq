@@ -2,13 +2,14 @@
  * Category icon mappings for EventIQ
  * Returns SVG strings for each category
  */
+import type { ReactNode } from 'react';
 
 export interface CategoryIconProps {
   className?: string;
   'aria-hidden'?: boolean;
 }
 
-export const categoryIcons: Record<string, (props: CategoryIconProps) => React.ReactNode> = {
+export const categoryIcons: Record<string, (props: CategoryIconProps) => ReactNode> = {
   music: ({ className = '', 'aria-hidden': ariaHidden = true }) => (
     <svg
       width="14"

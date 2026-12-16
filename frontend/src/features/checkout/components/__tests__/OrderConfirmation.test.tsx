@@ -140,7 +140,7 @@ describe('OrderConfirmation', () => {
       />
     );
     
-    // NGN formatting uses Intl.NumberFormat which outputs "NGN 50,000.00"
+    // NGN formatting uses Intl.NumberFormat which outputs "NGN\u00A050,000.00"
     expect(document.body.textContent).toContain('NGN');
   });
 

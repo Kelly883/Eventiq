@@ -54,6 +54,21 @@ const CategoryChip = ({
   </div>
 );
 
+export interface FilterSidebarFilters {
+  category?: string;
+  dateRange?: string;
+  minPrice?: number;
+  maxPrice?: number;
+  location?: string;
+}
+
+export interface FilterSidebarProps {
+  currentFilters: FilterSidebarFilters;
+  onChange: (next: FilterSidebarFilters) => void;
+  availableCategories?: DiscoveryCategory[];
+  priceRange?: PriceRange;
+}
+
 export const FilterSidebar = ({
   currentFilters,
   onChange,
@@ -157,22 +172,6 @@ export const FilterSidebar = ({
     setIsDrawerOpen(!isDrawerOpen);
   };
 
-  const drawerContent = (
-    <div className="filter-sidebar open" role="dialog" aria-modal="true" aria-label="Filters">
-      <div className="filter-sidebar__header">
-        <h3 className="filter-sidebar__title">Filters</h3>
-        <button
-          className="filter-sidebar__toggle"
-          onClick={handleToggleDrawer}
-          aria-label="Close filters"
-        >
-          ✕
-        </button>
-      </div>
-      {drawerBody}
-    </div>
-  );
-
   const drawerBody = (
     <div className="filter-sidebar__content space-y-4">
       <div className="filter-sidebar__section">
@@ -182,9 +181,9 @@ export const FilterSidebar = ({
             <CategoryChip
               key={category.id || category.slug}
               label={category.name}
-              value={category.slug || category.id}
-              isSelected={categoryValues.has(category.slug || category.id)}
-              onSelect={() => handleCategoryChange(category.slug || category.id)}
+              value={String(category.slug ?? category.id ?? category.name)}
+              isSelected={categoryValues.has(String(category.slug ?? category.id ?? category.name))}
+              onSelect={() => handleCategoryChange(String(category.slug ?? category.id ?? category.name))}
             />
           ))}
           <button
@@ -246,6 +245,22 @@ export const FilterSidebar = ({
           className="filter-sidebar__location-input"
         />
       </div>
+    </div>
+  );
+
+  const drawerContent = (
+    <div className="filter-sidebar open" role="dialog" aria-modal="true" aria-label="Filters">
+      <div className="filter-sidebar__header">
+        <h3 className="filter-sidebar__title">Filters</h3>
+        <button
+          className="filter-sidebar__toggle"
+          onClick={handleToggleDrawer}
+          aria-label="Close filters"
+        >
+          ✕
+        </button>
+      </div>
+      {drawerBody}
     </div>
   );
 

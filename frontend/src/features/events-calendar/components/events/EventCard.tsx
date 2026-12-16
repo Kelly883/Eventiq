@@ -26,7 +26,7 @@ const formatTime = (timeString?: string | null): string => {
   }
 };
 
-const CardSkeleton = (): JSX.Element => (
+const CardSkeleton = (): React.JSX.Element => (
   <div className="h-48 rounded bg-slate-100 animate-pulse" aria-hidden="true" />
 );
 

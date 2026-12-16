@@ -132,7 +132,7 @@ describe('CartItemRow', () => {
       />
     );
     
-    // NGN formatting uses Intl.NumberFormat which outputs "NGN 1,000,000.00"
+    // NGN formatting uses Intl.NumberFormat which outputs "NGN\u00A01,000,000.00"
     expect(document.body.textContent).toContain('NGN');
   });
 

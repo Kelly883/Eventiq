@@ -52,7 +52,10 @@ const TicketTierCard = ({
   const availableCount = tier.available_count ?? (quantity != null ? quantity - soldCount : null);
   const isSoldOut = availableCount != null ? availableCount <= 0 : false;
 
-  const cartItemCount = cart.reduce((sum, item) => sum + (item.quantity ?? 1), 0);
+  const cartItemCount = cart.reduce((sum: number, item: any) => sum + (item.quantity ?? 1), 0);
+  const selectedCount = cart
+    .filter((item: any) => item.ticketTierId === (tier.id || name))
+    .reduce((sum: number, item: any) => sum + (item.quantity ?? 1), 0);
 
   const handleSelect = async () => {
     if (isSoldOut || !onSelect) return;
@@ -118,7 +121,7 @@ const TicketTierCard = ({
               <span>{selectedCount ? `${selectedCount} Selected` : 'Select Ticket'}</span>
             )}
             {cartItemCount > 0 && (
-              <span className="cart-badge">${cartItemCount}</span>
+              <span className="cart-badge">{cartItemCount}</span>
             )}
           </button>
         )}

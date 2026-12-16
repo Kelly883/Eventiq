@@ -14,6 +14,18 @@ export function useApiErrorHandler(): UseApiErrorHandlerReturn {
   const [retryCount, setRetryCount] = useState(0);
   const [isRecovered, setIsRecovered] = useState(false);
 
+  const getFirstValidationError = useCallback((err: any): string | null => {
+    if (!err?.response?.data) return null;
+    const errors = err.response.data;
+    if (typeof errors === 'string') return errors;
+    if (errors.errors) {
+      const firstKey = Object.keys(errors.errors)[0];
+      return errors.errors[firstKey]?.[0] || null;
+    }
+    if (errors.message) return errors.message;
+    return null;
+  }, []);
+
   const handleError = useCallback((err: any) => {
     let message = 'An unexpected error occurred.';
 
@@ -58,24 +70,12 @@ export function useApiErrorHandler(): UseApiErrorHandlerReturn {
     if (retryCount >= 3) {
       setIsRecovered(true);
     }
-  }, []);
+  }, [getFirstValidationError, retryCount]);
 
   const resetError = useCallback(() => {
     setError(null);
     setRetryCount(0);
     setIsRecovered(false);
-  }, []);
-
-  const getFirstValidationError = useCallback((err: any): string | null => {
-    if (!err?.response?.data) return null;
-    const errors = err.response.data;
-    if (typeof errors === 'string') return errors;
-    if (errors.errors) {
-      const firstKey = Object.keys(errors.errors)[0];
-      return errors.errors[firstKey]?.[0] || null;
-    }
-    if (errors.message) return errors.message;
-    return null;
   }, []);
 
   return {
