@@ -26,17 +26,15 @@ class User extends Authenticatable
      *
      * @var array<int, string>
      */
+    // role/role_id/status/suspension_*/two_factor_*/permissions are
+    // deliberately NOT mass-assignable: privileged fields are set
+    // explicitly (forceFill / admin endpoints / assignRole) so a
+    // mass-assignment bug can never grant admin or leak 2FA secrets.
     protected $fillable = [
         'name',
         'email',
         'passwordHash',
-        'role',
-        'role_id',
-        'permissions',
         'emailVerified',
-        'status',
-        'suspension_reason',
-        'suspension_date',
         'lastLoginAt',
         'password_changed_at',
         'paystack_customer_code',
@@ -44,8 +42,6 @@ class User extends Authenticatable
         'default_payment_gateway',
         'default_payment_method_id',
         'trial_ends_at',
-        'two_factor_secret',
-        'two_factor_recovery_codes',
         'admin_last_used_at',
     ];
 
@@ -57,6 +53,9 @@ class User extends Authenticatable
     protected $hidden = [
         'passwordHash',
         'remember_token',
+        'two_factor_secret',
+        'two_factor_recovery_codes',
+        'permissions',
     ];
 
     public function __construct(array $attributes = [])
@@ -108,6 +107,8 @@ class User extends Authenticatable
             'trial_ends_at' => 'datetime',
             'email_verified_at' => 'datetime',
             'admin_last_used_at' => 'datetime',
+            'suspension_date' => 'datetime',
+            'suspended_until' => 'datetime',
         ];
     }
 
@@ -252,9 +253,13 @@ class User extends Authenticatable
 
         $this->roles()->syncWithoutDetaching([$role->id]);
 
-        if (empty($this->role_id)) {
-            $this->role_id = $role->id;
-            $this->save();
+        // Keep the legacy `role` column + role_id consistent with the
+        // pivot: fill them when empty, and always promote when the
+        // assigned role is admin (primary role becomes admin).
+        if (empty($this->role_id) || $roleName === 'admin') {
+            $this->forceFill(['role_id' => $role->id, 'role' => $role->name])->save();
+        } elseif (empty($this->role)) {
+            $this->forceFill(['role' => $role->name])->save();
         }
 
         return $this->refreshRoles();
@@ -271,7 +276,17 @@ class User extends Authenticatable
 
     public function isAdmin(): bool
     {
-        return $this->hasRole('admin');
+        // Reconciled sources of truth: role_id/pivot (hasRole) OR the
+        // legacy `role` column. The column is no longer mass-assignable,
+        // so it can only be set by trusted code (seeders, setup, admin
+        // endpoints) — trusting it here keeps those accounts working.
+        return $this->role === 'admin' || $this->hasRole('admin');
+    }
+
+    public function isSuspended(): bool
+    {
+        return $this->status === 'suspended'
+            && (empty($this->suspended_until) || $this->suspended_until->isFuture());
     }
 
     public function organizer(): \Illuminate\Database\Eloquent\Relations\HasOne
@@ -389,6 +404,50 @@ class User extends Authenticatable
     public function scopeByStatus($query, string $status)
     {
         return $query->where('status', $status);
+    }
+
+    public function scopeActive($query)
+    {
+        return $query->where('status', 'active');
+    }
+
+    public function scopeSuspended($query)
+    {
+        return $query->where('status', 'suspended');
+    }
+
+    public function scopePending($query)
+    {
+        return $query->where('status', 'pending');
+    }
+
+    public function scopeAdmins($query)
+    {
+        return $query->where(function ($q) {
+            $q->where('role', 'admin')
+                ->orWhereHas('roles', fn ($r) => $r->where('name', 'admin'))
+                ->orWhereHas('roleRelation', fn ($r) => $r->where('name', 'admin'));
+        });
+    }
+
+    public function events(): HasMany
+    {
+        return $this->hasMany(Event::class, 'user_id');
+    }
+
+    public function orders(): HasMany
+    {
+        return $this->hasMany(\App\Features\Checkout\Models\Order::class, 'user_id');
+    }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(\App\Features\Checkout\Models\Payment::class, 'user_id');
+    }
+
+    public function suspendedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'suspended_by');
     }
 
     public function getStatusBadgeColor(): string

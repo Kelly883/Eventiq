@@ -93,6 +93,9 @@ class TicketPurgeController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Ticket purged successfully.',
+            'ticketId' => $ticket->ticket_id,
+            'checkInsPreserved' => $purged,
+            // Legacy snake_case keys kept for existing consumers.
             'ticket_id' => $ticket->ticket_id,
             'check_ins_preserved' => $purged,
         ]);

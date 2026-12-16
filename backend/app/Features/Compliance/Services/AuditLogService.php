@@ -2,6 +2,8 @@
 
 namespace App\Features\Compliance\Services;
 
+use App\Features\Compliance\Enums\AuditLogAction;
+use App\Features\Compliance\Enums\AuditLogTargetType;
 use App\Features\Compliance\Models\AuditLog;
 use App\Features\Compliance\Models\AuditLogTag;
 use Carbon\Carbon;
@@ -45,10 +47,31 @@ class AuditLogService
             'user_agent' => $userAgent,
         ]);
 
-        try {
-            return AuditLog::create([
+        // Canonicalize aliases (refund.approved -> refund_approved, ...).
+        // Unregistered actions/targets still persist verbatim (tolerant
+        // cast) but are logged loudly so they get registered in the enum
+        // instead of silently vanishing as they did before.
+        $canonicalAction = AuditLogAction::normalize($action);
+        if ($canonicalAction === null) {
+            Log::channel('audit')->error('audit_log_unregistered_action', [
                 'action' => $action,
                 'target_type' => $targetType,
+                'target_id' => $targetId,
+            ]);
+        }
+        $canonicalTarget = AuditLogTargetType::normalize($targetType);
+        if ($canonicalTarget === null) {
+            Log::channel('audit')->error('audit_log_unregistered_target_type', [
+                'action' => $action,
+                'target_type' => $targetType,
+                'target_id' => $targetId,
+            ]);
+        }
+
+        try {
+            return AuditLog::create([
+                'action' => $canonicalAction?->value ?? $action,
+                'target_type' => $canonicalTarget?->value ?? $targetType,
                 'target_id' => $targetId,
                 'changed_fields' => $changes,
                 'user_id' => $userId,
@@ -89,7 +112,7 @@ class AuditLogService
         $query = AuditLog::query()->with('user');
 
         if (! empty($filters['action'])) {
-            $query->where('action', $filters['action']);
+            $query->where('action', AuditLogAction::normalize($filters['action'])?->value ?? $filters['action']);
         }
 
         if (! empty($filters['target_type'])) {
@@ -175,7 +198,7 @@ class AuditLogService
         }
 
         if (!empty($filters['action'])) {
-            $query->where('action', $filters['action']);
+            $query->where('action', AuditLogAction::normalize($filters['action'])?->value ?? $filters['action']);
         }
 
         if (!empty($filters['target_type'])) {
@@ -190,15 +213,16 @@ class AuditLogService
             $query->where('compliance_classification', $filters['classification']);
         }
 
-        $summary = $query->selectRaw('
+        // Single-quoted SQL literals: double quotes are identifiers on Postgres.
+        $summary = $query->selectRaw("
             COUNT(*) as total,
-            SUM(CASE WHEN status = "failure" THEN 1 ELSE 0 END) as failedCount,
-            SUM(CASE WHEN status = "success" THEN 1 ELSE 0 END) as successCount
-        ')->first();
+            SUM(CASE WHEN status = 'failure' THEN 1 ELSE 0 END) as failed_count,
+            SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) as success_count
+        ")->first();
 
         $total = (int) ($summary->total ?? 0);
-        $failedCount = (int) ($summary->failedCount ?? 0);
-        $successCount = (int) ($summary->successCount ?? 0);
+        $failedCount = (int) ($summary->failed_count ?? $summary->failedCount ?? 0);
+        $successCount = (int) ($summary->success_count ?? $summary->successCount ?? 0);
 
         $oldestRetention = AuditLog::whereNotNull('retention_date')->min('retention_date');
         $retentionDaysRemaining = $oldestRetention

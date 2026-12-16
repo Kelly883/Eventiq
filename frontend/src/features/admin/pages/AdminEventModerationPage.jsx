@@ -16,8 +16,12 @@ const AdminEventModerationPage = () => {
     filters,
     setFilters,
     moderationNotes,
+    setModerationNotes,
     setSelectedEvent,
-    updateModeration,
+    flagEvent,
+    unflagEvent,
+    cancelEvent,
+    actionError,
   } = useEventModeration();
 
   return (
@@ -36,11 +40,19 @@ const AdminEventModerationPage = () => {
             <EventTable loading={loading} events={events} onRowClick={(e) => setSelectedEvent(e)} />
           </div>
           <div>
-            <EventDetailsPanel loading={loading} event={selectedEvent} />
+            <EventDetailsPanel
+              loading={loading}
+              event={selectedEvent}
+              notes={moderationNotes}
+              actionError={actionError}
+              onFlag={(id, reason) => flagEvent(id, reason).catch(() => {})}
+              onUnflag={(id, reason) => unflagEvent(id, reason).catch(() => {})}
+              onCancel={(id, reason) => cancelEvent(id, reason).catch(() => {})}
+            />
             <ModerationNotes
               loading={loading}
               notes={moderationNotes}
-              onChange={(notes) => updateModeration({ notes })}
+              onChange={(notes) => setModerationNotes(notes)}
             />
           </div>
         </div>

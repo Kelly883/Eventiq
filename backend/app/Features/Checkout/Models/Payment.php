@@ -165,9 +165,24 @@ class Payment extends Model
         return $query->where('gateway', $gateway);
     }
 
-    public function scopeByStatus($query, string $status)
+    public function scopeByStatus($query, string|PaymentStatus $status)
     {
-        return $query->where('status', $status);
+        return $query->where('status', $status instanceof PaymentStatus ? $status->value : $status);
+    }
+
+    public function scopeByPaymentMethod($query, string $method)
+    {
+        return $query->where('payment_method', $method);
+    }
+
+    public function refundedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'refunded_by');
+    }
+
+    protected static function newFactory(): \Database\Factories\PaymentFactory
+    {
+        return \Database\Factories\PaymentFactory::new();
     }
 
     public function scopeRefunded($query)

@@ -6,7 +6,7 @@ import { showToast } from '../../../lib/api';
 import '../../../styles/shared-pages.css';
 
 const AdminDashboardPage = () => {
-  const { loading, error, metrics, activity, alerts, quickStats, refetch } = useAdminDashboard();
+  const { loading, error, metrics, activity, alerts, refetch } = useAdminDashboard();
   const [notificationStatus, setNotificationStatus] = useState(() => {
     if (typeof Notification === 'undefined') return 'unsupported';
     return Notification.permission;
@@ -47,26 +47,19 @@ const AdminDashboardPage = () => {
 
   const exportActivities = async () => {
     try {
-      const response = await fetch('/api/admin/dashboard/activity-feed?export=true', {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${localStorage.getItem('token') || ''}`,
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error('Export failed');
-      }
-
-      const blob = await response.blob();
+      const rows = activity ?? [];
+      const escape = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+      const csv = [
+        ['id', 'action', 'targetType', 'targetId', 'performedByName', 'status', 'createdAt'].join(','),
+        ...rows.map((row) => [row.id, row.action, row.targetType, row.targetId, row.performedByName, row.status, row.createdAt].map(escape).join(',')),
+      ].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv' });
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = 'activity-feed-' + new Date().toISOString().slice(0, 10) + '.csv';
       a.click();
       window.URL.revokeObjectURL(url);
-
       showToast('Export started', 'Activity feed export initiated.', 'success');
     } catch (err) {
       console.error('CSV export error:', err);
@@ -143,15 +136,21 @@ const AdminDashboardPage = () => {
 
         <NavigationTiles />
 
-        <QuickStatsSection loading={loading} data={quickStats} />
+        <QuickStatsSection loading={loading} data={metrics} />
 
         <div className="spa-grid spa-grid--3">
-          <MetricCard loading={loading} data={metrics} />
+          <MetricCard loading={loading} title="Total revenue" value={metrics?.totalRevenue} trend={metrics?.revenueTrend} />
+          <MetricCard loading={loading} title="Active events" value={metrics?.activeEvents} trend={metrics?.eventsTrend} />
+          <MetricCard loading={loading} title="Flagged" value={metrics?.flaggedTransactions} trend={metrics?.transactionsTrend} />
+        </div>
+        <div style={{ margin: '12px 0' }}>
+          <button type="button" className="spa-btn" onClick={() => refetch()}>Refresh</button>{' '}
+          <button type="button" className="spa-btn" onClick={exportActivities}>Export activity CSV</button>
         </div>
 
         <div className="spa-grid spa-grid--3">
           <div style={{ gridColumn: 'span 2' }}>
-            <ActivityFeed loading={loading} data={activity} filter={filter} onFilterChange={handleFilterChange} />
+            <ActivityFeed loading={loading} data={activity} filter={filter} onFilterChange={handleFilterChange} onClearFilter={handleClearFilter} />
           </div>
           <div>
             <AlertsSection loading={loading} data={alerts} />

@@ -41,6 +41,9 @@ class Event extends Model
         'is_public',
         'flag_reason',
         'flag_date',
+        'moderated_by',
+        'moderated_at',
+        'moderation_reason',
         'category',
         'version',
         'created_at',
@@ -55,6 +58,8 @@ class Event extends Model
         'capacity' => 'integer',
         'is_public' => 'boolean',
         'deleted_at' => 'datetime',
+        'flag_date' => 'datetime',
+        'moderated_at' => 'datetime',
         'version' => 'integer',
     ];
 
@@ -205,7 +210,37 @@ class Event extends Model
 
     public function scopeByStatus($query, $status)
     {
-        return $query->where('status', $status);
+        return $query->where('status', $status instanceof \BackedEnum ? $status->value : $status);
+    }
+
+    public function scopeDraft($query)
+    {
+        return $query->where('status', 'draft');
+    }
+
+    public function scopeFlagged($query)
+    {
+        return $query->where('status', 'flagged');
+    }
+
+    public function scopeCancelled($query)
+    {
+        return $query->where('status', 'cancelled');
+    }
+
+    public function tickets(): HasMany
+    {
+        return $this->hasMany(\App\Features\Checkout\Models\Ticket::class, 'event_id');
+    }
+
+    public function orders(): HasMany
+    {
+        return $this->hasMany(\App\Features\Checkout\Models\Order::class, 'event_id');
+    }
+
+    public function moderatedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'moderated_by');
     }
 
     public function scopeAvailable($query)

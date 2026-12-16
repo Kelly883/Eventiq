@@ -20,4 +20,17 @@ enum AuditLogTargetType: string
     case DASHBOARD = 'dashboard';
     case ACCESSIBILITY_PREFERENCE = 'accessibility_preference';
     case LANGUAGE_PREFERENCE = 'language_preference';
+    case ORGANIZER = 'organizer';
+    case ORGANIZER_PAYOUT_METHOD = 'organizer_payout_method';
+    case TICKET_INVENTORY = 'ticket_inventory';
+
+    public static function normalize(string $targetType): ?self
+    {
+        $aliases = [
+            'admin_setting' => self::SETTING,
+            'settings' => self::SETTING,
+        ];
+
+        return $aliases[$targetType] ?? self::tryFrom($targetType);
+    }
 }

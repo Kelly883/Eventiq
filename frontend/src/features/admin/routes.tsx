@@ -9,6 +9,8 @@ import AdminUserManagementPage from './pages/AdminUserManagementPage';
 // @ts-ignore
 import AdminEventModerationPage from './pages/AdminEventModerationPage';
 // @ts-ignore
+import AdminPaymentReconciliationPage from './pages/AdminPaymentReconciliationPage';
+// @ts-ignore
 import AdminRoleManagementPage from '../roles/pages/AdminRoleManagementPage';
 // @ts-ignore
 import FraudDetectionDashboardPage from '../fraud/pages/FraudDetectionDashboardPage';
@@ -30,6 +32,7 @@ const AdminRoutes = () => {
     { path: '', element: <AdminDashboardPage /> },
     { path: 'users', element: <AdminUserManagementPage /> },
     { path: 'events', element: <AdminEventModerationPage /> },
+    { path: 'payments', element: <AdminPaymentReconciliationPage /> },
     { path: 'roles', element: <AdminRoleManagementPage /> },
     { path: 'fraud/dashboard', element: <FraudDetectionDashboardPage /> },
     { path: 'delivery/dashboard', element: <AdminDeliveryDashboardPage /> },

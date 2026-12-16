@@ -19,9 +19,20 @@ class AuditLogger
         ?array $newValues = null,
         ?Request $request = null,
     ): ComplianceAuditLog {
-        $actionEnum = $action instanceof AuditLogAction
-            ? $action
-            : AuditLogAction::tryFrom($action) ?? AuditLogAction::USER_LOGIN;
+        // Canonicalize aliases; unregistered actions persist verbatim
+        // (tolerant cast) and are logged loudly. Previously unknown
+        // actions were silently recorded as 'user_login'.
+        $actionValue = $action instanceof AuditLogAction
+            ? $action->value
+            : AuditLogAction::normalize($action)?->value ?? $action;
+        if (! $action instanceof AuditLogAction && AuditLogAction::normalize($action) === null) {
+            \Illuminate\Support\Facades\Log::channel('audit')->error('audit_log_unregistered_action', [
+                'action' => $action,
+                'target_type' => $targetValue,
+                'target_id' => $resourceId,
+            ]);
+        }
+        $targetValue = \App\Features\Compliance\Enums\AuditLogTargetType::normalize($resourceType)?->value ?? $resourceType;
         $metadata = [];
 
         if ($request) {
@@ -44,8 +55,8 @@ class AuditLogger
 
         return ComplianceAuditLog::create([
             'user_id' => $user?->id,
-            'action' => $actionEnum,
-            'target_type' => $resourceType,
+            'action' => $actionValue,
+            'target_type' => $targetValue,
             'target_id' => $resourceId,
             'description' => $description,
             'changed_fields' => $changedFields,

@@ -58,7 +58,8 @@ class SetupController extends Controller
             ['description' => 'Administrator', 'isSystemRole' => true]
         );
 
-        $user = User::create([
+        // role/status are not mass-assignable; this is a trusted setup flow.
+        $user = User::unguarded(fn () => User::create([
             'name' => $validated['name'],
             'email' => $validated['email'],
             'passwordHash' => Hash::make($validated['password']),
@@ -66,7 +67,7 @@ class SetupController extends Controller
             'role_id' => $adminRole->id,
             'emailVerified' => true,
             'status' => 'active',
-        ]);
+        ]));
 
         $user->roles()->syncWithoutDetaching([$adminRole->id]);
 

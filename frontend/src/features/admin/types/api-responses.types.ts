@@ -7,6 +7,8 @@ import type {
   AuditLog,
   DashboardMetrics,
   DashboardAlert,
+  ReconciliationReport,
+  ReconciliationChartPoint,
 } from './admin.types';
 
 export interface PaginatedResponse<T> {
@@ -44,4 +46,9 @@ export interface DashboardMetricsResponse {
 
 export interface DashboardAlertsResponse {
   readonly data: DashboardAlert[];
+}
+
+export interface AdminReconciliationResponse extends PaginatedResponse<AdminPayment> {
+  readonly report: ReconciliationReport;
+  readonly chart: ReconciliationChartPoint[];
 }

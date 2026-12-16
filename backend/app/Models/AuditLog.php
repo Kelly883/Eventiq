@@ -15,6 +15,11 @@ class AuditLog extends Model
     use HasFactory, SoftDeletes;
 
     public $incrementing = false;
+
+    protected static function newFactory(): \Database\Factories\AuditLogFactory
+    {
+        return \Database\Factories\AuditLogFactory::new();
+    }
     protected $keyType = 'string';
 
     protected static function boot()
@@ -90,7 +95,9 @@ class AuditLog extends Model
 
     public function scopeByAction($query, string $action)
     {
-        return $query->where('action', $action);
+        $canonical = \App\Features\Compliance\Enums\AuditLogAction::normalize($action)?->value ?? $action;
+
+        return $query->where('action', $canonical);
     }
 
     public function scopeByTargetType($query, string $targetType)
@@ -160,7 +167,8 @@ class AuditLog extends Model
 
     public function scopeGroupByAction($query)
     {
-        return $query->selectRaw('action, COUNT(*) as count, SUM(CASE WHEN status = "success" THEN 1 ELSE 0 END) as success_count, SUM(CASE WHEN status = "failure" THEN 1 ELSE 0 END) as failure_count')
+        // Single-quoted literals: double quotes are identifiers on Postgres.
+        return $query->selectRaw("action, COUNT(*) as count, SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) as success_count, SUM(CASE WHEN status = 'failure' THEN 1 ELSE 0 END) as failure_count")
             ->groupBy('action');
     }
 

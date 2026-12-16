@@ -169,7 +169,7 @@ class UserManagementController extends Controller
                 $role->forceFill(['isSystemRole' => true])->save();
             }
 
-            $user = User::create([
+            $user = User::unguarded(fn () => User::create([
                 'name' => $validated['name'],
                 'email' => $validated['email'],
                 'passwordHash' => Hash::make($validated['password']),
@@ -177,7 +177,7 @@ class UserManagementController extends Controller
                 'role_id' => $role->id,
                 'emailVerified' => true,
                 'status' => 'active',
-            ]);
+            ]));
             $user->roles()->sync([$role->id]);
 
             return $user;

@@ -2,28 +2,33 @@
 
 namespace App\Features\admin\Resources;
 
-use App\Models\AuditLog as AuditLogModel;
+use BackedEnum;
 use Illuminate\Http\Resources\Json\JsonResource;
 
+/**
+ * Matches TS AuditLog. Works with either AuditLog model (App\Models or
+ * Compliance) since both share the audit_logs table.
+ */
 class AuditLogResource extends JsonResource
 {
     public function toArray($request): array
     {
-        $resource = $this->resource instanceof AuditLogModel
-            ? $this->resource
-            : new AuditLogModel($this->resource->toArray());
+        $log = $this->resource;
+        $value = fn ($v) => $v instanceof BackedEnum ? $v->value : $v;
 
         return [
-            'id' => (string) $resource->id,
-            'userId' => (string) $resource->user_id,
-            'action' => $resource->action,
-            'targetType' => $resource->target_type,
-            'targetId' => (string) ($resource->target_id ?? ''),
-            'description' => $resource->description,
-            'status' => $resource->status,
-            'metadata' => $resource->metadata ?: [],
-            'createdAt' => $resource->created_at?->toIso8601String(),
-            'performedByName' => $resource->user->name ?? null,
+            'id' => (string) $log->id,
+            'userId' => $log->user_id ? (string) $log->user_id : null,
+            'action' => $value($log->action),
+            'targetType' => $value($log->target_type),
+            'targetId' => $log->target_id !== null ? (string) $log->target_id : null,
+            'description' => $log->description ?? null,
+            'status' => $value($log->status ?? null),
+            'metadata' => $log->metadata ?: [],
+            'changedFields' => $log->changed_fields ?? null,
+            'ipAddress' => $log->ip_address ?? null,
+            'createdAt' => $log->created_at?->toIso8601String(),
+            'performedByName' => $log->relationLoaded('user') ? $log->user?->name : null,
         ];
     }
 }

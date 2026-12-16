@@ -41,9 +41,42 @@ export type AuditLogAction =
   | 'admin.dashboard.overview'
   | 'admin.dashboard.activity_feed'
   | 'admin.dashboard.alerts'
-  | 'update';
+  | 'update'
+  | 'user_unsuspended'
+  | 'event_unflagged'
+  | 'event.updated'
+  | 'event.deleted'
+  | 'event.restored'
+  | 'event.viewed'
+  | 'event.show_attempt'
+  | 'event.show_not_found'
+  | 'event.show_unauthorized'
+  | 'event.create_failed'
+  | 'event.delete_failed'
+  | 'event.banner_uploaded'
+  | 'event.banner_upload_not_found'
+  | 'event.banner_upload_unauthorized'
+  | 'refund.appealed'
+  | 'refund.retry_requested'
+  | 'refund.completed'
+  | 'refund.failed'
+  | 'admin.dashboard.viewed'
+  | 'admin_users_search'
+  | 'admin_user_updated'
+  | 'role_assigned'
+  | 'admin_role_requested'
+  | 'admin_role_rejected'
+  | 'permission_granted'
+  | 'permission_revoked'
+  | 'profile_updated'
+  | 'avatar_uploaded'
+  | 'payout_method.created'
+  | 'payout_method.deleted'
+  | 'compliance.audit_logs.viewed'
+  | 'inventory.adjust'
+  | 'inventory.adjust_window';
 
-export type AuditLogTargetType = 'user' | 'event' | 'order' | 'payout' | 'refund' | 'refund_request' | 'payment' | 'setting' | 'ticket' | 'pricing_window' | 'email_template' | 'audit_log' | 'compliance_report_generation' | 'dashboard' | 'accessibility_preference' | 'language_preference';
+export type AuditLogTargetType = 'user' | 'event' | 'order' | 'payout' | 'refund' | 'refund_request' | 'payment' | 'setting' | 'ticket' | 'pricing_window' | 'email_template' | 'audit_log' | 'compliance_report_generation' | 'dashboard' | 'accessibility_preference' | 'language_preference' | 'organizer' | 'organizer_payout_method' | 'ticket_inventory';
 
 export type AuditLogStatus = 'success' | 'failure' | 'warning' | 'pending';
 

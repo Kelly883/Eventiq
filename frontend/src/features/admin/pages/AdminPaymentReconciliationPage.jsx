@@ -43,7 +43,7 @@ const AdminPaymentReconciliationPage = () => {
         <div className="p-4 border-t">
           <ReconciliationReport loading={loading} report={report} />
           <div className="mt-4">
-            <PaymentMethodChart loading={loading} chart={chart} />
+            <PaymentMethodChart loading={loading} report={report} chart={chart} />
           </div>
         </div>
       </div>

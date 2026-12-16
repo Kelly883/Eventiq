@@ -12,9 +12,13 @@ const AdminUserManagementPage = () => {
     selectedUser,
     filters,
     setFilters,
-    bulkAction,
+    total,
     setSelectedUser,
     auditLogs,
+    suspendUser,
+    unsuspendUser,
+    actionError,
+    refetch,
   } = useUserManagement();
   const [adminForm, setAdminForm] = React.useState({
     name: '',
@@ -149,7 +153,7 @@ const AdminUserManagementPage = () => {
 
         <div className="spa-card">
           <div style={{ padding: '16px', borderBottom: '1px solid #E3E4E6' }}>
-            <BulkActionBar loading={loading} onAction={bulkAction} />
+            <BulkActionBar loading={loading} total={total} onRefresh={refetch} />
           </div>
 
           <div className="spa-grid spa-grid--3" style={{ padding: '16px' }}>
@@ -161,7 +165,14 @@ const AdminUserManagementPage = () => {
               />
             </div>
             <div>
-              <UserDetailsPanel user={selectedUser} auditLogs={auditLogs} loading={loading} />
+              <UserDetailsPanel
+                user={selectedUser}
+                auditLogs={auditLogs}
+                loading={loading}
+                actionError={actionError}
+                onSuspend={(id, reason) => suspendUser(id, reason).catch(() => {})}
+                onUnsuspend={(id) => unsuspendUser(id).catch(() => {})}
+              />
             </div>
           </div>
         </div>

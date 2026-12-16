@@ -27,7 +27,7 @@ class CreateAdminUser extends Command
             ['description' => 'Administrator', 'isSystemRole' => true]
         );
 
-        $user = User::updateOrCreate(
+        $user = User::unguarded(fn () => User::updateOrCreate(
             ['email' => $email],
             [
                 'name' => $name,
@@ -37,7 +37,7 @@ class CreateAdminUser extends Command
                 'emailVerified' => true,
                 'status' => 'active',
             ]
-        );
+        ));
 
         $user->roles()->syncWithoutDetaching([$adminRole->id]);
 

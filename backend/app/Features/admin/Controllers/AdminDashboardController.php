@@ -128,6 +128,52 @@ class AdminDashboardController extends Controller
         ]);
     }
 
+
+    /**
+     * GET /api/admin/dashboard/metrics
+     * TS DashboardMetrics shape. Definitions:
+     * - totalRevenue: successful payments in period (decimal string)
+     * - activeEvents: published events not yet ended
+     * - pendingApprovals: draft events awaiting review + pending payouts
+     * - flaggedTransactions: flagged events + flagged/auto-blocked fraud events
+     * - failedPayouts: failed payouts in period
+     * Trends compare the period against the immediately preceding one.
+     */
+    public function metrics(Request $request)
+    {
+        $validated = $request->validate([
+            'period' => ['nullable', 'in:24h,7d,30d,all_time'],
+        ]);
+        $period = $validated['period'] ?? '30d';
+        [$startDate, $endDate] = $this->resolvePeriod($period);
+        $periodLength = max(1, $startDate->diffInSeconds($endDate));
+        $prevStart = (clone $startDate)->subSeconds($periodLength);
+        $prevEnd = (clone $startDate)->subSecond();
+
+        $revenue = fn ($from, $to) => (float) Payment::where('status', 'success')
+            ->whereBetween('created_at', [$from, $to])->sum('amount');
+        $eventsCreated = fn ($from, $to) => Event::whereBetween('created_at', [$from, $to])->count();
+        $transactions = fn ($from, $to) => Payment::whereBetween('created_at', [$from, $to])->count();
+
+        $direction = fn (float $current, float $previous) => $current > $previous ? 'up' : ($current < $previous ? 'down' : 'flat');
+
+        return response()->json(['data' => [
+            'period' => $period,
+            'totalRevenue' => number_format($revenue($startDate, $endDate), 2, '.', ''),
+            'activeEvents' => (int) Event::where('status', 'published')
+                ->where('end_datetime', '>=', now())->count(),
+            'pendingApprovals' => (int) Event::where('status', 'draft')->count()
+                + (int) Payout::whereIn('status', ['pending', 'calculated'])->count(),
+            'flaggedTransactions' => (int) Event::where('status', 'flagged')->count()
+                + (int) FraudEvent::whereIn('status', ['flagged', 'auto_blocked'])->count(),
+            'failedPayouts' => (int) Payout::where('status', 'failed')
+                ->whereBetween('created_at', [$startDate, $endDate])->count(),
+            'revenueTrend' => $direction($revenue($startDate, $endDate), $revenue($prevStart, $prevEnd)),
+            'eventsTrend' => $direction($eventsCreated($startDate, $endDate), $eventsCreated($prevStart, $prevEnd)),
+            'transactionsTrend' => $direction($transactions($startDate, $endDate), $transactions($prevStart, $prevEnd)),
+        ]]);
+    }
+
     /**
      * GET /api/admin/dashboard/overview
      */
@@ -462,11 +508,16 @@ class AdminDashboardController extends Controller
         $alerts = collect(DB::select($sql, $bindings))->map(function ($alert) {
             switch ($alert->type) {
                 case 'fraud':
+                    $message = $this->getReadableEventType($alert->fraud_type) . ' — Risk score: ' . number_format((float) $alert->risk_score, 2);
                     return [
-                        'id' => $alert->id,
-                        'type' => 'fraud',
+                        'id' => (string) $alert->id,
+                        'type' => 'fraud_spike',
                         'severity' => $alert->severity,
-                        'message' => $this->getReadableEventType($alert->fraud_type) . ' — Risk score: ' . number_format((float) $alert->risk_score, 2),
+                        'title' => 'Fraud flagged',
+                        'description' => $message,
+                        'actionUrl' => '/admin/fraud/dashboard',
+                        'timestamp' => $alert->created_at ? \Carbon\Carbon::parse($alert->created_at)->toIso8601String() : null,
+                        'message' => $message,
                         'source' => 'fraud_events',
                         'createdAt' => $alert->created_at ? \Carbon\Carbon::parse($alert->created_at)->toIso8601String() : null,
                         'metadata' => [
@@ -477,11 +528,16 @@ class AdminDashboardController extends Controller
                         ],
                     ];
                 case 'payout_failure':
+                    $message = 'Payout ' . $alert->id . ' failed for organizer ' . $alert->organizer_id;
                     return [
-                        'id' => $alert->id,
+                        'id' => (string) $alert->id,
                         'type' => 'payout_failure',
                         'severity' => 'critical',
-                        'message' => 'Payout ' . $alert->id . ' failed for organizer ' . $alert->organizer_id,
+                        'title' => 'Payout failed',
+                        'description' => $message,
+                        'actionUrl' => '/admin/settlements/dashboard',
+                        'timestamp' => $alert->created_at ? \Carbon\Carbon::parse($alert->created_at)->toIso8601String() : null,
+                        'message' => $message,
                         'source' => 'payouts',
                         'createdAt' => $alert->created_at ? \Carbon\Carbon::parse($alert->created_at)->toIso8601String() : null,
                         'metadata' => [
@@ -492,11 +548,16 @@ class AdminDashboardController extends Controller
                         ],
                     ];
                 case 'audit_failure':
+                    $message = ($alert->description ?: $this->getActionLabel($alert->action)) . ($alert->error_message ? ': ' . $alert->error_message : '');
                     return [
-                        'id' => $alert->id,
-                        'type' => 'audit_failure',
+                        'id' => (string) $alert->id,
+                        'type' => 'system_error',
                         'severity' => $alert->severity,
-                        'message' => ($alert->description ?: $this->getActionLabel($alert->action)) . ($alert->error_message ? ': ' . $alert->error_message : ''),
+                        'title' => 'Audit failure',
+                        'description' => $message,
+                        'actionUrl' => '/admin/compliance/audit-logs',
+                        'timestamp' => $alert->created_at ? \Carbon\Carbon::parse($alert->created_at)->toIso8601String() : null,
+                        'message' => $message,
                         'source' => 'audit_logs',
                         'createdAt' => $alert->created_at ? \Carbon\Carbon::parse($alert->created_at)->toIso8601String() : null,
                         'metadata' => [

@@ -2,6 +2,7 @@
 
 namespace App\Features\Compliance\Models;
 
+use App\Features\Compliance\Casts\TolerantEnumCast;
 use App\Features\Compliance\Enums\AuditLogAction;
 use App\Features\Compliance\Enums\AuditLogTargetType;
 use App\Features\Compliance\Enums\AuditLogStatus;
@@ -25,6 +26,11 @@ class AuditLog extends Model
     use HasFactory, HasUuids, SoftDeletes;
 
     protected $table = 'audit_logs';
+
+    protected static function newFactory(): \Database\Factories\ComplianceAuditLogFactory
+    {
+        return \Database\Factories\ComplianceAuditLogFactory::new();
+    }
 
         protected $fillable = [
         'user_id',
@@ -51,8 +57,8 @@ class AuditLog extends Model
     ];
 
     protected $casts = [
-        'action' => AuditLogAction::class,
-        'target_type' => AuditLogTargetType::class,
+        'action' => TolerantEnumCast::class.':'.AuditLogAction::class,
+        'target_type' => TolerantEnumCast::class.':'.AuditLogTargetType::class,
         'status' => AuditLogStatus::class,
         'compliance_classification' => ComplianceClassification::class,
         'geolocation' => 'array',
@@ -65,9 +71,8 @@ class AuditLog extends Model
     protected static function booted(): void
     {
         static::creating(function ($model) {
-            if (empty($model->user_id)) {
-                throw new \InvalidArgumentException('user_id is required and immutable.');
-            }
+            // user_id may be null for system/job-initiated actions
+            // (e.g. refund completion); it stays immutable once set.
 
             $model->truncateLargeJsonFields();
         });
@@ -219,7 +224,9 @@ class AuditLog extends Model
 
     public function scopeByAction($query, string $action)
     {
-        return $query->where('action', $action);
+        $canonical = AuditLogAction::normalize($action)?->value ?? $action;
+
+        return $query->where('action', $canonical);
     }
 
     public function scopeByTargetType($query, string $targetType)

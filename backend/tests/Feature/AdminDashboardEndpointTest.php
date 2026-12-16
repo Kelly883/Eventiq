@@ -542,7 +542,7 @@ class AdminDashboardEndpointTest extends TestCase
 
         $items = $response->json('data');
         $types = array_column($items, 'type');
-        $this->assertContains('audit_failure', $types);
+        $this->assertContains('system_error', $types);
     }
 
     public function test_alerts_sorted_by_severity_then_timestamp(): void

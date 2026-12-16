@@ -10,7 +10,9 @@ class CheckRole
 {
     public function handle(Request $request, Closure $next, string $role): Response
     {
-        if (!$request->user() || !$request->user()->hasRole($role)) {
+        $user = $request->user();
+        $allowed = $user && ($role === 'admin' ? $user->isAdmin() : $user->hasRole($role));
+        if (!$allowed) {
             return response()->json(['error' => 'Unauthorized'], 403);
         }
 

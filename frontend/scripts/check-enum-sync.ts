@@ -28,6 +28,38 @@ const ENUM_GROUPS: EnumGroup[] = [
     },
   },
   {
+    backendDir: join(process.cwd(), '../backend/app/Features/admin/Enums'),
+    tsFile: join(process.cwd(), 'src/features/admin/types/admin.types.ts'),
+    enums: {
+      UserRole: 'UserRole',
+      UserStatus: 'UserStatus',
+      EventStatus: 'EventStatus',
+      SettingCategory: 'SettingCategory',
+      SettingValueType: 'SettingValueType',
+    },
+  },
+  {
+    backendDir: join(process.cwd(), '../backend/app/Features/Payment/Enums'),
+    tsFile: join(process.cwd(), 'src/features/admin/types/admin.types.ts'),
+    enums: {
+      PaymentStatus: 'PaymentStatus',
+    },
+  },
+  {
+    backendDir: join(process.cwd(), '../backend/app/Features/Payouts/Enums'),
+    tsFile: join(process.cwd(), 'src/features/admin/types/admin.types.ts'),
+    enums: {
+      PayoutStatus: 'PayoutStatus',
+    },
+  },
+  {
+    backendDir: join(process.cwd(), '../backend/app/Features/Compliance/Enums'),
+    tsFile: join(process.cwd(), 'src/features/admin/types/admin.types.ts'),
+    enums: {
+      AuditLogTargetType: 'TargetType',
+    },
+  },
+  {
     backendDir: join(process.cwd(), '../backend/app/Features/Refunds/Enums'),
     tsFile: join(process.cwd(), 'src/features/refunds/types/enums.ts'),
     enums: {

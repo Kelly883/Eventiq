@@ -45,4 +45,61 @@ enum AuditLogAction: string
     case ADMIN_DASHBOARD_ACTIVITY_FEED = 'admin.dashboard.activity_feed';
     case ADMIN_DASHBOARD_ALERTS = 'admin.dashboard.alerts';
     case UPDATE = 'update';
+    // Actions actually emitted by callers across app/ (previously rejected
+    // by the enum cast and silently dropped by AuditLogService).
+    case USER_UNSUSPENDED = 'user_unsuspended';
+    case EVENT_UNFLAGGED = 'event_unflagged';
+    case EVENT_UPDATED = 'event.updated';
+    case EVENT_DELETED = 'event.deleted';
+    case EVENT_RESTORED = 'event.restored';
+    case EVENT_VIEWED = 'event.viewed';
+    case EVENT_SHOW_ATTEMPT = 'event.show_attempt';
+    case EVENT_SHOW_NOT_FOUND = 'event.show_not_found';
+    case EVENT_SHOW_UNAUTHORIZED = 'event.show_unauthorized';
+    case EVENT_CREATE_FAILED = 'event.create_failed';
+    case EVENT_DELETE_FAILED = 'event.delete_failed';
+    case EVENT_BANNER_UPLOADED = 'event.banner_uploaded';
+    case EVENT_BANNER_UPLOAD_NOT_FOUND = 'event.banner_upload_not_found';
+    case EVENT_BANNER_UPLOAD_UNAUTHORIZED = 'event.banner_upload_unauthorized';
+    case REFUND_APPEALED = 'refund.appealed';
+    case REFUND_RETRY_REQUESTED = 'refund.retry_requested';
+    case REFUND_COMPLETED = 'refund.completed';
+    case REFUND_FAILED = 'refund.failed';
+    case ADMIN_DASHBOARD_VIEWED = 'admin.dashboard.viewed';
+    case ADMIN_USERS_SEARCH = 'admin_users_search';
+    case ADMIN_USER_UPDATED = 'admin_user_updated';
+    case ROLE_ASSIGNED = 'role_assigned';
+    case ADMIN_ROLE_REQUESTED = 'admin_role_requested';
+    case ADMIN_ROLE_REJECTED = 'admin_role_rejected';
+    case PERMISSION_GRANTED = 'permission_granted';
+    case PERMISSION_REVOKED = 'permission_revoked';
+    case PROFILE_UPDATED = 'profile_updated';
+    case AVATAR_UPLOADED = 'avatar_uploaded';
+    case PAYOUT_METHOD_CREATED = 'payout_method.created';
+    case PAYOUT_METHOD_DELETED = 'payout_method.deleted';
+    case COMPLIANCE_AUDIT_LOG_VIEWED = 'compliance.audit_logs.viewed';
+    case INVENTORY_ADJUST = 'inventory.adjust';
+    case INVENTORY_ADJUST_WINDOW = 'inventory.adjust_window';
+
+    /**
+     * Canonicalize legacy/dot-name aliases to the stored enum value so
+     * historical queries (byAction('refund_approved') etc.) keep working
+     * regardless of which spelling a caller used.
+     */
+    public static function normalize(string $action): ?self
+    {
+        $aliases = [
+            'refund.approved' => self::REFUND_APPROVED,
+            'refund.rejected' => self::REFUND_REJECTED,
+            'event.created' => self::EVENT_CREATED,
+            'event.flagged' => self::EVENT_FLAGGED,
+            'event.cancelled' => self::EVENT_CANCELLED,
+            'user.suspended' => self::USER_SUSPENDED,
+            'user.unsuspended' => self::USER_UNSUSPENDED,
+            'setting.changed' => self::ADMIN_SETTING_CHANGED,
+            'admin.setting.changed' => self::ADMIN_SETTING_CHANGED,
+        ];
+
+        return $aliases[$action] ?? self::tryFrom($action);
+    }
 }

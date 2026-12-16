@@ -27,6 +27,12 @@ class ExportService
 
     private function sanitizeRecord(array $record): array
     {
+        foreach ($record as $key => $value) {
+            if ($value instanceof \BackedEnum) {
+                $record[$key] = $value->value;
+            }
+        }
+
         return [
             'id' => $record['id'] ?? null,
             'user_id' => $record['user_id'] ?? null,
