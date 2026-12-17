@@ -44,10 +44,13 @@ export function useFCMTokenSync() {
       const previousToken = localStorage.getItem(STORED_TOKEN_KEY);
       if (previousToken === newToken) return; // unchanged, nothing to do
 
+      // Canonical device-token contract (backend also accepts the
+      // legacy {fcm_token, platform} shape as a compat shim).
       await api.post('/device-tokens', {
-        fcm_token: newToken,
+        token: newToken,
+        provider: 'fcm',
+        device_type: 'web',
         previous_token: previousToken || undefined,
-        platform: 'web',
       });
 
       localStorage.setItem(STORED_TOKEN_KEY, newToken);

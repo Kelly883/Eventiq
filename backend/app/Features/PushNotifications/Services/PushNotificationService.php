@@ -204,10 +204,12 @@ class PushNotificationService
      * or the same token coming back) from colliding with the unique
      * token_hash index.
      */
-    public function registerDevice(string $userId, string $token, string $provider, string $deviceType, ?string $previousToken = null): PushNotificationDevice
+    public function registerDevice(string $userId, string $token, string $provider, string $deviceType, ?string $previousToken = null, bool $transfer = false): PushNotificationDevice
     {
         if ($previousToken && $previousToken !== $token) {
+            // Only the owner's own previous token may be retired.
             PushNotificationDevice::where('token_hash', hash('sha256', $previousToken))
+                ->where('user_id', $userId)
                 ->delete();
             (new OfflineSyncEngine())->purgeDeviceOperations([strtolower($previousToken)]);
         }
@@ -219,6 +221,15 @@ class PushNotificationService
             ->first();
 
         if ($existing) {
+            // A LIVE device belonging to someone else is never silently
+            // reassigned: explicit transfer required. Soft-deleted rows
+            // (unregistered / logged out) may be restored by a new owner.
+            if (!$existing->trashed() && (string) $existing->user_id !== $userId && !$transfer) {
+                throw new \App\Features\PushNotifications\Exceptions\DeviceTokenConflictException(
+                    'Device token is already registered to another user.'
+                );
+            }
+
             return $this->restoreAndReassign($existing, $userId, $provider, $deviceType, $token);
         }
 
@@ -241,13 +252,20 @@ class PushNotificationService
                 throw $e;
             }
 
+            if (!$device->trashed() && (string) $device->user_id !== $userId && !$transfer) {
+                throw new \App\Features\PushNotifications\Exceptions\DeviceTokenConflictException(
+                    'Device token is already registered to another user.'
+                );
+            }
+
             return $this->restoreAndReassign($device, $userId, $provider, $deviceType, $token);
         }
     }
 
-    public function unregisterDevice(string $token): void
+    public function unregisterDevice(string $token, ?string $userId = null): void
     {
         PushNotificationDevice::where('token_hash', hash('sha256', $token))
+            ->when($userId !== null, fn ($q) => $q->where('user_id', $userId))
             ->delete();
         (new OfflineSyncEngine())->purgeDeviceOperations([strtolower($token)]);
     }
@@ -263,8 +281,15 @@ class PushNotificationService
             $device->restore();
         }
 
+        $ownerChanged = (string) $device->user_id !== $userId;
+
         $device->forceFill([
             'user_id' => $userId,
+            // A new owner must not inherit the previous owner's offline
+            // secret/enablement.
+            'device_secret' => $ownerChanged ? null : $device->device_secret,
+            'offline_enabled' => $ownerChanged ? false : $device->offline_enabled,
+            'last_sync_at' => $ownerChanged ? null : $device->last_sync_at,
             'provider' => $provider,
             'device_type' => $deviceType,
             // Refresh the encrypted copy in case it was missing/stale;

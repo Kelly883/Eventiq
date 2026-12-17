@@ -11,13 +11,40 @@ class StoreDeviceTokenRequest extends FormRequest
         return $this->user() !== null;
     }
 
+    /**
+     * Compat shim: older FCM clients post {fcm_token, platform}.
+     * Canonical contract is {token, provider, device_type}.
+     */
+    protected function prepareForValidation(): void
+    {
+        $merge = [];
+
+        if (!$this->filled('token') && $this->filled('fcm_token')) {
+            $merge['token'] = $this->input('fcm_token');
+            $merge['provider'] = $this->input('provider', 'fcm');
+        }
+
+        if (!$this->filled('device_type') && $this->filled('platform')) {
+            $merge['device_type'] = $this->input('platform');
+        }
+
+        if ($merge !== []) {
+            $this->merge($merge);
+        }
+    }
+
     public function rules(): array
     {
         return [
             'token' => ['required', 'string', 'max:255'],
-            'provider' => ['required', 'string', 'in:fcm,apns'],
+            // 'offline' = pseudonymous offline-sync device (64-hex token),
+            // not a push provider.
+            'provider' => ['required', 'string', 'in:fcm,apns,offline'],
             'device_type' => ['required', 'string', 'in:web,ios,android'],
             'previous_token' => ['nullable', 'string'],
+            'offline_enabled' => ['nullable', 'boolean'],
+            // Explicit transfer of a live token from another user.
+            'transfer' => ['nullable', 'boolean'],
             'device_name' => ['nullable', 'string', 'max:255'],
             'model' => ['nullable', 'string', 'max:255'],
             'app_version' => ['nullable', 'string', 'max:50'],

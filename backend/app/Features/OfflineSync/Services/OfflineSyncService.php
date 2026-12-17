@@ -1,0 +1,295 @@
+<?php
+
+namespace App\Features\OfflineSync\Services;
+
+use App\Features\Checkout\Models\Ticket;
+use App\Features\OfflineSync\Models\OfflineTicketTombstone;
+use App\Features\OfflineSync\Resources\OfflineEventResource;
+use App\Features\OfflineSync\Resources\OfflineTicketResource;
+use App\Features\OfflineSync\Resources\OfflineTierResource;
+use App\Features\PushNotifications\Models\PushNotificationDevice;
+use App\Models\Event;
+use App\Models\TicketTier;
+use App\Models\User;
+use Carbon\Carbon;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * Unified offline sync protocol v2 — the single implementation behind
+ * GET /offline-sync/tickets (canonical) and its deprecated alias
+ * GET /me/tickets/for-offline-sync.
+ *
+ * Contract: {data:{protocolVersion, serverTime, lastSyncedAt,
+ * syncVersion, events[], tiers[], tickets[] (flat), deletedTicketIds[],
+ * hasMore, nextCursor, maxCacheAgeHours}}
+ *
+ * Auth: bearer user + X-Device-Token + X-Device-Secret; the device
+ * must belong to the caller and have offline_enabled=true.
+ * Scope: events the caller organizes or is venue staff for, within
+ * the check-in window (not yet ended >24h ago — started-today events
+ * are included). Void/refunded tickets are tombstone-only.
+ */
+class OfflineSyncService
+{
+    public const PROTOCOL_VERSION = 2;
+
+    /**
+     * @return array{status:int, body:array}
+     */
+    /**
+     * Resolve + authorize the caller's offline device.
+     *
+     * @return array{device:?PushNotificationDevice, error:?array}
+     */
+    public function resolveDevice(Request $request): array
+    {
+        $deviceToken = $request->header('X-Device-Token');
+        if (!$deviceToken) {
+            return ['device' => null, 'error' => $this->error(400, 'X-Device-Token header is required.')];
+        }
+
+        $deviceSecret = $request->header('X-Device-Secret');
+        if (!$deviceSecret) {
+            return ['device' => null, 'error' => $this->error(400, 'X-Device-Secret header is required.')];
+        }
+
+        $device = PushNotificationDevice::where('token_hash', hash('sha256', strtolower($deviceToken)))
+            ->where('user_id', $request->user()->id)
+            ->first();
+
+        if (!$device || !$device->verifyDeviceSecret($deviceSecret)) {
+            return ['device' => null, 'error' => $this->error(404, 'Device not found or invalid secret')];
+        }
+
+        return ['device' => $device, 'error' => null];
+    }
+
+    public function sync(Request $request): array
+    {
+        $user = $request->user();
+
+        ['device' => $device, 'error' => $error] = $this->resolveDevice($request);
+        if ($error !== null) {
+            return $error;
+        }
+
+        if (!$device->offline_enabled) {
+            return [
+                'status' => 403,
+                'body' => [
+                    'message' => 'Offline sync is disabled for this device.',
+                    'reason' => 'offline_disabled',
+                ],
+            ];
+        }
+
+        $since = $this->parseSince($request->query('last_sync_at') ?? $request->query('since'));
+        $perPage = max(1, min((int) $request->query('per_page', 200), 500));
+        $cursor = $request->query('cursor');
+
+        $eventIds = $this->accessibleEventIds($user);
+
+        $ticketsQuery = Ticket::whereIn('event_id', $eventIds)
+            ->where('status', '!=', 'void')
+            ->with(['event', 'event.organizer', 'ticketTier', 'order', 'order.items']);
+
+        if ($since !== null) {
+            $sinceStr = $since->format('Y-m-d H:i:s');
+            $ticketsQuery->where(function ($q) use ($sinceStr) {
+                $q->where('tickets.updated_at', '>', $sinceStr)
+                    ->orWhereHas('event', fn ($e) => $e->where('events.updated_at', '>', $sinceStr))
+                    ->orWhereHas('ticketTier', fn ($t) => $t->where('ticket_tiers.updated_at', '>', $sinceStr));
+            });
+        }
+
+        if ($cursor) {
+            $ticketsQuery->where('tickets.id', '>', $cursor);
+        }
+
+        $tickets = $ticketsQuery->orderBy('tickets.id')->limit($perPage + 1)->get();
+        $hasMore = $tickets->count() > $perPage;
+        $tickets = $tickets->take($perPage);
+        $nextCursor = $hasMore ? (string) $tickets->last()->id : null;
+
+        // Normalized events/tiers: everything in window changed since
+        // $since (all on full sync), plus any referenced by this page.
+        $events = $this->eventsFor($eventIds, $since, $tickets->pluck('event_id')->all());
+        $tiers = $this->tiersFor($eventIds, $since, $tickets->pluck('ticket_tier_id')->filter()->all());
+
+        $deletedTicketIds = $this->tombstoneIds($user, $eventIds, $since);
+
+        $serverTime = now();
+        $syncVersion = $this->syncVersion($tickets, $events, $tiers, $deletedTicketIds, $since);
+
+        $device->markSynced();
+
+        return [
+            'status' => 200,
+            'body' => [
+                'data' => [
+                    'protocolVersion' => self::PROTOCOL_VERSION,
+                    'serverTime' => $serverTime->toIso8601String(),
+                    'lastSyncedAt' => $serverTime->toIso8601String(),
+                    'syncVersion' => $syncVersion,
+                    'events' => OfflineEventResource::collection($events)->toArray($request),
+                    'tiers' => OfflineTierResource::collection($tiers)->toArray($request),
+                    'tickets' => OfflineTicketResource::collection($tickets)->toArray($request),
+                    'deletedTicketIds' => $deletedTicketIds,
+                    'hasMore' => $hasMore,
+                    'nextCursor' => $nextCursor,
+                    'maxCacheAgeHours' => (int) config('offline_sync.max_cache_age_hours', 24),
+                ],
+            ],
+        ];
+    }
+
+    private function error(int $status, string $message): array
+    {
+        return ['status' => $status, 'body' => ['message' => $message]];
+    }
+
+    private function parseSince($value): ?Carbon
+    {
+        if (!$value || !is_string($value)) {
+            return null;
+        }
+
+        try {
+            return Carbon::parse($value)->utc();
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Events the caller organizes or staffs, still inside the
+     * check-in window: not ended more than 24h ago. Started-today
+     * events ARE included (doors-open is when offline matters).
+     */
+    private function accessibleEventIds(User $user): array
+    {
+        $cutoff = now()->subHours(24)->format('Y-m-d H:i:s');
+
+        return Event::query()
+            ->where(function ($q) use ($user) {
+                $q->whereHas('organizer', fn ($o) => $o->where('user_id', $user->id))
+                    ->orWhereHas('venueStaff', fn ($v) => $v->whereKey($user->id));
+            })
+            ->where(function ($q) use ($cutoff) {
+                $q->where('end_datetime', '>=', $cutoff)
+                    ->orWhere(function ($q2) use ($cutoff) {
+                        $q2->whereNull('end_datetime')
+                            ->where('start_datetime', '>=', $cutoff);
+                    });
+            })
+            ->pluck('id')
+            ->all();
+    }
+
+    private function eventsFor(array $eventIds, ?Carbon $since, array $referencedIds)
+    {
+        $query = Event::whereIn('id', $eventIds)->with('organizer');
+
+        if ($since !== null) {
+            $sinceStr = $since->format('Y-m-d H:i:s');
+            $query->where(function ($q) use ($sinceStr, $referencedIds) {
+                $q->where('updated_at', '>', $sinceStr)
+                    ->orWhereIn('id', $referencedIds);
+            });
+        }
+
+        return $query->orderBy('id')->get();
+    }
+
+    private function tiersFor(array $eventIds, ?Carbon $since, array $referencedIds)
+    {
+        $query = TicketTier::whereIn('event_id', $eventIds);
+
+        if ($since !== null) {
+            $sinceStr = $since->format('Y-m-d H:i:s');
+            $query->where(function ($q) use ($sinceStr, $referencedIds) {
+                $q->where('updated_at', '>', $sinceStr)
+                    ->orWhereIn('id', $referencedIds);
+            });
+        }
+
+        return $query->orderBy('id')->get();
+    }
+
+    private function tombstoneIds(User $user, array $eventIds, ?Carbon $since): array
+    {
+        if (!Schema::hasTable('offline_ticket_tombstones')) {
+            return [];
+        }
+
+        $query = OfflineTicketTombstone::query()
+            ->where(function ($q) use ($user, $eventIds) {
+                $q->where('organizer_user_id', (string) $user->id)
+                    ->orWhereIn('event_id', $eventIds);
+            });
+
+        if ($since !== null) {
+            $query->where('deleted_at', '>', $since->format('Y-m-d H:i:s'));
+        }
+
+        $tombstones = $query->orderBy('deleted_at')->get();
+
+        if ($tombstones->isEmpty()) {
+            return [];
+        }
+
+        // Suppress transfer tombstones whose replacement row is still
+        // syncable for the same organizer (delta delivers the update;
+        // deleting it client-side would lose the valid ticket).
+        $liveTickets = Ticket::whereIn('id', $tombstones->pluck('ticket_id')->all())
+            ->where('status', '!=', 'void')
+            ->with('event.organizer')
+            ->get()
+            ->keyBy(fn ($t) => (string) $t->id);
+
+        $ids = [];
+        foreach ($tombstones as $tombstone) {
+            $live = $liveTickets->get((string) $tombstone->ticket_id);
+            if ($live
+                && $tombstone->reason === 'transfer'
+                && $live->event?->organizer?->user_id !== null
+                && (string) $live->event->organizer->user_id === (string) $tombstone->organizer_user_id
+                && $live->updated_at !== null
+                && $live->updated_at->greaterThanOrEqualTo($tombstone->deleted_at)
+            ) {
+                continue;
+            }
+
+            $ids[] = (string) $tombstone->ticket_id;
+        }
+
+        return array_values(array_unique($ids));
+    }
+
+    /**
+     * Real server-derived version: newest change timestamp (unix
+     * seconds) across the payload, never client-echoed.
+     */
+    private function syncVersion($tickets, $events, $tiers, array $deletedTicketIds, ?Carbon $since): int
+    {
+        $max = $since?->timestamp ?? 0;
+
+        foreach ([$tickets, $events, $tiers] as $collection) {
+            foreach ($collection as $model) {
+                if ($model->updated_at !== null) {
+                    $max = max($max, $model->updated_at->timestamp);
+                }
+            }
+        }
+
+        if ($deletedTicketIds !== [] && Schema::hasTable('offline_ticket_tombstones')) {
+            $latest = OfflineTicketTombstone::whereIn('ticket_id', $deletedTicketIds)->max('deleted_at');
+            if ($latest) {
+                $max = max($max, Carbon::parse($latest)->timestamp);
+            }
+        }
+
+        return $max;
+    }
+}

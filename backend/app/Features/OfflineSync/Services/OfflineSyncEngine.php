@@ -2,16 +2,31 @@
 
 namespace App\Features\OfflineSync\Services;
 
+use App\Features\CheckIn\Models\CheckIn;
+use App\Features\CheckIn\Policies\CheckInPolicy;
+use App\Features\Checkout\Models\Ticket;
 use App\Features\OfflineSync\Models\OfflineSyncInboxItem;
+use App\Models\Event;
+use App\Models\User;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
+/**
+ * Offline inbox: queued client operations applied server-side.
+ * Supported op: check_in (payload {ticket_id|ticket_code, event_id?,
+ * scanned_at?}). Application is idempotent per client_mutation_id;
+ * a ticket already checked in by a different mutation is a conflict
+ * carrying server state, not a silent success.
+ */
 class OfflineSyncEngine
 {
     public function enqueue(string $clientId, string $opType, string $entityId, string $clientMutationId, array $payload, ?array $clientContext = null): OfflineSyncInboxItem
     {
         // Upsert by unique idempotency key. If already exists, do nothing.
-        $item = OfflineSyncInboxItem::query()->firstOrCreate(
+        return OfflineSyncInboxItem::query()->firstOrCreate(
             [
                 'client_id' => $clientId,
                 'op_type' => $opType,
@@ -25,15 +40,11 @@ class OfflineSyncEngine
                 'client_context' => $clientContext,
             ]
         );
-
-        return $item;
     }
 
     /**
      * Delete queued/conflicted/failed operations whose owning device no
-     * longer exists (token rotated, device unregistered, pruned as stale, or
-     * the user logged out). Applied rows are kept: they carry the audit trail
-     * and idempotency history for the sync inbox.
+     * longer exists. Applied rows are kept for audit/idempotency.
      */
     public function purgeDeviceOperations(array $clientIds): int
     {
@@ -48,7 +59,7 @@ class OfflineSyncEngine
             ->delete();
     }
 
-    public function applyDueQueue(int $limit = 50, ?string $deviceToken = null): array
+    public function applyDueQueue(int $limit = 50, ?string $deviceToken = null, ?User $actor = null): array
     {
         $results = [];
         $processed = 0;
@@ -76,7 +87,7 @@ class OfflineSyncEngine
             }
 
             foreach ($items as $item) {
-                $results[] = $this->applySingle($item);
+                $results[] = $this->applySingle($item, $actor);
                 $lastId = (int) $item->id;
                 $processed++;
             }
@@ -91,11 +102,9 @@ class OfflineSyncEngine
         return $results;
     }
 
-    public function applySingle(OfflineSyncInboxItem $item): array
+    public function applySingle(OfflineSyncInboxItem $item, ?User $actor = null): array
     {
-        // Ensure idempotency across retries: single record, transactional apply.
-        return DB::transaction(function () use ($item) {
-            // Lock row for update.
+        return DB::transaction(function () use ($item, $actor) {
             $locked = OfflineSyncInboxItem::query()->where('id', $item->id)->lockForUpdate()->first();
             if (!$locked) {
                 return ['status' => 'missing'];
@@ -110,14 +119,20 @@ class OfflineSyncEngine
             $locked->save();
 
             try {
-                // Domain workflows registration is out of scope for this skeleton.
-                // For now we mark applied to keep the engine runnable.
-                $locked->applied_at = now();
-                $locked->status = 'applied';
-                $locked->error_message = null;
+                $result = $this->applyOperation($locked, $actor);
+
+                $locked->status = $result['status'] === 'conflict' ? 'conflict' : 'applied';
+                $locked->applied_at = $result['status'] === 'conflict' ? null : now();
+                $locked->server_state = $result['server_state'] ?? null;
+                $locked->error_message = $result['error'] ?? null;
+                // Conflict is terminal for this mutation (server wins);
+                // do not retry it on every apply-due.
+                $locked->next_retry_at = $result['status'] === 'conflict'
+                    ? now()->addYears(10)
+                    : null;
                 $locked->save();
 
-                return ['status' => 'applied', 'id' => $locked->id];
+                return array_merge(['id' => $locked->id], $result);
             } catch (\Throwable $e) {
                 $locked->status = 'failed';
                 $locked->error_message = $e->getMessage();
@@ -126,5 +141,148 @@ class OfflineSyncEngine
                 return ['status' => 'failed', 'id' => $locked->id, 'error' => $e->getMessage()];
             }
         });
+    }
+
+    private function applyOperation(OfflineSyncInboxItem $item, ?User $actor): array
+    {
+        return match ($item->op_type) {
+            'check_in' => $this->applyCheckIn($item, $actor),
+            default => throw new \InvalidArgumentException("Unsupported offline operation: {$item->op_type}"),
+        };
+    }
+
+    private function applyCheckIn(OfflineSyncInboxItem $item, ?User $actor): array
+    {
+        if ($actor === null) {
+            throw new \RuntimeException('Check-in operations require an authorized actor.');
+        }
+
+        $payload = $item->payload ?? [];
+
+        // Idempotent replay of the same mutation.
+        if (Schema::hasTable('check_ins')) {
+            $existing = CheckIn::where('client_mutation_id', $item->client_mutation_id)->first();
+            if ($existing) {
+                return [
+                    'status' => 'applied_noop',
+                    'server_state' => [
+                        'ticketId' => (string) $existing->ticket_id,
+                        'checkedInAt' => $existing->checked_in_at?->toIso8601String(),
+                    ],
+                ];
+            }
+        }
+
+        $ticket = $this->resolveTicket($item, $payload);
+        if (!$ticket) {
+            return [
+                'status' => 'conflict',
+                'error' => 'Ticket not found.',
+                'server_state' => ['ticketId' => (string) $item->entity_id, 'status' => 'not_found'],
+            ];
+        }
+
+        $policy = new CheckInPolicy();
+        $event = Event::find($ticket->event_id);
+        if (!$event || !$policy->isVenueStaff($actor) || !$policy->canAccessEvent($actor, $event)) {
+            throw new \RuntimeException('Actor is not authorized to check in tickets for this event.');
+        }
+
+        if ($ticket->status === 'void') {
+            return [
+                'status' => 'conflict',
+                'error' => 'Ticket is void.',
+                'server_state' => $this->serverState($ticket),
+            ];
+        }
+
+        // Already checked in (by another mutation/device): conflict
+        // with server state, via ConflictResolution revision check.
+        if ($ticket->checked_in_at !== null || $ticket->checked_in) {
+            $resolution = ConflictResolution::resolveLastWriteWins(
+                null,
+                $ticket->checked_in_at?->timestamp,
+                fn () => null
+            );
+
+            return [
+                'status' => 'conflict',
+                'error' => 'Ticket already checked in.',
+                'server_state' => array_merge($this->serverState($ticket), $resolution['server_state'] ?? []),
+            ];
+        }
+
+        $scannedAt = isset($payload['scanned_at'])
+            ? Carbon::parse($payload['scanned_at'])
+            : now();
+
+        $ticket->forceFill([
+            'checked_in' => true,
+            'checked_in_at' => $scannedAt,
+            'checked_in_by' => $actor->id,
+            'status' => 'checked_in',
+            'device_checked_in_at' => $scannedAt,
+            'device_scan_id' => $item->client_mutation_id,
+        ])->save();
+
+        if (Schema::hasTable('check_ins')) {
+            CheckIn::create([
+                'ticket_id' => $ticket->id,
+                'user_id' => $ticket->user_id,
+                'event_id' => $ticket->event_id,
+                'scanned_by' => $actor->id,
+                'status' => 'checked_in',
+                'checked_in_at' => $scannedAt,
+                'client_mutation_id' => $item->client_mutation_id,
+            ]);
+        }
+
+        return [
+            'status' => 'applied',
+            'server_state' => $this->serverState($ticket->fresh()),
+        ];
+    }
+
+    private function resolveTicket(OfflineSyncInboxItem $item, array $payload): ?Ticket
+    {
+        $ticketId = $payload['ticket_id'] ?? null;
+        $ticketCode = $payload['ticket_code'] ?? null;
+
+        // Signed QR payload: verify before trusting the embedded id.
+        if (is_string($ticketCode) && (str_starts_with($ticketCode, 'ey') || strlen($ticketCode) > 60)) {
+            try {
+                $decoded = json_decode(Crypt::decryptString($ticketCode), true);
+                if ($decoded && isset($decoded['ticket_id'], $decoded['event_id'])) {
+                    $expected = hash_hmac('sha256', "{$decoded['event_id']}-{$decoded['ticket_id']}", config('app.key'));
+                    if (hash_equals($expected, $decoded['signature'] ?? '')) {
+                        return Ticket::find($decoded['ticket_id']);
+                    }
+                }
+            } catch (\Throwable) {
+                // Fall through to id/code lookup below.
+            }
+        }
+
+        if ($ticketId) {
+            return Ticket::find($ticketId);
+        }
+
+        if ($ticketCode) {
+            return Ticket::where('qr_code_data', $ticketCode)->first()
+                ?? Ticket::find($ticketCode);
+        }
+
+        return Ticket::find($item->entity_id)
+            ?? Ticket::where('qr_code_data', $item->entity_id)->first();
+    }
+
+    private function serverState(Ticket $ticket): array
+    {
+        return [
+            'ticketId' => (string) $ticket->id,
+            'status' => $ticket->status,
+            'checkedInAt' => $ticket->checked_in_at?->toIso8601String(),
+            'updatedAt' => $ticket->updated_at?->toIso8601String(),
+        ];
     }
 }

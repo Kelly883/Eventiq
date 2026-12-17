@@ -71,11 +71,16 @@ class OfflineSyncApiAuthorizationTest extends TestCase
                 'X-Device-Secret' => $device->raw_device_secret,
             ]);
 
+        // Deprecated alias returns the unified v2 envelope.
         $response->assertOk()
-            ->assertJsonStructure(['data', 'pagination', 'meta']);
+            ->assertJsonStructure(['data' => [
+                'protocolVersion', 'serverTime', 'lastSyncedAt', 'syncVersion',
+                'events', 'tiers', 'tickets', 'deletedTicketIds', 'hasMore', 'nextCursor',
+            ]])
+            ->assertJsonPath('data.protocolVersion', 2);
 
         $this->assertTrue($device->fresh()->last_sync_at !== null);
-        $this->assertNotNull($response->json('meta.last_sync_at'));
+        $this->assertNotNull($response->json('data.lastSyncedAt'));
     }
 
     public function test_unauthenticated_user_cannot_fetch_offline_sync_tickets(): void
@@ -140,7 +145,7 @@ class OfflineSyncApiAuthorizationTest extends TestCase
         $response->assertStatus(404);
     }
 
-    public function test_offline_sync_returns_conflict_ids_when_tickets_modified(): void
+    public function test_offline_sync_delta_returns_tickets_modified_since_last_sync(): void
     {
         $user = $this->makeUserWithRole('organizer');
         $organizer = \App\Models\Organizer::factory()->create(['user_id' => $user->id]);
@@ -157,7 +162,7 @@ class OfflineSyncApiAuthorizationTest extends TestCase
             ]);
 
         $response->assertOk();
-        $this->assertIsArray($response->json('meta.conflict_ticket_ids'));
+        $this->assertContains($ticket->id, collect($response->json('data.tickets'))->pluck('id')->all());
     }
 
     public function test_logout_deletes_user_device_tokens(): void

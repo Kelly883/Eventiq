@@ -38,6 +38,14 @@ class PushNotificationDevice extends Model
         'last_used_at',
     ];
 
+    /** Never serialize credential material (token/hash/encrypted/secret). */
+    protected $hidden = [
+        'token',
+        'token_hash',
+        'token_encrypted',
+        'device_secret',
+    ];
+
     private ?string $plaintext_token = null;
 
     protected $casts = [
@@ -79,7 +87,22 @@ class PushNotificationDevice extends Model
             return null;
         }
 
-        return now()->diffInMinutes($this->last_sync_at);
+        // Positive when the last sync was in the past. Carbon 3
+        // diffInMinutes is signed (now->diffInMinutes($past) < 0), so
+        // diff from the sync time towards now.
+        return (int) $this->last_sync_at->diffInMinutes(now());
+    }
+
+    public function markSynced(): void
+    {
+        $this->update(['last_sync_at' => now(), 'last_used_at' => now()]);
+    }
+
+    public function isStale(int $minutes = 60): bool
+    {
+        $ago = $this->lastSyncedMinutesAgo();
+
+        return $ago === null || $ago > $minutes;
     }
 
     public function markAsUsed(): void

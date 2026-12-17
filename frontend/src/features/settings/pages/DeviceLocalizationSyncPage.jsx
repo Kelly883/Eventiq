@@ -6,7 +6,7 @@ import { showToast } from '../../../lib/api';
 
 const DeviceLocalizationSyncPage = () => {
   const { token: deviceToken, regenerate: regenerateDeviceToken } = useDeviceToken();
-  const { loading, error, tickets, lastSyncedAt, syncVersion, sync } = useOfflineSync();
+  const { isSyncing: loading, syncError: error, tickets, lastSyncedAt, syncVersion, isStale, sync } = useOfflineSync();
   const { rotate: rotateDeviceToken } = useRotateDeviceToken();
   const [rotating, setRotating] = useState(false);
 
@@ -73,9 +73,14 @@ const DeviceLocalizationSyncPage = () => {
       </div>
 
       {error && <div className="p-4 rounded-md bg-red-50 text-red-800 text-sm">{error}</div>}
+      {isStale && (
+        <div className="p-4 rounded-md bg-amber-50 text-amber-800 text-sm">
+          Cached tickets are stale — sync again before relying on them at the door.
+        </div>
+      )}
 
       <div className="text-xs text-slate-500">
-        Tickets are fetched from <code>/api/me/tickets/for-offline-sync</code> and stored in IndexedDB for offline access.
+        Tickets are fetched from <code>/api/offline-sync/tickets</code> and stored in IndexedDB for offline access.
       </div>
     </div>
   );

@@ -64,6 +64,11 @@ class EventObserver
 
     public function deleted(Event $event): void
     {
+        // Tombstone every ticket so offline caches drop the event's
+        // tickets instead of crashing/keeping them forever.
+        Ticket::where('event_id', $event->id)
+            ->each(fn (Ticket $ticket) => \App\Features\OfflineSync\Models\OfflineTicketTombstone::record($ticket, 'event_deleted'));
+
         if ($event->start_datetime) {
             EventsCalendarSummary::refreshForDate($event->start_datetime->format('Y-m-d'));
         }

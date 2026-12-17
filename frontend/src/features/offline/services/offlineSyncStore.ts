@@ -4,10 +4,12 @@ import { onlineManager } from '@tanstack/react-query';
 import { api } from '../../../lib/api';
 import { indexedDbStore } from './indexedDbStore';
 import { offlineTicketStore } from './offlineTicketStore';
-import type { OfflineTicketRecord } from './offlineTicketStore';
-import { syncOfflineTickets } from './offlineSyncClient';
-import { computeStaleTickets } from './offlineCacheInvalidation';
-import type { OfflineTicket } from '../types';
+import {
+  applyDueOfflineOperations,
+  enqueueOfflineOperation,
+  syncOfflineTickets,
+} from './offlineSyncClient';
+import { getDeviceToken } from './deviceToken';
 
 export interface QueuedCheckIn {
   id: string; // client-side generated UUID or timestamp
@@ -19,14 +21,16 @@ export interface QueuedCheckIn {
   retryCount: number;
 }
 
-interface OfflineSyncState {
+interface OfflineCheckInStoreState {
   queue: QueuedCheckIn[];
   history: QueuedCheckIn[];
   isOnline: boolean;
   isSyncing: boolean;
   clockDriftOffset: number;
-  lastSyncAt?: string;
+  lastSyncAt: string | null;
   syncVersion: number;
+  syncError: string | null;
+  isStale: boolean;
   
   // Actions
   setOnlineStatus: (isOnline: boolean) => void;
@@ -42,7 +46,7 @@ interface OfflineSyncState {
 // Simple helper to generate a unique string ID
 const generateId = () => `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
 
-export const useOfflineSyncStore = create<OfflineSyncState>()(
+export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
   persist(
     (set, get) => ({
       queue: [],
@@ -50,8 +54,10 @@ export const useOfflineSyncStore = create<OfflineSyncState>()(
       isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
       isSyncing: false,
       clockDriftOffset: 0,
-      lastSyncAt: undefined,
+      lastSyncAt: null,
       syncVersion: 0,
+      syncError: null,
+      isStale: true,
 
       setOnlineStatus: (isOnline) => {
         // Sync with React Query onlineManager
@@ -150,14 +156,35 @@ export const useOfflineSyncStore = create<OfflineSyncState>()(
           }));
 
           try {
-            // Send request to real backend endpoint
-            // We use standard axios, which will include authorization cookies/headers if configured
-            await api.post('/api/venue/check-in', {
-              ticket_code: item.ticketCode,
-              event_id: item.eventId,
-              scanned_at: item.scannedAt,
-              client_mutation_id: item.id, // For idempotency check on backend
+            // Unified protocol: queue the check-in in the offline
+            // inbox, then apply it. The server applies idempotently
+            // per client_mutation_id and reports conflicts (already
+            // checked in) instead of silently succeeding. (Direct
+            // POST /api/venue/check-in remains supported server-side
+            // for online scans with the same authorization.)
+            await enqueueOfflineOperation({
+              client_id: getDeviceToken(),
+              op_type: 'check_in',
+              entity_id: item.ticketCode,
+              client_mutation_id: item.id,
+              payload: {
+                ticket_code: item.ticketCode,
+                event_id: item.eventId,
+                scanned_at: item.scannedAt,
+              },
             });
+            const applied = await applyDueOfflineOperations(50);
+            const result = applied.results[0];
+            if (result && result.status === 'conflict') {
+              throw Object.assign(new Error(result.error || 'Ticket already checked in'), {
+                response: { data: { message: result.error || 'Ticket already checked in' } },
+              });
+            }
+            if (result && result.status === 'failed') {
+              throw Object.assign(new Error(result.error || 'Check-in failed'), {
+                response: { data: { message: result.error || 'Check-in failed' } },
+              });
+            }
 
             // Delete from IndexedDB upon successful sync
             try {
@@ -220,46 +247,41 @@ export const useOfflineSyncStore = create<OfflineSyncState>()(
       syncTickets: async () => {
         if (!get().isOnline) return;
 
-        const { lastSyncAt, syncVersion, clockDriftOffset } = get();
-        const previousSyncAt = lastSyncAt;
-        set({ isSyncing: true });
+        const previousSyncAt = get().lastSyncAt;
+        set({ isSyncing: true, syncError: null });
 
         try {
-          const response = await syncOfflineTickets(lastSyncAt, syncVersion);
-          const cached = await offlineTicketStore.getTickets();
-          const cachedAsTickets = cached as unknown as OfflineTicket[];
-          const { invalidate } = computeStaleTickets(response.tickets, cachedAsTickets);
+          let cursor: string | null = null;
+          let lastSyncedAt: string | null = previousSyncAt;
+          let syncVersion = get().syncVersion;
 
-          if (invalidate.length > 0) {
-            await offlineTicketStore.removeTickets(invalidate);
+          for (;;) {
+            const payload = await syncOfflineTickets({ lastSyncAt: previousSyncAt, cursor });
+            await offlineTicketStore.applySyncPayload(payload);
+            lastSyncedAt = payload.lastSyncedAt;
+            syncVersion = payload.syncVersion;
+            set({
+              clockDriftOffset: new Date(payload.serverTime).getTime() - Date.now(),
+            });
+            if (!payload.hasMore) break;
+            cursor = payload.nextCursor;
           }
 
-          const allTickets = response.tickets as unknown as OfflineTicketRecord[];
-          if (response.deletedTicketIds && response.deletedTicketIds.length > 0) {
-            await offlineTicketStore.removeTickets(response.deletedTicketIds);
-          }
-
-          await offlineTicketStore.cacheTickets(allTickets);
-
-          if (response.serverTime) {
-            const serverTime = new Date(response.serverTime).getTime();
-            const localTime = Date.now();
-            const drift = serverTime - localTime;
-            set({ clockDriftOffset: drift });
-          }
-
-          set({
-            lastSyncAt: response.lastSyncedAt,
-            syncVersion: response.syncVersion ?? syncVersion,
-            isSyncing: false,
-          });
+          set({ lastSyncAt: lastSyncedAt, syncVersion, isSyncing: false, isStale: false });
         } catch (err) {
           console.error('Failed to sync tickets:', err);
+          const reason = (err as { response?: { data?: { reason?: string; message?: string } } })
+            ?.response?.data;
           // Roll back to the previous known-good sync point so the next
-          // attempt does not skip data or create duplicates.
+          // attempt does not skip data.
           set({
             lastSyncAt: previousSyncAt,
             isSyncing: false,
+            syncError:
+              reason?.reason === 'offline_disabled'
+                ? 'Offline sync is disabled for this device.'
+                : (reason?.message ?? (err instanceof Error ? err.message : 'Sync failed')),
+            isStale: await offlineTicketStore.isCacheStale().catch(() => true),
           });
         }
       },

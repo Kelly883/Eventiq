@@ -4,6 +4,7 @@ import { offlineTicketStore } from './offlineTicketStore';
 
 const DEVICE_TOKEN_STORAGE_KEY = 'eventiqDeviceToken';
 const DEVICE_TOKEN_IDB_KEY = 'deviceToken';
+const DEVICE_SECRET_STORAGE_KEY = 'eventiqDeviceSecret';
 let inMemoryDeviceToken: string | null = null;
 
 function getRandomDeviceSeed(): string {
@@ -51,6 +52,7 @@ export function forceNewDeviceToken(): string {
   inMemoryDeviceToken = null;
   try {
     localStorage.removeItem(DEVICE_TOKEN_STORAGE_KEY);
+    localStorage.removeItem(DEVICE_SECRET_STORAGE_KEY);
   } catch {
     // ignore
   }
@@ -60,6 +62,7 @@ export function forceNewDeviceToken(): string {
 export async function clearStoredDeviceToken(): Promise<void> {
   try {
     localStorage.removeItem(DEVICE_TOKEN_STORAGE_KEY);
+    localStorage.removeItem(DEVICE_SECRET_STORAGE_KEY);
   } catch {
     // ignore
   }
@@ -153,5 +156,21 @@ declare global {
       clearToken: () => Promise<void>;
       restoreToken: () => Promise<string | null>;
     };
+  }
+}
+
+export function getDeviceSecret(): string | null {
+  try {
+    return localStorage.getItem(DEVICE_SECRET_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function storeDeviceSecret(secret: string): void {
+  try {
+    localStorage.setItem(DEVICE_SECRET_STORAGE_KEY, secret);
+  } catch {
+    // ignore
   }
 }

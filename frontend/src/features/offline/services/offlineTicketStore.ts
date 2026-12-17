@@ -1,14 +1,8 @@
 import { openDB, type IDBPDatabase, type IDBPObjectStore } from 'idb';
+import type { OfflineEvent, OfflineSyncPayload, OfflineTicket, OfflineTier } from '../types';
 
-export type OfflineTicketRecord = {
-  id: string | number;
-  event_id?: string | number;
-  ticket_code?: string;
-  updated_at?: string;
-  eventUpdatedAt?: string;
-  tierUpdatedAt?: string;
-  [key: string]: unknown;
-};
+/** Cached ticket row = wire OfflineTicket (id always string in IDB). */
+export type OfflineTicketRecord = OfflineTicket & { [key: string]: unknown };
 
 export type OfflineSyncMetadata = {
   key: string;
@@ -17,8 +11,12 @@ export type OfflineSyncMetadata = {
 };
 
 const DB_NAME = 'eventiq-offline-sync-db';
-const DB_VERSION = 3;
+// v4: normalized events/tiers stores (protocol v2). Old ticket rows
+// remain readable; the next sync rewrites them in v2 shape.
+const DB_VERSION = 4;
 const TICKETS_STORE = 'tickets';
+const EVENTS_STORE = 'events';
+const TIERS_STORE = 'tiers';
 const METADATA_STORE = 'syncMetadata';
 const TICKET_CODE_INDEX = 'by_ticket_code';
 const EVENT_ID_INDEX = 'by_event_id';
@@ -26,19 +24,13 @@ const UPDATED_AT_INDEX = 'by_updated_at';
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
 
-function getTicketKey(ticket: OfflineTicketRecord): string {
-  return String(ticket.id ?? ticket.ticket_code);
-}
-
 function ensureTicketIndexes(store: IDBPObjectStore<unknown, ArrayLike<string>, string, 'versionchange'>): void {
   if (!store.indexNames.contains(TICKET_CODE_INDEX)) {
     store.createIndex(TICKET_CODE_INDEX, 'ticket_code', { unique: false });
   }
-
   if (!store.indexNames.contains(EVENT_ID_INDEX)) {
     store.createIndex(EVENT_ID_INDEX, 'event_id', { unique: false });
   }
-
   if (!store.indexNames.contains(UPDATED_AT_INDEX)) {
     store.createIndex(UPDATED_AT_INDEX, 'updated_at', { unique: false });
   }
@@ -51,26 +43,22 @@ function getDB(): Promise<IDBPDatabase> {
 
   if (!dbPromise) {
     dbPromise = openDB(DB_NAME, DB_VERSION, {
-      upgrade(db, oldVersion, _newVersion, transaction) {
-        // NOTE: this module is the single owner of the 'eventiq-offline-sync-db'
-        // schema. deviceToken.ts previously opened the SAME database at the SAME
-        // version and created ONLY the 'syncMetadata' store. Because the version
-        // never changed, this store-open's upgrade handler never fired and the
-        // 'tickets' store was never created — offline sync fetched but never
-        // cached anything. Bumping to v3 reparses those stale v2 databases and
-        // guarantees both stores exist regardless of which feature opens first.
+      upgrade(db, _oldVersion, _newVersion, transaction) {
+        // Single owner of the 'eventiq-offline-sync-db' schema.
         let ticketStore: IDBPObjectStore<unknown, ArrayLike<string>, string, 'versionchange'>;
-
         if (!db.objectStoreNames.contains(TICKETS_STORE)) {
           ticketStore = db.createObjectStore(TICKETS_STORE, { keyPath: 'id' }) as IDBPObjectStore<unknown, ArrayLike<string>, string, 'versionchange'>;
         } else {
           ticketStore = transaction.objectStore(TICKETS_STORE) as IDBPObjectStore<unknown, ArrayLike<string>, string, 'versionchange'>;
         }
-
-        // ensureTicketIndexes is idempotent, so it is safe to run for both
-        // freshly-created stores and pre-existing ones.
         ensureTicketIndexes(ticketStore);
 
+        if (!db.objectStoreNames.contains(EVENTS_STORE)) {
+          db.createObjectStore(EVENTS_STORE, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(TIERS_STORE)) {
+          db.createObjectStore(TIERS_STORE, { keyPath: 'id' });
+        }
         if (!db.objectStoreNames.contains(METADATA_STORE)) {
           db.createObjectStore(METADATA_STORE, { keyPath: 'key' });
         }
@@ -82,19 +70,65 @@ function getDB(): Promise<IDBPDatabase> {
 }
 
 export const offlineTicketStore = {
-  async cacheTickets(tickets: OfflineTicketRecord[]): Promise<void> {
+  async cacheTickets(tickets: OfflineTicket[]): Promise<void> {
     const db = await getDB();
     const tx = db.transaction(TICKETS_STORE, 'readwrite');
-
-    await Promise.all(
-      tickets.map((ticket) => tx.store.put({ ...ticket, id: getTicketKey(ticket) })),
-    );
+    await Promise.all(tickets.map((ticket) => tx.store.put({ ...ticket, id: String(ticket.id) })));
     await tx.done;
+  },
+
+  async cacheEvents(events: OfflineEvent[]): Promise<void> {
+    const db = await getDB();
+    const tx = db.transaction(EVENTS_STORE, 'readwrite');
+    await Promise.all(events.map((event) => tx.store.put({ ...event, id: String(event.id) })));
+    await tx.done;
+  },
+
+  async cacheTiers(tiers: OfflineTier[]): Promise<void> {
+    const db = await getDB();
+    const tx = db.transaction(TIERS_STORE, 'readwrite');
+    await Promise.all(tiers.map((tier) => tx.store.put({ ...tier, id: String(tier.id) })));
+    await tx.done;
+  },
+
+  /**
+   * Apply one sync page: upsert events/tiers/tickets, delete
+   * tombstoned tickets. Callers loop while payload.hasMore and only
+   * advance lastSyncedAt after the final page.
+   */
+  async applySyncPayload(payload: OfflineSyncPayload): Promise<void> {
+    await this.cacheEvents(payload.events);
+    await this.cacheTiers(payload.tiers);
+    await this.cacheTickets(payload.tickets);
+    await this.removeTickets(payload.deletedTicketIds);
+    await this.setMetadata('maxCacheAgeHours', payload.maxCacheAgeHours);
+    if (!payload.hasMore) {
+      await this.setMetadata('lastSyncedAt', payload.lastSyncedAt);
+      await this.setMetadata('syncVersion', payload.syncVersion);
+    }
+  },
+
+  /** True when the cache is older than the server max age (or never synced). */
+  async isCacheStale(now: Date = new Date()): Promise<boolean> {
+    const lastSyncedAt = await this.getMetadata<string>('lastSyncedAt');
+    if (!lastSyncedAt) return true;
+    const maxAgeHours = (await this.getMetadata<number>('maxCacheAgeHours')) ?? 24;
+    return now.getTime() - new Date(lastSyncedAt).getTime() > maxAgeHours * 3600_000;
   },
 
   async getTickets(): Promise<OfflineTicketRecord[]> {
     const db = await getDB();
     return db.getAll(TICKETS_STORE);
+  },
+
+  async getEvents(): Promise<OfflineEvent[]> {
+    const db = await getDB();
+    return db.getAll(EVENTS_STORE);
+  },
+
+  async getTiers(): Promise<OfflineTier[]> {
+    const db = await getDB();
+    return db.getAll(TIERS_STORE);
   },
 
   async getTicketByCode(ticketCode: string): Promise<OfflineTicketRecord | undefined> {
@@ -104,14 +138,14 @@ export const offlineTicketStore = {
 
   async getTicketsByEventId(eventId: string | number): Promise<OfflineTicketRecord[]> {
     const db = await getDB();
-    return db.getAllFromIndex(TICKETS_STORE, EVENT_ID_INDEX, eventId);
+    return db.getAllFromIndex(TICKETS_STORE, EVENT_ID_INDEX, String(eventId));
   },
 
   async removeTickets(ids: string[]): Promise<void> {
     if (ids.length === 0) return;
     const db = await getDB();
     const tx = db.transaction(TICKETS_STORE, 'readwrite');
-    await Promise.all(ids.map((id) => tx.store.delete(id)));
+    await Promise.all(ids.map((id) => tx.store.delete(String(id))));
     await tx.done;
   },
 
