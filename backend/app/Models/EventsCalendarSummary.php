@@ -65,6 +65,10 @@ class EventsCalendarSummary extends Model
             )
             ->whereNotNull('start_datetime')
             ->where(DB::raw("DATE(start_datetime)"), '=', $date)
+            // Postgres requires the bare DATE(start_datetime) select to
+            // appear in GROUP BY (SQLite tolerates it); without this,
+            // event create/update/delete 500s on Postgres via the observer.
+            ->groupBy(DB::raw("DATE(start_datetime)"))
             ->first();
 
         if ($stats && $stats->total_events > 0) {

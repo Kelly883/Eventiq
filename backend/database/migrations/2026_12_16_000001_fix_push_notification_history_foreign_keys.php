@@ -63,10 +63,17 @@ return new class extends Migration
         DB::table('push_notification_history')->whereNull('user_id')->delete();
         DB::table('push_notification_history')->update(['device_id' => null]);
 
-        Schema::table('push_notification_history', function (Blueprint $table) {
-            $table->uuid('user_id')->nullable(false)->change();
-            $table->unsignedBigInteger('device_id')->nullable()->change();
-        });
+        if (DB::getDriverName() === 'pgsql') {
+            // Postgres cannot cast uuid -> bigint automatically; values
+            // were nulled above, so convert with USING NULL.
+            DB::statement('ALTER TABLE push_notification_history ALTER COLUMN user_id SET NOT NULL');
+            DB::statement('ALTER TABLE push_notification_history ALTER COLUMN device_id TYPE bigint USING NULL');
+        } else {
+            Schema::table('push_notification_history', function (Blueprint $table) {
+                $table->uuid('user_id')->nullable(false)->change();
+                $table->unsignedBigInteger('device_id')->nullable()->change();
+            });
+        }
 
         try {
             Schema::table('push_notification_history', function (Blueprint $table) {

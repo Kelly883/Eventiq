@@ -68,15 +68,30 @@ return new class extends Migration
     }
 
     /**
-     * Create PostgreSQL RULE to prevent deletes.
+     * Create PostgreSQL trigger to prevent deletes.
+     *
+     * Originally a RULE (ON DELETE DO INSTEAD NOTHING), but a rewrite
+     * rule on an FK target table breaks referential-integrity queries
+     * (deleting any user/order fails). Existing databases are fixed by
+     * 2026_12_17_000001; fresh installs get the trigger directly.
      */
     private function createPostgreSqlRule(): void
     {
-        DB::statement('
-            CREATE RULE prevent_fraud_events_delete AS
-            ON DELETE TO fraud_events
-            DO INSTEAD NOTHING
-        ');
+        DB::statement('DROP RULE IF EXISTS prevent_fraud_events_delete ON fraud_events');
+        DB::statement(<<<'SQL'
+            CREATE OR REPLACE FUNCTION prevent_fraud_events_delete_fn()
+            RETURNS trigger AS $$
+            BEGIN
+                RAISE EXCEPTION 'DELETE operations are not allowed on fraud_events. Use is_archived flag instead.';
+            END;
+            $$ LANGUAGE plpgsql
+        SQL);
+        DB::statement('DROP TRIGGER IF EXISTS prevent_fraud_events_delete ON fraud_events');
+        DB::statement(<<<'SQL'
+            CREATE TRIGGER prevent_fraud_events_delete
+            BEFORE DELETE ON fraud_events
+            FOR EACH ROW EXECUTE FUNCTION prevent_fraud_events_delete_fn()
+        SQL);
     }
 
     /**
@@ -91,6 +106,8 @@ return new class extends Migration
         } elseif ($driver === 'mysql') {
             DB::statement('DROP TRIGGER IF EXISTS prevent_fraud_events_delete');
         } elseif ($driver === 'pgsql') {
+            DB::statement('DROP TRIGGER IF EXISTS prevent_fraud_events_delete ON fraud_events');
+            DB::statement('DROP FUNCTION IF EXISTS prevent_fraud_events_delete_fn()');
             DB::statement('DROP RULE IF EXISTS prevent_fraud_events_delete ON fraud_events');
         }
     }
