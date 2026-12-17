@@ -75,6 +75,56 @@ class PaystackService implements PaymentGatewayContract
     }
 
     /**
+     * Charge a saved authorization (POST /transaction/charge_authorization).
+     * Amount in minor units (kobo). No HTTP retry: a retried charge can
+     * double-charge; idempotency is the caller's reference.
+     * Returns the decoded body; never logs the authorization code.
+     */
+    public function chargeAuthorization(string $authorizationCode, string $email, int $amountMinor, string $reference, string $currency = 'NGN', array $metadata = []): array
+    {
+        $response = Http::withToken($this->secretKey)
+            ->acceptJson()
+            ->timeout((int) config('payment.http_timeout', 10))
+            ->post("{$this->baseUrl}/transaction/charge_authorization", [
+                'authorization_code' => $authorizationCode,
+                'email' => $email,
+                'amount' => $amountMinor,
+                'reference' => $reference,
+                'currency' => $currency,
+                'metadata' => $metadata,
+            ]);
+
+        return $response->json() ?? ['status' => false, 'message' => 'Empty gateway response'];
+    }
+
+    /**
+     * Complete a charge that returned send_otp / send_pin / send_phone /
+     * send_birthday (POST /charge/submit_*). The submitted value is a
+     * customer secret: never logged, no HTTP retry (a retry could burn
+     * OTP attempts). Returns the decoded body like chargeAuthorization.
+     */
+    public function submitChargeAction(string $actionType, string $reference, string $value): array
+    {
+        $field = match ($actionType) {
+            'send_otp' => 'otp',
+            'send_pin' => 'pin',
+            'send_phone' => 'phone',
+            'send_birthday' => 'birthday',
+            default => throw new \InvalidArgumentException("Unsupported Paystack charge action: {$actionType}"),
+        };
+
+        $response = Http::withToken($this->secretKey)
+            ->acceptJson()
+            ->timeout((int) config('payment.http_timeout', 10))
+            ->post("{$this->baseUrl}/charge/submit_{$field}", [
+                $field => $value,
+                'reference' => $reference,
+            ]);
+
+        return $response->json() ?? ['status' => false, 'message' => 'Empty gateway response'];
+    }
+
+    /**
      * Process a refund
      */
     public function refund(string $transactionId, float $amount = null, string $reason = '')

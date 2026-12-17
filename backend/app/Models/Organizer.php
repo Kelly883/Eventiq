@@ -74,6 +74,30 @@ class Organizer extends Model
         'fraud_hold_at' => 'datetime',
     ];
 
+    // Payout destination codes never serialize on the raw model;
+    // OrganizerPaymentSettingsResource exposes them deliberately to
+    // the owning organizer only.
+    protected $hidden = [
+        'paystack_subaccount_code',
+        'paystack_recipient_code',
+        'flutterwave_subaccount_id',
+        'flutterwave_business_reference',
+    ];
+
+    protected static function booted(): void
+    {
+        static::saving(function ($organizer) {
+            foreach (['paystack_connect_status', 'flutterwave_connect_status'] as $field) {
+                $value = $organizer->getAttribute($field);
+                if ($value !== null && ! in_array($value, \App\Features\Payment\Enums\ConnectStatus::values(), true)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        $field => 'Invalid connect status.',
+                    ]);
+                }
+            }
+        });
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
@@ -156,22 +180,28 @@ class Organizer extends Model
 
     public function isPaystackConnected(): bool
     {
-        return $this->paystack_connect_status === 'enabled';
+        return $this->paystack_connect_status === 'enabled'
+            && ! empty($this->paystack_subaccount_code);
     }
 
     public function isFlutterwaveConnected(): bool
     {
-        return $this->flutterwave_connect_status === 'enabled';
+        return $this->flutterwave_connect_status === 'enabled'
+            && ! empty($this->flutterwave_subaccount_id);
     }
 
     public function getPaystackConnectionStatus(): string
     {
-        return $this->paystack_connect_status ?? 'not_connected';
+        $status = $this->paystack_connect_status ?? 'not_connected';
+
+        return $status === 'enabled' && empty($this->paystack_subaccount_code) ? 'pending' : $status;
     }
 
     public function getFlutterwaveConnectionStatus(): string
     {
-        return $this->flutterwave_connect_status ?? 'not_connected';
+        $status = $this->flutterwave_connect_status ?? 'not_connected';
+
+        return $status === 'enabled' && empty($this->flutterwave_subaccount_id) ? 'pending' : $status;
     }
 
     public function setBioAttribute($value): void
@@ -263,6 +293,18 @@ class Organizer extends Model
             'totalEventsCreated' => $this->events()->count(),
             'totalTicketsSold' => $this->tickets()->count(),
         ]);
+    }
+
+    /**
+     * Whether ticket-sale (payment success) notifications should be sent.
+     * Default on when the preference was never set; only an explicit
+     * false opts out. Enforced by OrganizerNotificationService.
+     */
+    public function wantsTicketSaleNotifications(): bool
+    {
+        $prefs = is_array($this->notificationPreferences) ? $this->notificationPreferences : [];
+
+        return ($prefs['ticketSales'] ?? true) !== false;
     }
 
     public function hasPaymentProviderConfigured(): bool

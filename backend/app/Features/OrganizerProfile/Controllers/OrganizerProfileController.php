@@ -203,6 +203,131 @@ class OrganizerProfileController extends Controller
     }
 
     /**
+     * GET /api/organizers/me/profile-settings — Authenticated organizer.
+     * Every returned setting is enforced somewhere: the visibility flags
+     * gate getPublicProfile()/show()/events(), and
+     * notificationPreferences.ticketSales gates the payment-success
+     * organizer notification. Counters are read-only context.
+     */
+    public function profileSettings(Request $request)
+    {
+        $resolved = $this->resolveOwnOrganizer($request);
+        if ($resolved instanceof \Illuminate\Http\JsonResponse) {
+            return $resolved;
+        }
+
+        return response()->json(['data' => $this->profileSettingsPayload($resolved)]);
+    }
+
+    /**
+     * PUT /api/organizers/me/profile-settings — partial update, audited.
+     * Only enforced settings are accepted; unknown keys (including the
+     * legacy eventReminders/platformUpdates preferences, which have no
+     * sender) are ignored rather than stored as theatre.
+     */
+    public function updateProfileSettings(Request $request)
+    {
+        $resolved = $this->resolveOwnOrganizer($request);
+        if ($resolved instanceof \Illuminate\Http\JsonResponse) {
+            return $resolved;
+        }
+        $organizer = $resolved;
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'isPublic' => 'sometimes|boolean',
+            'emailPublic' => 'sometimes|boolean',
+            'phonePublic' => 'sometimes|boolean',
+            'hideSocialLinks' => 'sometimes|boolean',
+            'hideBrandingColors' => 'sometimes|boolean',
+            'notificationPreferences' => 'sometimes|array',
+            'notificationPreferences.ticketSales' => 'sometimes|boolean',
+        ]);
+
+        $oldValues = $this->profileSettingsPayload($organizer);
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($organizer, $validated) {
+            $locked = Organizer::where('id', $organizer->id)->lockForUpdate()->first() ?? $organizer;
+
+            $updates = collect($validated)->except('notificationPreferences')->all();
+            if (array_key_exists('notificationPreferences', $validated)) {
+                // Merge so unrelated stored preference keys survive.
+                $updates['notificationPreferences'] = array_merge(
+                    is_array($locked->notificationPreferences) ? $locked->notificationPreferences : [],
+                    $validated['notificationPreferences'],
+                );
+            }
+            if ($updates !== []) {
+                $locked->update($updates);
+            }
+            $organizer->refresh();
+        });
+
+        try {
+            $this->auditLogService->log('profile_settings_updated', 'organizer', $organizer->id, [
+                'oldValue' => $oldValues,
+                'newValue' => $this->profileSettingsPayload($organizer),
+                'updated_fields' => array_keys($validated),
+            ], $user->id);
+        } catch (\Throwable $e) {
+        }
+
+        return response()->json([
+            'data' => $this->profileSettingsPayload($organizer),
+            'message' => 'Profile settings updated successfully.',
+        ]);
+    }
+
+    private function profileSettingsPayload(Organizer $organizer): array
+    {
+        $prefs = is_array($organizer->notificationPreferences) ? $organizer->notificationPreferences : [];
+
+        return [
+            'organizerId' => $organizer->id,
+            'isPublic' => (bool) $organizer->isPublic,
+            'emailPublic' => (bool) $organizer->emailPublic,
+            'phonePublic' => (bool) $organizer->phonePublic,
+            'hideSocialLinks' => (bool) $organizer->hideSocialLinks,
+            'hideBrandingColors' => (bool) $organizer->hideBrandingColors,
+            'notificationPreferences' => [
+                // Default on when never set, matching the notifier.
+                'ticketSales' => $prefs['ticketSales'] ?? true,
+            ],
+            'totalEventsCreated' => (int) $organizer->totalEventsCreated,
+            'totalTicketsSold' => (int) $organizer->totalTicketsSold,
+        ];
+    }
+
+    /**
+     * Resolve the caller's own organizer row or an error response:
+     * 401 unauthenticated, 403 non-organizer, 404 organizer role but no
+     * organizer profile row yet (setup incomplete).
+     */
+    private function resolveOwnOrganizer(Request $request): Organizer|\Illuminate\Http\JsonResponse
+    {
+        $user = $request->user();
+        if (!$user) {
+            return response()->json(['message' => 'Unauthenticated'], 401);
+        }
+
+        $organizer = Organizer::where('user_id', $user->id)->orWhere('userId', $user->id)->first();
+        if ($organizer) {
+            return $organizer;
+        }
+
+        // hasRole() checks pivot/role_id only; the legacy role column is
+        // still a source of truth elsewhere (isAdmin, frontend guards).
+        $isOrganizer = in_array(strtolower((string) $user->role), ['organizer'], true)
+            || $user->hasRole('organizer') || $user->hasRole('Organizer')
+            || $user->roles()->whereIn('name', ['organizer', 'Organizer'])->exists();
+        if (!$isOrganizer) {
+            return response()->json(['message' => 'Forbidden — organizer role required'], 403);
+        }
+
+        return response()->json(['message' => 'Organizer profile not found'], 404);
+    }
+
+    /**
      * Legacy PUT /organizer/profile for backward compat — delegates to update
      */
     public function edit(Request $request)

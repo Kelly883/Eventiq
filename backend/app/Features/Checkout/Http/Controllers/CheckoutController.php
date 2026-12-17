@@ -38,7 +38,11 @@ class CheckoutController extends Controller
     {
         $validated = $request->validate([
             'event_id' => ['required', 'integer', 'exists:events,id'],
-            'gateway' => ['required', 'in:paystack,flutterwave'],
+            'gateway' => ['required_without:payment_method_id', 'nullable', 'in:paystack,flutterwave'],
+            // Saved method: amount is derived from the order total
+            // server-side; ownership + chargeability enforced below.
+            'payment_method_id' => ['nullable', 'uuid'],
+            'save_payment_method' => ['nullable', 'boolean'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.ticket_tier_id' => ['required', 'integer'],
             'items.*.quantity' => ['required', 'integer', 'min:1'],
@@ -49,6 +53,23 @@ class CheckoutController extends Controller
         ]);
 
         $user = $request->user();
+
+        $savedMethod = null;
+        if (! empty($validated['payment_method_id'])) {
+            $savedMethod = \App\Features\Payment\Models\PaymentMethod::forUser($user->id)
+                ->whereKey($validated['payment_method_id'])->first();
+            if (! $savedMethod) {
+                throw ValidationException::withMessages([
+                    'payment_method_id' => 'Payment method not found.',
+                ]);
+            }
+            if (! empty($validated['gateway']) && $validated['gateway'] !== $savedMethod->gateway->value) {
+                throw ValidationException::withMessages([
+                    'gateway' => 'Gateway does not match the saved payment method.',
+                ]);
+            }
+            $validated['gateway'] = $savedMethod->gateway->value;
+        }
 
         // Idempotency: check if this key was already used by this user
         if (!empty($validated['idempotency_key'])) {
@@ -197,6 +218,7 @@ class CheckoutController extends Controller
                 'payment_intent_id' => $reference,
                 'ip_address' => request()->ip(),
                 'idempotency_key' => $validated['idempotency_key'] ?? null,
+                'save_payment_method' => (bool) ($validated['save_payment_method'] ?? false),
             ]);
 
             foreach ($lineItems as $line) {
@@ -210,6 +232,43 @@ class CheckoutController extends Controller
 
             return [$order, $total];
         });
+
+        if ($savedMethod) {
+            try {
+                $charge = app(\App\Features\Payment\Services\SavedPaymentMethodChargeService::class)->charge(
+                    $user, $savedMethod, (int) round($total * 100), $order->currency,
+                    $reference, $order, $validated['idempotency_key'] ?? null
+                );
+            } catch (ValidationException $e) {
+                $order->update(['status' => 'failed']);
+                throw $e;
+            }
+
+            if ($charge['status'] === 'success') {
+                $order->update(['status' => 'completed']);
+                app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->fulfil($order);
+                \App\Features\Delivery\Jobs\SendTicketDeliveryJob::dispatch('email', [
+                    'to' => $user->email,
+                    'subject' => 'Your tickets for ' . ($order->event->title ?? 'your event'),
+                    'body' => "Thanks for your purchase! Your tickets are ready - view them in your dashboard.",
+                ]);
+            } elseif ($charge['status'] === 'failed') {
+                $order->update(['status' => 'failed']);
+            }
+
+            return response()->json([
+                'order_id' => $order->id,
+                'payment_id' => $charge['payment']->id,
+                'reference' => $reference,
+                'gateway' => $validated['gateway'],
+                'saved_payment_method' => true,
+                'charge_status' => $charge['status'],
+                'requires_action' => $charge['requires_action'],
+                'action' => $charge['action'],
+                'message' => $charge['message'],
+                'requires_additional_verification' => $requiresVerification,
+            ], $charge['status'] === 'failed' ? 402 : 200);
+        }
 
         $gatewayService = $validated['gateway'] === 'paystack' ? $this->paystack : $this->flutterwave;
 
@@ -234,7 +293,10 @@ class CheckoutController extends Controller
 
         Payment::create([
             'order_id' => $order->id,
+            'user_id' => $user->id,
+            'event_id' => $order->event_id,
             'payment_intent_id' => $reference,
+            'gateway_reference' => $reference,
             'amount' => $total,
             'currency' => $order->currency,
             'status' => 'pending',

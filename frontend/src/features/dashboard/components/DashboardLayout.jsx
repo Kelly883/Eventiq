@@ -44,6 +44,12 @@ const DashboardLayout = () => {
       icon: 'credit',
       description: 'Earnings and payout history',
     });
+    sidebarNavItems.push({
+      to: '/my/profile',
+      label: 'My Profile',
+      icon: 'user',
+      description: 'Public profile, edit and settings',
+    });
   }
 
   if (isAdmin) {
@@ -100,6 +106,7 @@ const DashboardLayout = () => {
   ];
   if (isOrganizer) {
     mobileNavItems.push({ to: '/dashboard/organizer', label: 'Organizer', icon: 'dashboard' });
+    mobileNavItems.push({ to: '/my/profile', label: 'My Profile', icon: 'user' });
   }
   if (isAdmin) {
     mobileNavItems.push({ to: '/admin', label: 'Admin', icon: 'settings' });
@@ -141,9 +148,9 @@ const DashboardLayout = () => {
         items={mobileNavItems}
         isOpen={mobileNavOpen}
         onClose={() => setMobileNavOpen(false)}
-        onLogout={() => {
-          logout();
-          window.location.href = '/login';
+        onLogout={async () => {
+          await logout();
+          navigate('/login', { replace: true });
         }}
       />
 

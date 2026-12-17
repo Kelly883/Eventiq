@@ -26,6 +26,7 @@ class Session extends Model
         'createdAt',
         'revokedAt',
         'lastActivityAt',
+        'rememberMe',
     ];
 
     protected $casts = [
@@ -33,6 +34,7 @@ class Session extends Model
         'createdAt' => 'datetime',
         'revokedAt' => 'datetime',
         'lastActivityAt' => 'datetime',
+        'rememberMe' => 'boolean',
     ];
 
     protected $hidden = [
@@ -55,7 +57,9 @@ class Session extends Model
      */
     public function isIdleExpired(): bool
     {
-        $idleTimeoutMinutes = (int) config('sanctum.idle_timeout', 30);
+        $idleTimeoutMinutes = $this->rememberMe
+            ? (int) config('sanctum.remember_idle_timeout', 10080)
+            : (int) config('sanctum.idle_timeout', 30);
         if ($idleTimeoutMinutes <= 0) {
             return false; // idle timeout disabled
         }
@@ -86,9 +90,14 @@ class Session extends Model
     {
         $this->lastActivityAt = now();
         // Optional: extend the absolute expiration on activity (sliding window)
-        $maxLifetime = (int) config('sanctum.expiration', 10080);
+        $maxLifetime = $this->rememberMe
+            ? (int) config('sanctum.remember_expiration', 43200)
+            : (int) config('sanctum.expiration', 10080);
+        $idleMinutes = $this->rememberMe
+            ? (int) config('sanctum.remember_idle_timeout', 10080)
+            : (int) config('sanctum.idle_timeout', 30);
         $this->expiresAt = min(
-            $this->expiresAt->copy()->addMinutes(config('sanctum.idle_timeout', 30)),
+            $this->expiresAt->copy()->addMinutes($idleMinutes),
             $this->createdAt->copy()->addMinutes($maxLifetime)
         );
         $this->saveQuietly();

@@ -33,6 +33,8 @@ class PayoutBlockersTest extends TestCase
             'displayName' => $user->name,
             'verificationStatus' => 'verified',
             'paystack_connect_status' => 'enabled',
+            'paystack_subaccount_code' => 'SUB_test',
+            'paystack_recipient_code' => 'RCP_test',
             'currency' => 'NGN',
         ]);
     }

@@ -43,8 +43,7 @@ class RefundBlockersTest extends TestCase
     private function makeUser(bool $admin = false): User
     {
         $user = User::factory()->create(['emailVerified' => true]);
-        PaymentMethod::create([
-            'user_id' => $user->id,
+        $user->paymentMethods()->create([
             'gateway' => 'paystack',
             'gateway_payment_method_id' => 'pm_' . strtolower($user->id),
             'type' => 'card',

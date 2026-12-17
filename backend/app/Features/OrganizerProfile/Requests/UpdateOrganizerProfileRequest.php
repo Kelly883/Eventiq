@@ -14,7 +14,7 @@ class UpdateOrganizerProfileRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'displayName' => 'required|string|max:255',
+            'displayName' => 'sometimes|required|string|max:255',
             'bio' => 'nullable|string|max:500',
             'avatarUrl' => 'nullable|string|max:2048',
             'email' => 'nullable|email|max:255',
@@ -31,9 +31,10 @@ class UpdateOrganizerProfileRequest extends FormRequest
             'timezone' => 'nullable|string|max:100',
             'currency' => 'nullable|string|size:3',
             'country' => 'nullable|string|max:2',
-            'verificationStatus' => 'nullable|string|max:50',
-            'paymentDefault' => 'nullable|string|max:50',
-            'commissionRate' => 'nullable|numeric|min:0|max:100',
+            // verificationStatus, commissionRate and paymentDefault are
+            // deliberately absent: they are platform-controlled, and letting
+            // an organizer set their own verified status or commission rate
+            // through the self-service profile endpoint is a privilege hole.
             'isPublic' => 'sometimes|boolean',
             'emailPublic' => 'sometimes|boolean',
             'phonePublic' => 'sometimes|boolean',

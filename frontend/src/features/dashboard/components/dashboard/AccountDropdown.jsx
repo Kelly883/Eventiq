@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuthContext } from '../../../auth/context/AuthContext';
+import { getUserRoles } from '../../../../lib/authRoles';
 import Icon from './Icon';
 
 const AccountDropdown = () => {
@@ -27,9 +28,9 @@ const AccountDropdown = () => {
     ? user.name.trim().charAt(0).toUpperCase()
     : user.email?.charAt(0).toUpperCase() || 'U';
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
     setOpen(false);
+    await logout();
     navigate('/login', { replace: true });
   };
 
@@ -55,6 +56,17 @@ const AccountDropdown = () => {
             <div className="dashboard-account-menu-name">{user.name || 'User'}</div>
             <div className="dashboard-account-menu-email">{user.email}</div>
           </div>
+          {getUserRoles(user).includes('organizer') && (
+            <Link
+              to="/my/profile"
+              className="dashboard-account-menu-item"
+              onClick={() => setOpen(false)}
+              role="menuitem"
+            >
+              <Icon name="user" size={18} />
+              My Profile
+            </Link>
+          )}
           <Link
             to="/settings"
             className="dashboard-account-menu-item"

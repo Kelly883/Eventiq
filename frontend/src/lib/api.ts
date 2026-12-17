@@ -5,6 +5,7 @@ import axios, {
   type AxiosResponse,
 } from 'axios';
 import { getDeviceToken, restoreDeviceToken } from '../features/offline/services/deviceToken';
+import { getAuthToken, clearAuthToken } from '../features/auth/services/authTokenStorage';
 
 /* -------------------------------------------------------------------------- */
 /*                              Toast System                                  */
@@ -120,11 +121,10 @@ api.interceptors.request.use(async (config) => {
       config.headers['X-Device-Token'] = deviceToken;
     }
 
-    // Attach the Bearer token issued by POST /api/auth/login. The token is
-    // stored in sessionStorage (not localStorage) so it is scoped to the
-    // browsing session and cleared when the tab closes. The backend
-    // BearerTokenAuth middleware expects "Authorization: Bearer <token>".
-    const authToken = sessionStorage.getItem('auth_token');
+    // Attach the Bearer token issued by POST /api/auth/login. Storage mode
+    // depends on remember-me (sessionStorage vs localStorage — see
+    // authTokenStorage). Backend expects "Authorization: Bearer <token>".
+    const authToken = getAuthToken();
     if (authToken) {
       config.headers = config.headers ?? {};
       config.headers['Authorization'] = `Bearer ${authToken}`;
@@ -156,10 +156,9 @@ api.interceptors.response.use(
     // therefore confirms expiration and must notify the router.
     if (error.response?.status === 401 && originalConfig._retry) {
       if (typeof window !== 'undefined') {
-        // Clear the stored Bearer token — it is no longer valid. Without this,
-        // the next login attempt would still send the old (revoked/expired)
-        // token because sessionStorage is not cleared on session-expired.
-        sessionStorage.removeItem('auth_token');
+        // Clear the stored Bearer token from both stores — it is no longer
+        // valid, and the next login must not resend it.
+        clearAuthToken();
         window.dispatchEvent(new CustomEvent('session-expired', {
           detail: { reason: 'authenticated-request-rejected' }
         }));
@@ -211,8 +210,9 @@ api.interceptors.response.use(
     }
 
     // CSRF refresh failed - session is truly expired
-    // Dispatch session-expired event so AuthContext and app can redirect to login
+    // Clear the dead token from both stores and notify AuthContext/router.
     if (typeof window !== 'undefined') {
+      clearAuthToken();
       window.dispatchEvent(new CustomEvent('session-expired', {
         detail: { reason: 'csrf-refresh-failed' }
       }));

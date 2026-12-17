@@ -402,9 +402,29 @@ class User extends Authenticatable
         return $this->hasMany(\App\Features\Payment\Models\PaymentMethod::class);
     }
 
+    /**
+     * Deterministic across per-gateway defaults: explicit
+     * default_payment_method_id, then the preferred gateway's default,
+     * then any default in stable order.
+     */
     public function getDefaultPaymentMethod(): ?\App\Features\Payment\Models\PaymentMethod
     {
-        return $this->paymentMethods()->where('is_default', true)->whereNull('deleted_at')->first();
+        if ($this->default_payment_method_id) {
+            $explicit = $this->paymentMethods()->whereKey($this->default_payment_method_id)->first();
+            if ($explicit) {
+                return $explicit;
+            }
+        }
+        $preferredGateway = $this->default_payment_gateway ?: config('payment.default', 'paystack');
+        if ($preferredGateway) {
+            $preferred = $this->getDefaultPaymentMethodForGateway($preferredGateway);
+            if ($preferred) {
+                return $preferred;
+            }
+        }
+
+        return $this->paymentMethods()->where('is_default', true)
+            ->orderBy('gateway')->orderBy('created_at')->first();
     }
 
     public function getDefaultPaymentMethodForGateway(string $gateway): ?\App\Features\Payment\Models\PaymentMethod
@@ -412,7 +432,7 @@ class User extends Authenticatable
         return $this->paymentMethods()
             ->where('gateway', $gateway)
             ->where('is_default', true)
-            ->whereNull('deleted_at')
+            ->orderBy('created_at')
             ->first();
     }
 

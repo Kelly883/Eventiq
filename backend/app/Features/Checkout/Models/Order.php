@@ -56,6 +56,7 @@ class Order extends Model
         'billing_phone',
         'failure_reason',
         'idempotency_key',
+        'save_payment_method',
     ];
 
     protected $casts = [
@@ -63,6 +64,7 @@ class Order extends Model
         'subtotal' => 'decimal:2',
         'tax_amount' => 'decimal:2',
         'discount_amount' => 'decimal:2',
+        'save_payment_method' => 'boolean',
     ];
 
     public function user(): BelongsTo

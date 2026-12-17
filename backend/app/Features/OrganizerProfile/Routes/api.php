@@ -8,6 +8,8 @@ use Illuminate\Support\Facades\Route;
 Route::middleware('bearer')->group(function () {
     Route::get('/organizers/me', [OrganizerProfileController::class, 'me']);
     Route::patch('/organizers/me/update', [OrganizerProfileController::class, 'update'])->middleware('throttle:organizer-update');
+    Route::get('/organizers/me/profile-settings', [OrganizerProfileController::class, 'profileSettings']);
+    Route::put('/organizers/me/profile-settings', [OrganizerProfileController::class, 'updateProfileSettings'])->middleware('throttle:organizer-update');
     Route::post('/organizers/me/upload-avatar', [OrganizerProfileController::class, 'uploadAvatar'])->middleware('throttle:organizer-avatar');
 });
 

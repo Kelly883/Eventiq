@@ -96,7 +96,9 @@ class ReconcilePayments extends Command
         FlutterwaveService $flutterwave,
         bool $dryRun,
     ): void {
-        $gateway = $payment->gateway;
+        // Payment::gateway is enum-cast; normalize before string matches
+        // (matching the enum against strings silently reconciled nothing).
+        $gateway = $payment->gateway?->value ?? (string) $payment->gateway;
         $reference = $payment->payment_intent_id ?? $payment->gateway_reference;
 
         if (!$reference) {
@@ -106,11 +108,17 @@ class ReconcilePayments extends Command
         }
 
         try {
-            $verification = match ($gateway) {
+            // verify*() return the unwrapped `data` object. Flutterwave
+            // must be verified by tx_ref here: saved-method charges know
+            // only our reference until the gateway assigns an id.
+            $data = match ($gateway) {
                 'paystack' => $paystack->verifyTransaction($reference),
-                'flutterwave' => $flutterwave->verifyTransaction($reference),
+                'flutterwave' => $payment->gateway_transaction_id
+                    ? $flutterwave->verifyTransaction((string) $payment->gateway_transaction_id)
+                    : $flutterwave->verifyByReference($reference),
                 default => throw new \RuntimeException("Unknown gateway: {$gateway}"),
             };
+            $verification = ['data' => is_array($data) ? $data : []];
         } catch (\Throwable $e) {
             $this->error("Payment {$payment->id}: gateway verification failed - {$e->getMessage()}");
             $this->results['skipped']++;
@@ -194,12 +202,30 @@ class ReconcilePayments extends Command
             return;
         }
 
-        $this->info("Payment {$payment->id}: gateway SUCCESS but local status is '{$order->status}' — requires manual review");
-        $this->results['discrepancies']++;
+        // Amount + currency already verified above, fulfilment is
+        // idempotent (existing tickets are returned untouched), so a
+        // gateway-confirmed success is safe to complete locally. This
+        // is the resolution path for saved-method charges left pending
+        // by a transport error or an unanswered requires-action.
+        $this->info("Payment {$payment->id}: gateway SUCCESS, completing order {$order->id}");
+        $this->results['matched']++;
 
         if (!$dryRun) {
-            // Create audit record but DO NOT auto-fulfill
-            $this->logDiscrepancy($payment, 'missed_webhook_success', $verification, false);
+            $payment->update([
+                'status' => 'success',
+                'action_type' => null,
+                'paid_at' => $payment->paid_at ?? now(),
+                'gateway_transaction_id' => (string) (data_get($verification, 'data.id') ?? $payment->gateway_transaction_id ?? '') ?: null,
+            ]);
+            if ($order->status !== 'completed') {
+                $order->update(['status' => 'completed']);
+            }
+            app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->fulfil($order);
+            if ($order->save_payment_method && $order->user) {
+                app(\App\Features\Payment\Services\PaymentMethodCaptureService::class)
+                    ->capture($order->user, (string) $payment->gateway, $verification);
+            }
+            $this->logDiscrepancy($payment, 'missed_webhook_success_recovered', $verification, false);
         }
     }
 
@@ -218,11 +244,12 @@ class ReconcilePayments extends Command
         if (!$dryRun) {
             $payment->update([
                 'status' => 'failed',
-                'gateway_response' => $verification,
+                'action_type' => null,
                 'last_error' => 'Gateway confirms payment failed',
             ]);
 
-            if ($order->status !== 'failed') {
+            if ($order->status !== 'failed'
+                && ! Payment::where('order_id', $order->id)->where('status', 'success')->exists()) {
                 $order->update(['status' => 'failed']);
             }
         }
@@ -244,7 +271,7 @@ class ReconcilePayments extends Command
         if (!$dryRun) {
             $payment->update([
                 'status' => 'abandoned',
-                'gateway_response' => $verification,
+                'action_type' => null,
             ]);
 
             if ($order->status === 'pending') {
@@ -257,6 +284,13 @@ class ReconcilePayments extends Command
 
     private function logDiscrepancy(Payment $payment, string $type, array $gatewayData, bool $dryRun): void
     {
+        // Verification payloads can carry chargeable secrets
+        // (authorization_code / card token); never persist them.
+        array_walk_recursive($gatewayData, function (&$value, $key) {
+            if (is_string($key) && preg_match('/authorization_code|token|otp|pin/i', $key)) {
+                $value = '[redacted]';
+            }
+        });
         AuditLog::create([
             'action' => "payment_reconciliation_discrepancy",
             'target_type' => Payment::class,

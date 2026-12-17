@@ -57,6 +57,7 @@ class Payment extends Model
         'gateway',
         'payment_channel',
         'payment_method',
+        'payment_method_id',
         'gateway_response_code',
         'fraud_detection_method',
         'idempotency_key',
@@ -80,6 +81,8 @@ class Payment extends Model
         'webhook_idempotency_key',
         'paid_at',
         'attempts',
+        'action_type',
+        'action_attempts',
     ];
 
     protected $casts = [
@@ -128,6 +131,11 @@ class Payment extends Model
     public function ticket(): BelongsTo
     {
         return $this->belongsTo(\App\Features\Checkout\Models\Ticket::class);
+    }
+
+    public function savedPaymentMethod(): BelongsTo
+    {
+        return $this->belongsTo(\App\Features\Payment\Models\PaymentMethod::class, 'payment_method_id');
     }
 
     public function refundRequests(): \Illuminate\Database\Eloquent\Relations\HasMany

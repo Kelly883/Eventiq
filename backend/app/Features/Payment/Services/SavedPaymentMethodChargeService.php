@@ -1,0 +1,378 @@
+<?php
+
+namespace App\Features\Payment\Services;
+
+use App\Features\Checkout\Models\Order;
+use App\Features\Checkout\Models\Payment;
+use App\Features\Checkout\Services\OrderFulfilmentService;
+use App\Features\Payment\Enums\PaymentGateway;
+use App\Features\Payment\Enums\PaymentMethodStatus;
+use App\Features\Payment\Models\PaymentMethod;
+use App\Models\AuditLog;
+use App\Models\User;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Charges a saved payment method and completes requires-action charges.
+ * Amount is always derived server-side by the caller (order total);
+ * there is deliberately no public arbitrary-amount endpoint. Idempotent
+ * per reference and per already-paid order. The chargeable token and
+ * any submitted OTP/PIN are never logged or audited.
+ */
+class SavedPaymentMethodChargeService
+{
+    /** Customer actions a gateway can demand mid-charge. */
+    public const ACTION_TYPES = ['send_otp', 'send_pin', 'send_phone', 'send_birthday', 'open_url', 'pending'];
+
+    public const MAX_ACTION_ATTEMPTS = 5;
+
+    public function __construct(
+        private PaystackService $paystack,
+        private FlutterwaveService $flutterwave,
+    ) {
+    }
+
+    /**
+     * @return array{status: string, payment: Payment, requires_action: bool, action: ?array, message: ?string, idempotent: bool}
+     *         status: success|failed|requires_action|pending
+     */
+    public function charge(
+        User $user,
+        PaymentMethod $method,
+        int $amountMinor,
+        string $currency,
+        string $reference,
+        ?Order $order = null,
+        ?string $idempotencyKey = null,
+    ): array {
+        if ($method->user_id !== $user->id) {
+            throw ValidationException::withMessages([
+                'payment_method_id' => 'Payment method does not belong to you.',
+            ]);
+        }
+        if (! $method->isChargeable()) {
+            throw ValidationException::withMessages([
+                'payment_method_id' => $method->isExpired()
+                    ? 'This payment method has expired.'
+                    : 'This payment method cannot be charged (not reusable or not active).',
+            ]);
+        }
+        if ($amountMinor <= 0) {
+            throw ValidationException::withMessages(['amount' => 'Amount must be positive.']);
+        }
+        $currency = strtoupper($currency);
+        if ($method->currency && strtoupper($method->currency) !== $currency) {
+            throw ValidationException::withMessages([
+                'currency' => 'Payment method currency does not match the order currency.',
+            ]);
+        }
+        if ($order) {
+            if ($order->user_id !== $user->id) {
+                throw ValidationException::withMessages(['order_id' => 'Order does not belong to you.']);
+            }
+            // Amount/currency must be the server-computed order total;
+            // a mismatch means caller bug or tampering, never charge.
+            if ((int) round(((float) $order->total_amount) * 100) !== $amountMinor
+                || strtoupper((string) $order->currency) !== $currency) {
+                throw ValidationException::withMessages(['amount' => 'Amount does not match the order total.']);
+            }
+            // Already-paid guard: a second reference must not double-charge
+            // a completed order (double-click, retry with a fresh key).
+            $paid = Payment::where('order_id', $order->id)->where('status', 'success')->first();
+            if ($paid || $order->status === 'completed') {
+                return $this->result($paid ?? Payment::where('order_id', $order->id)->latest()->firstOrFail(), idempotent: true);
+            }
+        }
+
+        $existing = $this->findExisting($user, $reference, $idempotencyKey);
+        if ($existing) {
+            return $this->result($existing, idempotent: true);
+        }
+
+        try {
+            $payment = Payment::create([
+                'order_id' => $order?->id,
+                'user_id' => $user->id,
+                'event_id' => $order?->event_id,
+                'payment_method_id' => $method->id,
+                'payment_intent_id' => $reference,
+                'gateway_reference' => $reference,
+                'amount' => $amountMinor / 100,
+                'currency' => $currency,
+                'status' => 'processing',
+                'gateway' => $method->gateway->value,
+                'payment_method' => $method->type->value,
+                'customer_email' => $user->email,
+                'idempotency_key' => $idempotencyKey,
+            ]);
+        } catch (QueryException) {
+            // Concurrent identical charge won the unique-reference race;
+            // return its payment instead of charging twice.
+            $winner = $this->findExisting($user, $reference, $idempotencyKey);
+            if ($winner) {
+                return $this->result($winner, idempotent: true);
+            }
+            throw ValidationException::withMessages(['reference' => 'Charge already in progress.']);
+        }
+
+        try {
+            $response = $method->gateway === PaymentGateway::PAYSTACK
+                ? $this->paystack->chargeAuthorization(
+                    $method->chargeToken(), $user->email, $amountMinor, $reference, $currency,
+                    ['order_id' => $order?->id, 'payment_method_id' => $method->id]
+                )
+                : $this->flutterwave->chargeToken(
+                    $method->chargeToken(), $user->email,
+                    number_format($amountMinor / 100, 2, '.', ''),
+                    $reference, $currency,
+                    ['order_id' => $order?->id, 'payment_method_id' => $method->id]
+                );
+        } catch (\Throwable $e) {
+            // Transport failure is ambiguous: the gateway may have taken
+            // the money. Marking failed would invite a double-charge on
+            // retry, so stay pending for reconciliation to resolve.
+            Log::error('Saved method charge gateway error', [
+                'reference' => $reference, 'gateway' => $method->gateway->value, 'error' => $e->getMessage(),
+            ]);
+            $payment->update(['status' => 'pending', 'last_error' => 'gateway_error_unknown']);
+            $this->audit($user, $method, $payment, 'pending');
+
+            return $this->result($payment->fresh(), message: 'Payment is being confirmed. Please do not retry yet.');
+        }
+
+        return $this->finalize($user, $method, $payment, $response);
+    }
+
+    /**
+     * Submit the customer action (OTP/PIN/phone/birthday) a gateway
+     * demanded, or poll a pending Flutterwave charge. Terminal payments
+     * return their current state unchanged (idempotent). The submitted
+     * value is passed to the gateway and never persisted or logged.
+     */
+    public function submitAction(User $user, Payment $payment, string $actionType, ?string $value = null): array
+    {
+        if ($payment->user_id !== $user->id) {
+            throw ValidationException::withMessages(['payment_id' => 'Payment not found.']);
+        }
+        $status = $payment->status?->value ?? (string) $payment->status;
+        if (in_array($status, ['success', 'failed', 'cancelled', 'abandoned', 'refunded'], true)) {
+            return $this->result($payment, idempotent: true);
+        }
+        if (! $payment->payment_method_id) {
+            throw ValidationException::withMessages(['payment_id' => 'Payment was not made with a saved payment method.']);
+        }
+        $expected = $payment->action_type;
+        if ($expected === 'open_url') {
+            throw ValidationException::withMessages([
+                'action_type' => 'Complete authorization at the gateway URL; the result arrives by webhook or reconciliation.',
+            ]);
+        }
+        // Paystack demands one specific action; a mismatched submit would
+        // burn OTP attempts at the gateway, so reject it locally.
+        if ($expected && $expected !== 'pending' && $actionType !== $expected) {
+            throw ValidationException::withMessages([
+                'action_type' => "This charge is waiting for {$expected}.",
+            ]);
+        }
+        if ((int) $payment->action_attempts >= self::MAX_ACTION_ATTEMPTS) {
+            throw ValidationException::withMessages([
+                'action_type' => 'Too many attempts for this charge. Start a new checkout.',
+            ]);
+        }
+        if ($actionType !== 'pending' && ($value === null || trim($value) === '')) {
+            throw ValidationException::withMessages(['value' => 'A value is required for this action.']);
+        }
+
+        $method = PaymentMethod::withTrashed()->find($payment->payment_method_id);
+        $reference = $payment->gateway_reference ?? $payment->payment_intent_id;
+        $payment->increment('action_attempts');
+
+        try {
+            $response = match (true) {
+                $payment->gateway === PaymentGateway::PAYSTACK
+                    => $this->paystack->submitChargeAction($actionType, $reference, (string) $value),
+                $actionType === 'send_otp' && $payment->gateway_transaction_id
+                    => $this->flutterwave->validateCharge(
+                        (string) $payment->gateway_transaction_id,
+                        (string) $value,
+                        data_get($payment->gateway_response, 'data.flw_ref')
+                    ),
+                // Flutterwave tokenized charges have no submit step in the
+                // normal path: poll the authoritative verify endpoint.
+                default => ['status' => 'success', 'data' => $this->flutterwave->verifyByReference($reference)],
+            };
+        } catch (\Throwable $e) {
+            // Ambiguous again: stay pending/requires-action, do not fail
+            // an order the gateway may have paid.
+            Log::error('Saved method charge action submit error', [
+                'reference' => $reference, 'action_type' => $actionType, 'error' => $e->getMessage(),
+            ]);
+
+            return $this->result($payment->fresh(), message: 'Could not confirm with the gateway. Please try again shortly.');
+        }
+
+        return $this->finalize($user, $method, $payment->fresh(), $response);
+    }
+
+    /** Apply a gateway response to payment + method + order. */
+    private function finalize(User $user, ?PaymentMethod $method, Payment $payment, array $response): array
+    {
+        $gateway = $payment->gateway instanceof PaymentGateway
+            ? $payment->gateway
+            : PaymentGateway::from((string) $payment->gateway);
+        [$status, $action, $message] = $this->interpret($gateway, $response);
+
+        // Never let a late/duplicate response downgrade a paid payment.
+        $current = $payment->fresh()->status?->value ?? (string) $payment->status;
+        if ($current === 'success') {
+            return $this->result($payment->fresh(), idempotent: true);
+        }
+
+        $payment->update([
+            'status' => match ($status) {
+                'success' => 'success',
+                'failed' => 'failed',
+                default => 'pending',
+            },
+            'action_type' => $status === 'requires_action' ? ($action['type'] ?? 'pending') : null,
+            'gateway_transaction_id' => (string) (data_get($response, 'data.id') ?? data_get($response, 'data.transaction_id') ?? $payment->gateway_transaction_id ?? '') ?: null,
+            'gateway_response' => $this->sanitize($response),
+            'paid_at' => $status === 'success' ? now() : $payment->paid_at,
+            'last_error' => $status === 'failed' ? $message : null,
+            'attempts' => max(1, (int) $payment->attempts),
+        ]);
+
+        if ($method) {
+            $method->forceFill(['last_used_at' => now()])->saveQuietly();
+            if ($status === 'failed') {
+                $this->applyFailureTransition($method, $message);
+            }
+            $this->audit($user, $method, $payment, $status);
+        }
+
+        $order = $payment->order_id ? Order::find($payment->order_id) : null;
+        if ($order && $status === 'success' && $order->status !== 'completed') {
+            $order->update(['status' => 'completed']);
+            app(OrderFulfilmentService::class)->fulfil($order);
+        } elseif ($order && $status === 'failed' && $order->status === 'pending'
+            && ! Payment::where('order_id', $order->id)->where('status', 'success')->exists()) {
+            $order->update(['status' => 'failed']);
+        }
+
+        return $this->result($payment->fresh(), action: $action, message: $message, statusOverride: $status);
+    }
+
+    private function findExisting(User $user, string $reference, ?string $idempotencyKey): ?Payment
+    {
+        // Scoped to the owner: another user's idempotency key must never
+        // return (or leak) their payment.
+        return Payment::where('user_id', $user->id)
+            ->where(fn ($q) => $q->where('payment_intent_id', $reference)
+                ->when($idempotencyKey, fn ($q) => $q->orWhere('idempotency_key', $idempotencyKey)))
+            ->first();
+    }
+
+    /** @return array{0: string, 1: ?array, 2: ?string} */
+    private function interpret(PaymentGateway $gateway, array $response): array
+    {
+        $message = $response['message'] ?? data_get($response, 'data.gateway_response');
+
+        if ($gateway === PaymentGateway::PAYSTACK) {
+            $raw = (string) data_get($response, 'data.status', '');
+            return match (true) {
+                $raw === 'success' => ['success', null, $message],
+                in_array($raw, ['send_otp', 'send_pin', 'send_phone', 'send_birthday', 'open_url'], true) => [
+                    'requires_action',
+                    ['type' => $raw, 'url' => data_get($response, 'data.url')],
+                    $message,
+                ],
+                $raw === 'pending' => ['pending', null, $message],
+                default => ['failed', null, $message ?? 'Charge failed'],
+            };
+        }
+
+        $raw = (string) data_get($response, 'data.status', '');
+        return match (true) {
+            in_array($raw, ['successful', 'completed'], true) => ['success', null, $message],
+            $raw === 'pending' => [
+                'requires_action',
+                ['type' => 'pending', 'processor_response' => data_get($response, 'data.processor_response')],
+                $message,
+            ],
+            default => ['failed', null, $message ?? data_get($response, 'data.processor_response') ?? 'Charge failed'],
+        };
+    }
+
+    private function applyFailureTransition(PaymentMethod $method, ?string $message): void
+    {
+        $text = strtolower((string) $message);
+        $status = match (true) {
+            str_contains($text, 'expired') => PaymentMethodStatus::EXPIRED,
+            str_contains($text, 'invalid authorization'), str_contains($text, 'revoked'),
+            str_contains($text, 'invalid token'), str_contains($text, 'token') && str_contains($text, 'invalid')
+                => PaymentMethodStatus::REVOKED,
+            default => null,
+        };
+        if ($status) {
+            $method->forceFill(['status' => $status])->saveQuietly();
+        }
+    }
+
+    private function sanitize(array $response): array
+    {
+        array_walk_recursive($response, function (&$value, $key) {
+            if (is_string($key) && preg_match('/authorization_code|token|otp|pin/i', $key)) {
+                $value = '[redacted]';
+            }
+        });
+
+        return $response;
+    }
+
+    private function audit(User $user, PaymentMethod $method, Payment $payment, string $status): void
+    {
+        try {
+            AuditLog::create([
+                'user_id' => $user->id,
+                'action' => 'payment_method_charged',
+                'target_type' => 'payment',
+                'target_id' => $payment->id,
+                'status' => $status === 'success' ? 'success' : 'failure',
+                'compliance_classification' => 'internal',
+                'retention_date' => now()->addYears(7),
+                'metadata' => [
+                    'payment_method_id' => $method->id,
+                    'gateway' => $method->gateway->value,
+                    'amount' => (string) $payment->amount,
+                    'currency' => $payment->currency,
+                    'charge_status' => $status,
+                ],
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Saved method charge audit failed: ' . $e->getMessage());
+        }
+    }
+
+    private function result(Payment $payment, ?array $action = null, ?string $message = null, bool $idempotent = false, ?string $statusOverride = null): array
+    {
+        $status = $statusOverride ?? match ($payment->status?->value ?? $payment->status) {
+            'success' => 'success',
+            'failed', 'cancelled', 'abandoned' => 'failed',
+            default => $payment->action_type ? 'requires_action' : 'pending',
+        };
+        $action ??= $status === 'requires_action'
+            ? ['type' => $payment->action_type ?? 'pending', 'url' => data_get($payment->gateway_response, 'data.url')]
+            : null;
+
+        return [
+            'status' => $status,
+            'payment' => $payment,
+            'requires_action' => $status === 'requires_action',
+            'action' => $action,
+            'message' => $message,
+            'idempotent' => $idempotent,
+        ];
+    }
+}

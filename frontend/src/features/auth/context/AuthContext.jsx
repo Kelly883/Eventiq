@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { api, refreshCsrf, showToast } from '../../../lib/api';
 import { getUserRoles } from '../../../lib/authRoles';
 import { clearStoredDeviceToken } from '../../offline/services/deviceToken';
+import { getAuthToken, hasAuthToken, setAuthToken, clearAuthToken, isRememberedSession } from '../services/authTokenStorage';
 
 const AuthContext = createContext(null);
 
@@ -64,7 +65,7 @@ export const AuthProvider = ({ children }) => {
     // `loading` gates ProtectedRoute. Setting it true here would hide the
     // dashboard behind a spinner every 60s, and a transient failure would
     // setUser(null) → redirect to login.
-    const hadTokenAtDispatch = Boolean(sessionStorage.getItem('auth_token'));
+    const hadTokenAtDispatch = hasAuthToken();
     try {
       const res = await api.get('/auth/me');
       setUser(res.data);
@@ -82,7 +83,7 @@ export const AuthProvider = ({ children }) => {
       }
     } catch (e) {
       const status = e?.response?.status;
-      const hasTokenNow = Boolean(sessionStorage.getItem('auth_token'));
+      const hasTokenNow = hasAuthToken();
       if (status === 401 && (!hasTokenNow || hadTokenAtDispatch)) {
         // Only a confirmed 401 means the session is truly expired/invalid.
         // Guard against a stale race: a /auth/me dispatched BEFORE login
@@ -104,7 +105,7 @@ export const AuthProvider = ({ children }) => {
   }, [refreshAuth, user]);
 
   const fetchCurrentUser = useCallback(async () => {
-    const hasToken = Boolean(sessionStorage.getItem('auth_token'));
+    const hasToken = hasAuthToken();
     if (!hasToken) { setLoading(false); return; }
     try {
       const res = await api.get('/auth/me');
@@ -153,13 +154,20 @@ export const AuthProvider = ({ children }) => {
       // ignore local cleanup failures
     }
 
-    await api.post('/auth/logout');
-    localStorage.removeItem(REMEMBER_ME_KEY);
-    sessionStorage.removeItem('auth_token');
-    setUser(null);
-    setSessionExpired(false);
-    setOrganizerId(null);
-    broadcastAuthEvent('session-ended');
+    try {
+      await api.post('/auth/logout');
+    } catch {
+      // Offline / 5xx: the server session may survive until expiry, but the
+      // local token MUST still be cleared — otherwise the user stays logged
+      // in locally with a live token after clicking Sign Out.
+    } finally {
+      localStorage.removeItem(REMEMBER_ME_KEY);
+      clearAuthToken();
+      setUser(null);
+      setSessionExpired(false);
+      setOrganizerId(null);
+      broadcastAuthEvent('session-ended');
+    }
   }, []);
 
   useEffect(() => {
@@ -190,7 +198,11 @@ export const AuthProvider = ({ children }) => {
     // This is a UX convenience — the backend enforces the actual timeout.
     // We clear local state so the user doesn't see stale data.
     let idleLogoutTimer;
-    const IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes - matches backend SESSION_IDLE_TIMEOUT_MINUTES
+    // Matches backend idle limits: 30 minutes normally, 7 days for
+    // remember-me sessions (SESSION_REMEMBER_IDLE_TIMEOUT_MINUTES).
+    const IDLE_TIMEOUT_MS = isRememberedSession()
+      ? 7 * 24 * 60 * 60 * 1000
+      : 30 * 60 * 1000;
 
     const resetIdleTimer = () => {
       if (!user) return;
@@ -277,6 +289,7 @@ export const AuthProvider = ({ children }) => {
         // /auth/me 401 already handled local session clearing; self-broadcasts
         // must not trigger a redirect (prevents an infinite reload loop).
         if (!fromOtherTab) return;
+        clearAuthToken();
         setUser(null);
         showToast('Session ended', 'Your session was terminated in another tab.', 'info');
         emitRedirectToLogin({ source: 'broadcast-session-ended' });
@@ -298,6 +311,7 @@ export const AuthProvider = ({ children }) => {
               // Background sync failure is non-critical.
             });
           } else if (eventData.type === 'session-ended') {
+            clearAuthToken();
             setUser(null);
             showToast('Session ended', 'Your session was terminated in another tab.', 'info');
             emitRedirectToLogin({ source: 'storage-session-ended' });
@@ -333,6 +347,7 @@ export const AuthProvider = ({ children }) => {
 
     const handleSessionExpired = () => {
       // Fired by api.ts when a 401 refresh fails — shows modal.
+      clearAuthToken();
       setUser(null);
       window.dispatchEvent(new CustomEvent('session-expired'));
       emitRedirectToLogin({ source: 'session-expired' });
@@ -372,11 +387,10 @@ export const AuthProvider = ({ children }) => {
     const token = response.data?.token;
     if (user && token) {
       // Store the Bearer token so api.ts can attach it to protected requests.
-      // The token is a 64-char random string issued by POST /api/auth/login.
-      // It is NOT a Sanctum PAT — it maps to a row in the `sessions` table
-      // validated by BearerTokenAuth middleware. We keep it in memory only
-      // (not localStorage) so it is cleared when the tab closes.
-      sessionStorage.setItem('auth_token', token);
+      // Remember-me: localStorage (survives tabs/restarts; server caps at
+      // 30d absolute / 7d idle). Otherwise sessionStorage (tab-scoped;
+      // 7d absolute / 30min idle). See authTokenStorage for the tradeoff.
+      setAuthToken(token, Boolean(rememberMe));
       setUser(user);
       setSessionExpired(false);
       broadcastAuthEvent('session-established');
@@ -431,6 +445,7 @@ export const AuthProvider = ({ children }) => {
       password_confirmation: passwordConfirmation ?? password,
     });
     localStorage.removeItem(REMEMBER_ME_KEY);
+    clearAuthToken();
     setUser(null);
     // Broadcast session invalidation to all tabs
     broadcastAuthEvent('session-ended');

@@ -24,6 +24,10 @@ class OrganizerNotificationService
             return;
         }
 
+        if (method_exists($organizer, 'wantsTicketSaleNotifications') && !$organizer->wantsTicketSaleNotifications()) {
+            return;
+        }
+
         Log::info('OrganizerNotificationService: Payment success notification', [
             'order_id' => $order->id,
             'organizer_id' => $organizer->id,

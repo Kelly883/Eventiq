@@ -14,7 +14,6 @@ class PaymentMethodController
     public function index(Request $request)
     {
         $methods = PaymentMethod::forUser($request->user()->id)
-            ->active()
             ->orderByDesc('is_default')
             ->orderByDesc('created_at')
             ->get();
@@ -31,16 +30,27 @@ class PaymentMethodController
         return DB::transaction(function () use ($request, $data) {
             $user = $request->user();
 
-            if (! empty($data['is_default'])) {
-                PaymentMethod::forUser($user->id)
-                    ->where('gateway', $data['gateway'])
-                    ->whereNull('deleted_at')
-                    ->update(['is_default' => false]);
+            // Re-adding a previously deleted token restores it instead
+            // of colliding with the (now partial) unique index.
+            $trashed = PaymentMethod::onlyTrashed()
+                ->forUser($user->id)
+                ->where('gateway', $data['gateway'])
+                ->where('gateway_payment_method_id', $data['gateway_payment_method_id'])
+                ->first();
+
+            if ($trashed) {
+                $trashed->restore();
+                $trashed->fill($data)->save();
+                $method = $trashed;
+            } else {
+                $method = $user->paymentMethods()->create($data);
             }
 
-            $method = $user->paymentMethods()->create($data);
+            if (! empty($data['is_default'])) {
+                $method->setDefault();
+            }
 
-            return (new PaymentMethodResource($method))
+            return (new PaymentMethodResource($method->fresh()))
                 ->response()
                 ->setStatusCode(201);
         });
@@ -64,17 +74,14 @@ class PaymentMethodController
         $data = $request->validated();
 
         return DB::transaction(function () use ($method, $data) {
-            if (! empty($data['is_default'])) {
-                PaymentMethod::forUser($method->user_id)
-                    ->where('gateway', $method->gateway)
-                    ->where('id', '!=', $method->id)
-                    ->whereNull('deleted_at')
-                    ->update(['is_default' => false]);
+            $makeDefault = ! empty($data['is_default']);
+            unset($data['is_default']);
+            $method->update($data);
+            if ($makeDefault) {
+                $method->setDefault();
             }
 
-            $method->update($data);
-
-            return response()->json(new PaymentMethodResource($method));
+            return response()->json(new PaymentMethodResource($method->fresh()));
         });
     }
 
@@ -96,16 +103,8 @@ class PaymentMethodController
             ->whereNull('deleted_at')
             ->firstOrFail();
 
-        return DB::transaction(function () use ($method) {
-            PaymentMethod::forUser($method->user_id)
-                ->where('gateway', $method->gateway)
-                ->where('id', '!=', $method->id)
-                ->whereNull('deleted_at')
-                ->update(['is_default' => false]);
+        $method->setDefault();
 
-            $method->update(['is_default' => true]);
-
-            return response()->json(new PaymentMethodResource($method));
-        });
+        return response()->json(new PaymentMethodResource($method->fresh()));
     }
 }

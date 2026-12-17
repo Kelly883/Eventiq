@@ -16,6 +16,7 @@ import './features/homepage/homepage.css';
 import Homepage from './features/homepage/Homepage';
 
 const SalesAnalyticsDashboardPage = lazy(() => import('./features/analytics/pages/SalesAnalyticsDashboardPage'));
+const NotFoundPage = lazy(() => import('./features/common/pages/NotFoundPage'));
 const DetailedAnalyticsPage = lazy(() => import('./features/analytics/pages/DetailedAnalyticsPage'));
 const AnalyticsComparisonPage = lazy(() => import('./features/analytics/pages/AnalyticsComparisonPage'));
 const OrganizerDashboardPage = lazy(() => import('./features/dashboard/pages').then(m => ({ default: m.OrganizerDashboardPage })));
@@ -212,22 +213,9 @@ function App() {
   const isAuthPage = AUTH_PAGES.some((path) => location.pathname === path);
   const isHomepage = location.pathname === '/';
 
-  // Session warning toast: show at 55s before auto-expire (60s interval)
-  const [sessionWarningShown, setSessionWarningShown] = useState(false);
-  useEffect(() => {
-    if (user && !sessionWarningShown) {
-      const timeout = setTimeout(() => {
-        setSessionWarningShown(true);
-        showToast(
-          'Session Expiring',
-          'Your session will expire soon. Save your work or continue activity to stay logged in.',
-          'warning',
-          8000
-        );
-      }, 55000);
-      return () => clearTimeout(timeout);
-    }
-  }, [user, sessionWarningShown]);
+  // (Removed: a "Session Expiring" toast fired 55s after every login
+  // regardless of activity. Real expiry is enforced server-side and the
+  // idle timer in AuthContext warns at actual inactivity timeout.)
 
   // Listen for auth-driven redirects emitted by AuthContext (e.g. session
   // expiry / cross-tab logout). We navigate via the router (SPA) instead of a
@@ -380,8 +368,8 @@ function App() {
             {user ? (
               <button
                 type="button"
-                onClick={() => {
-                  logout();
+                onClick={async () => {
+                  await logout();
                   navigate('/login', { replace: true });
                 }}
                 className="app-header-link"
@@ -450,8 +438,8 @@ function App() {
              </Route>
             <Route path="/events/category/:categoryId" element={<AttendeeLayout><CategoryBrowsePage /></AttendeeLayout>} />
             <Route path="/events/:eventId" element={<AttendeeLayout><EventDetailPage /></AttendeeLayout>} />
-            <Route path="/analytics" element={<SalesAnalyticsDashboardPage />} />
-            <Route path="/analytics/:eventId" element={<SalesAnalyticsDashboardPage />} />
+            <Route path="/analytics" element={<ProtectedRoute requiredRoles={['organizer', 'admin']}><SalesAnalyticsDashboardPage /></ProtectedRoute>} />
+            <Route path="/analytics/:eventId" element={<ProtectedRoute requiredRoles={['organizer', 'admin']}><SalesAnalyticsDashboardPage /></ProtectedRoute>} />
             <Route path="/organizer/analytics/compare" element={<ProtectedRoute requiredRole="organizer"><AnalyticsComparisonPage /></ProtectedRoute>} />
             <Route path="/dashboard" element={<ProtectedRoute><AttendeeLayout><UserDashboardPage /></AttendeeLayout></ProtectedRoute>} />
             <Route path="/dashboard/organizer" element={<ProtectedRoute requiredRole="organizer"><DashboardLayout /></ProtectedRoute>}>
@@ -488,10 +476,10 @@ function App() {
             </Route>
             <Route path="/o/:organizerId" element={<OrganizerPublicProfilePage />} />
             <Route path="/organizer/:organizerId" element={<OrganizerProfileCompatRedirect />} />
-            <Route path="/my/profile" element={<ProtectedRoute requiredRole="organizer"><MyOrganizerProfilePage /></ProtectedRoute>} />
-            <Route path="/organizer/profile" element={<ProtectedRoute requiredRole="organizer"><OrganizerProfileNotSetUpPage /></ProtectedRoute>} />
-            <Route path="/organizer/profile/edit" element={<ProtectedRoute requiredRole="organizer"><OrganizerProfileEditPage /></ProtectedRoute>} />
-            <Route path="/organizer/profile/settings" element={<ProtectedRoute requiredRole="organizer"><OrganizerProfileSettingsPage /></ProtectedRoute>} />
+            <Route path="/my/profile" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access their organizer profile." />}><MyOrganizerProfilePage /></ProtectedRoute>} />
+            <Route path="/organizer/profile" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access their organizer profile." />}><OrganizerProfileNotSetUpPage /></ProtectedRoute>} />
+            <Route path="/organizer/profile/edit" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can edit an organizer profile." />}><OrganizerProfileEditPage /></ProtectedRoute>} />
+            <Route path="/organizer/profile/settings" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access organizer profile settings." />}><OrganizerProfileSettingsPage /></ProtectedRoute>} />
             <Route path="/venue/events" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer']}><VenueStaffEventsPage /></ProtectedRoute>} />
             <Route path="/venue/dashboard" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer']}><VenueStaffDashboardPage /></ProtectedRoute>} />
             <Route path="/venue/check-in" element={<Navigate to="/check-in" replace />} />
@@ -540,7 +528,7 @@ function App() {
                   element={<EventComponentsGallery />}
                 />
               )}
-              <Route path="*" element={<Navigate to="/" replace />} />
+              <Route path="*" element={<NotFoundPage />} />
             </Routes>
             </Suspense>
           </ErrorBoundary>

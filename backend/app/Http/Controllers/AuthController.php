@@ -20,7 +20,8 @@ class AuthController extends Controller
     /**
      * POST /api/auth/login
      *
-     * Validates credentials, creates a Session record with a 7-day expiry,
+     * Validates credentials, creates a Session record (7-day expiry, or
+     * 30-day with remember_me),
      * updates lastLoginAt, and returns a plain token plus user profile.
      */
     public function login(Request $request)
@@ -29,6 +30,7 @@ class AuthController extends Controller
             'email' => ['required', 'email'],
             'password' => ['required'],
             'captcha_token' => ['nullable', 'string'],
+            'remember_me' => ['nullable', 'boolean'],
         ]);
 
         // CAPTCHA after 2 failures in 15m (per IP or per email) when enabled.
@@ -90,11 +92,17 @@ class AuthController extends Controller
             $user->sessions()->whereIn('id', $oldestIds)->update(['revokedAt' => now()]);
         }
 
-        Session::create([
+        $rememberMe = (bool) ($validated['remember_me'] ?? false);
+        $lifetimeMinutes = $rememberMe
+            ? (int) config('sanctum.remember_expiration', 43200)
+            : (int) config('sanctum.expiration', 10080);
+
+        $session = Session::create([
             'userId' => $user->id,
             'token' => hash('sha256', $plainToken),
-            'expiresAt' => now()->addDays(7),
+            'expiresAt' => now()->addMinutes($lifetimeMinutes),
             'lastActivityAt' => now(),
+            'rememberMe' => $rememberMe,
         ]);
 
         $user->update(['lastLoginAt' => now()]);
@@ -106,6 +114,8 @@ class AuthController extends Controller
 
         return response()->json([
             'token' => $plainToken,
+            'remember_me' => $rememberMe,
+            'expires_at' => $session->expiresAt->toIso8601String(),
             'user' => [
                 'id' => $user->id,
                 'email' => $user->email,

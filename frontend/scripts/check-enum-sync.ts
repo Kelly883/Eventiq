@@ -56,6 +56,16 @@ const ENUM_GROUPS: EnumGroup[] = [
     },
   },
   {
+    backendDir: join(process.cwd(), '../backend/app/Features/Payment/Enums'),
+    tsFile: join(process.cwd(), 'src/features/payment/types/payment.ts'),
+    enums: {
+      PaymentGateway: 'PaymentGateway',
+      PaymentMethodType: 'PaymentMethodType',
+      PaymentMethodStatus: 'PaymentMethodStatus',
+      ConnectStatus: 'ConnectStatus',
+    },
+  },
+  {
     backendDir: join(process.cwd(), '../backend/app/Features/Payouts/Enums'),
     tsFile: join(process.cwd(), 'src/features/admin/types/admin.types.ts'),
     enums: {

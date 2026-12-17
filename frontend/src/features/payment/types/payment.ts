@@ -1,19 +1,32 @@
+export type PaymentGateway = 'paystack' | 'flutterwave';
+
+export type PaymentMethodType = 'card' | 'bank_transfer' | 'ussd' | 'qr' | 'mobile_money';
+
+export type PaymentMethodStatus = 'active' | 'revoked' | 'expired' | 'failed';
+
+export type ConnectStatus = 'not_connected' | 'pending' | 'enabled' | 'disabled';
+
 export interface PaymentMethod {
   readonly id: string;
-  readonly gateway: 'paystack' | 'flutterwave';
-  readonly gatewayPaymentMethodId?: string;
-  readonly type: string;
-  readonly brand?: string;
-  readonly lastFour?: string;
-  readonly expiryMonth?: number;
-  readonly expiryYear?: number;
-  readonly details?: Record<string, unknown>;
+  readonly gateway: PaymentGateway;
+  readonly gatewayPaymentMethodId: string;
+  readonly type: PaymentMethodType;
+  readonly status: PaymentMethodStatus;
+  readonly reusable: boolean;
+  readonly chargeable: boolean;
+  readonly brand: string | null;
+  readonly lastFour: string | null;
+  readonly expiryMonth: number | null;
+  readonly expiryYear: number | null;
+  readonly bankName: string | null;
+  readonly accountName: string | null;
+  readonly accountNumberLast4: string | null;
+  readonly displayLabel: string;
   readonly isDefault: boolean;
   readonly isExpired: boolean;
-  readonly paystackCustomerCode?: string;
-  readonly flutterwaveCustomerId?: string;
-  readonly createdAt?: string;
-  readonly updatedAt?: string;
+  readonly lastUsedAt: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
 }
 
 export interface Payment {
@@ -59,6 +72,10 @@ export interface PaystackPaymentResponse {
       readonly card_type?: string;
       readonly bank?: string;
       readonly country_code?: string;
+      readonly brand?: string;
+      readonly reusable?: boolean;
+      readonly signature?: string;
+      readonly account_name?: string;
     };
   };
 }
@@ -89,6 +106,7 @@ export interface FlutterwavePaymentResponse {
       readonly country?: string;
       readonly type?: string;
       readonly expiry?: string;
+      readonly token?: string;
     };
   };
 }
@@ -97,13 +115,49 @@ export interface OrganizerPaymentSettings {
   readonly paystackSubaccountCode?: string | null;
   readonly paystackBusinessName?: string | null;
   readonly paystackRecipientCode?: string | null;
-  readonly paystackConnectStatus?: 'enabled' | 'pending' | 'not_connected' | 'disabled' | null;
+  readonly paystackConnectStatus?: ConnectStatus | null;
   readonly paystackConnectedAt?: string | null;
   readonly flutterwaveSubaccountId?: string | null;
   readonly flutterwaveBusinessReference?: string | null;
-  readonly flutterwaveConnectStatus?: 'enabled' | 'pending' | 'not_connected' | 'disabled' | null;
+  readonly flutterwaveConnectStatus?: ConnectStatus | null;
   readonly flutterwaveConnectedAt?: string | null;
-  readonly defaultGateway?: 'paystack' | 'flutterwave' | null;
+  readonly defaultGateway?: PaymentGateway | null;
   readonly isPaystackConnected: boolean;
   readonly isFlutterwaveConnected: boolean;
+}
+
+/** Customer action a gateway can demand mid-charge on a saved method. */
+export type ChargeActionType =
+  | 'send_otp'
+  | 'send_pin'
+  | 'send_phone'
+  | 'send_birthday'
+  | 'open_url'
+  | 'pending';
+
+export type SavedChargeStatus = 'success' | 'failed' | 'requires_action' | 'pending';
+
+export interface ChargeAction {
+  readonly type: ChargeActionType;
+  readonly url?: string | null;
+  readonly processor_response?: string | null;
+}
+
+export interface SavedMethodChargeResponse {
+  readonly order_id: string | null;
+  readonly payment_id: string;
+  readonly reference: string;
+  readonly gateway: PaymentGateway;
+  readonly saved_payment_method?: boolean;
+  readonly charge_status: SavedChargeStatus;
+  readonly requires_action: boolean;
+  readonly action: ChargeAction | null;
+  readonly message: string | null;
+  readonly idempotent?: boolean;
+}
+
+export interface SubmitChargeActionRequest {
+  readonly action_type: ChargeActionType;
+  /** OTP/PIN/phone/birthday; omit only for pending polls. Never persist. */
+  readonly value?: string;
 }

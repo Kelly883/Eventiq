@@ -270,63 +270,8 @@ class WebhookController extends Controller
                     'webhook_event_id' => $eventId,
                 ]);
 
-            foreach ($order->items as $item) {
-                // Lock the ticket tier row to prevent concurrent sold_count updates
-                $tier = TicketTier::where('id', $item->ticket_tier_id)
-                    ->lockForUpdate()
-                    ->first();
-
-                // Lock the inventory row to prevent concurrent sold_quantity updates
-                $inventory = TicketInventory::where('ticket_tier_id', $item->ticket_tier_id)
-                    ->lockForUpdate()
-                    ->first();
-
-                for ($i = 0; $i < $item->quantity; $i++) {
-                    $attendeeName = $order->user->name ?? 'Attendee';
-                    $attendeeEmail = $order->user->email ?? 'unknown@example.com';
-                    $tierName = $tier->name ?? ('Tier #' . $item->ticket_tier_id);
-
-                    $ticket = Ticket::create([
-                        'order_id' => $order->id,
-                        'event_id' => $order->event_id,
-                        'user_id' => $order->user_id,
-                        'ticket_tier_id' => $item->ticket_tier_id,
-                        'ticket_id' => 'TCK-' . Str::uuid(),
-                        'attendee_name' => $attendeeName,
-                        'attendee_email' => $attendeeEmail,
-                        'tier' => $tierName,
-                        'status' => 'valid',
-                    ]);
-
-                    $qrMeta = $this->qrCodeService->generateForTicketWithMeta($ticket);
-                    $ticket->update([
-                        'qr_code_data' => $qrMeta['encrypted_payload'],
-                        'qr_nonce' => $qrMeta['nonce'],
-                        'qr_code_generated_at' => now(),
-                        'qr_code_expires_at' => now()->addDays((int) env('QR_CODE_EXPIRY_DAYS', 30)),
-                    ]);
-                }
-
-                // Atomically increment sold_count on ticket_tier with CHECK constraint enforcing sold_count <= quantity
-                if ($tier) {
-                    $tier->increment('sold_count', $item->quantity);
-                }
-
-                // Atomically increment total_sold on inventory
-                if ($inventory) {
-                    $inventory->increment('total_sold', $item->quantity);
-                }
-
-                // Update analytics metrics for the event
-                if ($order->event_id) {
-                    $metric = AnalyticsEventsMetric::where('event_id', $order->event_id)->first();
-                    if ($metric) {
-                        $metric->update([
-                            'total_tickets_sold' => $metric->total_tickets_sold + $item->quantity,
-                            'last_updated_at' => now(),
-                        ]);
-                    }
-                }
+            if ($status === 'success') {
+                app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->fulfil($order);
             }
             });
         } catch (\RuntimeException $e) {
@@ -339,6 +284,11 @@ class WebhookController extends Controller
             }
 
             throw $e;
+        }
+
+        if ($status === 'success' && $order->save_payment_method && $order->user) {
+            app(\App\Features\Payment\Services\PaymentMethodCaptureService::class)
+                ->capture($order->user, $gateway, $verification);
         }
 
         $this->organizerNotificationService->notifyPaymentSuccess($order);

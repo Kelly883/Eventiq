@@ -87,6 +87,12 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(30)->by($request->ip());
         });
 
+        // Saved-method charge action submits (OTP/PIN): 5/min per user.
+        // Combined with the per-payment attempt cap in the charge service.
+        RateLimiter::for('payment-action', function ($request) {
+            return Limit::perMinute(5)->by($request->user()?->id ?: $request->ip());
+        });
+
         // Admin user/role/permission management — 10/min per admin (strict)
         RateLimiter::for('admin-users', function ($request) {
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());

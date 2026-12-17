@@ -38,6 +38,11 @@ Route::middleware(['bearer', 'role:organizer'])->prefix('organizer/payout-method
     Route::delete('/{id}', [OrganizerPayoutMethodController::class, 'destroy']);
 });
 
+// Saved-method charge completion (OTP/PIN/phone/birthday submit, pending
+// poll). Strictly rate-limited: OTP guessing must be expensive.
+Route::middleware(['bearer', 'throttle:payment-action'])
+    ->post('/user/payment-methods/charges/{paymentId}/submit-action', \App\Features\Payment\Controllers\SavedMethodChargeActionController::class);
+
 // User payment methods
 Route::middleware('bearer')->prefix('user/payment-methods')->group(function () {
     Route::get('/', [PaymentMethodController::class, 'index']);

@@ -96,6 +96,68 @@ class FlutterwaveService implements PaymentGatewayContract
     }
 
     /**
+     * Charge a saved card token (POST /tokenized-charges).
+     * Amount in major units. No HTTP retry (double-charge risk);
+     * idempotency is the caller's tx_ref. Never logs the token.
+     */
+    public function chargeToken(string $token, string $email, string $amountMajor, string $txRef, string $currency = 'NGN', array $meta = []): array
+    {
+        $response = Http::withToken($this->secretKey)
+            ->acceptJson()
+            ->timeout((int) config('payment.http_timeout', 10))
+            ->post("{$this->baseUrl}/tokenized-charges", [
+                'token' => $token,
+                'email' => $email,
+                'currency' => $currency,
+                'amount' => $amountMajor,
+                'tx_ref' => $txRef,
+                'narration' => 'Eventiq saved payment method charge',
+                'meta' => $meta,
+            ]);
+
+        return $response->json() ?? ['status' => 'error', 'message' => 'Empty gateway response'];
+    }
+
+    /**
+     * Verify a transaction by our tx_ref (GET
+     * /transactions/verify_by_reference). Saved-method charges only know
+     * the tx_ref until the gateway assigns an id, so reconciliation and
+     * pending-charge polling must use this, not verifyTransaction($id).
+     */
+    public function verifyByReference(string $txRef)
+    {
+        $response = Http::withToken($this->secretKey)
+            ->acceptJson()
+            ->timeout((int) config('payment.http_timeout', 10))
+            ->get("{$this->baseUrl}/transactions/verify_by_reference", ['tx_ref' => $txRef]);
+
+        if ($response->successful()) {
+            return $response->json()['data'] ?? null;
+        }
+
+        throw new \Exception('Failed to verify Flutterwave transaction by reference: ' . ($response->json()['message'] ?? 'Unknown error'));
+    }
+
+    /**
+     * Validate a charge awaiting OTP (POST /charges/{id}/validate).
+     * Flutterwave tokenized charges usually resolve as pending/successful
+     * without an OTP step; this covers issuers that demand one. The OTP
+     * is never logged and the call is not retried.
+     */
+    public function validateCharge(string $chargeId, string $otp, ?string $flwRef = null): array
+    {
+        $response = Http::withToken($this->secretKey)
+            ->acceptJson()
+            ->timeout((int) config('payment.http_timeout', 10))
+            ->post("{$this->baseUrl}/charges/" . urlencode($chargeId) . '/validate', array_filter([
+                'otp' => $otp,
+                'flw_ref' => $flwRef,
+            ], fn ($v) => $v !== null));
+
+        return $response->json() ?? ['status' => 'error', 'message' => 'Empty gateway response'];
+    }
+
+    /**
      * Process a Flutterwave refund
      */
     public function refund(string $transactionId, float $amount = null, string $reason = '')

@@ -1,38 +1,79 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
-import { api } from '../../../lib/api';
+import { toast } from '../../../lib/toast';
+import { organizerService, organizerApiError } from '../services/organizerService';
+import '../../../styles/shared-pages.css';
+
+const TOGGLES = [
+  {
+    name: 'isPublic',
+    label: 'Public profile',
+    help: 'When off, your profile page and event list return “not found” to everyone except you.',
+  },
+  {
+    name: 'emailPublic',
+    label: 'Show email publicly',
+    help: 'Your contact email appears on your public profile.',
+  },
+  {
+    name: 'phonePublic',
+    label: 'Show phone publicly',
+    help: 'Your contact phone appears on your public profile.',
+  },
+  {
+    name: 'hideSocialLinks',
+    label: 'Hide social links',
+    help: 'Social links are removed from your public profile.',
+  },
+  {
+    name: 'hideBrandingColors',
+    label: 'Hide branding colors',
+    help: 'Brand colors are removed from your public profile.',
+  },
+];
 
 const OrganizerProfileSettingsPage = () => {
-  const { organizerId, user } = useAuthContext();
-  const [form, setForm] = useState({
-    notificationPreferences: user?.notificationPreferences ? JSON.stringify(user.notificationPreferences) : '',
-    totalEventsCreated: user?.totalEventsCreated || 0,
-    totalTicketsSold: user?.totalTicketsSold || 0,
-  });
-
+  const { organizerId } = useAuthContext();
+  const [settings, setSettings] = useState(null);
+  const [saved, setSaved] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  const [notSetUp, setNotSetUp] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (organizerId) {
-      const savedForm = localStorage.getItem(`organizer_settings_${organizerId}_form`);
-      if (savedForm) {
-        setForm(JSON.parse(savedForm));
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await organizerService.getProfileSettings();
+        if (cancelled) return;
+        setSettings(data);
+        setSaved(data);
+      } catch (err) {
+        if (cancelled) return;
+        if (err?.response?.status === 404) {
+          setNotSetUp(true);
+        } else {
+          setLoadError(organizerApiError(err, 'Could not load your profile settings.'));
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-    }
-  }, [organizerId]);
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
-  useEffect(() => {
-    if (organizerId) {
-      localStorage.setItem(`organizer_settings_${organizerId}_form`, JSON.stringify(form));
-    }
-  }, [organizerId, form]);
+  const dirty = settings && saved && JSON.stringify(settings) !== JSON.stringify(saved);
 
-  const handleInputChange = (e) => {
-    const { name, value, type, checked } = e.target;
-    setForm(prev => ({
+  const setToggle = (name, checked) => {
+    setSettings((prev) => ({ ...prev, [name]: checked }));
+  };
+
+  const setTicketSales = (checked) => {
+    setSettings((prev) => ({
       ...prev,
-      [name]: type === 'checkbox' ? checked : value,
+      notificationPreferences: { ...(prev.notificationPreferences || {}), ticketSales: checked },
     }));
   };
 
@@ -40,96 +81,133 @@ const OrganizerProfileSettingsPage = () => {
     e.preventDefault();
     setSaving(true);
     try {
-      const validated = {
-        notificationPreferences: form.notificationPreferences ? JSON.parse(form.notificationPreferences) : [],
-        totalEventsCreated: parseInt(form.totalEventsCreated) || 0,
-        totalTicketsSold: parseInt(form.totalTicketsSold) || 0,
+      const payload = {
+        isPublic: settings.isPublic,
+        emailPublic: settings.emailPublic,
+        phonePublic: settings.phonePublic,
+        hideSocialLinks: settings.hideSocialLinks,
+        hideBrandingColors: settings.hideBrandingColors,
+        notificationPreferences: {
+          ticketSales: settings.notificationPreferences?.ticketSales ?? true,
+        },
       };
-      const res = await api.put('/organizer/settings', validated);
-      setSaving(false);
-      if (organizerId) {
-        localStorage.setItem(`organizer_settings_${organizerId}_form`, JSON.stringify(form));
-      }
+      const updated = await organizerService.updateProfileSettings(payload);
+      setSettings(updated);
+      setSaved(updated);
+      toast.success('Profile settings saved.');
     } catch (err) {
+      toast.error(organizerApiError(err, 'Failed to save settings. Your changes were not saved.'));
+    } finally {
       setSaving(false);
-      console.error('Failed to update settings:', err);
     }
   };
 
-  return (
-    <div>
-      <div className="flex items-center justify-between max-w-2xl mb-6">
-        <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Organizer Profile Settings</h1>
-        {organizerId && (
-          <Link
-            to={`/o/${organizerId}`}
-            className="text-sm font-semibold text-indigo-600 hover:text-indigo-800 transition-colors"
-          >
-            View public profile →
-          </Link>
-        )}
+  const header = (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '24px', flexWrap: 'wrap', gap: '12px' }}>
+      <div>
+        <Link to="/my/profile" style={{ fontSize: '14px', fontWeight: 600, color: '#4f46e5' }}>← My Profile</Link>
+        <h1 className="spa-page__title" style={{ fontSize: '1.875rem', marginTop: '8px' }}>Organizer Profile Settings</h1>
       </div>
-      <div className="space-y-4">
-        <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-2xl">
-          <div>
-            <label className="block text-sm font-medium text-slate-900 mb-1">Notification Preferences</label>
-            <p className="text-sm text-slate-500 mb-2">Controls which notifications you receive</p>
-            <select
-              name="notificationPreferences"
-              multiple
-              size={4}
-              value={form.notificationPreferences ? JSON.parse(form.notificationPreferences).join(', ') : ''}
-              onChange={handleInputChange}
-              className="shadow-sm rounded-md border border-slate-300 w-full py-1.5 px-3 focus outline-none focus-border-indigo-500 focus:ring-indigo-500 sm:text-sm text-slate-500"
-            >
-              <option value="event_created">New event created</option>
-              <option value="event_updated">Event updated</option>
-              <option value="ticket_sold">Ticket sold</option>
-              <option value="payment_received">Payment received</option>
-              <option value="system_alert">System alerts</option>
-              <option value="none">None</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-slate-900 mb-1">Total Events Created</label>
-            <input
-              name="totalEventsCreated"
-              value={form.totalEventsCreated}
-              onChange={handleInputChange}
-              type="number"
-              className="shadow-sm rounded-md border border-slate-300 w-full py-2.5 px-3 focus outline-none focus-border-indigo-500 focus:ring-indigo-500 sm:text-sm"
-              min="0"
-              required
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-slate-900 mb-1">Total Tickets Sold</label>
-            <input
-              name="totalTicketsSold"
-              value={form.totalTicketsSold}
-              onChange={handleInputChange}
-              type="number"
-              className="shadow-sm rounded-md border border-slate-300 w-full py-2.5 px-3 focus outline-none focus-border-indigo-500 focus:ring-indigo-500 sm:text-sm"
-              min="0"
-              required
-            />
-          </div>
-        </form>
-        <div className="flex justify-end space-x-2 pt-4">
-          <button
-            type="submit"
-            disabled={saving}
-            className="px-4 py-2 rounded-md bg-indigo-600 text-white font-medium hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {saving ? 'Saving...' : 'Save Settings'}
-          </button>
-          <button
-            type="button"
-            onClick={() => localStorage.removeItem(`organizer_settings_${organizerId}_form`)}
-            className="px-4 py-2 rounded-md bg-white text-slate-600 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-300 focus-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            Reset
-          </button>
+      {organizerId && (
+        <Link to={`/o/${organizerId}`} style={{ fontSize: '14px', fontWeight: 600, color: '#4f46e5' }}>
+          View public profile →
+        </Link>
+      )}
+    </div>
+  );
+
+  if (loading) {
+    return (
+      <div className="spa-page"><div className="spa-container" style={{ maxWidth: '768px' }}>
+        {header}<p>Loading your settings…</p>
+      </div></div>
+    );
+  }
+
+  if (notSetUp) {
+    return (
+      <div className="spa-page"><div className="spa-container" style={{ maxWidth: '768px' }}>
+        {header}
+        <div className="spa-card spa-card--padded">
+          <h2>Organizer profile not set up yet</h2>
+          <p>Your account has the organizer role, but no organizer profile exists yet, so there are no settings to change. Finish organizer setup first.</p>
+          <Link to="/organizer/settings" style={{ fontWeight: 600, color: '#4f46e5' }}>Go to organizer setup →</Link>
+        </div>
+      </div></div>
+    );
+  }
+
+  if (loadError || !settings) {
+    return (
+      <div className="spa-page"><div className="spa-container" style={{ maxWidth: '768px' }}>
+        {header}
+        <div className="spa-card spa-card--padded">
+          <p role="alert">{loadError || 'Could not load your profile settings.'}</p>
+          <button type="button" className="spa-btn spa-btn--primary" onClick={() => window.location.reload()}>Retry</button>
+        </div>
+      </div></div>
+    );
+  }
+
+  return (
+    <div className="spa-page">
+      <div className="spa-container" style={{ maxWidth: '768px' }}>
+        {header}
+        <div className="spa-card spa-card--padded">
+          <form onSubmit={handleSubmit}>
+            <h2 style={{ marginTop: 0 }}>Visibility</h2>
+            {TOGGLES.map(({ name, label, help }) => (
+              <div key={name} className="spa-field" style={{ flexDirection: 'row', alignItems: 'flex-start', gap: '10px', marginBottom: '14px' }}>
+                <input
+                  id={name}
+                  type="checkbox"
+                  checked={Boolean(settings[name])}
+                  onChange={(e) => setToggle(name, e.target.checked)}
+                  style={{ width: '16px', height: '16px', marginTop: '3px' }}
+                />
+                <label htmlFor={name} style={{ marginBottom: 0 }}>
+                  {label}
+                  <span style={{ display: 'block', fontSize: '13px', color: '#64748b', fontWeight: 400 }}>{help}</span>
+                </label>
+              </div>
+            ))}
+
+            <hr style={{ border: 'none', borderTop: '1px solid #E3E4E6', margin: '20px 0' }} />
+            <h2>Notifications</h2>
+            <div className="spa-field" style={{ flexDirection: 'row', alignItems: 'flex-start', gap: '10px', marginBottom: '14px' }}>
+              <input
+                id="ticketSales"
+                type="checkbox"
+                checked={settings.notificationPreferences?.ticketSales ?? true}
+                onChange={(e) => setTicketSales(e.target.checked)}
+                style={{ width: '16px', height: '16px', marginTop: '3px' }}
+              />
+              <label htmlFor="ticketSales" style={{ marginBottom: 0 }}>
+                Ticket sale notifications
+                <span style={{ display: 'block', fontSize: '13px', color: '#64748b', fontWeight: 400 }}>
+                  Notify me when a payment for one of my events succeeds.
+                </span>
+              </label>
+            </div>
+
+            <hr style={{ border: 'none', borderTop: '1px solid #E3E4E6', margin: '20px 0' }} />
+            <h2>Your activity</h2>
+            <p style={{ fontSize: '14px', color: '#334155' }}>
+              Total events created: <strong>{settings.totalEventsCreated ?? 0}</strong>
+              {' · '}
+              Total tickets sold: <strong>{settings.totalTicketsSold ?? 0}</strong>
+            </p>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '8px', marginTop: '16px' }}>
+              {dirty && <span style={{ fontSize: '13px', color: '#b45309', marginRight: 'auto' }}>Unsaved changes</span>}
+              <button type="button" disabled={!dirty || saving} onClick={() => setSettings(saved)} className="spa-btn spa-btn--secondary">
+                Discard changes
+              </button>
+              <button type="submit" disabled={saving || !dirty} className="spa-btn spa-btn--primary">
+                {saving ? 'Saving…' : 'Save Settings'}
+              </button>
+            </div>
+          </form>
         </div>
       </div>
     </div>

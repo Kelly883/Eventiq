@@ -39,6 +39,11 @@ return [
     // Idle timeout: minutes of inactivity before a session is invalidated.
     // Works alongside the absolute expiration. Default 30 minutes.
     'idle_timeout' => env('SESSION_IDLE_TIMEOUT_MINUTES', 30),
+    // Remember-me sessions (login with remember_me=true, token kept in
+    // localStorage): longer absolute lifetime and idle window so a browser
+    // restart next day stays logged in. Defaults: 30 days / 7 days.
+    'remember_expiration' => env('SESSION_REMEMBER_EXPIRATION_MINUTES', 43200),
+    'remember_idle_timeout' => env('SESSION_REMEMBER_IDLE_TIMEOUT_MINUTES', 10080),
 
     /*
     |--------------------------------------------------------------------------
