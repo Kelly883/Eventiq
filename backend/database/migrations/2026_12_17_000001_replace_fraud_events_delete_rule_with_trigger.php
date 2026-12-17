@@ -23,9 +23,14 @@ use Illuminate\Support\Facades\Schema;
  */
 return new class extends Migration
 {
+    // Same managed-Postgres transaction-abort exposure as favorites
+    // (2026-12-17 prod failure): opt out of the transaction wrapper;
+    // every statement below is idempotent.
+    public $withinTransaction = false;
+
     public function up(): void
     {
-        if (DB::connection()->getDriverName() !== 'pgsql' || ! Schema::hasTable('fraud_events')) {
+        if (DB::connection()->getDriverName() !== 'pgsql' || ! $this->tableExists('fraud_events')) {
             return;
         }
 
@@ -48,7 +53,7 @@ return new class extends Migration
 
     public function down(): void
     {
-        if (DB::connection()->getDriverName() !== 'pgsql' || ! Schema::hasTable('fraud_events')) {
+        if (DB::connection()->getDriverName() !== 'pgsql' || ! $this->tableExists('fraud_events')) {
             return;
         }
 
@@ -57,5 +62,21 @@ return new class extends Migration
         // Restore the previous (broken-RI) rule for exact reversibility.
         DB::statement('DROP RULE IF EXISTS prevent_fraud_events_delete ON fraud_events');
         DB::statement('CREATE RULE prevent_fraud_events_delete AS ON DELETE TO fraud_events DO INSTEAD NOTHING');
+    }
+
+    private function tableExists(string $table): bool
+    {
+        try {
+            return Schema::hasTable($table);
+        } catch (\Throwable) {
+            try {
+                return DB::selectOne(
+                    'SELECT 1 AS x FROM pg_catalog.pg_tables WHERE schemaname = current_schema() AND tablename = ?',
+                    [$table]
+                ) !== null;
+            } catch (\Throwable) {
+                return false;
+            }
+        }
     }
 };

@@ -19,9 +19,19 @@ use Illuminate\Support\Facades\Schema;
  */
 return new class extends Migration
 {
+    // Disable the implicit transaction wrapper, like 306 other migrations
+    // in this repo: on managed Postgres (Neon/Render) an introspection
+    // statement can fail (catalog permissions / pooler behaviour), which
+    // aborts the outer transaction and makes the subsequent CREATE TABLE
+    // fail with SQLSTATE[25P02] "current transaction is aborted" —
+    // observed in production 2026-12-17T11:48Z. Each statement here is
+    // idempotent/guarded, so autocommit is safe and re-runnable.
+    public $withinTransaction = false;
+
     public function up(): void
     {
-        if (! Schema::hasTable('favorites')) {
+        if (! $this->tableExists('favorites')) {
+            $this->dropOrphanSequence('favorites_id_seq');
             $this->createTable('favorites');
 
             return;
@@ -80,14 +90,109 @@ return new class extends Migration
 
     private function createTable(string $name): void
     {
-        Schema::create($name, function (Blueprint $table) {
+        // Match the FK column types to the referenced PK types actually
+        // present (prod may differ from a fresh install: users.id could
+        // be varchar, events.id could be uuid). Integrity is preserved —
+        // the FK constraint is always created, only the column type
+        // adapts. Defaults (uuid/bigint) apply when introspection fails.
+        $userIdType = $this->referencedIdType('users', 'uuid');
+        $eventIdType = $this->referencedIdType('events', 'bigint');
+
+        Schema::create($name, function (Blueprint $table) use ($userIdType, $eventIdType) {
             $table->id();
-            $table->foreignUuid('user_id')->constrained('users')->cascadeOnDelete();
-            $table->foreignId('event_id')->constrained('events')->cascadeOnDelete();
+            $this->foreignColumn($table, 'user_id', 'users', $userIdType);
+            $this->foreignColumn($table, 'event_id', 'events', $eventIdType);
             $table->timestamps();
 
             $table->unique(['user_id', 'event_id']);
         });
+    }
+
+    private function foreignColumn(Blueprint $table, string $column, string $references, string $type): void
+    {
+        match ($type) {
+            'uuid' => $table->foreignUuid($column)->constrained($references)->cascadeOnDelete(),
+            'bigint', 'integer' => $table->foreignId($column)->constrained($references)->cascadeOnDelete(),
+            default => $table->string($column, 36)->index(),
+        };
+
+        if (! in_array($type, ['uuid', 'bigint', 'integer'], true)) {
+            $table->foreign($column)->references('id')->on($references)->cascadeOnDelete();
+        }
+    }
+
+    /** Base type name of $table.id on Postgres ('uuid'|'bigint'|...). */
+    private function referencedIdType(string $table, string $default): string
+    {
+        if (DB::connection()->getDriverName() !== 'pgsql') {
+            return $default;
+        }
+
+        try {
+            $type = DB::selectOne(
+                "SELECT t.typname AS t FROM pg_attribute a
+                 JOIN pg_class c ON c.oid = a.attrelid
+                 JOIN pg_namespace n ON n.oid = c.relnamespace
+                 JOIN pg_type t ON t.oid = a.atttypid
+                 WHERE n.nspname = current_schema() AND c.relname = ? AND a.attname = 'id'",
+                [$table]
+            )?->t;
+
+            return match ($type) {
+                'uuid' => 'uuid',
+                'int8' => 'bigint',
+                'int4', 'int2' => 'integer',
+                null => $default,
+                default => 'string',
+            };
+        } catch (\Throwable) {
+            return $default;
+        }
+    }
+
+    private function tableExists(string $table): bool
+    {
+        try {
+            return Schema::hasTable($table);
+        } catch (\Throwable) {
+            // Introspection failure on managed PG must not block creation
+            // (same pattern as create_users_table). If the table really
+            // exists, CREATE TABLE fails loudly with 42P07 instead.
+            try {
+                return DB::selectOne(
+                    'SELECT 1 AS x FROM pg_catalog.pg_tables WHERE schemaname = current_schema() AND tablename = ?',
+                    [$table]
+                ) !== null;
+            } catch (\Throwable) {
+                return false;
+            }
+        }
+    }
+
+    /** Drop a leftover bigserial sequence with no owning table. */
+    private function dropOrphanSequence(string $sequence): void
+    {
+        if (DB::connection()->getDriverName() !== 'pgsql') {
+            return;
+        }
+
+        try {
+            $orphan = DB::selectOne(
+                "SELECT 1 AS x FROM pg_class s
+                 JOIN pg_namespace n ON n.oid = s.relnamespace
+                 WHERE s.relname = ? AND s.relkind = 'S' AND n.nspname = current_schema()
+                   AND NOT EXISTS (
+                       SELECT 1 FROM pg_depend d
+                       WHERE d.objid = s.oid AND d.deptype IN ('a', 'i')
+                   )",
+                [$sequence]
+            );
+            if ($orphan !== null) {
+                DB::statement('DROP SEQUENCE IF EXISTS "'.$sequence.'"');
+            }
+        } catch (\Throwable) {
+            // Best effort: CREATE TABLE will surface any real collision.
+        }
     }
 
     private function userIdColumnIsUuidCompatible(): bool
@@ -100,7 +205,13 @@ return new class extends Migration
                  WHERE table_schema = current_schema() AND table_name = 'favorites' AND column_name = 'user_id'"
             )?->data_type;
 
-            return $type === 'uuid';
+            // Compatible when it matches the referenced users.id type
+            // (uuid normally; varchar/bigint on legacy prod schemas).
+            return match ($this->referencedIdType('users', 'uuid')) {
+                'uuid' => $type === 'uuid',
+                'bigint', 'integer' => in_array($type, ['bigint', 'integer'], true),
+                default => in_array($type, ['character varying', 'character', 'text'], true),
+            };
         }
 
         if ($driver === 'mysql') {
