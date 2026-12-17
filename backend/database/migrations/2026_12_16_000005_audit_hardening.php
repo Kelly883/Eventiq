@@ -30,11 +30,11 @@ return new class extends Migration
 
     public function up(): void
     {
-        if (! Schema::hasTable('audit_logs')) {
+        if (! $this->tableExists('audit_logs')) {
             return;
         }
 
-        if (! Schema::hasColumn('audit_logs', 'target_name')) {
+        if (! $this->columnExists('audit_logs', 'target_name')) {
             Schema::table('audit_logs', function (Blueprint $table) {
                 $table->string('target_name')->nullable();
             });
@@ -66,7 +66,7 @@ return new class extends Migration
 
     public function down(): void
     {
-        if (! Schema::hasTable('audit_logs')) {
+        if (! $this->tableExists('audit_logs')) {
             return;
         }
 
@@ -81,7 +81,7 @@ return new class extends Migration
             });
         }
 
-        if (Schema::hasColumn('audit_logs', 'target_name')) {
+        if ($this->columnExists('audit_logs', 'target_name')) {
             Schema::table('audit_logs', function (Blueprint $table) {
                 $table->dropColumn('target_name');
             });
@@ -108,4 +108,44 @@ return new class extends Migration
             default => false,
         };
     }
+
+    /**
+     * Guarded introspection (favorites pattern, 2026-12-17 prod):
+     * on managed Postgres an introspection statement can fail; that
+     * must not abort the migration — fall back to pg_catalog /
+     * information_schema, then to "absent" so guarded DDL proceeds
+     * and any real collision fails loudly with its root error.
+     */
+    private function tableExists(string $table): bool
+    {
+        try {
+            return Schema::hasTable($table);
+        } catch (\Throwable) {
+            try {
+                return DB::selectOne(
+                    'SELECT 1 AS x FROM pg_catalog.pg_tables WHERE schemaname = current_schema() AND tablename = ?',
+                    [$table]
+                ) !== null;
+            } catch (\Throwable) {
+                return false;
+            }
+        }
+    }
+
+    private function columnExists(string $table, string $column): bool
+    {
+        try {
+            return Schema::hasColumn($table, $column);
+        } catch (\Throwable) {
+            try {
+                return DB::selectOne(
+                    'SELECT 1 AS x FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?',
+                    [$table, $column]
+                ) !== null;
+            } catch (\Throwable) {
+                return false;
+            }
+        }
+    }
+
 };

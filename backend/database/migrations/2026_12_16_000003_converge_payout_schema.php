@@ -35,24 +35,49 @@ return new class extends Migration
     private array $payoutMap = [];
     private array $calculationMap = [];
 
+    /** Table-existence snapshot taken BEFORE any transaction opens. */
+    private array $tableExistsCache = [];
+
     public function up(): void
     {
-        // Postgres DDL is transactional: a failure mid-rebuild must
-        // roll back rather than leave ledger tables dropped.
+        // 2026-12-17 prod: this migration wrapped converge() — including
+        // Schema::hasTable() introspection and the row reads — in an
+        // explicit DB::transaction, and the first read
+        // (select * from settlement_policies) failed SQLSTATE[25P02]
+        // "current transaction is aborted" with no PHP-visible prior
+        // error. That is the documented managed-Postgres (Neon/pooler)
+        // pattern the other 306 migrations avoid by opting out of the
+        // transaction wrapper: introspection inside a transaction can
+        // poison it. Fix: every introspection statement and row read
+        // happens in autocommit BEFORE the transaction opens; the
+        // transaction then contains only DDL + inserts, with no
+        // swallowed try/catch inside it (a swallowed failure on
+        // Postgres aborts the transaction and every later statement
+        // fails 25P02). Ledger rebuild atomicity is preserved.
+        $state = $this->readCurrentState();
+
         if (DB::getDriverName() === 'pgsql') {
-            DB::transaction(fn () => $this->converge());
+            DB::transaction(fn () => $this->converge($state));
             return;
         }
-        $this->converge();
+        $this->converge($state);
     }
 
-    private function converge(): void
+    /** All introspection + reads, in autocommit. Never inside a txn. */
+    private function readCurrentState(): array
     {
-        $driver = DB::getDriverName();
+        foreach ([
+            'settlement_policies', 'payouts', 'payout_calculations',
+            'payout_calculation_items', 'organizers', 'users', 'events',
+            'orders', 'refund_requests', 'organizer_payout_methods',
+            'organizer_payouts',
+        ] as $table) {
+            $this->tableExistsCache[$table] = $this->tableExists($table);
+        }
 
         $rows = [];
         foreach (['settlement_policies', 'payouts', 'payout_calculations', 'payout_calculation_items'] as $table) {
-            $rows[$table] = Schema::hasTable($table)
+            $rows[$table] = $this->tableExistsCache[$table]
                 ? DB::table($table)->get()->map(fn ($r) => (array) $r)->all()
                 : [];
         }
@@ -62,10 +87,32 @@ return new class extends Migration
         // Legacy rows may reference parents that no longer exist;
         // those FKs are nulled on rebuild instead of failing it.
         foreach (['organizers', 'users', 'events', 'orders', 'refund_requests', 'organizer_payout_methods'] as $table) {
-            $this->existingIds[$table] = Schema::hasTable($table)
+            $this->existingIds[$table] = $this->tableExistsCache[$table] && $this->columnExists($table, 'id')
                 ? array_flip(DB::table($table)->pluck('id')->map(fn ($id) => (string) $id)->all())
                 : null;
         }
+
+        // organizer_payouts shape, for fixOrganizerPayouts().
+        $organizerPayouts = ['rows' => []];
+        if ($this->tableExistsCache['organizer_payouts']) {
+            $organizerPayouts['has_attempt_count'] = $this->columnExists('organizer_payouts', 'attempt_count');
+            $organizerPayouts['has_settlement_id'] = $this->columnExists('organizer_payouts', 'settlement_id');
+            if ($organizerPayouts['has_settlement_id']) {
+                $organizerPayouts['settlement_id_type'] = $this->columnType('organizer_payouts', 'settlement_id');
+                $organizerPayouts['settlement_fk_exists'] = $this->constraintExists('organizer_payouts_settlement_id_foreign');
+                $organizerPayouts['rows'] = DB::table('organizer_payouts')
+                    ->whereNotNull('settlement_id')->get(['id', 'settlement_id'])
+                    ->map(fn ($r) => (array) $r)->all();
+            }
+        }
+
+        return ['rows' => $rows, 'organizer_payouts' => $organizerPayouts];
+    }
+
+    private function converge(array $state): void
+    {
+        $driver = DB::getDriverName();
+        $rows = $state['rows'];
 
         $this->disableForeignKeys($driver);
         try {
@@ -81,7 +128,7 @@ return new class extends Migration
 
         $this->createUniquesAndIndexes($driver);
         $this->createAppendOnlyTriggers($driver);
-        $this->fixOrganizerPayouts($driver);
+        $this->fixOrganizerPayouts($driver, $state['organizer_payouts']);
     }
 
     public function down(): void
@@ -193,7 +240,7 @@ return new class extends Migration
             $t->json('allowed_payout_methods')->nullable();
             $t->boolean('is_active')->default(true);
             $t->timestamps();
-            if (Schema::hasTable('organizers')) {
+            if (($this->tableExistsCache['organizers'] ?? false)) {
                 $t->foreign('organizer_id')->references('id')->on('organizers')->nullOnDelete();
             }
             $t->index(['organizer_id', 'is_active']);
@@ -237,14 +284,14 @@ return new class extends Migration
             $t->dateTime('next_retry_at')->nullable();
             $t->softDeletes();
             $t->timestamps();
-            if (Schema::hasTable('organizers')) {
+            if (($this->tableExistsCache['organizers'] ?? false)) {
                 $t->foreign('organizer_id')->references('id')->on('organizers')->nullOnDelete();
             }
             $t->foreign('settlement_policy_id')->references('id')->on('settlement_policies')->nullOnDelete();
-            if (Schema::hasTable('organizer_payout_methods')) {
+            if (($this->tableExistsCache['organizer_payout_methods'] ?? false)) {
                 $t->foreign('payout_method_id')->references('id')->on('organizer_payout_methods')->nullOnDelete();
             }
-            if (Schema::hasTable('users')) {
+            if (($this->tableExistsCache['users'] ?? false)) {
                 $t->foreign('initiated_by')->references('id')->on('users')->nullOnDelete();
                 $t->foreign('approved_by')->references('id')->on('users')->nullOnDelete();
             }
@@ -275,10 +322,10 @@ return new class extends Migration
             $t->boolean('is_current')->default(true);
             $t->timestamps();
             $t->foreign('payout_id')->references('id')->on('payouts')->cascadeOnDelete();
-            if (Schema::hasTable('organizers')) {
+            if (($this->tableExistsCache['organizers'] ?? false)) {
                 $t->foreign('organizer_id')->references('id')->on('organizers')->nullOnDelete();
             }
-            if (Schema::hasTable('users')) {
+            if (($this->tableExistsCache['users'] ?? false)) {
                 $t->foreign('calculated_by_user_id')->references('id')->on('users')->nullOnDelete();
             }
             $t->index('payout_id');
@@ -299,13 +346,13 @@ return new class extends Migration
             $t->json('item_details')->nullable();
             $t->timestamps();
             $t->foreign('payout_calculation_id')->references('id')->on('payout_calculations')->cascadeOnDelete();
-            if (Schema::hasTable('events')) {
+            if (($this->tableExistsCache['events'] ?? false)) {
                 $t->foreign('event_id')->references('id')->on('events')->nullOnDelete();
             }
-            if (Schema::hasTable('orders')) {
+            if (($this->tableExistsCache['orders'] ?? false)) {
                 $t->foreign('order_id')->references('id')->on('orders')->nullOnDelete();
             }
-            if (Schema::hasTable('refund_requests')) {
+            if (($this->tableExistsCache['refund_requests'] ?? false)) {
                 $t->foreign('refund_request_id')->references('id')->on('refund_requests')->nullOnDelete();
             }
             $t->index('payout_calculation_id');
@@ -583,15 +630,19 @@ return new class extends Migration
     {
         $tables = $itemsOnly ? ['payout_calculation_items'] : ['payout_calculations', 'payout_calculation_items'];
         foreach ($tables as $table) {
+            // DROP TRIGGER ... ON <missing table> errors on Postgres;
+            // swallowing it inside the rebuild transaction would abort
+            // the transaction (25P02 on the next statement). Check the
+            // pre-transaction snapshot instead of catching.
+            if ($driver === 'pgsql' && ! ($this->tableExistsCache[$table] ?? false)) {
+                continue;
+            }
             foreach (['update', 'delete'] as $op) {
                 $name = "trg_{$table}_prevent_{$op}";
-                try {
-                    if ($driver === 'pgsql') {
-                        DB::statement("DROP TRIGGER IF EXISTS {$name} ON {$table}");
-                    } else {
-                        DB::statement("DROP TRIGGER IF EXISTS {$name}");
-                    }
-                } catch (Throwable) {
+                if ($driver === 'pgsql') {
+                    DB::statement("DROP TRIGGER IF EXISTS {$name} ON {$table}");
+                } else {
+                    DB::statement("DROP TRIGGER IF EXISTS {$name}");
                 }
             }
         }
@@ -619,35 +670,107 @@ return new class extends Migration
     }
 
     /** Transfer execution table: attempt tracking + settlement FK. */
-    private function fixOrganizerPayouts(string $driver): void
+    private function fixOrganizerPayouts(string $driver, array $state): void
     {
-        if (!Schema::hasTable('organizer_payouts')) {
+        if (! ($this->tableExistsCache['organizer_payouts'] ?? false)) {
             return;
         }
-        if (!Schema::hasColumn('organizer_payouts', 'attempt_count')) {
+        if (! ($state['has_attempt_count'] ?? false)) {
             Schema::table('organizer_payouts', function (Blueprint $t) {
                 $t->unsignedInteger('attempt_count')->default(0);
                 $t->dateTime('last_attempt_at')->nullable();
             });
         }
         // Remap settlement links through the payout id map; null orphans.
-        if (Schema::hasColumn('organizer_payouts', 'settlement_id')) {
-            foreach (DB::table('organizer_payouts')->whereNotNull('settlement_id')->get(['id', 'settlement_id']) as $row) {
-                $mapped = $this->mapId($this->payoutMap, $row->settlement_id);
+        if ($state['has_settlement_id'] ?? false) {
+            foreach ($state['rows'] as $row) {
+                $mapped = $this->mapId($this->payoutMap, $row['settlement_id']);
                 $exists = $mapped !== null && DB::table('payouts')->where('id', $mapped)->exists();
-                DB::table('organizer_payouts')->where('id', $row->id)
+                DB::table('organizer_payouts')->where('id', $row['id'])
                     ->update(['settlement_id' => $exists ? $mapped : null]);
             }
             if ($driver === 'pgsql') {
-                try {
+                // No try/catch here: inside the rebuild transaction a
+                // swallowed failure aborts it (25P02). The pre-transaction
+                // snapshot says whether each statement is needed. Values
+                // were just remapped to uuid-or-null, so the cast is safe.
+                if (($state['settlement_id_type'] ?? null) !== 'uuid') {
                     DB::statement('ALTER TABLE organizer_payouts ALTER COLUMN settlement_id TYPE uuid USING settlement_id::uuid');
-                } catch (Throwable) {
                 }
-                try {
+                if (! ($state['settlement_fk_exists'] ?? false)) {
                     DB::statement('ALTER TABLE organizer_payouts ADD CONSTRAINT organizer_payouts_settlement_id_foreign FOREIGN KEY (settlement_id) REFERENCES payouts(id) ON DELETE SET NULL');
-                } catch (Throwable) {
                 }
             }
         }
     }
+
+    /**
+     * Guarded introspection (favorites pattern, 2026-12-17 prod):
+     * on managed Postgres an introspection statement can fail; that
+     * must not abort the migration — fall back to pg_catalog /
+     * information_schema, then to "absent" so guarded DDL proceeds
+     * and any real collision fails loudly with its root error.
+     */
+    private function tableExists(string $table): bool
+    {
+        try {
+            return Schema::hasTable($table);
+        } catch (\Throwable) {
+            try {
+                return DB::selectOne(
+                    'SELECT 1 AS x FROM pg_catalog.pg_tables WHERE schemaname = current_schema() AND tablename = ?',
+                    [$table]
+                ) !== null;
+            } catch (\Throwable) {
+                return false;
+            }
+        }
+    }
+
+    private function columnExists(string $table, string $column): bool
+    {
+        try {
+            return Schema::hasColumn($table, $column);
+        } catch (\Throwable) {
+            try {
+                return DB::selectOne(
+                    'SELECT 1 AS x FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?',
+                    [$table, $column]
+                ) !== null;
+            } catch (\Throwable) {
+                return false;
+            }
+        }
+    }
+
+    private function columnType(string $table, string $column): ?string
+    {
+        if (DB::getDriverName() !== 'pgsql') {
+            return null;
+        }
+        try {
+            return DB::selectOne(
+                'SELECT data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?',
+                [$table, $column]
+            )?->data_type;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function constraintExists(string $constraint): bool
+    {
+        if (DB::getDriverName() !== 'pgsql') {
+            return false;
+        }
+        try {
+            return DB::selectOne(
+                'SELECT 1 AS x FROM pg_constraint WHERE conname = ?',
+                [$constraint]
+            ) !== null;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
 };

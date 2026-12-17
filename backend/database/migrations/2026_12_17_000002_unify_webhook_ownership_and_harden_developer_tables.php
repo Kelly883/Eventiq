@@ -36,7 +36,7 @@ return new class extends Migration
     {
         // Best-effort reverse. Unmapped (null organizer) rows and revoked
         // duplicate keys cannot be restored to their pre-migration state.
-        if (Schema::hasTable('api_keys')) {
+        if ($this->tableExists('api_keys')) {
             try {
                 Schema::table('api_keys', fn (Blueprint $t) => $t->dropUnique(['key_hash_index']));
             } catch (\Throwable) {
@@ -46,14 +46,14 @@ return new class extends Migration
             } catch (\Throwable) {
             }
         }
-        if (Schema::hasTable('webhook_delivery_logs') && Schema::hasColumn('webhook_delivery_logs', 'event_id')) {
+        if ($this->tableExists('webhook_delivery_logs') && $this->columnExists('webhook_delivery_logs', 'event_id')) {
             try {
                 Schema::table('webhook_delivery_logs', fn (Blueprint $t) => $t->dropUnique('webhook_delivery_event_attempt_unique'));
             } catch (\Throwable) {
             }
             Schema::table('webhook_delivery_logs', fn (Blueprint $t) => $t->dropColumn('event_id'));
         }
-        if (Schema::hasTable('webhooks')) {
+        if ($this->tableExists('webhooks')) {
             // Decrypt secrets back to plaintext before dropping encryption.
             foreach (DB::table('webhooks')->select('id', 'secret')->get() as $row) {
                 try {
@@ -62,7 +62,7 @@ return new class extends Migration
                 } catch (\Throwable) {
                 }
             }
-            if (Schema::hasColumn('webhooks', 'deleted_at')) {
+            if ($this->columnExists('webhooks', 'deleted_at')) {
                 Schema::table('webhooks', fn (Blueprint $t) => $t->dropColumn('deleted_at'));
             }
             $this->restoreUserOwnership();
@@ -73,7 +73,7 @@ return new class extends Migration
 
     private function unifyWebhookOwnership(): void
     {
-        if (! Schema::hasTable('webhooks') || ! Schema::hasColumn('webhooks', 'organizer_id')) {
+        if (! $this->tableExists('webhooks') || ! $this->columnExists('webhooks', 'organizer_id')) {
             return;
         }
         if ($this->columnType('webhooks', 'organizer_id') === 'bigint') {
@@ -87,7 +87,7 @@ return new class extends Migration
             return;
         }
 
-        if (! Schema::hasColumn('webhooks', 'organizer_id_new')) {
+        if (! $this->columnExists('webhooks', 'organizer_id_new')) {
             Schema::table('webhooks', fn (Blueprint $t) => $t->unsignedBigInteger('organizer_id_new')->nullable());
         }
         // Map user uuid -> organizer id.
@@ -213,7 +213,7 @@ return new class extends Migration
 
             return;
         }
-        if (! Schema::hasColumn('webhooks', 'organizer_id_new')) {
+        if (! $this->columnExists('webhooks', 'organizer_id_new')) {
             Schema::table('webhooks', fn (Blueprint $t) => $t->uuid('organizer_id_new')->nullable());
         }
         if ($driver === 'pgsql') {
@@ -228,7 +228,7 @@ return new class extends Migration
 
     private function encryptWebhookSecrets(): void
     {
-        if (! Schema::hasTable('webhooks')) {
+        if (! $this->tableExists('webhooks')) {
             return;
         }
         if (DB::getDriverName() === 'pgsql') {
@@ -252,20 +252,20 @@ return new class extends Migration
 
     private function webhookSoftDeletesAndIndexes(): void
     {
-        if (! Schema::hasTable('webhooks')) {
+        if (! $this->tableExists('webhooks')) {
             return;
         }
-        if (! Schema::hasColumn('webhooks', 'deleted_at')) {
+        if (! $this->columnExists('webhooks', 'deleted_at')) {
             Schema::table('webhooks', fn (Blueprint $t) => $t->softDeletes());
         }
     }
 
     private function deliveryLogColumns(): void
     {
-        if (! Schema::hasTable('webhook_delivery_logs')) {
+        if (! $this->tableExists('webhook_delivery_logs')) {
             return;
         }
-        if (! Schema::hasColumn('webhook_delivery_logs', 'event_id')) {
+        if (! $this->columnExists('webhook_delivery_logs', 'event_id')) {
             Schema::table('webhook_delivery_logs', fn (Blueprint $t) => $t->uuid('event_id')->nullable());
         }
         // Backfill so the unique index can be created.
@@ -292,7 +292,7 @@ return new class extends Migration
 
     private function apiKeyHashIndexUnique(): void
     {
-        if (! Schema::hasTable('api_keys') || ! Schema::hasColumn('api_keys', 'key_hash_index')) {
+        if (! $this->tableExists('api_keys') || ! $this->columnExists('api_keys', 'key_hash_index')) {
             return;
         }
         // Duplicate hash index = same raw key issued twice. Keep earliest,
@@ -376,4 +376,44 @@ return new class extends Migration
             }
         }
     }
+
+    /**
+     * Guarded introspection (favorites pattern, 2026-12-17 prod):
+     * on managed Postgres an introspection statement can fail; that
+     * must not abort the migration — fall back to pg_catalog /
+     * information_schema, then to "absent" so guarded DDL proceeds
+     * and any real collision fails loudly with its root error.
+     */
+    private function tableExists(string $table): bool
+    {
+        try {
+            return Schema::hasTable($table);
+        } catch (\Throwable) {
+            try {
+                return DB::selectOne(
+                    'SELECT 1 AS x FROM pg_catalog.pg_tables WHERE schemaname = current_schema() AND tablename = ?',
+                    [$table]
+                ) !== null;
+            } catch (\Throwable) {
+                return false;
+            }
+        }
+    }
+
+    private function columnExists(string $table, string $column): bool
+    {
+        try {
+            return Schema::hasColumn($table, $column);
+        } catch (\Throwable) {
+            try {
+                return DB::selectOne(
+                    'SELECT 1 AS x FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?',
+                    [$table, $column]
+                ) !== null;
+            } catch (\Throwable) {
+                return false;
+            }
+        }
+    }
+
 };

@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -21,7 +22,7 @@ return new class extends Migration
 
     public function up(): void
     {
-        if (!Schema::hasTable('offline_ticket_tombstones')) {
+        if (!$this->tableExists('offline_ticket_tombstones')) {
             Schema::create('offline_ticket_tombstones', function (Blueprint $table) {
                 $table->id();
                 // Ticket PKs are UUID strings; no FK (the ticket may be gone).
@@ -45,4 +46,44 @@ return new class extends Migration
     {
         Schema::dropIfExists('offline_ticket_tombstones');
     }
+
+    /**
+     * Guarded introspection (favorites pattern, 2026-12-17 prod):
+     * on managed Postgres an introspection statement can fail; that
+     * must not abort the migration — fall back to pg_catalog /
+     * information_schema, then to "absent" so guarded DDL proceeds
+     * and any real collision fails loudly with its root error.
+     */
+    private function tableExists(string $table): bool
+    {
+        try {
+            return Schema::hasTable($table);
+        } catch (\Throwable) {
+            try {
+                return DB::selectOne(
+                    'SELECT 1 AS x FROM pg_catalog.pg_tables WHERE schemaname = current_schema() AND tablename = ?',
+                    [$table]
+                ) !== null;
+            } catch (\Throwable) {
+                return false;
+            }
+        }
+    }
+
+    private function columnExists(string $table, string $column): bool
+    {
+        try {
+            return Schema::hasColumn($table, $column);
+        } catch (\Throwable) {
+            try {
+                return DB::selectOne(
+                    'SELECT 1 AS x FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?',
+                    [$table, $column]
+                ) !== null;
+            } catch (\Throwable) {
+                return false;
+            }
+        }
+    }
+
 };
