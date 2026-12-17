@@ -256,7 +256,7 @@ class User extends Authenticatable
         // Keep the legacy `role` column + role_id consistent with the
         // pivot: fill them when empty, and always promote when the
         // assigned role is admin (primary role becomes admin).
-        if (empty($this->role_id) || $roleName === 'admin') {
+        if (empty($this->role_id) || in_array($roleName, ['admin', 'superadmin', 'super_admin'], true)) {
             $this->forceFill(['role_id' => $role->id, 'role' => $role->name])->save();
         } elseif (empty($this->role)) {
             $this->forceFill(['role' => $role->name])->save();
@@ -280,7 +280,79 @@ class User extends Authenticatable
         // legacy `role` column. The column is no longer mass-assignable,
         // so it can only be set by trusted code (seeders, setup, admin
         // endpoints) — trusting it here keeps those accounts working.
-        return $this->role === 'admin' || $this->hasRole('admin');
+        // Superadmins are admins for route-gating purposes.
+        return $this->role === 'admin' || $this->hasRole('admin') || $this->isSuperAdmin();
+    }
+
+    private ?bool $superAdminCache = null;
+
+    /**
+     * Superadmin: may see confidential/restricted audit rows. There is
+     * no seeded superadmin role yet, so this accepts the role column,
+     * a 'superadmin'/'super_admin' role, or the explicit
+     * 'audit.view_restricted' permission. Grant one of those to the
+     * accounts that need restricted audit visibility; until then only
+     * public/internal audit rows are visible to admins (fail closed).
+     */
+    public function isSuperAdmin(): bool
+    {
+        if ($this->superAdminCache !== null) {
+            return $this->superAdminCache;
+        }
+
+        if (in_array($this->role, ['superadmin', 'super_admin'], true)) {
+            return $this->superAdminCache = true;
+        }
+
+        if (! $this->exists) {
+            return $this->superAdminCache = false;
+        }
+
+        // Bounded queries (this runs on every admin audit request):
+        // one for superadmin roles, one for the explicit permission.
+        try {
+            $userId = $this->getKey();
+            $result = Role::query()
+                ->whereIn('roles.name', ['superadmin', 'super_admin'])
+                ->where(function ($query) use ($userId) {
+                    $query->whereExists(function ($subquery) use ($userId) {
+                        $subquery->selectRaw('1')
+                            ->from('role_user')
+                            ->whereColumn('role_user.role_id', 'roles.id')
+                            ->where('role_user.user_id', $userId);
+                    })->orWhereExists(function ($subquery) use ($userId) {
+                        $subquery->selectRaw('1')
+                            ->from('users')
+                            ->whereColumn('users.role_id', 'roles.id')
+                            ->where('users.id', $userId);
+                    });
+                })
+                ->exists();
+
+            if (! $result) {
+                $result = \Illuminate\Support\Facades\DB::table('permissions')
+                    ->where('permissions.name', 'audit.view_restricted')
+                    ->where(function ($query) use ($userId) {
+                        $query->whereExists(function ($subquery) use ($userId) {
+                            $subquery->selectRaw('1')
+                                ->from('permission_user')
+                                ->whereColumn('permission_user.permission_id', 'permissions.id')
+                                ->where('permission_user.user_id', $userId);
+                        })->orWhereExists(function ($subquery) use ($userId) {
+                            $subquery->selectRaw('1')
+                                ->from('permission_role')
+                                ->join('role_user', 'role_user.role_id', '=', 'permission_role.role_id')
+                                ->whereColumn('permission_role.permission_id', 'permissions.id')
+                                ->where('role_user.user_id', $userId);
+                        });
+                    })
+                    ->exists();
+            }
+        } catch (\Throwable) {
+            $result = false;
+        }
+
+        return $this->superAdminCache = $result;
     }
 
     public function isSuspended(): bool

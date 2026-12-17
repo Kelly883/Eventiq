@@ -2,12 +2,13 @@
 
 namespace App\Features\admin\Resources;
 
+use App\Support\AuditSanitizer;
 use BackedEnum;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
- * Matches TS AuditLog. Works with either AuditLog model (App\Models or
- * Compliance) since both share the audit_logs table.
+ * Matches TS AuditLog (admin.types). Payloads sanitized on read,
+ * IP masked — works with either AuditLog model.
  */
 class AuditLogResource extends JsonResource
 {
@@ -22,11 +23,15 @@ class AuditLogResource extends JsonResource
             'action' => $value($log->action),
             'targetType' => $value($log->target_type),
             'targetId' => $log->target_id !== null ? (string) $log->target_id : null,
-            'description' => $log->description ?? null,
+            'targetName' => method_exists($log, 'getTargetName') ? $log->getTargetName() : null,
+            'description' => $log->description !== null
+                ? AuditSanitizer::sanitizeString($log->description)
+                : null,
             'status' => $value($log->status ?? null),
-            'metadata' => $log->metadata ?: [],
-            'changedFields' => $log->changed_fields ?? null,
-            'ipAddress' => $log->ip_address ?? null,
+            'complianceClassification' => $value($log->compliance_classification ?? null),
+            'metadata' => AuditSanitizer::sanitizeJsonField($log->metadata) ?: [],
+            'changedFields' => AuditSanitizer::sanitizeJsonField($log->changed_fields ?? null),
+            'ipAddress' => AuditSanitizer::maskIp($log->ip_address ?? null),
             'createdAt' => $log->created_at?->toIso8601String(),
             'performedByName' => $log->relationLoaded('user') ? $log->user?->name : null,
         ];

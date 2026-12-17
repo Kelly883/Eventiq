@@ -56,7 +56,7 @@ class TicketCheckInController extends Controller
                 if ($ticket->checked_in || $ticket->status === 'checked_in') {
                     \App\Models\AuditLog::create([
                         'action' => 'check_in_duplicate',
-                        'target_type' => Ticket::class,
+                        'target_type' => 'ticket',
                         'target_id' => $ticket->id,
                         'user_id' => $user->id,
                         'metadata' => [
@@ -115,7 +115,7 @@ class TicketCheckInController extends Controller
 
                 \App\Models\AuditLog::create([
                     'action' => 'check_in',
-                    'target_type' => Ticket::class,
+                    'target_type' => 'ticket',
                     'target_id' => $ticket->id,
                     'user_id' => $user->id,
                     'metadata' => [
@@ -223,7 +223,7 @@ class TicketCheckInController extends Controller
 
                 \App\Models\AuditLog::create([
                     'action' => 'ticket_voided',
-                    'target_type' => Ticket::class,
+                    'target_type' => 'ticket',
                     'target_id' => $ticket->id,
                     'user_id' => $user->id,
                     'metadata' => [
@@ -616,10 +616,10 @@ class TicketCheckInController extends Controller
                 $auditLogs = array_map(fn ($id) => [
                     'id' => (string) \Illuminate\Support\Str::uuid(),
                     'action' => 'bulk_check_in',
-                    'target_type' => Ticket::class,
+                    'target_type' => 'ticket',
                     'target_id' => $id,
                     'user_id' => $user->id,
-                    'metadata' => json_encode(['method' => 'bulk_api']),
+                    'metadata' => json_encode(\App\Support\AuditSanitizer::sanitizeJsonField(['method' => 'bulk_api'])),
                     'ip_address' => request()->ip(),
                     'created_at' => $now,
                     'updated_at' => $now,
@@ -1007,15 +1007,15 @@ class TicketCheckInController extends Controller
                 $auditLogs = array_map(fn ($entry) => [
                     'id' => (string) Str::uuid(),
                     'action' => 'offline_sync_check_in',
-                    'target_type' => Ticket::class,
+                    'target_type' => 'ticket',
                     'target_id' => $entry['ticket_id'],
                     'user_id' => $user->id,
-                    'metadata' => json_encode([
+                    'metadata' => json_encode(\App\Support\AuditSanitizer::sanitizeJsonField([
                         'method' => 'offline_sync',
                         'server_authoritative_timestamp' => $serverNow->toDateTimeString(),
                         'device_checked_in_at' => $entry['device_checked_in_at']->toDateTimeString(),
                         'device_scan_id' => $entry['scan_id'],
-                    ]),
+                    ])),
                     'ip_address' => request()->ip(),
                     'created_at' => $serverNow,
                     'updated_at' => $serverNow,

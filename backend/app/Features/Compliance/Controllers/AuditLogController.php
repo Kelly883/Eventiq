@@ -38,13 +38,15 @@ class AuditLogController extends Controller
     {
         return [
             'action' => $filters['action'] ?? null,
-            'target_type' => $filters['targetType'] ?? null,
-            'target_id' => $filters['targetId'] ?? null,
-            'user_id' => $filters['userId'] ?? null,
+            'target_type' => $filters['targetType'] ?? $filters['target_type'] ?? null,
+            'target_id' => $filters['target_id'] ?? $filters['targetId'] ?? null,
+            'user_id' => $filters['userId'] ?? $filters['user_id'] ?? null,
             'status' => $filters['status'] ?? null,
             'classification' => $filters['classification'] ?? null,
-            'from' => $filters['from'] ?? null,
-            'to' => $filters['to'] ?? null,
+            'search' => $filters['search'] ?? null,
+            'tag' => $filters['tag'] ?? null,
+            'from' => $filters['from'] ?? $filters['start_date'] ?? null,
+            'to' => $filters['to'] ?? $filters['end_date'] ?? null,
             'sortBy' => $filters['sortBy'] ?? 'createdAt',
             'sortOrder' => $filters['sortOrder'] ?? 'desc',
             'per_page' => $filters['per_page'] ?? 20,
@@ -57,11 +59,14 @@ class AuditLogController extends Controller
         $this->touchAdminLastUsedAt($request);
 
         $filters = $this->mapFilters($request->validated());
-        $results = $this->auditLogService->filter($filters);
-        $summary = $this->auditLogService->summary($filters);
+        $viewer = $request->user();
+        $results = $this->auditLogService->filter($filters, $viewer);
+        $summary = $this->auditLogService->summary($filters, $viewer);
 
         return response()->json([
-            'data' => AuditLogResource::collection($results->items())->resolve(),
+            'data' => collect($results->items())
+                ->map(fn ($log) => (new AuditLogResource($log))->listMode()->resolve())
+                ->all(),
             'summary' => $summary,
             'meta' => [
                 'total' => $results->total(),
@@ -75,7 +80,7 @@ class AuditLogController extends Controller
     {
         $this->touchAdminLastUsedAt($request);
 
-        $log = $this->auditLogService->find($logId);
+        $log = $this->auditLogService->find($logId, $request->user());
 
         if (!$log) {
             return response()->json(['message' => 'Audit log not found'], 404);
@@ -93,7 +98,7 @@ class AuditLogController extends Controller
         $this->touchAdminLastUsedAt($request);
 
         $filters = $this->mapFilters($request->validated());
-        $summary = $this->auditLogService->summary($filters);
+        $summary = $this->auditLogService->summary($filters, $request->user());
 
         return response()->json($summary);
     }
@@ -105,41 +110,9 @@ class AuditLogController extends Controller
         $filters = $this->mapFilters($request->validated());
         $format = $filters['format'] ?? 'json';
 
-        $query = \App\Features\Compliance\Models\AuditLog::query()
-            ->with('user')
-            ->whereNull('deleted_at');
-
-        if (!empty($filters['action'])) {
-            $query->where('action', $filters['action']);
-        }
-
-        if (!empty($filters['target_type'])) {
-            $query->where('target_type', $filters['target_type']);
-        }
-
-        if (!empty($filters['target_id'])) {
-            $query->where('target_id', $filters['target_id']);
-        }
-
-        if (!empty($filters['status'])) {
-            $query->where('status', $filters['status']);
-        }
-
-        if (!empty($filters['classification'])) {
-            $query->where('compliance_classification', $filters['classification']);
-        }
-
-        if (!empty($filters['user_id'])) {
-            $query->where('user_id', $filters['user_id']);
-        }
-
-        if (!empty($filters['from'])) {
-            $query->where('created_at', '>=', $filters['from']);
-        }
-
-        if (!empty($filters['to'])) {
-            $query->where('created_at', '<=', $filters['to']);
-        }
+        // Same filtered+visibility-scoped query as list/summary
+        // (alias canonicalization and classification gating included).
+        $query = $this->auditLogService->query($filters, $request->user());
 
         $this->auditLogService->log('compliance.audit_logs.export', 'audit_log', null, [
             'format' => $format,
@@ -177,7 +150,7 @@ class AuditLogController extends Controller
             'tag' => ['required', 'string', 'max:255', 'in:' . implode(',', self::ALLOWED_TAGS)],
         ]);
 
-        $updated = $this->auditLogService->bulkTag($validated['logIds'], $validated['tag']);
+        $updated = $this->auditLogService->bulkTag($validated['logIds'], $validated['tag'], $user);
 
         $this->auditLogService->log('compliance.audit_logs.bulk_tag', 'audit_log', null, [
             'tag' => $validated['tag'],

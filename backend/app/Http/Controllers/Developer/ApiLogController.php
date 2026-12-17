@@ -33,7 +33,7 @@ class ApiLogController extends Controller
                 'status' => $log->status,
                 'source' => $log->source,
                 'path' => $log->metadata['path'] ?? ($log->metadata['url'] ?? null),
-                'ipAddress' => $log->ip_address,
+                'ipAddress' => \App\Support\AuditSanitizer::maskIp($log->ip_address),
                 'createdAt' => $log->created_at?->toIso8601String(),
             ]),
             'meta' => [

@@ -2,28 +2,11 @@
 
 namespace App\Features\Compliance\Services;
 
+use App\Support\AuditSanitizer;
 use Illuminate\Support\Facades\DB;
 
 class ExportService
 {
-    private function maskIp(?string $ip): ?string
-    {
-        if (!$ip) {
-            return null;
-        }
-
-        if (str_contains($ip, ':')) {
-            $parts = explode(':', $ip);
-            return $parts[0] . ':xxxx:xxxx:xxxx:xxxx:xxxx:xxxx:xxxx';
-        }
-
-        $parts = explode('.', $ip);
-        if (count($parts) === 4) {
-            return $parts[0] . '.xxx.xxx.xxx';
-        }
-
-        return $ip;
-    }
 
     private function sanitizeRecord(array $record): array
     {
@@ -39,9 +22,10 @@ class ExportService
             'action' => $record['action'] ?? null,
             'target_type' => $record['target_type'] ?? null,
             'target_id' => $record['target_id'] ?? null,
+            'target_name' => $record['target_name'] ?? null,
             'status' => $record['status'] ?? null,
             'compliance_classification' => $record['compliance_classification'] ?? null,
-            'ip_address' => $this->maskIp($record['ip_address'] ?? null),
+            'ip_address' => AuditSanitizer::maskIp($record['ip_address'] ?? null),
             'created_at' => $record['created_at'] ?? null,
         ];
     }

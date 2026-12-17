@@ -128,7 +128,7 @@ class ProcessRefundJob implements ShouldQueue
             app(AuditLogService::class)->log($action, 'refund_request', $this->refundRequestId, [
                 'message' => $message,
                 'processed_at' => now()->toDateTimeString(),
-            ]);
+            ], null, null, $action === 'refund.failed' ? 'failure' : 'success');
         } catch (\Throwable $e) {
             Log::warning('ProcessRefundJob: audit log failed: ' . $e->getMessage());
         }

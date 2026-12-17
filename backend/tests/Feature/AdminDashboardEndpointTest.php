@@ -375,7 +375,9 @@ class AdminDashboardEndpointTest extends TestCase
 
     public function test_activity_feed_sorted_by_timestamp_desc(): void
     {
-        AuditLog::create([
+        // forceFill: created_at is not mass-assignable (backdating guard).
+        $oldLog = new AuditLog();
+        $oldLog->forceFill([
             'user_id' => $this->adminUser->id,
             'target_type' => 'dashboard',
             'target_id' => 'test',
@@ -383,7 +385,10 @@ class AdminDashboardEndpointTest extends TestCase
             'status' => 'success',
             'created_at' => Carbon::now()->subHours(2),
         ]);
-        AuditLog::create([
+        $oldLog->save();
+        // forceFill: created_at is not mass-assignable (backdating guard).
+        $newLog = new AuditLog();
+        $newLog->forceFill([
             'user_id' => $this->adminUser->id,
             'target_type' => 'dashboard',
             'target_id' => 'test',
@@ -391,6 +396,7 @@ class AdminDashboardEndpointTest extends TestCase
             'status' => 'success',
             'created_at' => Carbon::now()->subHours(1),
         ]);
+        $newLog->save();
 
         $response = $this->withHeader('Authorization', 'Bearer ' . $this->adminToken)
             ->getJson('/api/admin/dashboard/activity-feed?limit=10')

@@ -14,6 +14,10 @@ interface EnumGroup {
   backendDir: string;
   tsFile: string;
   enums: Record<string, string>; // PHP enum name => TS union type name
+  // PHP enum name => TS const array name (runtime guards / filter
+  // options). Checked too so they cannot go stale like the audit
+  // type guards did (41/74 actions).
+  constArrays?: Record<string, string>;
 }
 
 const ENUM_GROUPS: EnumGroup[] = [
@@ -25,6 +29,12 @@ const ENUM_GROUPS: EnumGroup[] = [
       AuditLogTargetType: 'AuditLogTargetType',
       AuditLogStatus: 'AuditLogStatus',
       ComplianceClassification: 'ComplianceClassification',
+    },
+    constArrays: {
+      AuditLogAction: 'AUDIT_LOG_ACTIONS',
+      AuditLogTargetType: 'AUDIT_LOG_TARGET_TYPES',
+      AuditLogStatus: 'AUDIT_LOG_STATUSES',
+      ComplianceClassification: 'COMPLIANCE_CLASSIFICATIONS',
     },
   },
   {
@@ -107,6 +117,24 @@ function extractTsUnionCases(tsContent: string, typeName: string): string[] {
   return cases;
 }
 
+function extractTsConstArrayCases(tsContent: string, constName: string): string[] {
+  const cases: string[] = [];
+  const arrayRegex = new RegExp(
+    `export\\s+const\\s+${constName}[^=]*=\\s*\\[([^\\]]*)\\]`,
+    's',
+  );
+  const arrayMatch = arrayRegex.exec(tsContent);
+  if (!arrayMatch) {
+    return cases;
+  }
+  const stringLiteralRegex = /['"]([^'"]+)['"]/g;
+  let match: RegExpExecArray | null;
+  while ((match = stringLiteralRegex.exec(arrayMatch[1])) !== null) {
+    cases.push(match[1]);
+  }
+  return cases;
+}
+
 function checkEnumSync(): CheckResult[] {
   const results: CheckResult[] = [];
 
@@ -133,6 +161,26 @@ function checkEnumSync(): CheckResult[] {
       results.push({
         passed: missingInTs.length === 0 && extraInTs.length === 0,
         enumName: phpEnumName,
+        phpCases,
+        tsCases,
+        missingInTs,
+        extraInTs,
+      });
+    }
+
+    for (const [phpEnumName, constName] of Object.entries(group.constArrays ?? {})) {
+      const phpFile = phpFiles.find((f) => f.endsWith(`${phpEnumName}.php`));
+      if (!phpFile) {
+        console.error(`Missing PHP enum file for: ${phpEnumName}`);
+        process.exit(1);
+      }
+      const phpCases = extractPhpEnumCases(phpFile);
+      const tsCases = extractTsConstArrayCases(tsContent, constName);
+      const missingInTs = phpCases.filter((c) => !tsCases.includes(c));
+      const extraInTs = tsCases.filter((c) => !phpCases.includes(c));
+      results.push({
+        passed: missingInTs.length === 0 && extraInTs.length === 0,
+        enumName: `${phpEnumName} (${constName})`,
         phpCases,
         tsCases,
         missingInTs,

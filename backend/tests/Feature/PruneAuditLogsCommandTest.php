@@ -23,7 +23,7 @@ class PruneAuditLogsCommandTest extends TestCase
             'action' => 'recent.event',
             'target_type' => 'test',
         ]);
-        $recent->retention_date = now()->subDays(10);
+        $recent->retention_date = now()->addDays(10);
         $recent->save();
 
         $this->artisan('audit:prune', ['--days' => 365])->assertSuccessful();

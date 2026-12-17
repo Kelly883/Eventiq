@@ -3,9 +3,13 @@
 namespace App\Services\Audit;
 
 use App\Features\Compliance\Enums\AuditLogAction;
+use App\Features\Compliance\Enums\AuditLogStatus;
+use App\Features\Compliance\Enums\AuditLogTargetType;
+use App\Features\Compliance\Enums\ComplianceClassification;
 use App\Features\Compliance\Models\AuditLog as ComplianceAuditLog;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 class AuditLogger
 {
@@ -18,6 +22,8 @@ class AuditLogger
         ?array $oldValues = null,
         ?array $newValues = null,
         ?Request $request = null,
+        ?string $status = null,
+        ?string $classification = null,
     ): ComplianceAuditLog {
         // Canonicalize aliases; unregistered actions persist verbatim
         // (tolerant cast) and are logged loudly. Previously unknown
@@ -25,49 +31,60 @@ class AuditLogger
         $actionValue = $action instanceof AuditLogAction
             ? $action->value
             : AuditLogAction::normalize($action)?->value ?? $action;
+        $targetValue = AuditLogTargetType::normalize($resourceType)?->value ?? $resourceType;
         if (! $action instanceof AuditLogAction && AuditLogAction::normalize($action) === null) {
-            \Illuminate\Support\Facades\Log::channel('audit')->error('audit_log_unregistered_action', [
+            Log::channel('audit')->error('audit_log_unregistered_action', [
                 'action' => $action,
                 'target_type' => $targetValue,
                 'target_id' => $resourceId,
             ]);
         }
-        $targetValue = \App\Features\Compliance\Enums\AuditLogTargetType::normalize($resourceType)?->value ?? $resourceType;
-        $metadata = [];
 
+        $metadata = [];
         if ($request) {
-            $metadata = array_merge($metadata, [
+            $metadata = [
+                // ip is masked at write time by AuditSanitizer; url is
+                // path-only so query-string tokens never persist.
                 'ip' => $request->ip(),
                 'user_agent' => $request->userAgent(),
                 'method' => $request->method(),
-                'url' => $request->fullUrl(),
+                'url' => '/'.ltrim($request->path(), '/'),
                 'request_id' => $request->header('X-Request-ID') ?? uniqid(),
-            ]);
+            ];
         }
 
         $changedFields = [];
         if ($oldValues !== null && $newValues !== null) {
-            // Filter to scalar values to avoid Array to string conversion for nested relations like ticketTiers
-            $oldScalars = array_filter($oldValues, fn($v) => !is_array($v) && !is_object($v));
-            $newScalars = array_filter($newValues, fn($v) => !is_array($v) && !is_object($v));
+            $oldScalars = array_filter($oldValues, fn ($v) => ! is_array($v) && ! is_object($v));
+            $newScalars = array_filter($newValues, fn ($v) => ! is_array($v) && ! is_object($v));
             $changedFields = array_keys(array_diff_assoc($newScalars, $oldScalars));
         }
 
-        return ComplianceAuditLog::create([
-            'user_id' => $user?->id,
+        $attributes = [
+            'user_id' => $user?->id ?? auth()->id(),
             'action' => $actionValue,
             'target_type' => $targetValue,
             'target_id' => $resourceId,
-            'description' => $description,
             'changed_fields' => $changedFields,
             'request_data' => $newValues,
             'response_data' => $oldValues,
             'ip_address' => $metadata['ip'] ?? null,
             'user_agent' => $metadata['user_agent'] ?? null,
             'metadata' => $metadata,
-            'compliance_classification' => 'internal',
-            'status' => 'success',
-        ]);
+            'compliance_classification' => $classification !== null
+                && ComplianceClassification::tryFrom($classification) !== null
+                ? $classification
+                : 'internal',
+            'status' => $status !== null && AuditLogStatus::tryFrom($status) !== null
+                ? $status
+                : 'success',
+            'retention_date' => now()->addYears(7),
+        ];
+        if ($description !== null) {
+            $attributes['description'] = $description;
+        }
+
+        return ComplianceAuditLog::create($attributes);
     }
 
     public static function forEvent(

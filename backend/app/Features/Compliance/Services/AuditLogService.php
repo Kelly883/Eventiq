@@ -3,48 +3,85 @@
 namespace App\Features\Compliance\Services;
 
 use App\Features\Compliance\Enums\AuditLogAction;
+use App\Features\Compliance\Enums\AuditLogStatus;
 use App\Features\Compliance\Enums\AuditLogTargetType;
+use App\Features\Compliance\Enums\ComplianceClassification;
 use App\Features\Compliance\Models\AuditLog;
 use App\Features\Compliance\Models\AuditLogTag;
+use App\Models\User;
+use App\Support\AuditTargetNameResolver;
 use Carbon\Carbon;
 use Illuminate\Pagination\LengthAwarePaginator;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class AuditLogService
 {
-    public function log(string $action, string $targetType, $targetId, array $changes = [], $userId = null, ?string $requestId = null): ?AuditLog
-    {
+    /**
+     * Write an audit row. Payloads are redacted + capped at write time
+     * by the model (AuditSanitizer) — stored values are irreversibly
+     * sanitized. $userId defaults to the authenticated user; pass an
+     * explicit id only from trusted code, or leave null in jobs for
+     * system actions. $status/$classification are validated against
+     * their enums (invalid values fall back and log loudly).
+     */
+    public function log(
+        string $action,
+        string $targetType,
+        $targetId,
+        array $changes = [],
+        $userId = null,
+        ?string $requestId = null,
+        ?string $status = null,
+        ?string $classification = null,
+        ?string $description = null,
+    ): ?AuditLog {
         if (! config('audit.enabled', true)) {
             return null;
         }
+
+        $userId ??= auth()->id() ?? request()?->user()?->id;
 
         $requestId ??= request()?->attributes->get('request_id')
             ?? request()?->headers->get('X-Request-Id')
             ?? (string) Str::uuid();
 
+        $statusValue = $status !== null && AuditLogStatus::tryFrom($status) !== null
+            ? $status
+            : 'success';
+        if ($status !== null && $statusValue !== $status) {
+            Log::channel('audit')->error('audit_log_invalid_status', ['status' => $status, 'action' => $action]);
+        }
+
+        $classificationValue = $classification !== null && ComplianceClassification::tryFrom($classification) !== null
+            ? $classification
+            : 'internal';
+        if ($classification !== null && $classificationValue !== $classification) {
+            Log::channel('audit')->error('audit_log_invalid_classification', [
+                'classification' => $classification,
+                'action' => $action,
+            ]);
+        }
+
+        $sessionId = request()?->attributes->get('session_id');
         $metadata = [
             'requestId' => $requestId,
-            'sessionId' => request()?->attributes->get('session_id'),
+            // Never store/log the raw session id.
+            'sessionIdHash' => $sessionId ? substr(hash('sha256', (string) $sessionId), 0, 16) : null,
             'correlationId' => request()?->attributes->get('correlation_id'),
             'duration_ms' => null,
             'dataSize_bytes' => null,
             'tags' => [],
         ];
 
-        $ipAddress = request()?->ip();
-        $userAgent = request()?->userAgent();
-        $source = $this->detectSource();
-
+        // File channel gets identifiers only — no changes, IP, or UA.
         Log::channel('audit')->info($action, [
             'target_type' => $targetType,
             'target_id' => $targetId,
             'user_id' => $userId,
-            'changes' => $changes,
             'request_id' => $requestId,
-            'ip_address' => $ipAddress,
-            'user_agent' => $userAgent,
+            'status' => $statusValue,
+            'classification' => $classificationValue,
         ]);
 
         // Canonicalize aliases (refund.approved -> refund_approved, ...).
@@ -69,25 +106,31 @@ class AuditLogService
         }
 
         try {
-            return AuditLog::create([
+            $attributes = [
                 'action' => $canonicalAction?->value ?? $action,
                 'target_type' => $canonicalTarget?->value ?? $targetType,
-                'target_id' => $targetId,
+                'target_id' => $targetId !== null ? (string) $targetId : null,
                 'changed_fields' => $changes,
                 'user_id' => $userId,
-                'ip_address' => $ipAddress,
-                'source' => $source,
-                'user_agent' => $userAgent,
-                'status' => 'success',
-                'compliance_classification' => 'internal',
+                'ip_address' => request()?->ip(),
+                'source' => $this->detectSource(),
+                'user_agent' => request()?->userAgent(),
+                'status' => $statusValue,
+                'compliance_classification' => $classificationValue,
                 'retention_date' => now()->addYears(7),
                 'metadata' => $metadata,
-            ]);
+            ];
+            // Omit when null: some hand-built/legacy schemas lack the
+            // column, and an explicit null would fail the insert.
+            if ($description !== null) {
+                $attributes['description'] = $description;
+            }
+
+            return AuditLog::create($attributes);
         } catch (\Throwable $e) {
             Log::channel('audit')->error('audit_log_db_write_failed', [
                 'error' => $e->getMessage(),
                 'class' => get_class($e),
-                'trace' => $e->getTraceAsString(),
             ]);
 
             return null;
@@ -107,67 +150,66 @@ class AuditLogService
         return 'web';
     }
 
-    public function filter(array $filters): LengthAwarePaginator
+    /**
+     * Base filtered query shared by list, summary, and export so the
+     * three can never diverge (alias canonicalization, search,
+     * classification visibility included).
+     */
+    public function query(array $filters, ?User $viewer = null)
     {
-        $query = AuditLog::query()->with('user');
+        return AuditLog::query()
+            ->visibleTo($viewer)
+            ->filter($filters);
+    }
 
-        if (! empty($filters['action'])) {
-            $query->where('action', AuditLogAction::normalize($filters['action'])?->value ?? $filters['action']);
-        }
-
-        if (! empty($filters['target_type'])) {
-            $query->where('target_type', $filters['target_type']);
-        }
-
-        if (! empty($filters['target_id'])) {
-            $query->where('target_id', $filters['target_id']);
-        }
-
-        if (! empty($filters['user_id'])) {
-            $query->where('user_id', $filters['user_id']);
-        }
-
-        if (! empty($filters['status'])) {
-            $query->where('status', $filters['status']);
-        }
-
-        if (! empty($filters['classification'])) {
-            $query->where('compliance_classification', $filters['classification']);
-        }
-
-        if (! empty($filters['from'])) {
-            $query->where('created_at', '>=', $filters['from']);
-        }
-
-        if (! empty($filters['to'])) {
-            $query->where('created_at', '<=', $filters['to']);
-        }
-
+    public function filter(array $filters, ?User $viewer = null): LengthAwarePaginator
+    {
         $sortBy = $filters['sortBy'] ?? 'createdAt';
-        $sortOrder = $filters['sortOrder'] ?? 'desc';
-
+        $sortOrder = ($filters['sortOrder'] ?? 'desc') === 'desc' ? 'desc' : 'asc';
         $sortColumn = match ($sortBy) {
             'action' => 'action',
             'status' => 'status',
             default => 'created_at',
         };
 
-        $query->orderBy($sortColumn, $sortOrder === 'desc' ? 'desc' : 'asc');
+        $results = $this->query($filters, $viewer)
+            ->with('user:id,name,email')
+            ->orderBy($sortColumn, $sortOrder)
+            ->paginate($filters['per_page'] ?? 20);
 
-        return $query->paginate($filters['per_page'] ?? 20);
+        // Legacy rows without a target_name snapshot: one grouped
+        // query per distinct type in the page, not one per row.
+        AuditTargetNameResolver::fillMissing(collect($results->items()));
+
+        return $results;
     }
 
-    public function find(string $logId): ?AuditLog
+    public function find(string $logId, ?User $viewer = null): ?AuditLog
     {
-        return AuditLog::find($logId);
+        $log = AuditLog::query()
+            ->visibleTo($viewer)
+            ->with('user:id,name,email')
+            ->find($logId);
+
+        if ($log !== null) {
+            AuditTargetNameResolver::fillMissing(collect([$log]));
+        }
+
+        return $log;
     }
 
-    public function bulkTag(array $logIds, string $tag): int
+    public function bulkTag(array $logIds, string $tag, ?User $viewer = null): int
     {
+        // Only tag rows the viewer may see.
+        $visibleIds = AuditLog::query()
+            ->visibleTo($viewer)
+            ->whereIn('id', $logIds)
+            ->pluck('id')
+            ->all();
+
         $now = now();
         $records = [];
-
-        foreach ($logIds as $logId) {
+        foreach ($visibleIds as $logId) {
             $records[] = [
                 'id' => (string) Str::uuid(),
                 'audit_log_id' => $logId,
@@ -180,51 +222,28 @@ class AuditLogService
             return 0;
         }
 
-        AuditLogTag::insert($records);
+        // Unique (audit_log_id, tag) index: ignore duplicates.
+        AuditLogTag::insertOrIgnore($records);
 
         return count($records);
     }
 
-    public function summary(array $filters = []): array
+    public function summary(array $filters = [], ?User $viewer = null): array
     {
-        $query = AuditLog::query();
-
-        if (!empty($filters['from'])) {
-            $query->where('created_at', '>=', $filters['from']);
-        }
-
-        if (!empty($filters['to'])) {
-            $query->where('created_at', '<=', $filters['to']);
-        }
-
-        if (!empty($filters['action'])) {
-            $query->where('action', AuditLogAction::normalize($filters['action'])?->value ?? $filters['action']);
-        }
-
-        if (!empty($filters['target_type'])) {
-            $query->where('target_type', $filters['target_type']);
-        }
-
-        if (!empty($filters['status'])) {
-            $query->where('status', $filters['status']);
-        }
-
-        if (!empty($filters['classification'])) {
-            $query->where('compliance_classification', $filters['classification']);
-        }
-
-        // Single-quoted SQL literals: double quotes are identifiers on Postgres.
-        $summary = $query->selectRaw("
-            COUNT(*) as total,
-            SUM(CASE WHEN status = 'failure' THEN 1 ELSE 0 END) as failed_count,
-            SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) as success_count
-        ")->first();
+        // Counts respect classification visibility: regular admins do
+        // not learn how many restricted rows exist.
+        $summary = $this->query($filters, $viewer)
+            ->selectRaw("
+                COUNT(*) as total,
+                SUM(CASE WHEN status = 'failure' THEN 1 ELSE 0 END) as failed_count,
+                SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) as success_count,
+                MIN(retention_date) as oldest_retention
+            ")->first();
 
         $total = (int) ($summary->total ?? 0);
-        $failedCount = (int) ($summary->failed_count ?? $summary->failedCount ?? 0);
-        $successCount = (int) ($summary->success_count ?? $summary->successCount ?? 0);
-
-        $oldestRetention = AuditLog::whereNotNull('retention_date')->min('retention_date');
+        $failedCount = (int) ($summary->failed_count ?? 0);
+        $successCount = (int) ($summary->success_count ?? 0);
+        $oldestRetention = $summary->oldest_retention ?? null;
         $retentionDaysRemaining = $oldestRetention
             ? now()->diffInDays(Carbon::parse($oldestRetention), false)
             : 0;

@@ -159,8 +159,10 @@ export interface AuditLog {
   readonly action: string;
   readonly targetType: TargetType | string | null;
   readonly targetId: string | null;
+  readonly targetName: string | null;
   readonly description: string | null;
   readonly status: string | null;
+  readonly complianceClassification: string | null;
   readonly metadata: Record<string, unknown>;
   readonly changedFields: Record<string, unknown> | unknown[] | null;
   readonly ipAddress: string | null;

@@ -100,7 +100,11 @@ class ComplianceAuditLogEndpointTest extends TestCase
         $this->createAuditLog(['compliance_classification' => ComplianceClassification::INTERNAL->value]);
         $this->createAuditLog(['compliance_classification' => ComplianceClassification::RESTRICTED->value]);
 
-        $response = $this->actingAs($this->makeAdmin(), 'sanctum')
+        // Restricted rows are superadmin-only (classification gating).
+        $superAdmin = $this->makeAdmin();
+        $superAdmin->forceFill(['role' => 'superadmin'])->save();
+
+        $response = $this->actingAs($superAdmin, 'sanctum')
             ->getJson('/api/admin/compliance/audit-logs?classification=restricted');
 
         $response->assertOk();

@@ -232,7 +232,8 @@ class AdminDashboardController extends Controller
         $offset = $validated['offset'] ?? 0;
 
         $query = AuditLog::query()
-            ->with('user')
+            ->visibleTo($request->user())
+            ->with('user:id,name')
             ->orderByDesc('created_at')
             ->offset($offset)
             ->limit($limit);
@@ -257,7 +258,7 @@ class AdminDashboardController extends Controller
             ] : null,
             'targetType' => $log->target_type,
             'targetId' => $log->target_id,
-            'ipAddress' => $log->ip_address,
+            'ipAddress' => \App\Support\AuditSanitizer::maskIp($log->ip_address),
             'createdAt' => $log->created_at?->toIso8601String(),
         ]);
 

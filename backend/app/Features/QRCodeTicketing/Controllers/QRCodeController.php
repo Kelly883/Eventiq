@@ -64,11 +64,12 @@ class QRCodeController extends Controller
 
         // Audit log
         AuditLog::create([
-            'event_id' => $ticket->event_id,
-            'user_id'  => $request->user()->id,
-            'action'   => 'verify_qr',
-            'ticket_id'=> $ticket->id,
-            'details'  => ['nonce' => $nonce],
+            'user_id' => $request->user()->id,
+            'action' => 'verify_qr',
+            'target_type' => 'ticket',
+            'target_id' => (string) $ticket->id,
+            // nonce is redacted at write time by AuditSanitizer.
+            'metadata' => ['event_id' => (string) $ticket->event_id, 'nonce' => $nonce],
         ]);
 
         return response()->json([

@@ -52,7 +52,10 @@ class ComplianceApiAuthorizationTest extends TestCase
 
     private function makeAuditLog(array $overrides = []): AuditLog
     {
-        return AuditLog::create(array_merge([
+        // forceFill: seeding historical rows in tests; created_at is
+        // deliberately not mass-assignable in production code.
+        $log = new AuditLog();
+        $log->forceFill(array_merge([
             'user_id' => User::factory()->create()->id,
             'action' => 'user_login',
             'target_type' => 'user',
@@ -63,6 +66,9 @@ class ComplianceApiAuthorizationTest extends TestCase
             'ip_address' => '192.168.1.100',
             'retention_date' => now()->addYears(7),
         ], $overrides));
+        $log->save();
+
+        return $log;
     }
 
     // 1. GET /api/admin/compliance/audit-logs
@@ -133,7 +139,10 @@ class ComplianceApiAuthorizationTest extends TestCase
         $this->makeAuditLog(['compliance_classification' => 'internal']);
         $this->makeAuditLog(['compliance_classification' => 'restricted']);
 
-        $response = $this->actingAs($this->makeAdmin(), 'sanctum')
+        // Restricted rows are superadmin-only since audit hardening.
+        $superAdmin = $this->makeAdmin();
+        $superAdmin->forceFill(['role' => 'superadmin'])->save();
+        $response = $this->actingAs($superAdmin, 'sanctum')
             ->getJson('/api/admin/compliance/audit-logs?classification=restricted');
 
         $response->assertOk();

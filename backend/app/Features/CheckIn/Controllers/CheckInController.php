@@ -123,7 +123,7 @@ class CheckInController extends Controller
 
         if ($clientMutationId) {
             $existingCheckIn = AuditLog::where('action', 'check_in')
-                ->where('details->client_mutation_id', $clientMutationId)
+                ->where('metadata->client_mutation_id', $clientMutationId)
                 ->first();
 
             if ($existingCheckIn) {
@@ -131,7 +131,7 @@ class CheckInController extends Controller
                     'success' => true,
                     'message' => 'Check-in already processed (idempotent duplicate).',
                     'id' => $existingCheckIn->id,
-                    'ticket_id' => $existingCheckIn->ticket_id,
+                    'ticket_id' => $existingCheckIn->target_id,
                     'is_duplicate' => true,
                 ]);
             }
@@ -170,11 +170,12 @@ class CheckInController extends Controller
         $ticket->save();
 
         AuditLog::create([
-            'event_id' => $eventId,
             'user_id' => $request->user()->id ?? null,
             'action' => 'check_in',
-            'ticket_id' => $ticket->id,
-            'details' => array_filter([
+            'target_type' => 'ticket',
+            'target_id' => (string) $ticket->id,
+            'metadata' => array_filter([
+                'event_id' => (string) $eventId,
                 'ticket_id' => $ticket->ticket_id,
                 'attendee_name' => $ticket->attendee_name,
                 'scanned_at' => $scannedAt,
@@ -341,20 +342,47 @@ class CheckInController extends Controller
         $perPage = min((int) $request->query('per_page', 50), 200);
 
         $query = AuditLog::query()
-            ->with(['user'])
+            ->with(['user:id,name'])
             ->where('action', '!=', 'fraud_suspected');
 
-        $query = $this->checkInPolicy->scopeToAccessibleEvents($query, $request->user());
+        // Venue staff only see audit rows for their events (event id
+        // lives in metadata); admins see everything.
+        $user = $request->user();
+        if (! $user->hasRole('admin')) {
+            $accessibleEventIds = \App\Models\Event::whereHas(
+                'venueStaff',
+                fn ($b) => $b->whereKey($user->id)
+            )->pluck('id')->map(fn ($id) => (string) $id)->all();
+            $query->where(function ($q) use ($accessibleEventIds) {
+                foreach ($accessibleEventIds as $accessibleId) {
+                    $q->orWhere('metadata->event_id', $accessibleId);
+                }
+                if ($accessibleEventIds === []) {
+                    $q->whereRaw('1 = 0');
+                }
+            });
+        }
 
         if ($eventId) {
-            $query->where('event_id', $eventId);
+            $query->byEvent((string) $eventId);
         }
 
         $logs = $query->orderBy('created_at', 'desc')->paginate($perPage);
 
         return response()->json([
             'success' => true,
-            'data' => $logs->items(),
+            'data' => collect($logs->items())->map(fn (AuditLog $log) => [
+                'id' => $log->id,
+                'action' => $log->action,
+                'target_type' => $log->target_type,
+                'target_id' => $log->target_id,
+                'event_id' => $log->metadata['event_id'] ?? null,
+                'ticket_id' => $log->metadata['ticket_id'] ?? $log->target_id,
+                'attendee_name' => $log->metadata['attendee_name'] ?? null,
+                'scanned_at' => $log->metadata['scanned_at'] ?? null,
+                'user' => $log->user ? ['id' => $log->user->id, 'name' => $log->user->name] : null,
+                'created_at' => $log->created_at?->toIso8601String(),
+            ])->all(),
             'meta' => [
                 'current_page' => $logs->currentPage(),
                 'last_page' => $logs->lastPage(),

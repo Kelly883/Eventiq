@@ -29,11 +29,16 @@ class PruneAuditLogs extends Command
             return self::FAILURE;
         }
 
+        // retention_date is authoritative (writers set it to +7 years):
+        // a row is prunable once its retention date has passed. The
+        // previous math (retention_date < now - days) silently kept
+        // rows ~1 extra year beyond retention. --days/config now only
+        // governs legacy rows with no retention_date.
         $cutoff = now()->subDays($days);
 
         $baseQuery = fn () => AuditLog::withTrashed()
             ->where(function ($query) use ($cutoff) {
-                $query->where('retention_date', '<', $cutoff)
+                $query->where('retention_date', '<', now())
                     ->orWhere(function ($inner) use ($cutoff) {
                         $inner->whereNull('retention_date')
                             ->where('created_at', '<', $cutoff);
@@ -42,7 +47,7 @@ class PruneAuditLogs extends Command
 
         if ($dryRun) {
             $count = $baseQuery()->count();
-            $this->info("Dry run: would prune {$count} audit log row(s) older than {$days} day(s).");
+            $this->info("Dry run: would prune {$count} audit log row(s) past retention (fallback window {$days} day(s) for rows without retention_date).");
 
             return self::SUCCESS;
         }
@@ -60,7 +65,7 @@ class PruneAuditLogs extends Command
             }
         }
 
-        $this->info("Pruned {$pruned} audit log row(s) older than {$days} day(s).");
+        $this->info("Pruned {$pruned} audit log row(s) past retention (fallback window {$days} day(s) for rows without retention_date).");
 
         return self::SUCCESS;
     }
