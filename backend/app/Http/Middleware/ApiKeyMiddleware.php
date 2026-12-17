@@ -6,7 +6,6 @@ use App\Models\ApiKey;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Hash;
 use Symfony\Component\HttpFoundation\Response;
 
 class ApiKeyMiddleware
@@ -40,43 +39,11 @@ class ApiKeyMiddleware
 
     private function findMatchingKey(string $rawKey): ?ApiKey
     {
-        $hashIndex = hash('sha256', $rawKey);
+        // Hash index narrows the lookup; bcrypt verification decides.
+        $apiKey = ApiKey::findByRawKey($rawKey);
+        $apiKey?->loadMissing('organizer');
 
-        if (ApiKey::where('key_hash_index', $hashIndex)->exists()) {
-            return ApiKey::query()
-                ->with('organizer')
-                ->where('key_hash_index', $hashIndex)
-                ->whereNull('revoked_at')
-                ->where(function ($query) {
-                    $query->whereNull('expires_at')
-                        ->orWhere('expires_at', '>', now());
-                })
-                ->first();
-        }
-
-        $prefix = $this->extractPrefix($rawKey);
-
-        return ApiKey::query()
-            ->with('organizer')
-            ->when($prefix !== null, fn ($query) => $query->where('key_prefix', $prefix))
-            ->whereNull('revoked_at')
-            ->where(function ($query) {
-                $query->whereNull('expires_at')
-                    ->orWhere('expires_at', '>', now());
-            })
-            ->cursor()
-            ->first(fn (ApiKey $candidate): bool => Hash::check($rawKey, $candidate->hashed_key));
-    }
-
-    private function extractPrefix(string $rawKey): ?string
-    {
-        if (! str_contains($rawKey, '|')) {
-            return null;
-        }
-
-        [$prefix] = explode('|', $rawKey, 2);
-
-        return $prefix !== '' ? $prefix : null;
+        return $apiKey;
     }
 
     private function isRateLimited(ApiKey $apiKey): bool
@@ -95,7 +62,10 @@ class ApiKeyMiddleware
 
         $key = "api_key_rate_limit:{$apiKey->id}:" . (int) (now()->timestamp / $windowSeconds);
 
-        $current = Cache::increment($key, 1, $windowSeconds);
+        // Cache::increment ignores TTL; seed the bucket with expiry first
+        // so windows actually roll over instead of accumulating forever.
+        Cache::add($key, 0, $windowSeconds);
+        $current = Cache::increment($key);
 
         return $apiKey->isRateLimited($current);
     }

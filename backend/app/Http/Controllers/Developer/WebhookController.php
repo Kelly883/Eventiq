@@ -14,15 +14,13 @@ class WebhookController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $userId = $request->user()?->id;
-
-        if (! $userId) {
-            return response()->json(['message' => 'Unauthorized'], 401);
+        $organizer = $request->user()?->organizer;
+        if (! $organizer) {
+            return response()->json(['message' => 'Not an organizer account.'], 403);
         }
-
         $perPage = min((int) $request->query('per_page', 20), 100);
-
-        $webhooks = Webhook::where('organizer_id', $userId)
+        $webhooks = Webhook::where('organizer_id', $organizer->id)
+            ->withCount('deliveryLogs')
             ->latest()
             ->paginate($perPage);
 
@@ -45,66 +43,96 @@ class WebhookController extends Controller
 
     public function store(Request $request, StoreWebhookRequest $req): JsonResponse
     {
-        $userId = $request->user()?->id;
-
-        if (! $userId) {
-            return response()->json(['message' => 'Unauthorized'], 401);
+        $organizer = $request->user()?->organizer;
+        if (! $organizer) {
+            return response()->json(['message' => 'Not an organizer account.'], 403);
         }
 
-        $webhook = Webhook::create([
-            'organizer_id' => $userId,
+        $secret = Webhook::generateSecret();
+        $webhook = new Webhook([
+            'organizer_id' => $organizer->id,
             'url' => $req->validated('url'),
             'description' => $req->validated('description'),
-            'secret' => Webhook::generateSecret(),
             'subscribed_events' => $req->validated('subscribedEvents'),
             'status' => 'active',
-            'failure_count' => 0,
             'timeout_seconds' => 10,
-            'retry_policy' => ['max_attempts' => 3, 'backoff_seconds' => 60],
+            'retry_policy' => ['max_attempts' => 5, 'backoff_seconds' => 60, 'max_failures' => 10],
         ]);
+        $webhook->forceFill(['secret' => $secret])->save();
 
-        AuditLog::create([
-            'user_id' => $userId,
-            'action' => 'webhook_created',
-            'target_type' => Webhook::class,
-            'target_id' => $webhook->id,
-            'status' => 'success',
-            'source' => 'developer_portal',
-            'ip_address' => $request->ip(),
-            'metadata' => ['url' => $webhook->url, 'events' => $webhook->subscribed_events],
+        $this->audit($request, 'webhook_created', $webhook, ['url' => $webhook->url, 'events' => $webhook->subscribed_events]);
+
+        // Secret is returned exactly once, here; it is encrypted at rest
+        // and hidden from every other serialization.
+        return response()->json(array_merge(
+            (new WebhookResource($webhook))->toArray($request),
+            ['secret' => $secret, 'message' => 'Webhook created. Store the secret now — it will not be shown again.']
+        ), 201);
+    }
+
+    public function rotateSecret(Request $request, string $id): JsonResponse
+    {
+        $webhook = $this->ownedWebhook($request, $id);
+        if ($webhook instanceof JsonResponse) {
+            return $webhook;
+        }
+        $secret = $webhook->rotateSecret();
+        $this->audit($request, 'webhook_secret_rotated', $webhook, ['url' => $webhook->url]);
+
+        return response()->json([
+            'webhook' => new WebhookResource($webhook),
+            'secret' => $secret,
+            'warning' => 'This is the only time the new secret will be shown. Update your receiver now.',
         ]);
+    }
 
-        return response()->json(
-            array_merge($webhook->toArray(), ['message' => 'Webhook created']),
-            201
-        );
+    public function test(Request $request, string $id): JsonResponse
+    {
+        $webhook = $this->ownedWebhook($request, $id);
+        if ($webhook instanceof JsonResponse) {
+            return $webhook;
+        }
+
+        return response()->json($webhook->testEndpoint());
     }
 
     public function destroy(Request $request, string $id): JsonResponse
     {
-        $userId = $request->user()?->id;
+        $webhook = $this->ownedWebhook($request, $id);
+        if ($webhook instanceof JsonResponse) {
+            return $webhook;
+        }
+        $this->authorize('delete', $webhook);
+        $webhook->delete(); // soft delete: delivery history preserved
+        $this->audit($request, 'webhook_deleted', $webhook, ['url' => $webhook->url]);
 
-        if (! $userId) {
-            return response()->json(['message' => 'Unauthorized'], 401);
+        return response()->json(null, 204);
+    }
+
+    private function ownedWebhook(Request $request, string $id): Webhook|JsonResponse
+    {
+        $organizer = $request->user()?->organizer;
+        if (! $organizer) {
+            return response()->json(['message' => 'Not an organizer account.'], 403);
         }
 
-        $webhook = Webhook::where('organizer_id', $userId)->findOrFail($id);
+        return Webhook::where('organizer_id', $organizer->id)->findOrFail($id);
+    }
 
-        $this->authorize('delete', $webhook);
-
-        $webhook->delete();
-
+    private function audit(Request $request, string $action, Webhook $webhook, array $metadata): void
+    {
         AuditLog::create([
-            'user_id' => $userId,
-            'action' => 'webhook_deleted',
+            'user_id' => $request->user()->id,
+            'action' => $action,
             'target_type' => Webhook::class,
             'target_id' => $webhook->id,
+            'target_name' => $webhook->url,
             'status' => 'success',
             'source' => 'developer_portal',
             'ip_address' => $request->ip(),
-            'metadata' => ['url' => $webhook->url],
+            'compliance_classification' => 'internal',
+            'retention_date' => now()->addYears(7),
+            'metadata' => $metadata,
         ]);
-
-        return response()->json(null, 204);
     }
 }

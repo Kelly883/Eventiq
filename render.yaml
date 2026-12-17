@@ -140,7 +140,11 @@ services:
       php artisan config:cache
     # --max-time recycles the process hourly so long-lived memory leaks cannot
     # accumulate; Render restarts it automatically.
-    startCommand: cd backend && php artisan queue:work --sleep=3 --tries=3 --max-time=3600
+    # --queue lists every named queue jobs are dispatched to, in priority
+    # order: default (tickets/payments/push), webhooks (developer webhook
+    # deliveries), compliance (report generation/purge). Without this the
+    # worker only drains `default` and the named queues never execute.
+    startCommand: cd backend && php artisan queue:work --queue=default,webhooks,compliance --sleep=3 --tries=3 --max-time=3600
     envVars:
       - key: APP_ENV
         value: production

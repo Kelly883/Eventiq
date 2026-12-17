@@ -15,13 +15,18 @@ class ApiKeyResource extends JsonResource
     {
         return [
             'id' => $this->id,
+            'organizer_id' => $this->organizer_id,
             'name' => $this->name,
+            'description' => $this->description,
             'key_prefix' => $this->key_prefix,
             'scopes' => $this->scopes,
             'revoked_at' => $this->revoked_at,
             'expires_at' => $this->expires_at,
             'last_used_at' => $this->last_used_at,
+            'rate_limit' => $this->rate_limit,
+            'rate_limit_period' => $this->rate_limit_period,
             'created_at' => $this->created_at,
+            'updated_at' => $this->updated_at,
         ];
     }
 }

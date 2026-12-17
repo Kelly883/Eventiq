@@ -2,13 +2,21 @@
 
 namespace App\Models;
 
+use App\Features\ApiKeys\Enums\ApiKeyScope;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\HasApiTokens;
 
+/**
+ * Canonical raw-key format: "{8-char prefix}|{40-char secret}".
+ * Only the bcrypt hash (+ sha256 lookup index, hidden) is stored.
+ * Legacy bare 32-char keys (old createKey) still authenticate via
+ * findByRawKey's prefix/bcrypt path until revoked/rotated.
+ */
 class ApiKey extends Model
 {
     use HasFactory, HasApiTokens;
@@ -17,14 +25,8 @@ class ApiKey extends Model
         'organizer_id',
         'name',
         'description',
-        'key_prefix',
-        'hashed_key',
-        'key_hash_index',
         'scopes',
-        'revoked_at',
         'expires_at',
-        'last_used_at',
-        'last_used_ip',
         'rate_limit',
         'rate_limit_period',
     ];
@@ -38,7 +40,36 @@ class ApiKey extends Model
 
     protected $hidden = [
         'hashed_key',
+        'key_hash_index',
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(function (self $key) {
+            if ($key->exists && $key->isDirty('organizer_id')) {
+                throw ValidationException::withMessages([
+                    'organizer_id' => 'An API key cannot be reassigned to another organizer.',
+                ]);
+            }
+            if (! $key->exists || $key->isDirty('scopes')) {
+                $scopes = $key->scopes ?? [];
+                if (! is_array($scopes)) {
+                    throw ValidationException::withMessages(['scopes' => 'Scopes must be an array.']);
+                }
+                $invalid = array_diff($scopes, ApiKeyScope::availableValues());
+                if ($invalid !== []) {
+                    throw ValidationException::withMessages([
+                        'scopes' => 'Scopes cannot be granted: '.implode(', ', $invalid),
+                    ]);
+                }
+            }
+            if ($key->rate_limit_period !== null
+                && ! in_array($key->rate_limit_period, ['minute', 'minutes', 'hour', 'hours', 'day', 'days', 'month', 'months'], true)
+                && ! is_numeric($key->rate_limit_period)) {
+                throw ValidationException::withMessages(['rate_limit_period' => 'Invalid rate limit period.']);
+            }
+        });
+    }
 
     public function organizer(): BelongsTo
     {
@@ -47,31 +78,43 @@ class ApiKey extends Model
 
     public static function generateKey(): string
     {
-        return Str::random(32);
+        return Str::random(8).'|'.Str::random(40);
     }
 
+    /** @return array{0: self, 1: string} [model, raw key shown once] */
     public static function createKey(string $name, string $organizerId, array $scopes = [], ?\DateTimeInterface $expiresAt = null, ?int $rateLimit = null, ?string $rateLimitPeriod = null): array
     {
         $rawKey = self::generateKey();
 
-        $apiKey = self::create([
+        $apiKey = new self([
             'organizer_id' => $organizerId,
             'name' => $name,
-            'key_prefix' => substr($rawKey, 0, 8),
-            'hashed_key' => Hash::make($rawKey),
-            'key_hash_index' => hash('sha256', $rawKey),
             'scopes' => $scopes,
             'expires_at' => $expiresAt,
             'rate_limit' => $rateLimit,
             'rate_limit_period' => $rateLimitPeriod,
         ]);
+        $apiKey->forceFill([
+            'key_prefix' => explode('|', $rawKey, 2)[0],
+            'hashed_key' => Hash::make($rawKey),
+            'key_hash_index' => hash('sha256', $rawKey),
+        ])->save();
 
         return [$apiKey, $rawKey];
     }
 
+    /**
+     * True only for a matching key that is also currently usable
+     * (not revoked, not expired).
+     */
     public function checkKey(string $rawKey): bool
     {
-        return Hash::check($rawKey, $this->hashed_key);
+        return $this->isActive() && Hash::check($rawKey, $this->hashed_key);
+    }
+
+    public function hasScope(string $scope): bool
+    {
+        return in_array($scope, $this->scopes ?? [], true);
     }
 
     public function isRateLimited(int $requestCount): bool
@@ -103,50 +146,56 @@ class ApiKey extends Model
         $this->forceFill(['revoked_at' => now()])->save();
     }
 
-    public function rotate(): self
+    /**
+     * Revoke this key and issue a replacement.
+     * Expiry: remaining lifetime is preserved (rotating an expired key
+     * grants the original lifetime from now; no expiry stays no expiry).
+     *
+     * @return array{0: self, 1: string} [new model, raw key shown once]
+     */
+    public function rotate(): array
     {
+        $expiresAt = null;
+        if ($this->expires_at !== null) {
+            $lifetime = $this->created_at && $this->expires_at->gt($this->created_at)
+                ? $this->created_at->diffInSeconds($this->expires_at)
+                : 90 * 86400;
+            $expiresAt = now()->addSeconds(max(3600, (int) $lifetime));
+        }
+
+        [$newKey, $rawKey] = self::createKey(
+            $this->name,
+            (string) $this->organizer_id,
+            $this->scopes ?? [],
+            $expiresAt,
+            $this->rate_limit,
+            $this->rate_limit_period,
+        );
+        if ($this->description !== null) {
+            $newKey->forceFill(['description' => $this->description])->save();
+        }
         $this->revoke();
 
-        $rawKey = self::generateKey();
-
-        return self::create([
-            'organizer_id' => $this->organizer_id,
-            'name' => $this->name,
-            'description' => $this->description,
-            'key_prefix' => substr($rawKey, 0, 8),
-            'hashed_key' => Hash::make($rawKey),
-            'key_hash_index' => hash('sha256', $rawKey),
-            'scopes' => $this->scopes,
-            'expires_at' => $this->expires_at,
-            'rate_limit' => $this->rate_limit,
-            'rate_limit_period' => $this->rate_limit_period,
-        ]);
+        return [$newKey, $rawKey];
     }
 
-    public function use(string $ipAddress = null): void
+    /** Record usage, throttled to one write per minute per key. */
+    public function use(?string $ipAddress = null): void
     {
-        $query = self::whereKey($this->getKey());
-
-        if (! $this->usesTimestamps) {
-            $query->update([
-                'last_used_at' => now(),
-                'last_used_ip' => $ipAddress,
-            ]);
-        } else {
-            $query->update([
-                'last_used_at' => now(),
-                'last_used_ip' => $ipAddress,
-                'updated_at' => now(),
-            ]);
-
-            $this->last_used_at = now();
-            $this->last_used_ip = $ipAddress;
-            $this->updated_at = now();
-            $this->syncOriginal();
+        if ($this->last_used_at !== null && $this->last_used_at->gt(now()->subSeconds(60))
+            && $this->last_used_ip === $ipAddress) {
+            return;
         }
+        self::whereKey($this->getKey())->update([
+            'last_used_at' => now(),
+            'last_used_ip' => $ipAddress,
+        ]);
+        $this->last_used_at = now();
+        $this->last_used_ip = $ipAddress;
+        $this->syncOriginalAttributes(['last_used_at', 'last_used_ip']);
     }
 
-    public function scopeForOrganizer($query, string $organizerId)
+    public function scopeForOrganizer($query, $organizerId)
     {
         return $query->where('organizer_id', $organizerId);
     }
@@ -166,31 +215,25 @@ class ApiKey extends Model
 
     public static function findByRawKey(string $rawKey): ?static
     {
-        $hashIndex = hash('sha256', $rawKey);
-
-        if (self::where('key_hash_index', $hashIndex)->exists()) {
-            return self::query()
-                ->where('key_hash_index', $hashIndex)
-                ->whereNull('revoked_at')
-                ->where(function ($q) {
-                    $q->whereNull('expires_at')->orWhere('expires_at', '>', now());
-                })
-                ->first();
+        $candidate = self::query()
+            ->where('key_hash_index', hash('sha256', $rawKey))
+            ->active()
+            ->first();
+        if ($candidate !== null) {
+            // Index is a lookup hint only — bcrypt decides.
+            return $candidate->checkKey($rawKey) ? $candidate : null;
         }
 
-        $prefix = substr($rawKey, 0, 8);
+        // Legacy keys without a hash index: narrow by prefix, bcrypt-check.
+        $prefix = str_contains($rawKey, '|')
+            ? explode('|', $rawKey, 2)[0]
+            : substr($rawKey, 0, 8);
 
         return self::query()
             ->where('key_prefix', $prefix)
-            ->whereNull('revoked_at')
-            ->where(function ($q) {
-                $q->whereNull('expires_at')->orWhere('expires_at', '>', now());
-            })
-            ->select(['id', 'organizer_id', 'name', 'key_prefix', 'hashed_key', 'scopes', 'expires_at', 'revoked_at', 'rate_limit', 'rate_limit_period'])
+            ->active()
             ->get()
-            ->first(function (self $key) use ($rawKey) {
-                return $key->checkKey($rawKey);
-            });
+            ->first(fn (self $key) => $key->checkKey($rawKey));
     }
 
     public function scopeCreatedBetween($query, $start, $end)

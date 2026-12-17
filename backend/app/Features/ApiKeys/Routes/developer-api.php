@@ -9,10 +9,13 @@ Route::middleware(['bearer', 'role:organizer', 'throttle:developer-portal'])->pr
     Route::get('/api-keys', [ApiKeyController::class, 'index']);
     Route::post('/api-keys', [ApiKeyController::class, 'store'])->middleware('throttle:developer-portal-create');
     Route::delete('/api-keys/{keyId}', [ApiKeyController::class, 'destroy'])->middleware('throttle:developer-portal-delete');
+    Route::post('/api-keys/{keyId}/rotate', [ApiKeyController::class, 'rotate'])->middleware('throttle:developer-portal-create');
 
     Route::get('/webhooks', [WebhookController::class, 'index']);
     Route::post('/webhooks', [WebhookController::class, 'store'])->middleware('throttle:developer-portal-create');
     Route::delete('/webhooks/{id}', [WebhookController::class, 'destroy'])->middleware('throttle:developer-portal-delete');
+    Route::post('/webhooks/{id}/rotate-secret', [WebhookController::class, 'rotateSecret'])->middleware('throttle:developer-portal-create');
+    Route::post('/webhooks/{id}/test', [WebhookController::class, 'test'])->middleware('throttle:developer-portal-create');
 
     Route::get('/api-logs', [ApiLogController::class, 'index']);
 });

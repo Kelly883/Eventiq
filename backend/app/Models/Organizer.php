@@ -111,6 +111,11 @@ class Organizer extends Model
         return $this->hasMany(\App\Models\ApiKey::class);
     }
 
+    public function webhooks(): HasMany
+    {
+        return $this->hasMany(\App\Models\Webhook::class);
+    }
+
     public function paystackTransactions(): HasMany
     {
         return $this->hasMany(\App\Features\Payment\Models\Transaction::class, 'organizer_id');

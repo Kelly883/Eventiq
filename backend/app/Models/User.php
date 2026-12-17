@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use App\Notifications\ResetPassword as ResetPasswordNotification;
 use Illuminate\Foundation\Auth\User as Authenticatable;
@@ -364,6 +365,11 @@ class User extends Authenticatable
     public function organizer(): \Illuminate\Database\Eloquent\Relations\HasOne
     {
         return $this->hasOne(Organizer::class);
+    }
+
+    public function webhooks(): HasManyThrough
+    {
+        return $this->hasManyThrough(Webhook::class, Organizer::class, 'user_id', 'organizer_id', 'id', 'id');
     }
 
     public function assignedCheckInEvents(): BelongsToMany

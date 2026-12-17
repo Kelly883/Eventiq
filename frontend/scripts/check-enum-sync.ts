@@ -79,6 +79,22 @@ const ENUM_GROUPS: EnumGroup[] = [
       RefundAppealStatusEnum: 'AppealStatus',
     },
   },
+  {
+    backendDir: join(process.cwd(), '../backend/app/Features/ApiKeys/Enums'),
+    tsFile: join(process.cwd(), 'src/features/developer/types/index.ts'),
+    enums: {
+      ApiKeyScope: 'ApiKeyScope',
+      WebhookEvent: 'WebhookEvent',
+      WebhookStatus: 'WebhookStatus',
+      DeliveryStatus: 'DeliveryStatus',
+    },
+    constArrays: {
+      ApiKeyScope: 'API_KEY_SCOPES',
+      WebhookEvent: 'WEBHOOK_EVENTS',
+      WebhookStatus: 'WEBHOOK_STATUSES',
+      DeliveryStatus: 'DELIVERY_STATUSES',
+    },
+  },
 ];
 
 function extractPhpEnumCases(filePath: string): string[] {

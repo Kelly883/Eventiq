@@ -15,13 +15,9 @@ use Illuminate\Support\Str;
  * key_prefix and hashed_key as overrides so the test retains the raw key for
  * use in Authorization headers.
  *
- * Example:
- *   $raw = 'ek_test_abc|' . Str::random(32);
- *   $key = ApiKey::factory()->for($organizer)->create([
- *       'key_prefix'  => 'ek_test_abc',
- *       'hashed_key'  => Hash::make($raw),
- *       'scopes'      => ['events:read'],
- *   ]);
+ * Canonical format "{8-char prefix}|{40-char secret}", same as
+ * ApiKey::generateKey(). Override key_prefix/hashed_key/key_hash_index
+ * together when a test needs to retain the raw key.
  */
 class ApiKeyFactory extends Factory
 {
@@ -29,8 +25,8 @@ class ApiKeyFactory extends Factory
 
     public function definition(): array
     {
-        $prefix = 'ek_test_' . Str::random(8);
-        $secret = Str::random(32);
+        $prefix = Str::random(8);
+        $secret = Str::random(40);
         $rawKey = "{$prefix}|{$secret}";
 
         return [
@@ -38,6 +34,7 @@ class ApiKeyFactory extends Factory
             'name' => $this->faker->words(3, true),
             'key_prefix' => $prefix,
             'hashed_key' => Hash::make($rawKey),
+            'key_hash_index' => hash('sha256', $rawKey),
             'scopes' => ['events:read', 'orders:read', 'tickets:read'],
             'revoked_at' => null,
             'expires_at' => null,

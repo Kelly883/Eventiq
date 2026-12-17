@@ -10,6 +10,7 @@ class WebhookResource extends JsonResource
     {
         return [
             'id' => $this->id,
+            'organizer_id' => $this->organizer_id,
             'url' => $this->url,
             'description' => $this->description,
             'subscribed_events' => $this->subscribed_events,
@@ -21,6 +22,7 @@ class WebhookResource extends JsonResource
             'retry_policy' => $this->retry_policy,
             'created_at' => $this->created_at,
             'updated_at' => $this->updated_at,
+            'delivery_logs_count' => $this->whenCounted('deliveryLogs'),
         ];
     }
 }

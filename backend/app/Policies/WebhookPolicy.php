@@ -9,11 +9,11 @@ class WebhookPolicy
 {
     public function view(User $user, Webhook $webhook): bool
     {
-        return $webhook->organizer_id === $user->id;
+        return $user->organizer !== null && (int) $webhook->organizer_id === (int) $user->organizer->id;
     }
 
     public function delete(User $user, Webhook $webhook): bool
     {
-        return $webhook->organizer_id === $user->id;
+        return $user->organizer !== null && (int) $webhook->organizer_id === (int) $user->organizer->id;
     }
 }

@@ -318,6 +318,14 @@ class AppServiceProvider extends ServiceProvider
         \App\Features\Checkout\Models\Payment::observe(\App\Observers\PaymentObserver::class);
         \App\Models\User::observe(\App\Observers\UserObserver::class);
 
+        // Developer webhooks: domain changes fan out to subscribed endpoints.
+        $webhookObserver = \App\Features\ApiKeys\Observers\WebhookEventObserver::class;
+        \App\Features\Checkout\Models\Order::observe($webhookObserver);
+        Ticket::observe($webhookObserver);
+        \App\Features\Checkout\Models\Payment::observe($webhookObserver);
+        \App\Features\Refunds\Models\RefundRequest::observe($webhookObserver);
+        Event::observe($webhookObserver);
+
         // Startup health check: verify critical tables exist to catch missing
         // migrations early instead of failing with 500s on first request.
         // Only run on HTTP requests, not during artisan commands (migrate, queue, etc.)

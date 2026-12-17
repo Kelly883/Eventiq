@@ -10,6 +10,7 @@ use App\Models\Organizer;
 use App\Models\Role;
 use App\Models\User;
 use App\Models\Webhook;
+use App\Support\DnsResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -18,6 +19,23 @@ use Tests\TestCase;
 class DeveloperApiEndpointsFlowTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Webhook creation SSRF-checks the URL host via DNS; bind a
+        // deterministic resolver so tests never depend on live DNS
+        // for example.com (transient resolution failure => 422).
+        // Unknown hosts fail closed (empty result = blocked).
+        $this->app->instance(DnsResolver::class, new class extends DnsResolver
+        {
+            public function resolveAll(string $host): array
+            {
+                return $host === 'example.com' ? ['93.184.216.34'] : [];
+            }
+        });
+    }
 
     private function makeOrganizer(): array
     {
@@ -121,7 +139,7 @@ class DeveloperApiEndpointsFlowTest extends TestCase
         $other->update(['user_id' => $otherUser->id]);
 
         Webhook::create([
-            'organizer_id' => $user->id,
+            'organizer_id' => $user->organizer->id,
             'url' => 'https://example.com/my-hook',
             'secret' => Webhook::generateSecret(),
             'subscribed_events' => ['order.created'],
@@ -130,7 +148,7 @@ class DeveloperApiEndpointsFlowTest extends TestCase
             'timeout_seconds' => 10,
         ]);
         Webhook::create([
-            'organizer_id' => $otherUser->id,
+            'organizer_id' => $other->id,
             'url' => 'https://example.com/other-hook',
             'secret' => Webhook::generateSecret(),
             'subscribed_events' => ['order.created'],
@@ -186,7 +204,7 @@ class DeveloperApiEndpointsFlowTest extends TestCase
     {
         ['user' => $user, 'organizer' => $organizer] = $this->makeOrganizer();
         $webhook = Webhook::create([
-            'organizer_id' => $user->id,
+            'organizer_id' => $user->organizer->id,
             'url' => 'https://example.com/hook',
             'secret' => Webhook::generateSecret(),
             'subscribed_events' => ['order.created'],
@@ -199,7 +217,7 @@ class DeveloperApiEndpointsFlowTest extends TestCase
             ->deleteJson('/api/developer/webhooks/' . $webhook->id)
             ->assertNoContent();
 
-        $this->assertDatabaseMissing('webhooks', ['id' => $webhook->id]);
+        $this->assertSoftDeleted('webhooks', ['id' => $webhook->id]);
     }
 
     // ------------------------------------------------------------------
@@ -409,7 +427,7 @@ class DeveloperApiEndpointsFlowTest extends TestCase
             ->assertStatus(201);
 
         $webhook = Webhook::create([
-            'organizer_id' => $user->id,
+            'organizer_id' => $user->organizer->id,
             'url' => 'https://example.com/hook',
             'secret' => Webhook::generateSecret(),
             'subscribed_events' => ['order.created'],
@@ -431,7 +449,7 @@ class DeveloperApiEndpointsFlowTest extends TestCase
         ['user' => $user, 'organizer' => $organizer] = $this->makeOrganizer();
         $key = ApiKey::factory()->for($organizer)->create();
         $webhook = Webhook::create([
-            'organizer_id' => $user->id,
+            'organizer_id' => $user->organizer->id,
             'url' => 'https://example.com/hook',
             'secret' => Webhook::generateSecret(),
             'subscribed_events' => ['order.created'],
@@ -501,7 +519,7 @@ class DeveloperApiEndpointsFlowTest extends TestCase
         $other->update(['user_id' => $otherUser->id]);
 
         $webhook = Webhook::create([
-            'organizer_id' => $otherUser->id,
+            'organizer_id' => $other->id,
             'url' => 'https://example.com/hook',
             'secret' => Webhook::generateSecret(),
             'subscribed_events' => ['order.created'],
@@ -598,7 +616,7 @@ class DeveloperApiEndpointsFlowTest extends TestCase
     {
         ['user' => $user, 'organizer' => $organizer] = $this->makeOrganizer();
         Webhook::create([
-            'organizer_id' => $user->id,
+            'organizer_id' => $user->organizer->id,
             'url' => 'https://example.com/hook1',
             'secret' => Webhook::generateSecret(),
             'subscribed_events' => ['order.created'],
@@ -607,7 +625,7 @@ class DeveloperApiEndpointsFlowTest extends TestCase
             'timeout_seconds' => 10,
         ]);
         Webhook::create([
-            'organizer_id' => $user->id,
+            'organizer_id' => $user->organizer->id,
             'url' => 'https://example.com/hook2',
             'secret' => Webhook::generateSecret(),
             'subscribed_events' => ['order.created'],

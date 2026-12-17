@@ -9,6 +9,7 @@ use App\Models\Organizer;
 use App\Models\Role;
 use App\Models\User;
 use App\Models\Webhook;
+use App\Support\DnsResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -17,6 +18,23 @@ use Tests\TestCase;
 class DeveloperPortalTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Webhook creation SSRF-checks the URL host via DNS; bind a
+        // deterministic resolver so tests never depend on live DNS
+        // for example.com (transient resolution failure => 422).
+        // Unknown hosts fail closed (empty result = blocked).
+        $this->app->instance(DnsResolver::class, new class extends DnsResolver
+        {
+            public function resolveAll(string $host): array
+            {
+                return $host === 'example.com' ? ['93.184.216.34'] : [];
+            }
+        });
+    }
 
     private function makeOrganizer(): array
     {
@@ -216,7 +234,7 @@ class DeveloperPortalTest extends TestCase
     {
         ['user' => $user] = $this->makeOrganizer();
         $webhook = Webhook::create([
-            'organizer_id' => $user->id,
+            'organizer_id' => $user->organizer->id,
             'url' => 'https://example.com/hook',
             'secret' => Webhook::generateSecret(),
             'subscribed_events' => ['order.created'],
@@ -229,7 +247,7 @@ class DeveloperPortalTest extends TestCase
             ->deleteJson('/api/developer/webhooks/' . $webhook->id)
             ->assertNoContent();
 
-        $this->assertDatabaseMissing('webhooks', ['id' => $webhook->id]);
+        $this->assertSoftDeleted('webhooks', ['id' => $webhook->id]);
     }
 
     // ------------------------------------------------------------------

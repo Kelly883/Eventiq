@@ -39,7 +39,7 @@ class ApiKeyMiddlewareTest extends TestCase
         $secret = Str::random(40);
         $rawKey = "{$prefix}|{$secret}";
 
-        $apiKey = ApiKey::create(array_merge([
+        $apiKey = ApiKey::forceCreate(array_merge([
             'organizer_id' => $organizer->id,
             'name' => 'Test Key',
             'key_prefix' => $prefix,

@@ -2,28 +2,35 @@
 
 namespace App\Models;
 
+use App\Features\ApiKeys\Enums\WebhookEvent;
+use App\Features\ApiKeys\Enums\WebhookStatus;
+use App\Features\ApiKeys\Services\WebhookDispatcher;
+use App\Features\ApiKeys\Services\WebhookHttpClient;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Support\Facades\Http;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
+/**
+ * Developer webhook subscription. Owned by an Organizer (same as ApiKey).
+ * Secret is encrypted at rest, hidden from serialization, and returned
+ * exactly once on create/rotate. Soft-deleted so delivery history survives.
+ */
 class Webhook extends Model
 {
-    use HasFactory, HasUuids;
+    use HasFactory, HasUuids, SoftDeletes;
 
     protected $fillable = [
         'organizer_id',
         'url',
         'description',
-        'secret',
         'subscribed_events',
         'status',
-        'last_failure_at',
-        'last_success_at',
-        'failure_count',
         'timeout_seconds',
         'retry_policy',
     ];
@@ -31,13 +38,59 @@ class Webhook extends Model
     protected $casts = [
         'subscribed_events' => 'array',
         'retry_policy' => 'array',
+        'secret' => 'encrypted',
         'last_failure_at' => 'datetime',
         'last_success_at' => 'datetime',
+        'failure_count' => 'integer',
+        'timeout_seconds' => 'integer',
     ];
+
+    protected $hidden = [
+        'secret',
+    ];
+
+    protected static function booted(): void
+    {
+        static::creating(function (self $webhook) {
+            if (empty($webhook->getAttributes()['secret'] ?? null)) {
+                $webhook->secret = self::generateSecret();
+            }
+            $webhook->status ??= WebhookStatus::Active->value;
+        });
+
+        static::saving(function (self $webhook) {
+            if ($webhook->exists && $webhook->isDirty('organizer_id')) {
+                throw ValidationException::withMessages([
+                    'organizer_id' => 'A webhook cannot be reassigned to another organizer.',
+                ]);
+            }
+            if (! $webhook->exists || $webhook->isDirty('status')) {
+                if (! in_array($webhook->status, WebhookStatus::values(), true)) {
+                    throw ValidationException::withMessages(['status' => 'Invalid webhook status.']);
+                }
+            }
+            if (! $webhook->exists || $webhook->isDirty('subscribed_events')) {
+                $events = $webhook->subscribed_events ?? [];
+                if (! is_array($events) || $events === []
+                    || array_diff($events, WebhookEvent::values()) !== []) {
+                    throw ValidationException::withMessages([
+                        'subscribed_events' => 'Subscribed events must be a non-empty subset of: '
+                            .implode(', ', WebhookEvent::values()),
+                    ]);
+                }
+            }
+            if (! $webhook->exists || $webhook->isDirty('url')) {
+                $check = app(WebhookHttpClient::class)->validateUrl((string) $webhook->url, resolveDns: false);
+                if (! $check['ok']) {
+                    throw ValidationException::withMessages(['url' => $check['error']]);
+                }
+            }
+        });
+    }
 
     public function organizer(): BelongsTo
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(Organizer::class);
     }
 
     public function deliveryLogs(): HasMany
@@ -45,16 +98,50 @@ class Webhook extends Model
         return $this->hasMany(WebhookDeliveryLog::class);
     }
 
-    public static function generateSecret(): string
+    public function latestDelivery(): HasOne
     {
-        return hash('sha256', Str::random(32));
+        return $this->hasOne(WebhookDeliveryLog::class)->latestOfMany('created_at');
     }
 
-    public function isValidSignature(string $payload, string $signature): bool
+    public function failedDeliveries(): HasMany
     {
-        $expected = hash_hmac('sha256', $payload, $this->secret);
+        return $this->deliveryLogs()->whereIn('status', ['failed', 'error']);
+    }
 
-        return hash_equals($expected, $signature);
+    public function successRate(): ?float
+    {
+        $total = $this->deliveryLogs()->whereIn('status', ['success', 'failed', 'error'])->count();
+        if ($total === 0) {
+            return null;
+        }
+
+        return round($this->deliveryLogs()->where('status', 'success')->count() / $total, 4);
+    }
+
+    public static function generateSecret(): string
+    {
+        return 'whsec_'.Str::random(48);
+    }
+
+    /** Rotate the signing secret; returns the new secret (shown once). */
+    public function rotateSecret(): string
+    {
+        $secret = self::generateSecret();
+        $this->forceFill(['secret' => $secret])->save();
+
+        return $secret;
+    }
+
+    /**
+     * Verify an Eventiq signature header value ("sha256=<hmac>") over
+     * "{timestamp}.{body}". Bare hex (legacy) is also accepted.
+     */
+    public function isValidSignature(string $payload, string $signature, ?int $timestamp = null): bool
+    {
+        $provided = str_starts_with($signature, 'sha256=') ? substr($signature, 7) : $signature;
+        $signed = $timestamp !== null ? $timestamp.'.'.$payload : $payload;
+
+        return hash_equals(hash_hmac('sha256', $signed, (string) $this->secret), $provided);
     }
 
     public function hasSubscribed(string $event): bool
@@ -64,66 +151,64 @@ class Webhook extends Model
 
     public static function validateUrl(string $url): bool
     {
-        return filter_var($url, FILTER_VALIDATE_URL) !== false;
+        return app(WebhookHttpClient::class)->validateUrl($url)['ok'];
     }
 
+    /** True for HTTP responses that represent a delivery failure. */
     public function isHttpError(int $statusCode): bool
     {
-        $policy = $this->retry_policy ?? [];
-        $retryable = $policy['retryable_status_codes'] ?? [408, 429, 500, 502, 503, 504];
-
-        return ! in_array($statusCode, $retryable, true) || $statusCode >= 400;
+        return $statusCode >= 400;
     }
 
     public function shouldRetry(int $statusCode, int $currentAttempt = 1): bool
     {
         $policy = $this->retry_policy ?? [];
         $retryable = $policy['retryable_status_codes'] ?? [408, 429, 500, 502, 503, 504];
-        $maxAttempts = $policy['max_attempts'] ?? 3;
+        $maxAttempts = $policy['max_attempts'] ?? config('webhooks.max_attempts', 5);
 
-        if ($currentAttempt >= $maxAttempts) {
-            return false;
-        }
-
-        return in_array($statusCode, $retryable, true);
+        return $currentAttempt < $maxAttempts && in_array($statusCode, $retryable, true);
     }
 
     public function recordSuccess(): void
     {
-        $this->update([
-            'status' => 'active',
+        $this->forceFill([
+            'status' => $this->status === WebhookStatus::Disabled->value ? $this->status : WebhookStatus::Active->value,
             'failure_count' => 0,
             'last_success_at' => now(),
             'last_failure_at' => null,
-        ]);
+        ])->save();
     }
 
     public function recordFailure(string $errorMessage): void
     {
         $newCount = $this->failure_count + 1;
-        $retryPolicy = $this->retry_policy ?? [];
-        $maxFailures = $retryPolicy['max_failures'] ?? 10;
+        $maxFailures = ($this->retry_policy ?? [])['max_failures'] ?? 10;
 
-        $this->update([
+        $this->forceFill([
             'failure_count' => $newCount,
             'last_failure_at' => now(),
-            'status' => $newCount >= $maxFailures ? 'failed' : 'active',
-        ]);
+            'status' => $newCount >= $maxFailures ? WebhookStatus::Failed->value : $this->status,
+        ])->save();
     }
 
-    public function scopeForOrganizer($query, string $organizerId)
+    public function scopeForOrganizer($query, $organizerId)
     {
         return $query->where('organizer_id', $organizerId);
     }
 
     public function scopeActive($query)
     {
-        return $query->where('status', 'active');
+        return $query->where('status', WebhookStatus::Active->value);
     }
 
     public function scopeByEvent($query, string $event)
     {
-        return $query->whereJsonContains('subscribed_events', $event);
+        // Filter in PHP: whereJsonContains is not portable to PG `json` columns.
+        $ids = (clone $query)->pluck('id', 'subscribed_events');
+
+        return $query->whereIn('id', collect($ids)->filter(
+            fn ($events) => in_array($event, is_string($events) ? (json_decode($events, true) ?? []) : ($events ?? []), true)
+        )->values());
     }
 
     public function scopeByStatus($query, string $status)
@@ -136,33 +221,9 @@ class Webhook extends Model
         return $query->whereBetween('created_at', [$start, $end]);
     }
 
+    /** Synchronous test ping through the SSRF-safe client; writes a log row. */
     public function testEndpoint(array $payload = []): array
     {
-        $payload = empty($payload) ? ['test' => true, 'timestamp' => now()->toIso8601String()] : $payload;
-        $signature = hash_hmac('sha256', json_encode($payload), $this->secret);
-
-        try {
-            $response = Http::timeout($this->timeout_seconds ?? 30)
-                ->withHeaders([
-                    'Content-Type' => 'application/json',
-                    'X-Webhook-Signature' => $signature,
-                    'X-Webhook-Event' => 'test',
-                ])
-                ->post($this->url, $payload);
-
-            return [
-                'success' => $response->successful(),
-                'status_code' => $response->status(),
-                'response_body' => $response->body(),
-                'error' => $response->failed() ? $response->body() : null,
-            ];
-        } catch (\Illuminate\Http\Client\ConnectionException $e) {
-            return [
-                'success' => false,
-                'status_code' => null,
-                'response_body' => null,
-                'error' => $e->getMessage(),
-            ];
-        }
+        return app(WebhookDispatcher::class)->test($this);
     }
 }

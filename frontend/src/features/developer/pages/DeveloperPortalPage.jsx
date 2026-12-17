@@ -195,17 +195,20 @@ const DeveloperPortalPage = () => {
     }
     setWebhookSubmitting(true);
     try {
-      await api.post('/developer/webhooks', {
+      const res = await api.post('/developer/webhooks', {
         url: webhookUrl.trim(),
         description: webhookDescription.trim() || null,
         subscribedEvents: webhookEvents,
       });
+      if (res.data?.secret) {
+        setRevealedKey({ name: webhookUrl.trim(), rawKey: res.data.secret, key: res.data });
+      }
       setWebhookUrl('');
       setWebhookDescription('');
       setWebhookEvents(['order.created']);
       setCreatingWebhook(false);
       await loadWebhooks();
-      showToast('Webhook created', 'Your endpoint is now subscribed to the selected events.', 'success');
+      showToast('Webhook created', 'Copy the signing secret now — it will not be shown again.', 'success');
     } catch (err) {
       const msg =
         err?.response?.data?.errors?.subscribedEvents?.[0] ||

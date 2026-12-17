@@ -83,6 +83,9 @@ class ApiKeyController extends Controller
             'status' => 'success',
             'source' => 'developer_portal',
             'ip_address' => $request->ip(),
+            'target_name' => $apiKey->name,
+            'compliance_classification' => 'internal',
+            'retention_date' => now()->addYears(7),
             'metadata' => ['name' => $apiKey->name, 'scopes' => $apiKey->scopes],
         ]);
 
@@ -118,9 +121,49 @@ class ApiKeyController extends Controller
             'status' => 'success',
             'source' => 'developer_portal',
             'ip_address' => $request->ip(),
+            'target_name' => $apiKey->name,
+            'compliance_classification' => 'internal',
+            'retention_date' => now()->addYears(7),
             'metadata' => ['name' => $apiKey->name],
         ]);
 
         return response()->json(null, 204);
+    }
+
+    /**
+     * POST /api/developer/api-keys/{keyId}/rotate
+     * Revokes the old key, issues a replacement, raw key shown once.
+     */
+    public function rotate(Request $request, string $keyId): JsonResponse
+    {
+        $organizer = $request->user()?->organizer;
+        if (! $organizer) {
+            return response()->json(['message' => 'Not an organizer account.'], 403);
+        }
+        $apiKey = ApiKey::where('id', $keyId)
+            ->where('organizer_id', $organizer->id)
+            ->firstOrFail();
+
+        $result = $this->apiKeyService->rotate($apiKey);
+
+        AuditLog::create([
+            'user_id' => $request->user()->id,
+            'action' => 'api_key_rotated',
+            'target_type' => ApiKey::class,
+            'target_id' => $result['model']->id,
+            'target_name' => $result['model']->name,
+            'status' => 'success',
+            'source' => 'developer_portal',
+            'ip_address' => $request->ip(),
+            'compliance_classification' => 'internal',
+            'retention_date' => now()->addYears(7),
+            'metadata' => ['name' => $result['model']->name, 'rotated_from' => $apiKey->id],
+        ]);
+
+        return response()->json([
+            'api_key' => new ApiKeyResource($result['model']),
+            'raw_key' => $result['raw_key'],
+            'warning' => 'This is the only time the full key will be shown. Store it securely now.',
+        ], 201);
     }
 }
