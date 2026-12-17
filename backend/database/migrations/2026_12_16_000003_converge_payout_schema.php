@@ -15,7 +15,8 @@ use Illuminate\Support\Str;
  * blanket UNIQUE(organizer_tier) blocked per-organizer policies, and
  * nothing prevented double payouts for the same organizer+period.
  *
- * Approach (same family as 000001/000002): read existing rows, rebuild
+ * Approach: read existing rows, rename old tables to
+ * *_pre_converge backups, rebuild
  * the four ledger tables with the target schema, remap every FK
  * through old->uuid id maps, backfill from legacy columns, resolve
  * unique conflicts deterministically (later duplicates are cancelled /
@@ -40,45 +41,57 @@ return new class extends Migration
 
     public function up(): void
     {
-        // 2026-12-17 prod: this migration wrapped converge() — including
-        // Schema::hasTable() introspection and the row reads — in an
-        // explicit DB::transaction, and the first read
-        // (select * from settlement_policies) failed SQLSTATE[25P02]
-        // "current transaction is aborted" with no PHP-visible prior
-        // error. That is the documented managed-Postgres (Neon/pooler)
-        // pattern the other 306 migrations avoid by opting out of the
-        // transaction wrapper: introspection inside a transaction can
-        // poison it. Fix: every introspection statement and row read
-        // happens in autocommit BEFORE the transaction opens; the
-        // transaction then contains only DDL + inserts, with no
-        // swallowed try/catch inside it (a swallowed failure on
-        // Postgres aborts the transaction and every later statement
-        // fails 25P02). Ledger rebuild atomicity is preserved.
+        // 2026-12-17 prod, twice: (1) converge() wrapped in explicit
+        // DB::transaction with introspection inside -> first read
+        // failed 25P02. (2) Introspection moved out, but the explicit
+        // transaction remained and disableForeignKeys() ran an
+        // information_schema query inside it, then
+        // ALTER TABLE organizer_payouts DROP CONSTRAINT failed 25P02
+        // "current transaction is aborted" — the transaction was
+        // poisoned before/at that statement with no PHP-visible root
+        // error (Neon pooler pattern; root lines not in log paste).
+        //
+        // Decisive fix: NO explicit transaction anywhere in this
+        // migration. Every statement runs in autocommit, so a failure
+        // is the root error itself, never a masked 25P02, and no
+        // statement can poison a later one. Resumability without a
+        // transaction comes from backup-rename: old ledger tables are
+        // renamed to *_pre_converge (never dropped) until the rebuilt
+        // tables are fully created, populated, indexed and
+        // FK-repaired; only then are backups dropped. A crash at any
+        // point leaves the original rows in the backup tables, and a
+        // rerun detects them and rebuilds from them. No superuser
+        // SET / session_replication_role anywhere: FK handling is
+        // explicit state-driven DROP/ADD CONSTRAINT as table owner.
         $state = $this->readCurrentState();
-
-        if (DB::getDriverName() === 'pgsql') {
-            DB::transaction(fn () => $this->converge($state));
-            return;
-        }
         $this->converge($state);
     }
 
     /** All introspection + reads, in autocommit. Never inside a txn. */
     private function readCurrentState(): array
     {
-        foreach ([
-            'settlement_policies', 'payouts', 'payout_calculations',
-            'payout_calculation_items', 'organizers', 'users', 'events',
+        $ledger = ['settlement_policies', 'payouts', 'payout_calculations', 'payout_calculation_items'];
+        foreach (array_merge($ledger, [
+            'organizers', 'users', 'events',
             'orders', 'refund_requests', 'organizer_payout_methods',
             'organizer_payouts',
-        ] as $table) {
+        ]) as $table) {
             $this->tableExistsCache[$table] = $this->tableExists($table);
+        }
+        // Backup tables from a previous partial run are the source of
+        // truth for original rows; target tables may be half-built.
+        $backupExists = [];
+        foreach ($ledger as $table) {
+            $backupExists[$table] = $this->tableExists($table . '_pre_converge');
+            $this->tableExistsCache[$table . '_pre_converge'] = $backupExists[$table];
         }
 
         $rows = [];
-        foreach (['settlement_policies', 'payouts', 'payout_calculations', 'payout_calculation_items'] as $table) {
-            $rows[$table] = $this->tableExistsCache[$table]
-                ? DB::table($table)->get()->map(fn ($r) => (array) $r)->all()
+        foreach ($ledger as $table) {
+            $source = $backupExists[$table] ? $table . '_pre_converge'
+                : ($this->tableExistsCache[$table] ? $table : null);
+            $rows[$table] = $source !== null
+                ? DB::table($source)->get()->map(fn ($r) => (array) $r)->all()
                 : [];
         }
 
@@ -96,39 +109,223 @@ return new class extends Migration
         $organizerPayouts = ['rows' => []];
         if ($this->tableExistsCache['organizer_payouts']) {
             $organizerPayouts['has_attempt_count'] = $this->columnExists('organizer_payouts', 'attempt_count');
+            $organizerPayouts['has_last_attempt_at'] = $this->columnExists('organizer_payouts', 'last_attempt_at');
             $organizerPayouts['has_settlement_id'] = $this->columnExists('organizer_payouts', 'settlement_id');
             if ($organizerPayouts['has_settlement_id']) {
                 $organizerPayouts['settlement_id_type'] = $this->columnType('organizer_payouts', 'settlement_id');
-                $organizerPayouts['settlement_fk_exists'] = $this->constraintExists('organizer_payouts_settlement_id_foreign');
                 $organizerPayouts['rows'] = DB::table('organizer_payouts')
                     ->whereNotNull('settlement_id')->get(['id', 'settlement_id'])
                     ->map(fn ($r) => (array) $r)->all();
             }
         }
 
-        return ['rows' => $rows, 'organizer_payouts' => $organizerPayouts];
+        return [
+            'rows' => $rows,
+            'organizer_payouts' => $organizerPayouts,
+            'backup_exists' => $backupExists,
+            'referencing_fks' => $this->referencingForeignKeys(),
+            'own_constraints' => $this->ownConstraints($ledger),
+            'own_indexes' => $this->ownIndexes($ledger),
+            'mysql_indexes' => $this->mysqlIndexNames(),
+        ];
+    }
+
+    /** FKs from non-ledger tables referencing the ledger (pgsql). */
+    private function referencingForeignKeys(): array
+    {
+        $driver = DB::getDriverName();
+        if ($driver === 'mysql') {
+            try {
+                return array_map(fn ($r) => (array) $r, DB::select(
+                    "SELECT TABLE_NAME AS table_name, CONSTRAINT_NAME AS constraint_name
+                     FROM information_schema.KEY_COLUMN_USAGE
+                     WHERE CONSTRAINT_SCHEMA = DATABASE()
+                       AND REFERENCED_TABLE_NAME IN ('payouts','settlement_policies','payout_calculations','payout_calculation_items')
+                       AND TABLE_NAME NOT IN ('payouts','settlement_policies','payout_calculations','payout_calculation_items')"
+                ));
+            } catch (\Throwable) {
+                return [];
+            }
+        }
+        if ($driver !== 'pgsql') {
+            return [];
+        }
+        try {
+            return array_map(fn ($r) => (array) $r, DB::select(
+                "SELECT tc.table_name, tc.constraint_name
+                 FROM information_schema.table_constraints tc
+                 JOIN information_schema.constraint_column_usage ccu
+                   ON tc.constraint_name = ccu.constraint_name
+                   AND tc.table_schema = ccu.table_schema
+                 WHERE tc.constraint_type = 'FOREIGN KEY'
+                   AND tc.table_schema = current_schema()
+                   AND ccu.table_name IN ('payouts','settlement_policies','payout_calculations','payout_calculation_items')
+                   AND tc.table_name NOT IN ('payouts','settlement_policies','payout_calculations','payout_calculation_items')"
+            ));
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    /**
+     * Constraints on the ledger tables themselves. Dropped before
+     * rename-to-backup so recreated tables don't collide on
+     * constraint/index names (Postgres index names are schema-global).
+     */
+    private function ownConstraints(array $ledger): array
+    {
+        $driver = DB::getDriverName();
+        try {
+            if ($driver === 'pgsql') {
+                return array_map(fn ($r) => (array) $r, DB::select(
+                    "SELECT c.relname AS table_name, con.conname AS constraint_name
+                     FROM pg_constraint con
+                     JOIN pg_class c ON c.oid = con.conrelid
+                     JOIN pg_namespace n ON n.oid = c.relnamespace
+                     WHERE n.nspname = current_schema()
+                       AND c.relname IN ('payouts','settlement_policies','payout_calculations','payout_calculation_items')"
+                ));
+            }
+            if ($driver === 'mysql') {
+                return array_map(fn ($r) => (array) $r, DB::select(
+                    "SELECT TABLE_NAME AS table_name, CONSTRAINT_NAME AS constraint_name
+                     FROM information_schema.TABLE_CONSTRAINTS
+                     WHERE CONSTRAINT_SCHEMA = DATABASE()
+                       AND CONSTRAINT_TYPE = 'FOREIGN KEY'
+                       AND TABLE_NAME IN ('payouts','settlement_policies','payout_calculations','payout_calculation_items')"
+                ));
+            }
+        } catch (\Throwable) {
+        }
+        return [];
+    }
+
+    private function ownIndexes(array $ledger): array
+    {
+        $driver = DB::getDriverName();
+        try {
+            if ($driver === 'pgsql') {
+                return array_map(fn ($r) => ['table_name' => $r->tablename, 'index_name' => $r->indexname], DB::select(
+                    "SELECT tablename, indexname FROM pg_indexes
+                     WHERE schemaname = current_schema()
+                       AND tablename IN ('payouts','settlement_policies','payout_calculations','payout_calculation_items')"
+                ));
+            }
+            if ($driver === 'sqlite') {
+                return array_map(fn ($r) => ['table_name' => $r->tbl_name, 'index_name' => $r->name], DB::select(
+                    "SELECT tbl_name, name FROM sqlite_master
+                     WHERE type = 'index' AND sql IS NOT NULL
+                       AND tbl_name IN ('payouts','settlement_policies','payout_calculations','payout_calculation_items')"
+                ));
+            }
+        } catch (\Throwable) {
+        }
+        return [];
+    }
+
+    private function mysqlIndexNames(): array
+    {
+        if (DB::getDriverName() !== 'mysql') {
+            return [];
+        }
+        try {
+            return array_map(fn ($r) => $r->INDEX_NAME, DB::select(
+                'SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE()'
+            ));
+        } catch (\Throwable) {
+            return [];
+        }
     }
 
     private function converge(array $state): void
     {
         $driver = DB::getDriverName();
         $rows = $state['rows'];
+        $ledger = ['settlement_policies', 'payouts', 'payout_calculations', 'payout_calculation_items'];
+        $childFirst = array_reverse($ledger);
 
         $this->disableForeignKeys($driver);
         try {
-            $this->dropAppendOnlyTriggers($driver);
-            foreach (['payout_calculation_items', 'payout_calculations', 'payouts', 'settlement_policies'] as $table) {
-                Schema::dropIfExists($table);
+            // 1. Drop FKs from other tables referencing the ledger
+            //    (pre-read list; autocommit, owner-privilege only).
+            foreach ($state['referencing_fks'] as $fk) {
+                if ($driver === 'mysql') {
+                    DB::statement("ALTER TABLE `{$fk['table_name']}` DROP FOREIGN KEY `{$fk['constraint_name']}`");
+                } else {
+                    DB::statement("ALTER TABLE \"{$fk['table_name']}\" DROP CONSTRAINT IF EXISTS \"{$fk['constraint_name']}\"");
+                }
             }
+            if ($driver === 'sqlite') {
+                // Renaming payouts must not rewrite organizer_payouts'
+                // FK to point at payouts_pre_converge (SQLite >=3.25
+                // updates references on rename by default).
+                DB::statement('PRAGMA legacy_alter_table = ON');
+            }
+            // 2. Append-only triggers off (target + any backup).
+            $this->dropAppendOnlyTriggers($driver);
+            foreach ($childFirst as $table) {
+                if ($state['backup_exists'][$table]) {
+                    $this->dropTriggersOn($driver, $table . '_pre_converge');
+                }
+            }
+            // 3. Tables not yet backed up: drop own constraints and
+            //    indexes so the recreated tables don't collide on
+            //    schema-global names, then rename to backup. Tables
+            //    already backed up: their target is a half-built
+            //    rebuild — drop it (rows live in the backup).
+            foreach ($state['own_constraints'] as $c) {
+                if (! $state['backup_exists'][$c['table_name']] && ($this->tableExistsCache[$c['table_name']] ?? false)) {
+                    if ($driver === 'mysql') {
+                        DB::statement("ALTER TABLE `{$c['table_name']}` DROP FOREIGN KEY `{$c['constraint_name']}`");
+                    } elseif ($driver === 'pgsql') {
+                        DB::statement("ALTER TABLE \"{$c['table_name']}\" DROP CONSTRAINT IF EXISTS \"{$c['constraint_name']}\"");
+                    }
+                }
+            }
+            foreach ($state['own_indexes'] as $index) {
+                // Only not-yet-backed-up tables: their constraints were
+                // dropped above, so remaining indexes are droppable and
+                // must go before rename to avoid schema-global name
+                // collisions on recreate. Half-built targets (backup
+                // exists) are dropped whole below — dropping their PK
+                // index here would fail 2BP01 (variant-C verified).
+                if (! $state['backup_exists'][$index['table_name']]) {
+                    DB::statement('DROP INDEX IF EXISTS "' . $index['index_name'] . '"');
+                }
+            }
+            foreach ($childFirst as $table) {
+                if ($state['backup_exists'][$table]) {
+                    Schema::dropIfExists($table);
+                }
+            }
+            foreach ($ledger as $table) {
+                if (! $state['backup_exists'][$table] && ($this->tableExistsCache[$table] ?? false)) {
+                    Schema::rename($table, $table . '_pre_converge');
+                }
+            }
+            // 4. Rebuild + populate from the rows read up front.
             $this->createTargetTables();
             $this->insertRows($rows);
+            if ($driver === 'sqlite') {
+                DB::statement('PRAGMA legacy_alter_table = OFF');
+            }
         } finally {
             $this->enableForeignKeys($driver);
         }
 
-        $this->createUniquesAndIndexes($driver);
+        $this->createUniquesAndIndexes($driver, $state);
         $this->createAppendOnlyTriggers($driver);
         $this->fixOrganizerPayouts($driver, $state['organizer_payouts']);
+
+        // 5. Only now, with the rebuild complete, drop the backups.
+        $this->disableForeignKeys($driver);
+        try {
+            foreach ($childFirst as $table) {
+                Schema::dropIfExists($table . '_pre_converge');
+            }
+        } finally {
+            $this->enableForeignKeys($driver);
+        }
     }
 
     public function down(): void
@@ -191,7 +388,10 @@ return new class extends Migration
         match ($driver) {
             'sqlite' => DB::statement('PRAGMA foreign_keys = OFF'),
             'mysql' => DB::statement('SET FOREIGN_KEY_CHECKS = 0'),
-            default => $this->dropReferencingForeignKeys(),
+            // Postgres: no session_replication_role / superuser SET.
+            // Referencing FKs are dropped explicitly in converge()
+            // from the pre-read list, as table owner.
+            default => null,
         };
     }
 
@@ -202,23 +402,6 @@ return new class extends Migration
             'mysql' => DB::statement('SET FOREIGN_KEY_CHECKS = 1'),
             default => null,
         };
-    }
-
-    /** Postgres: drop FKs from other tables referencing the ledger. */
-    private function dropReferencingForeignKeys(): void
-    {
-        $constraints = DB::select(
-            "SELECT tc.table_name, tc.constraint_name
-             FROM information_schema.table_constraints tc
-             JOIN information_schema.constraint_column_usage ccu
-               ON tc.constraint_name = ccu.constraint_name
-             WHERE tc.constraint_type = 'FOREIGN KEY'
-               AND ccu.table_name IN ('payouts','settlement_policies','payout_calculations','payout_calculation_items')
-               AND tc.table_name NOT IN ('payouts','settlement_policies','payout_calculations','payout_calculation_items')"
-        );
-        foreach ($constraints as $c) {
-            DB::statement("ALTER TABLE \"{$c->table_name}\" DROP CONSTRAINT IF EXISTS \"{$c->constraint_name}\"");
-        }
     }
 
     private function createTargetTables(): void
@@ -595,20 +778,38 @@ return new class extends Migration
         }
     }
 
-    private function createUniquesAndIndexes(string $driver): void
+    private function createUniquesAndIndexes(string $driver, array $state = []): void
     {
         if ($driver === 'mysql') {
-            DB::statement("ALTER TABLE payouts ADD COLUMN active_period_key VARCHAR(191) GENERATED ALWAYS AS (CASE WHEN deleted_at IS NULL AND status <> 'cancelled' AND organizer_id IS NOT NULL THEN CONCAT(organizer_id, '|', settlement_period_start_date, '|', settlement_period_end_date) END) STORED");
-            DB::statement('CREATE UNIQUE INDEX idx_payouts_active_period_unique ON payouts (active_period_key)');
-            DB::statement('ALTER TABLE settlement_policies ADD COLUMN active_organizer_key BIGINT GENERATED ALWAYS AS (CASE WHEN is_active = 1 AND organizer_id IS NOT NULL THEN organizer_id END) STORED');
-            DB::statement('CREATE UNIQUE INDEX idx_settlement_policies_active_organizer_unique ON settlement_policies (active_organizer_key)');
-            DB::statement("ALTER TABLE settlement_policies ADD COLUMN active_tier_key VARCHAR(191) GENERATED ALWAYS AS (CASE WHEN is_active = 1 AND organizer_id IS NULL THEN organizer_tier END) STORED");
-            DB::statement('CREATE UNIQUE INDEX idx_settlement_policies_active_tier_unique ON settlement_policies (active_tier_key)');
-            DB::statement('ALTER TABLE payout_calculations ADD COLUMN current_payout_key CHAR(36) GENERATED ALWAYS AS (CASE WHEN is_current = 1 THEN payout_id END) STORED');
-            DB::statement('CREATE UNIQUE INDEX idx_payout_calculations_current_unique ON payout_calculations (current_payout_key)');
+            // Guarded for partial-apply reruns: generated columns and
+            // indexes may already exist from a previous attempt.
+            $generated = [
+                ['payouts', 'active_period_key', "ALTER TABLE payouts ADD COLUMN active_period_key VARCHAR(191) GENERATED ALWAYS AS (CASE WHEN deleted_at IS NULL AND status <> 'cancelled' AND organizer_id IS NOT NULL THEN CONCAT(organizer_id, '|', settlement_period_start_date, '|', settlement_period_end_date) END) STORED"],
+                ['settlement_policies', 'active_organizer_key', 'ALTER TABLE settlement_policies ADD COLUMN active_organizer_key BIGINT GENERATED ALWAYS AS (CASE WHEN is_active = 1 AND organizer_id IS NOT NULL THEN organizer_id END) STORED'],
+                ['settlement_policies', 'active_tier_key', "ALTER TABLE settlement_policies ADD COLUMN active_tier_key VARCHAR(191) GENERATED ALWAYS AS (CASE WHEN is_active = 1 AND organizer_id IS NULL THEN organizer_tier END) STORED"],
+                ['payout_calculations', 'current_payout_key', 'ALTER TABLE payout_calculations ADD COLUMN current_payout_key CHAR(36) GENERATED ALWAYS AS (CASE WHEN is_current = 1 THEN payout_id END) STORED'],
+            ];
+            foreach ($generated as [$table, $column, $sql]) {
+                if (! $this->columnExists($table, $column)) {
+                    DB::statement($sql);
+                }
+            }
+            $indexes = [
+                'idx_payouts_active_period_unique' => 'CREATE UNIQUE INDEX idx_payouts_active_period_unique ON payouts (active_period_key)',
+                'idx_settlement_policies_active_organizer_unique' => 'CREATE UNIQUE INDEX idx_settlement_policies_active_organizer_unique ON settlement_policies (active_organizer_key)',
+                'idx_settlement_policies_active_tier_unique' => 'CREATE UNIQUE INDEX idx_settlement_policies_active_tier_unique ON settlement_policies (active_tier_key)',
+                'idx_payout_calculations_current_unique' => 'CREATE UNIQUE INDEX idx_payout_calculations_current_unique ON payout_calculations (current_payout_key)',
+            ];
+            foreach ($indexes as $name => $sql) {
+                if (! in_array($name, $state['mysql_indexes'] ?? [], true)) {
+                    DB::statement($sql);
+                }
+            }
             try {
                 DB::statement("ALTER TABLE payouts ADD CONSTRAINT payouts_status_check CHECK (status IN ('pending','calculated','approved','processing','completed','failed','cancelled'))");
             } catch (Throwable) {
+                // Autocommit: a duplicate-constraint failure here does
+                // not poison later statements.
             }
             return;
         }
@@ -630,20 +831,23 @@ return new class extends Migration
     {
         $tables = $itemsOnly ? ['payout_calculation_items'] : ['payout_calculations', 'payout_calculation_items'];
         foreach ($tables as $table) {
-            // DROP TRIGGER ... ON <missing table> errors on Postgres;
-            // swallowing it inside the rebuild transaction would abort
-            // the transaction (25P02 on the next statement). Check the
-            // pre-transaction snapshot instead of catching.
-            if ($driver === 'pgsql' && ! ($this->tableExistsCache[$table] ?? false)) {
+            if (! ($this->tableExistsCache[$table] ?? false)) {
                 continue;
             }
-            foreach (['update', 'delete'] as $op) {
-                $name = "trg_{$table}_prevent_{$op}";
-                if ($driver === 'pgsql') {
-                    DB::statement("DROP TRIGGER IF EXISTS {$name} ON {$table}");
-                } else {
-                    DB::statement("DROP TRIGGER IF EXISTS {$name}");
-                }
+            $this->dropTriggersOn($driver, $table);
+        }
+    }
+
+    private function dropTriggersOn(string $driver, string $table): void
+    {
+        // Trigger names on backup tables keep the original names.
+        $base = str_replace('_pre_converge', '', $table);
+        foreach (['update', 'delete'] as $op) {
+            $name = "trg_{$base}_prevent_{$op}";
+            if ($driver === 'pgsql') {
+                DB::statement("DROP TRIGGER IF EXISTS {$name} ON \"{$table}\"");
+            } else {
+                DB::statement("DROP TRIGGER IF EXISTS {$name}");
             }
         }
     }
@@ -678,28 +882,42 @@ return new class extends Migration
         if (! ($state['has_attempt_count'] ?? false)) {
             Schema::table('organizer_payouts', function (Blueprint $t) {
                 $t->unsignedInteger('attempt_count')->default(0);
+            });
+        }
+        if (! ($state['has_last_attempt_at'] ?? false)) {
+            Schema::table('organizer_payouts', function (Blueprint $t) {
                 $t->dateTime('last_attempt_at')->nullable();
             });
         }
-        // Remap settlement links through the payout id map; null orphans.
-        if ($state['has_settlement_id'] ?? false) {
-            foreach ($state['rows'] as $row) {
-                $mapped = $this->mapId($this->payoutMap, $row['settlement_id']);
-                $exists = $mapped !== null && DB::table('payouts')->where('id', $mapped)->exists();
-                DB::table('organizer_payouts')->where('id', $row['id'])
-                    ->update(['settlement_id' => $exists ? $mapped : null]);
+        if (! ($state['has_settlement_id'] ?? false)) {
+            return;
+        }
+        if ($driver === 'pgsql') {
+            // converge() already dropped referencing FKs (including
+            // this one); DROP IF EXISTS covers partial reruns.
+            // Convert the column type BEFORE writing uuid values —
+            // writing a uuid into a bigint column would fail — using
+            // NULL, since legacy values are remapped below from the
+            // rows read up front.
+            DB::statement('ALTER TABLE organizer_payouts DROP CONSTRAINT IF EXISTS organizer_payouts_settlement_id_foreign');
+            if (($state['settlement_id_type'] ?? null) !== 'uuid') {
+                DB::statement('ALTER TABLE organizer_payouts ALTER COLUMN settlement_id TYPE uuid USING NULL');
             }
-            if ($driver === 'pgsql') {
-                // No try/catch here: inside the rebuild transaction a
-                // swallowed failure aborts it (25P02). The pre-transaction
-                // snapshot says whether each statement is needed. Values
-                // were just remapped to uuid-or-null, so the cast is safe.
-                if (($state['settlement_id_type'] ?? null) !== 'uuid') {
-                    DB::statement('ALTER TABLE organizer_payouts ALTER COLUMN settlement_id TYPE uuid USING settlement_id::uuid');
-                }
-                if (! ($state['settlement_fk_exists'] ?? false)) {
-                    DB::statement('ALTER TABLE organizer_payouts ADD CONSTRAINT organizer_payouts_settlement_id_foreign FOREIGN KEY (settlement_id) REFERENCES payouts(id) ON DELETE SET NULL');
-                }
+        }
+        // Remap settlement links through the payout id map; null orphans.
+        foreach ($state['rows'] as $row) {
+            $mapped = $this->mapId($this->payoutMap, $row['settlement_id']);
+            $exists = $mapped !== null && DB::table('payouts')->where('id', $mapped)->exists();
+            DB::table('organizer_payouts')->where('id', $row['id'])
+                ->update(['settlement_id' => $exists ? $mapped : null]);
+        }
+        if ($driver === 'pgsql') {
+            DB::statement('ALTER TABLE organizer_payouts ADD CONSTRAINT organizer_payouts_settlement_id_foreign FOREIGN KEY (settlement_id) REFERENCES payouts(id) ON DELETE SET NULL');
+        } elseif ($driver === 'mysql') {
+            try {
+                DB::statement('ALTER TABLE organizer_payouts ADD CONSTRAINT organizer_payouts_settlement_id_foreign FOREIGN KEY (settlement_id) REFERENCES payouts(id) ON DELETE SET NULL');
+            } catch (Throwable) {
+                // Autocommit; FK may already exist on partial rerun.
             }
         }
     }
