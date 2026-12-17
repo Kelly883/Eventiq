@@ -1,16 +1,42 @@
 import React, { useState, useEffect } from 'react';
 import { api, showToast } from '../../../lib/api';
 
+// Keep in sync with LanguagePreference::SUPPORTED_LANGUAGES (backend).
 const SUPPORTED_LANGUAGES = [
   { code: 'en', label: 'English' },
   { code: 'es', label: 'Spanish' },
   { code: 'fr', label: 'French' },
   { code: 'de', label: 'German' },
+  { code: 'it', label: 'Italian' },
   { code: 'pt', label: 'Portuguese' },
+  { code: 'ru', label: 'Russian' },
+  { code: 'ar', label: 'Arabic' },
+  { code: 'he', label: 'Hebrew' },
+  { code: 'ur', label: 'Urdu' },
   { code: 'zh', label: 'Chinese' },
   { code: 'ja', label: 'Japanese' },
-  { code: 'ar', label: 'Arabic' },
+  { code: 'ko', label: 'Korean' },
+  { code: 'hi', label: 'Hindi' },
+  { code: 'bn', label: 'Bengali' },
+  { code: 'tr', label: 'Turkish' },
+  { code: 'pl', label: 'Polish' },
+  { code: 'nl', label: 'Dutch' },
+  { code: 'sv', label: 'Swedish' },
+  { code: 'da', label: 'Danish' },
+  { code: 'fi', label: 'Finnish' },
+  { code: 'no', label: 'Norwegian' },
+  { code: 'cs', label: 'Czech' },
+  { code: 'el', label: 'Greek' },
+  { code: 'th', label: 'Thai' },
+  { code: 'vi', label: 'Vietnamese' },
+  { code: 'id', label: 'Indonesian' },
+  { code: 'ms', label: 'Malay' },
+  { code: 'fil', label: 'Filipino' },
 ];
+
+// RTL is derived from the language by the backend; mirror that here so the
+// checkbox reflects what will actually be saved.
+const RTL_LANGUAGES = new Set(['ar', 'he', 'ur']);
 
 const LanguagePreferencePage = () => {
   const [loading, setLoading] = useState(true);
@@ -70,7 +96,7 @@ const LanguagePreferencePage = () => {
         timeFormat: preferences.timeFormat,
         currency: preferences.currency,
         numberFormat: preferences.numberFormat,
-        rtlEnabled: preferences.rtlEnabled,
+        rtlEnabled: RTL_LANGUAGES.has(preferences.language),
       });
       showToast('Language preferences saved', '', 'success');
     } catch {
@@ -139,12 +165,16 @@ const LanguagePreferencePage = () => {
         <div className="p-4 flex items-center justify-between">
           <div>
             <div className="font-semibold text-slate-900">Right-to-left layout</div>
-            <div className="text-xs text-slate-500">Enable RTL for supported languages.</div>
+            <div className="text-xs text-slate-500">
+              Set automatically from your language (Arabic, Hebrew, Urdu).
+            </div>
           </div>
           <input
             type="checkbox"
-            checked={preferences.rtlEnabled}
-            onChange={(event) => updatePreference('rtlEnabled', event.target.checked)}
+            checked={RTL_LANGUAGES.has(preferences.language)}
+            disabled
+            readOnly
+            aria-label="Right-to-left layout (automatic)"
           />
         </div>
       </div>

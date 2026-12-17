@@ -2,33 +2,23 @@
 
 namespace App\Features\Localization\Http\Controllers;
 
-use App\Models\LanguagePreference;
-use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
+use App\Models\LanguagePreference;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
-use Illuminate\Validation\ValidationException;
+use Illuminate\Validation\Rule;
 
 class LanguagePreferenceController extends Controller
 {
     public function show(Request $request): JsonResponse
     {
         $userId = $request->user()?->id;
-        if (!$userId) {
+        if (! $userId) {
             return response()->json(['message' => 'Unauthenticated'], 401);
         }
-        $pref = LanguagePreference::firstOrCreate(
-            ['user_id' => $userId],
-            [
-                'language' => 'en',
-                'region' => 'US',
-                'date_format' => 'MM/DD/YYYY',
-                'time_format' => '12-hour',
-                'currency' => 'USD',
-                'number_format' => 'period',
-                'rtl_enabled' => false,
-            ]
-        );
+
+        $pref = LanguagePreference::getOrCreateForUser($userId);
 
         return response()->json(
             array_merge($pref->toArray(), ['message' => 'Preferences loaded']),
@@ -39,7 +29,7 @@ class LanguagePreferenceController extends Controller
     public function update(Request $request): JsonResponse
     {
         $userId = $request->user()?->id;
-        if (!$userId) {
+        if (! $userId) {
             return response()->json(['message' => 'Unauthenticated'], 401);
         }
 
@@ -49,47 +39,54 @@ class LanguagePreferenceController extends Controller
         }
         RateLimiter::hit($key, 60);
 
-        try {
-            $validated = $request->validate([
-                'language' => 'sometimes|string|size:2|in:en,es,fr,de,it,pt,ru,ar,he,ur,zh,ja,ko,hi,bn,tr,pl,nl,sv,da,fi,no,cs,el,th,vi,id,ms,fil',
-                'region' => 'sometimes|string|size:2',
-                'dateFormat' => 'sometimes|in:MM/DD/YYYY,DD/MM/YYYY,YYYY-MM-DD',
-                'timeFormat' => 'sometimes|in:12-hour,24-hour',
-                'currency' => 'sometimes|string|size:3|in:USD,EUR,GBP,JPY,CAD,AUD,CHF,CNY,INR,MXN,BRL,RUB,KRW,SEK,NOK,DKK,PLN,CZK,HUF,TRY,ZAR,SGD,HKD,NZD',
-                'numberFormat' => 'sometimes|in:comma,period',
-                'rtlEnabled' => 'sometimes|boolean',
-            ]);
-        } catch (ValidationException $e) {
-            return response()->json([
-                'message' => 'Validation failed',
-                'errors' => $e->errors(),
-            ], 400);
+        // Normalise before validation so 'AR-EG', ' us ', 'usd' are
+        // accepted in canonical form (same rules as the model).
+        $normalised = [];
+        if (is_string($request->input('language'))) {
+            $normalised['language'] = LanguagePreference::normalizeLanguageCode($request->input('language'));
+        }
+        if (is_string($request->input('region'))) {
+            $normalised['region'] = strtoupper(trim($request->input('region')));
+        }
+        if (is_string($request->input('currency'))) {
+            $normalised['currency'] = strtoupper(trim($request->input('currency')));
+        }
+        if ($normalised !== []) {
+            $request->merge($normalised);
         }
 
-        $pref = LanguagePreference::firstOrCreate(
-            ['user_id' => $userId],
-            [
-                'language' => 'en',
-                'region' => 'US',
-                'date_format' => 'MM/DD/YYYY',
-                'time_format' => '12-hour',
-                'currency' => 'USD',
-                'number_format' => 'period',
-                'rtl_enabled' => false,
-            ]
-        );
-
-        $pref->fill([
-            'language' => $validated['language'] ?? $pref->language,
-            'region' => $validated['region'] ?? $pref->region,
-            'date_format' => $validated['dateFormat'] ?? $pref->date_format,
-            'time_format' => $validated['timeFormat'] ?? $pref->time_format,
-            'currency' => $validated['currency'] ?? $pref->currency,
-            'number_format' => $validated['numberFormat'] ?? $pref->number_format,
-            'rtl_enabled' => $validated['rtlEnabled'] ?? $pref->rtl_enabled,
+        // ValidationException renders as 422 with all errors for JSON requests.
+        // rtlEnabled is accepted for backward compatibility but ignored:
+        // it is always derived from the language by the model.
+        $validated = $request->validate([
+            'language' => ['sometimes', 'string', Rule::in(LanguagePreference::SUPPORTED_LANGUAGES)],
+            'region' => ['sometimes', 'nullable', 'string', 'regex:/^[A-Z]{2}$/'],
+            'dateFormat' => ['sometimes', 'string', Rule::in(LanguagePreference::DATE_FORMATS)],
+            'timeFormat' => ['sometimes', 'string', Rule::in(LanguagePreference::TIME_FORMATS)],
+            'currency' => ['sometimes', 'nullable', 'string', Rule::in(LanguagePreference::SUPPORTED_CURRENCIES)],
+            'numberFormat' => ['sometimes', 'string', Rule::in(LanguagePreference::NUMBER_FORMATS)],
+            'rtlEnabled' => 'sometimes|boolean',
         ]);
 
-        $pref->save();
+        $pref = LanguagePreference::getOrCreateForUser($userId);
+
+        $map = [
+            'language' => 'language',
+            'region' => 'region',
+            'dateFormat' => 'date_format',
+            'timeFormat' => 'time_format',
+            'currency' => 'currency',
+            'numberFormat' => 'number_format',
+        ];
+
+        $update = [];
+        foreach ($map as $camel => $snake) {
+            if (array_key_exists($camel, $validated)) {
+                $update[$snake] = $validated[$camel];
+            }
+        }
+
+        $pref->update($update);
 
         \App\Services\Audit\AuditLogger::log(
             'update',
@@ -103,7 +100,7 @@ class LanguagePreferenceController extends Controller
         );
 
         return response()->json(
-            array_merge($pref->toArray(), ['message' => 'Language preferences updated']),
+            array_merge($pref->fresh()->toArray(), ['message' => 'Language preferences updated']),
             200
         );
     }

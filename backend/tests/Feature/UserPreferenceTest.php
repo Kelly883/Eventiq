@@ -103,7 +103,7 @@ class UserPreferenceTest extends TestCase
 
         $this->actingAs($user, 'sanctum')
             ->patchJson('/api/users/me/accessibility-preferences/update', ['fontSize' => 100])
-            ->assertStatus(400)
+            ->assertStatus(422)
             ->assertJsonPath('errors.fontSize.0', 'The font size field must not be greater than 24.');
     }
 
@@ -166,7 +166,7 @@ class UserPreferenceTest extends TestCase
 
         $this->actingAs($user, 'sanctum')
             ->patchJson('/api/users/me/language-preferences/update', ['language' => 'zz'])
-            ->assertStatus(400)
+            ->assertStatus(422)
             ->assertJsonPath('errors.language.0', 'The selected language is invalid.');
     }
 
