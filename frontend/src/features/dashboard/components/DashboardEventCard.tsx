@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { useReducedMotion } from '../hooks/useReducedMotion';
 import { track } from '@/lib/analytics';
+import { formatDate as formatLocaleDate, formatNumber as formatLocaleNumber } from '@/features/accessibility-localization/utils/localeFormatter';
 
 import EventDetailWidget from './EventDetailWidget';
 
@@ -68,20 +69,15 @@ const formatCurrency = (value: number): string => {
   }).format(value);
 };
 
-const formatNumber = (value: number): string => {
-  return new Intl.NumberFormat('en-US').format(value);
-};
+const formatNumber = (value: number): string => formatLocaleNumber(value, {});
 
 const formatDate = (value?: string): string => {
   if (!value) return 'Date TBA';
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return value;
-  return new Intl.DateTimeFormat('en-GB', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  }).format(parsed);
+  return formatLocaleDate(parsed, {
+    dateFormat: { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' },
+  });
 };
 
 const getStatusBadge = (status?: string) => {

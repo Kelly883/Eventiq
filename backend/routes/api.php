@@ -90,7 +90,7 @@ Route::post('/auth/login', [AuthController::class, 'login'])->middleware('thrott
 Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:forgot-password');
 Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:auth');
 Route::post('/auth/admin-setup', [App\Http\Controllers\AdminSetupController::class, 'store'])->middleware('throttle:admin-setup');
-Route::get('/auth/admin-setup', [App\Http\Controllers\AdminSetupController::class, 'index']);
+Route::get('/auth/admin-setup', [App\Http\Controllers\AdminSetupController::class, 'index'])->middleware('throttle:admin-setup-check');
 
 // Protected routes — support both Sanctum sessions and Bearer tokens.
 Route::middleware('bearer')->group(function () {

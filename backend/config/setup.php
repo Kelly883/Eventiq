@@ -5,4 +5,18 @@ return [
     // very first admin when no admin exists. Set to false in production after the first
     // admin has been created.
     'allow_first_admin' => env('ALLOW_FIRST_ADMIN', false),
+
+    // Maximum number of admin/superadmin accounts the public
+    // POST /api/auth/admin-setup bootstrap may create. Once this many
+    // privileged accounts exist (any admin/superadmin spelling, via
+    // the role column, role_id, or the role_user pivot) the endpoint
+    // returns 404. Additional admins are added by an existing admin.
+    'admin_limit' => env('ADMIN_LIMIT', 1),
+
+    // Optional shared secret gating POST /api/auth/admin-setup. When
+    // set (non-empty), callers must present it via the
+    // X-Admin-Setup-Token header or a setup_token body field.
+    // Recommended in production before first bootstrap; remove/rotate
+    // it once the first admin exists. Empty = gate disabled.
+    'setup_token' => env('ADMIN_SETUP_TOKEN'),
 ];

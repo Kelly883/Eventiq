@@ -61,9 +61,15 @@ Schedule::job(new \App\Jobs\ExpirePendingOrders())
 */
 
 // Detect payments that succeeded at the gateway but never reconciled locally.
-# 72h lookback: pending/requires-action saved-method charges older than
-// one scheduler interval must still resolve if the scheduler was down.
-Schedule::command('payments:reconcile --hours=72')
+// Lookback comes from config('payment.reconcile.lookback_hours')
+// (PAYMENT_RECONCILE_LOOKBACK_HOURS, default 720h/30d): the old fixed
+// 72h window permanently stranded payments unresolved for longer
+// than that. This command supersedes the removed
+// ReconcileStalePaymentsJob, whose gateway/status matching never
+// matched (enum vs string, gateway matched against payment
+// statuses) and which lacked this command's amount/currency checks
+// and order fulfilment.
+Schedule::command('payments:reconcile')
     ->everySixHours()
     ->name('payments:reconcile')
     ->withoutOverlapping();

@@ -28,15 +28,23 @@ function formatPrice(
 }
 
 export interface TicketTierCardProps {
-  tier: SharedTicketTier;
+  tier: SharedTicketTier | null;
   onSelect?: () => void;
   loading?: boolean;
+  // Cart-line context: these belong to the event, not the tier payload
+  // (TicketTierResource has no eventTitle/eventDate/eventVenue fields).
+  eventTitle?: string;
+  eventDate?: string;
+  eventVenue?: string;
 }
 
 const TicketTierCard = ({
   tier,
   onSelect,
   loading = false,
+  eventTitle,
+  eventDate,
+  eventVenue,
 }: TicketTierCardProps) => {
   const { cart, addToCart } = useCartContext();
   const [added, setAdded] = useState(false);
@@ -50,12 +58,15 @@ const TicketTierCard = ({
   const quantity = tier.quantity;
   const soldCount = tier.sold_count ?? 0;
   const availableCount = tier.available_count ?? (quantity != null ? quantity - soldCount : null);
-  const isSoldOut = availableCount != null ? availableCount <= 0 : false;
+  const isSoldOut =
+    tier.is_sold_out === true ||
+    tier.is_available === false ||
+    (availableCount != null && availableCount <= 0);
 
-  const cartItemCount = cart.reduce((sum: number, item: any) => sum + (item.quantity ?? 1), 0);
+  const cartItemCount = cart.reduce((sum, item) => sum + (item.quantity ?? 1), 0);
   const selectedCount = cart
-    .filter((item: any) => item.ticketTierId === (tier.id || name))
-    .reduce((sum: number, item: any) => sum + (item.quantity ?? 1), 0);
+    .filter((item) => item.ticketTierId === (tier.id || name))
+    .reduce((sum, item) => sum + (item.quantity ?? 1), 0);
 
   const handleSelect = async () => {
     if (isSoldOut || !onSelect) return;
@@ -73,10 +84,10 @@ const TicketTierCard = ({
       await addToCart({
         ticketTierId: tier.id || name,
         quantity: 1,
-        unitPrice: price || 0,
-        eventTitle: tier.eventTitle || name,
-        eventDate: tier.eventDate || '',
-        eventVenue: tier.eventVenue || '',
+        unitPrice: Number(price) || 0,
+        eventTitle: eventTitle || name,
+        eventDate: eventDate || '',
+        eventVenue: eventVenue || '',
         tierName: name,
         currency,
       });
@@ -90,8 +101,6 @@ const TicketTierCard = ({
     <div
       className="ticket-tier-card"
       style={{ flexShrink: 0 }}
-      role="button"
-      tabIndex={0}
       aria-label={`${name} ticket tier, ${formatPrice(price, currency)}`}
     >
       <div className="ticket-tier-card__info">

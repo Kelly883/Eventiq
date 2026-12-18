@@ -90,7 +90,7 @@ export async function requestNotificationPermissionAndToken(): Promise<string | 
 /**
  * Registers a handler for messages received while the app is in the
  * foreground. Background messages are handled separately by
- * public/firebase-messaging-sw.js.
+ * the build-generated /firebase-messaging-sw.js (see firebase-messaging-sw.template.js).
  */
 export async function onForegroundMessage(callback: (payload: unknown) => void) {
   const messaging = await initFirebaseMessaging();

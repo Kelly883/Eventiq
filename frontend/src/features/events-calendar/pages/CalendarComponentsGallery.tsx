@@ -1,7 +1,8 @@
 import React, { useCallback, useMemo, useState } from 'react';
 
-import CalendarGrid, { CalendarEvent } from '../components/calendar/CalendarGrid';
-import type { Event } from '../types';
+import CalendarGrid from '../components/calendar/CalendarGrid';
+import type { CalendarApiEvent } from '../types';
+import { toCalendarGridEvents } from '../utils/calendarEvents';
 import DateHeader from '../components/calendar/DateHeader';
 import EventCard from '../components/events/EventCard';
 import AvailabilityIndicator from '../components/events/AvailabilityIndicator';
@@ -39,96 +40,59 @@ function log(name: string, payload: unknown) {
  * Mock data
  * -------------------------------------------------------------------------- */
 
-function svgImage(label: string, from: string, to: string): string {
-  const markup = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs><rect width="600" height="400" fill="url(#g)"/><text x="50%" y="54%" font-family="Arial, sans-serif" font-size="32" font-weight="bold" fill="#ffffff" text-anchor="middle">${label}</text></svg>`;
-  return `data:image/svg+xml;utf8,${encodeURIComponent(markup)}`;
-}
+// Mock rows in the exact CalendarEventResource shape returned by
+// GET /events/public/calendar; grid events are derived through the same
+// mapper the real page uses.
+const apiEvents: CalendarApiEvent[] = [
+  {
+    id: 1, organizer_id: 7, title: 'Lagos Jazz Night',
+    start_datetime: '2026-03-14T12:00:00', end_datetime: '2026-03-14T14:00:00',
+    venue_name: 'Eko Convention Centre', venue_address: 'Lagos',
+    status: 'published', category: 'Music', capacity: 200,
+    total_available: 160, total_sold: 40, min_price: 5000, max_price: 15000,
+    popularity: 40, availability_status: 'available',
+    organizer: { id: 7, displayName: 'Amaka Okonkwo', avatarUrl: null },
+  },
+  {
+    id: 2, organizer_id: 7, title: 'Tech Summit 2026',
+    start_datetime: '2026-03-17T12:00:00', end_datetime: '2026-03-17T14:00:00',
+    venue_name: 'CoWork Hub', venue_address: 'Lagos',
+    status: 'published', category: 'Tech', capacity: 100,
+    total_available: 5, total_sold: 95, min_price: 2500, max_price: 2500,
+    popularity: 95, availability_status: 'low_stock',
+    organizer: { id: 7, displayName: 'Amaka Okonkwo', avatarUrl: null },
+  },
+  {
+    id: 3, organizer_id: 7, title: 'Sold Out Conference',
+    start_datetime: '2026-03-20T12:00:00', end_datetime: '2026-03-20T14:00:00',
+    venue_name: 'Grand Ballroom', venue_address: 'Lagos',
+    status: 'published', category: 'Gala', capacity: 100,
+    total_available: 0, total_sold: 100, min_price: 15000, max_price: 15000,
+    popularity: 100, availability_status: 'sold_out',
+    organizer: { id: 7, displayName: 'Amaka Okonkwo', avatarUrl: null },
+  },
+  {
+    id: 4, organizer_id: 7, title: 'Art Exhibition',
+    start_datetime: '2026-03-28T12:00:00', end_datetime: '2026-03-28T14:00:00',
+    venue_name: 'Gallery One', venue_address: 'Lagos',
+    status: 'published', category: 'Art', capacity: 50,
+    total_available: 45, total_sold: 5, min_price: null, max_price: null,
+    popularity: 5, availability_status: 'available',
+    organizer: null,
+  },
+  {
+    id: 5, organizer_id: 7, title: 'Poetry Slam',
+    start_datetime: '2026-03-28T12:00:00', end_datetime: '2026-03-28T14:00:00',
+    venue_name: null, venue_address: null,
+    status: 'published', category: null, capacity: 80,
+    total_available: 0, total_sold: 0, min_price: null, max_price: null,
+    popularity: 0, availability_status: 'unavailable',
+    organizer: null,
+  },
+];
 
-// Local noon keeps toISOString() date keys stable regardless of server TZ.
-function noon(isoDate: string): Date {
-  const [y, m, d] = isoDate.split('-').map(Number);
-  return new Date(y, m - 1, d, 12, 0, 0);
-}
-const addHours = (d: Date, h: number) => new Date(d.getTime() + h * 3_600_000);
-const calendarEvents = [
-  {
-    id: 1,
-    title: 'Lagos Jazz Night',
-    start: noon('2026-03-14'),
-    end: addHours(noon('2026-03-14'), 2),
-    ticketTiers: [{ totalTickets: 200, soldCount: 40 }],
-  },
-  {
-    id: 2,
-    title: 'Tech Summit 2026',
-    start: noon('2026-03-17'),
-    end: addHours(noon('2026-03-17'), 2),
-    ticketTiers: [{ totalTickets: 100, soldCount: 95 }],
-  },
-  {
-    id: 3,
-    title: 'Sold Out Conference',
-    start: noon('2026-03-20'),
-    end: addHours(noon('2026-03-20'), 2),
-    ticketTiers: [{ totalTickets: 100, soldCount: 100 }],
-  },
-  {
-    id: 4,
-    title: 'Art Exhibition',
-    start: noon('2026-03-28'),
-    end: addHours(noon('2026-03-28'), 2),
-    ticketTiers: [{ totalTickets: 50, soldCount: 5 }],
-  },
-  {
-    id: 5,
-    title: 'Poetry Slam',
-    start: noon('2026-03-28'),
-    end: addHours(noon('2026-03-28'), 2),
-    ticketTiers: [{ totalTickets: 80, soldCount: 10 }],
-  },
-] as CalendarEvent[];
-
-const baseOrganizer = {
-  id: 1,
-  name: 'Amaka Okonkwo',
-  brandingColors: { primary: '#7c3aed', secondary: '#db2777' },
-};
-
-const cardEvents = [
-  {
-    id: 101,
-    title: 'Lagos Jazz Night',
-    startTime: '19:00:00',
-    endTime: '23:00:00',
-    venue: { name: 'Eko Convention Centre' },
-    bannerUrl: svgImage('LJN', '#7c3aed', '#db2777'),
-    ticketTiers: [{ currentPrice: 5000, ticketsAvailable: 160, totalTickets: 200 }],
-    category: 'Music',
-    organizer: baseOrganizer,
-  },
-  {
-    id: 102,
-    title: 'Tech Meetup',
-    startTime: '14:00:00',
-    endTime: '18:00:00',
-    venue: { name: 'CoWork Hub' },
-    bannerUrl: svgImage('TM', '#2563eb', '#1d4ed8'),
-    ticketTiers: [{ currentPrice: 2500, ticketsAvailable: 8, totalTickets: 200 }],
-    category: 'Tech',
-    organizer: baseOrganizer,
-  },
-  {
-    id: 103,
-    title: 'Out of Tickets Gala',
-    startTime: '20:00:00',
-    endTime: '23:00:00',
-    venue: { name: 'Grand Ballroom' },
-    bannerUrl: svgImage('OT', '#dc2626', '#b91c1c'),
-    ticketTiers: [{ currentPrice: 15000, ticketsAvailable: 0, totalTickets: 120 }],
-    category: 'Gala',
-    organizer: baseOrganizer,
-  },
-] as unknown as Event[];
+const calendarEvents = toCalendarGridEvents(apiEvents);
+const cardEvents = apiEvents.slice(0, 3);
 
 const searchResults = [
   { id: 1, title: 'Lagos Jazz Night', organizerName: 'Amaka Okonkwo', category: 'Music' },
@@ -189,9 +153,8 @@ export const CalendarComponentsGallery = () => {
           />
         </div>
         <p className="text-xs text-gray-500 mt-2">
-          Day cells carry role=gridcell, an aria-label and keyboard
-          (Enter/Space) selection. Left border color shows availability
-          (green/amber/red).
+          Left border color shows the day's best availability
+          (green/amber/red/grey); sold-out events are struck through.
         </p>
       </section>
 
@@ -206,7 +169,7 @@ export const CalendarComponentsGallery = () => {
           {calendarEvents.slice(0, 3).map((ev) => (
             <div key={ev.id} data-testid={`dateheader-${ev.id}`}>
               <DateHeader
-                date={ev.start.toISOString().split('T')[0]}
+                date={ev.resource.start_datetime.split('T')[0]}
                 eventCount={1}
               />
             </div>
@@ -235,8 +198,8 @@ export const CalendarComponentsGallery = () => {
           ))}
         </div>
         <p className="text-xs text-gray-500 mt-2">
-          Fields: thumbnail, title, organizer, date, price, availability.
-          Focusable (Tab) and activatable with Enter/Space.
+          Fields from CalendarEventResource: title, organizer displayName,
+          start/end datetime, venue_name, min_price, availability_status.
         </p>
       </section>
 
@@ -252,7 +215,7 @@ export const CalendarComponentsGallery = () => {
             <AvailabilityIndicator availability="available" ticketsRemaining={45} />
           </div>
           <div data-testid="indicator-low">
-            <AvailabilityIndicator availability="low" ticketsRemaining={12} />
+            <AvailabilityIndicator availability="low_stock" ticketsRemaining={12} />
           </div>
           <div data-testid="indicator-soldout">
             <AvailabilityIndicator availability="sold_out" />

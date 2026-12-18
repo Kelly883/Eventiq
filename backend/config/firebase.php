@@ -19,6 +19,10 @@ return [
 
     'credentials_path' => env('FIREBASE_CREDENTIALS', storage_path('app/firebase-credentials.json')),
 
+    // Whole service-account JSON as a secret env var (raw or base64).
+    // Preferred in production; takes precedence over credentials_path.
+    'credentials_json' => env('FIREBASE_CREDENTIALS_JSON'),
+
     'project_id' => env('FIREBASE_PROJECT_ID'),
 
 ];

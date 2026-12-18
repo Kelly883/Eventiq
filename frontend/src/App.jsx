@@ -43,6 +43,7 @@ const FraudDetectionDashboardPage = lazy(() => import('./features/fraud/pages/Fr
 const AdminDeliveryDashboardPage = lazy(() => import('./features/ticket-delivery/pages/AdminDeliveryDashboardPage'));
 const AdminAnalyticsPage = lazy(() => import('./features/analytics/pages/AdminAnalyticsPage'));
 const AdminSettlementDashboardPage = lazy(() => import('./features/payouts/pages/AdminSettlementDashboardPage'));
+const AdminPaymentReconciliationPage = lazy(() => import('./features/admin/pages/AdminPaymentReconciliationPage'));
 const AdminRefundDashboardPage = lazy(() => import('./features/refunds/pages/AdminRefundDashboardPage'));
 const AuditLogsViewerPage = lazy(() => import('./features/compliance/pages/AuditLogsViewerPage'));
 const ComplianceReportsPage = lazy(() => import('./features/compliance/pages/ComplianceReportsPage'));
@@ -423,6 +424,8 @@ function App() {
                 <Route path="compliance/reports" element={<ComplianceReportsPage />} />
                 <Route path="settings" element={<AdminSettingsPage />} />
                 <Route path="settlements/dashboard" element={<AdminSettlementDashboardPage />} />
+                <Route path="payments" element={<AdminPaymentReconciliationPage />} />
+                <Route path="payments/reconciliation" element={<AdminPaymentReconciliationPage />} />
                 <Route path="refunds" element={<AdminRefundDashboardPage />} />
                 <Route path="refunds/dashboard" element={<AdminRefundDashboardPage />} />
               </Route>

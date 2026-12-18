@@ -6,8 +6,17 @@ export type LocaleFormattingPreferences = {
 }
 
 function resolveLocale(preferredLocale?: string) {
-  // Intl falls back naturally if undefined/invalid; keep it simple.
-  return preferredLocale
+  if (preferredLocale) return preferredLocale
+  // Default to the user's saved language/region (set by
+  // lib/userPreferences.applyLanguagePreference) instead of browser locale.
+  try {
+    const stored = localStorage.getItem('eventiq-locale') || localStorage.getItem('language')
+    if (stored) return stored
+  } catch { /* ignore */ }
+  if (typeof document !== 'undefined' && document.documentElement?.lang) {
+    return document.documentElement.lang
+  }
+  return undefined
 }
 
 export function formatDate(

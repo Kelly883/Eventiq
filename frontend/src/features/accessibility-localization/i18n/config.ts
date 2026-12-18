@@ -11,6 +11,7 @@ import ptTranslation from './locales/pt/translation.json'
 import zhTranslation from './locales/zh/translation.json'
 import jaTranslation from './locales/ja/translation.json'
 import arTranslation from './locales/ar/translation.json'
+import { getAuthToken } from '../../auth/services/authTokenStorage'
 
 const DEFAULT_LANGUAGE = 'en'
 
@@ -52,10 +53,14 @@ async function fetchUserPreferredLanguage() {
   const url = `${normalizedBase}/users/me/language-preferences`
 
   try {
+    // Bearer header required: token auth is not cookie auth, and without
+    // it this fetch always 401'd and the saved language never applied.
+    const token = getAuthToken()
     const res = await fetch(url, {
       credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
     })
 
@@ -136,3 +141,26 @@ export async function initAccessibilityLocalizationI18n() {
   return i18n
 }
 
+
+/** Languages with a bundled translation file — the only ones the UI offers. */
+export const BUNDLED_LANGUAGES = SUPPORTED_LANGUAGES
+
+/**
+ * Apply a saved/chosen language now (on save, login, or boot). Initializes
+ * i18next first if needed; unsupported codes fall back to English strings
+ * but still set <html lang/dir> via the languageChanged handler + caller.
+ */
+export async function applyLanguagePreference(language: string): Promise<void> {
+  if (!language) return
+  try { localStorage.setItem('language', language) } catch { /* ignore */ }
+  applyDirToDocument(language)
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.lang = language
+  }
+  if (!i18n.isInitialized) {
+    await initAccessibilityLocalizationI18n()
+  }
+  if (i18n.language !== language) {
+    await i18n.changeLanguage(SUPPORTED_LANGUAGES.includes(language) ? language : FALLBACK_LANGUAGE)
+  }
+}

@@ -1,25 +1,3 @@
-declare module '@/features/analytics/components/MetricCard' {
-  import React from 'react';
-  
-  interface MetricCardProps {
-    value: string;
-    label: string;
-    trendDirection?: 'up' | 'down' | 'neutral';
-    trendPercentage?: string;
-    loading?: boolean;
-  }
-  
-  export const MetricCard: React.FC<MetricCardProps>;
-  export default MetricCard;
-}
-
-declare module '@/features/analytics/components/LiveIndicator' {
-  import React from 'react';
-  
-  export const LiveIndicator: React.FC<Record<string, never>>;
-  export default LiveIndicator;
-}
-
 declare module 'react-hot-toast' {
   import React from 'react';
   
@@ -45,3 +23,23 @@ declare module 'react-hot-toast' {
   export { toast as success, toast as error, toast as loading, toast as dismiss, toast as promise, toast as Toaster };
   export default toast;
 }
+declare module 'jest-axe' {
+  interface AxeViolation {
+    id: string;
+    impact?: string | null;
+    description: string;
+    help: string;
+    nodes: unknown[];
+  }
+  interface AxeResults {
+    violations: AxeViolation[];
+    passes: unknown[];
+    incomplete: unknown[];
+    inapplicable: unknown[];
+  }
+  export function axe(container: Element, options?: Record<string, unknown>): Promise<AxeResults>;
+  export const toHaveNoViolations: {
+    toHaveNoViolations: (received: AxeResults) => { pass: boolean; message: () => string };
+  };
+}
+

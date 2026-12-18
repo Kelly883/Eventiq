@@ -20,16 +20,23 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
   useEffect(() => {
     if (!organizerId) {
       setLoading(false);
-      return;
+      return undefined;
     }
 
+    // organizerId may arrive after first render (auth restore resolves it
+    // via /organizers/me); reset so a late id doesn't flash "Not Found".
+    let cancelled = false;
+    setLoading(true);
+    setFailed(false);
     api.get(`/organizers/${organizerId}`)
-      .then((res) => setOrganizer(res.data.data))
+      .then((res) => { if (!cancelled) setOrganizer(res.data.data); })
       .catch((err) => {
+        if (cancelled) return;
         console.error('Failed to fetch organizer profile:', err);
         setFailed(true);
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
   }, [organizerId]);
 
   if (loading) {

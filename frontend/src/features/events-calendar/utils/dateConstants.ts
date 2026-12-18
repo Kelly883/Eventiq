@@ -19,8 +19,12 @@ export type CalendarView = (typeof CALENDAR_VIEWS)[keyof typeof CALENDAR_VIEWS];
 /** Ticket availability status → color, used for calendar day/event badges. */
 export const AVAILABILITY_COLORS = {
   available: '#16a34a', // green-600
-  low: '#d97706', // amber-600
+  // CalendarEventResource availability_status values:
+  low_stock: '#d97706', // amber-600
   sold_out: '#dc2626', // red-600
+  unavailable: '#64748b', // slate-500 (no inventory configured)
+  // Legacy alias used by the events browse card:
+  low: '#d97706', // amber-600
 } as const;
 
 export type AvailabilityStatus = keyof typeof AVAILABILITY_COLORS;

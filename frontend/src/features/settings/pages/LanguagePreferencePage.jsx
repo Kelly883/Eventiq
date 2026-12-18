@@ -1,42 +1,25 @@
 import React, { useState, useEffect } from 'react';
 import { api, showToast } from '../../../lib/api';
+import { applyLanguagePreference } from '../../../lib/userPreferences';
 
-// Keep in sync with LanguagePreference::SUPPORTED_LANGUAGES (backend).
+// Only languages with a bundled translation file are offered — offering
+// the full backend list implied translations that do not exist (choosing
+// one silently fell back to English). Keep in sync with
+// features/accessibility-localization/i18n/config.ts BUNDLED_LANGUAGES.
 const SUPPORTED_LANGUAGES = [
   { code: 'en', label: 'English' },
   { code: 'es', label: 'Spanish' },
   { code: 'fr', label: 'French' },
   { code: 'de', label: 'German' },
-  { code: 'it', label: 'Italian' },
   { code: 'pt', label: 'Portuguese' },
-  { code: 'ru', label: 'Russian' },
-  { code: 'ar', label: 'Arabic' },
-  { code: 'he', label: 'Hebrew' },
-  { code: 'ur', label: 'Urdu' },
   { code: 'zh', label: 'Chinese' },
   { code: 'ja', label: 'Japanese' },
-  { code: 'ko', label: 'Korean' },
-  { code: 'hi', label: 'Hindi' },
-  { code: 'bn', label: 'Bengali' },
-  { code: 'tr', label: 'Turkish' },
-  { code: 'pl', label: 'Polish' },
-  { code: 'nl', label: 'Dutch' },
-  { code: 'sv', label: 'Swedish' },
-  { code: 'da', label: 'Danish' },
-  { code: 'fi', label: 'Finnish' },
-  { code: 'no', label: 'Norwegian' },
-  { code: 'cs', label: 'Czech' },
-  { code: 'el', label: 'Greek' },
-  { code: 'th', label: 'Thai' },
-  { code: 'vi', label: 'Vietnamese' },
-  { code: 'id', label: 'Indonesian' },
-  { code: 'ms', label: 'Malay' },
-  { code: 'fil', label: 'Filipino' },
+  { code: 'ar', label: 'Arabic' },
 ];
 
 // RTL is derived from the language by the backend; mirror that here so the
 // checkbox reflects what will actually be saved.
-const RTL_LANGUAGES = new Set(['ar', 'he', 'ur']);
+const RTL_LANGUAGES = new Set(['ar']);
 
 const LanguagePreferencePage = () => {
   const [loading, setLoading] = useState(true);
@@ -60,7 +43,8 @@ const LanguagePreferencePage = () => {
         if (cancelled) return;
         const data = response.data ?? {};
         setPreferences({
-          language: data.language ?? 'en',
+          // A previously-saved language without a bundle displays as en.
+          language: SUPPORTED_LANGUAGES.some((l) => l.code === data.language) ? data.language : 'en',
           region: data.region ?? 'US',
           dateFormat: data.dateFormat ?? 'MM/DD/YYYY',
           timeFormat: data.timeFormat ?? '12-hour',
@@ -98,6 +82,9 @@ const LanguagePreferencePage = () => {
         numberFormat: preferences.numberFormat,
         rtlEnabled: RTL_LANGUAGES.has(preferences.language),
       });
+      // Apply immediately (i18next + <html lang/dir> + Intl locale),
+      // not just on next boot.
+      await applyLanguagePreference(preferences.language, preferences.region);
       showToast('Language preferences saved', '', 'success');
     } catch {
       showToast('Failed to save language preferences', '', 'warning');
@@ -119,7 +106,7 @@ const LanguagePreferencePage = () => {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold text-slate-900">Language &amp; Region</h2>
-          <p className="text-sm text-slate-500">Choose your preferred language and regional formats.</p>
+          <p className="text-sm text-slate-500">Choose your preferred language and regional formats. Only languages with a bundled translation are listed; other parts of the app may remain in English.</p>
         </div>
         <button
           type="button"
@@ -166,7 +153,7 @@ const LanguagePreferencePage = () => {
           <div>
             <div className="font-semibold text-slate-900">Right-to-left layout</div>
             <div className="text-xs text-slate-500">
-              Set automatically from your language (Arabic, Hebrew, Urdu).
+              Set automatically from your language (Arabic).
             </div>
           </div>
           <input

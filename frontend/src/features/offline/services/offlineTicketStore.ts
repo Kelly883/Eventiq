@@ -1,5 +1,6 @@
 import { openDB, type IDBPDatabase, type IDBPObjectStore } from 'idb';
 import type { OfflineEvent, OfflineSyncPayload, OfflineTicket, OfflineTier } from '../types';
+import { decryptJson, encryptJson, isEncryptedRecord } from './offlineCrypto';
 
 /** Cached ticket row = wire OfflineTicket (id always string in IDB). */
 export type OfflineTicketRecord = OfflineTicket & { [key: string]: unknown };
@@ -13,7 +14,13 @@ export type OfflineSyncMetadata = {
 const DB_NAME = 'eventiq-offline-sync-db';
 // v4: normalized events/tiers stores (protocol v2). Old ticket rows
 // remain readable; the next sync rewrites them in v2 shape.
-const DB_VERSION = 4;
+// v5: records encrypted at rest (AES-GCM device key, see offlineCrypto).
+// Only non-sensitive index mirrors stay plaintext on ticket rows
+// (id, event_id, updated_at); ticket_code/attendee PII/QR data live in
+// the encrypted payload, so getTicketByCode decrypt-scans instead of
+// using the by_ticket_code index (kept in schema for downgrade safety).
+// Legacy plaintext rows pass through on read and are rewritten encrypted.
+const DB_VERSION = 5;
 const TICKETS_STORE = 'tickets';
 const EVENTS_STORE = 'events';
 const TIERS_STORE = 'tiers';
@@ -69,25 +76,62 @@ function getDB(): Promise<IDBPDatabase> {
   return dbPromise;
 }
 
+type StoredRow = Record<string, unknown> & { id?: string; key?: string };
+
+/** Encrypt a record, keeping only the given plaintext mirror fields. */
+async function toStoredRow(
+  record: Record<string, unknown>,
+  mirrors: string[],
+): Promise<StoredRow> {
+  const encrypted = await encryptJson(record);
+  if (!encrypted) return record as StoredRow; // WebCrypto unavailable: plaintext fallback
+  const row: StoredRow = { ...encrypted };
+  for (const field of mirrors) row[field] = record[field];
+  return row;
+}
+
+/** Decrypt rows, dropping undecryptable ones; returns legacy rows too. */
+async function fromStoredRows<T>(rows: StoredRow[]): Promise<{ records: T[]; legacy: T[] }> {
+  const records: T[] = [];
+  const legacy: T[] = [];
+  for (const row of rows) {
+    const decrypted = await decryptJson<T>(row);
+    if (decrypted === null || typeof decrypted !== 'object') continue;
+    records.push(decrypted);
+    if (!isEncryptedRecord(row)) legacy.push(decrypted);
+  }
+  return { records, legacy };
+}
+
 export const offlineTicketStore = {
   async cacheTickets(tickets: OfflineTicket[]): Promise<void> {
     const db = await getDB();
+    const rows = await Promise.all(
+      tickets.map((ticket) =>
+        toStoredRow({ ...ticket, id: String(ticket.id) }, ['id', 'event_id', 'updated_at'])),
+    );
     const tx = db.transaction(TICKETS_STORE, 'readwrite');
-    await Promise.all(tickets.map((ticket) => tx.store.put({ ...ticket, id: String(ticket.id) })));
+    await Promise.all(rows.map((row) => tx.store.put(row)));
     await tx.done;
   },
 
   async cacheEvents(events: OfflineEvent[]): Promise<void> {
     const db = await getDB();
+    const rows = await Promise.all(
+      events.map((event) => toStoredRow({ ...event, id: String(event.id) }, ['id'])),
+    );
     const tx = db.transaction(EVENTS_STORE, 'readwrite');
-    await Promise.all(events.map((event) => tx.store.put({ ...event, id: String(event.id) })));
+    await Promise.all(rows.map((row) => tx.store.put(row)));
     await tx.done;
   },
 
   async cacheTiers(tiers: OfflineTier[]): Promise<void> {
     const db = await getDB();
+    const rows = await Promise.all(
+      tiers.map((tier) => toStoredRow({ ...tier, id: String(tier.id) }, ['id'])),
+    );
     const tx = db.transaction(TIERS_STORE, 'readwrite');
-    await Promise.all(tiers.map((tier) => tx.store.put({ ...tier, id: String(tier.id) })));
+    await Promise.all(rows.map((row) => tx.store.put(row)));
     await tx.done;
   },
 
@@ -118,27 +162,47 @@ export const offlineTicketStore = {
 
   async getTickets(): Promise<OfflineTicketRecord[]> {
     const db = await getDB();
-    return db.getAll(TICKETS_STORE);
+    const { records, legacy } = await fromStoredRows<OfflineTicketRecord>(await db.getAll(TICKETS_STORE));
+    if (legacy.length > 0) {
+      // Migrate legacy plaintext rows to encrypted form (best effort).
+      this.cacheTickets(legacy as OfflineTicket[]).catch(() => {});
+    }
+    return records;
   },
 
   async getEvents(): Promise<OfflineEvent[]> {
     const db = await getDB();
-    return db.getAll(EVENTS_STORE);
+    const { records, legacy } = await fromStoredRows<OfflineEvent>(await db.getAll(EVENTS_STORE));
+    if (legacy.length > 0) this.cacheEvents(legacy).catch(() => {});
+    return records;
   },
 
   async getTiers(): Promise<OfflineTier[]> {
     const db = await getDB();
-    return db.getAll(TIERS_STORE);
+    const { records, legacy } = await fromStoredRows<OfflineTier>(await db.getAll(TIERS_STORE));
+    if (legacy.length > 0) this.cacheTiers(legacy).catch(() => {});
+    return records;
   },
 
   async getTicketByCode(ticketCode: string): Promise<OfflineTicketRecord | undefined> {
-    const db = await getDB();
-    return db.getFromIndex(TICKETS_STORE, TICKET_CODE_INDEX, ticketCode);
+    // ticket_code is inside the encrypted payload (not an index mirror),
+    // so this decrypt-scans the cache. Cache sizes are venue-scale.
+    const tickets = await this.getTickets();
+    return tickets.find(
+      (ticket) => ticket.ticket_code === ticketCode || ticket.qrCodeData === ticketCode,
+    );
   },
 
   async getTicketsByEventId(eventId: string | number): Promise<OfflineTicketRecord[]> {
     const db = await getDB();
-    return db.getAllFromIndex(TICKETS_STORE, EVENT_ID_INDEX, String(eventId));
+    const rows = await db.getAllFromIndex(TICKETS_STORE, EVENT_ID_INDEX, String(eventId));
+    const { records } = await fromStoredRows<OfflineTicketRecord>(rows);
+    // Legacy rows may carry numeric event_id and miss the string index.
+    if (records.length === 0) {
+      const all = await this.getTickets();
+      return all.filter((ticket) => String(ticket.event_id) === String(eventId));
+    }
+    return records;
   },
 
   async removeTickets(ids: string[]): Promise<void> {
@@ -156,17 +220,28 @@ export const offlineTicketStore = {
 
   async setMetadata(key: string, value: unknown): Promise<void> {
     const db = await getDB();
-    await db.put(METADATA_STORE, {
-      key,
-      value,
-      updatedAt: new Date().toISOString(),
-    } satisfies OfflineSyncMetadata);
+    const updatedAt = new Date().toISOString();
+    const encrypted = await encryptJson({ value, updatedAt });
+    await db.put(
+      METADATA_STORE,
+      encrypted ? { key, ...encrypted } : ({ key, value, updatedAt } satisfies OfflineSyncMetadata),
+    );
   },
 
   async getMetadata<TValue = unknown>(key: string): Promise<TValue | null> {
     const db = await getDB();
-    const record = (await db.get(METADATA_STORE, key)) as OfflineSyncMetadata | undefined;
-    return (record?.value as TValue | undefined) ?? null;
+    const record = (await db.get(METADATA_STORE, key)) as
+      | (OfflineSyncMetadata & Record<string, unknown>)
+      | undefined;
+    if (!record) return null;
+    if (isEncryptedRecord(record)) {
+      const decrypted = await decryptJson<{ value: TValue }>(record);
+      return decrypted?.value ?? null;
+    }
+    // Legacy plaintext metadata: migrate on read.
+    const value = (record.value as TValue | undefined) ?? null;
+    if (value !== null) this.setMetadata(key, value).catch(() => {});
+    return value;
   },
 
   async deleteMetadata(key: string): Promise<void> {

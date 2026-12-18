@@ -33,6 +33,9 @@ const TicketTierManagementPage = () => {
     }
     setLoading(true);
     setError(null);
+    // A fresh load (initial, event switch, or post-save refresh) must not
+    // carry a stale sold-tier deletion confirmation into the next save.
+    setDeletedSoldTier(false);
     try {
       const { event: ev, tiers: t } = await ticketingService.getTicketTiers(eventId);
       if (!ev || !ev.id) {
@@ -111,9 +114,20 @@ const TicketTierManagementPage = () => {
       price: '',
       quantity: '',
       is_active: true,
-      status: 'draft',
+      // Published, matching the service/backend default — a draft tier
+      // would be created invisible to buyers with no UI to publish it.
+      status: 'published',
       currency: 'NGN',
       tier_order: prev.length,
+      sold_count: 0,
+      min_purchase: 1,
+      max_purchase: null,
+      max_per_customer: null,
+      early_bird_price: null,
+      early_bird_end_date: '',
+      tier_image_url: '',
+      sales_start_date: '',
+      sales_end_date: '',
     }]);
   }, [tiers.length]);
 
@@ -142,11 +156,11 @@ const TicketTierManagementPage = () => {
   }, []);
 
   const handleSave = useCallback(async () => {
-    // Explicit validation — mirrors UpdateTicketTiersRequest.php rules (name/description/price required)
+    // Explicit validation — mirrors UpdateTicketTiersRequest.php rules:
+    // name + price required, description optional (nullable, max 2000).
     const nextErrors = {};
     tiers.forEach((t, i) => {
       if (!t.name.trim()) nextErrors[`name-${i}`] = 'Name is required';
-      if (!t.description.trim()) nextErrors[`description-${i}`] = 'Description is required (max 2000 chars)';
       if (t.description && t.description.length > 2000) nextErrors[`description-${i}`] = 'Max 2000 characters';
       if (t.price === '' || Number(t.price) < 0.01) nextErrors[`price-${i}`] = 'Price ≥ 0.01 required (free tiers are not supported)';
       if (!t.id && (t.quantity === '' || Number(t.quantity) < 1)) nextErrors[`quantity-${i}`] = 'Quantity ≥ 1 required for a new tier';
@@ -351,7 +365,7 @@ const TicketTierManagementPage = () => {
                         <label className="block text-xs font-medium text-[#333333] mb-1">Price (NGN) *</label>
                         <input
                           type="number"
-                          min="0"
+                          min="0.01"
                           step="0.01"
                           value={tier.price}
                           onChange={(e) => updateTier(idx, 'price', e.target.value)}
@@ -361,11 +375,11 @@ const TicketTierManagementPage = () => {
                         {fieldErrors[`price-${idx}`] && <p className="mt-1 text-xs text-[#FF6B6B]">{fieldErrors[`price-${idx}`]}</p>}
                       </div>
                       <div className="md:col-span-2">
-                        <label className="block text-xs font-medium text-[#333333] mb-1">Description *</label>
+                        <label className="block text-xs font-medium text-[#333333] mb-1">Description (optional)</label>
                         <textarea
                           value={tier.description}
                           onChange={(e) => updateTier(idx, 'description', e.target.value)}
-                          placeholder="What's included? Benefits, perks... (required, max 2000)"
+                          placeholder="What's included? Benefits, perks... (optional, max 2000)"
                           rows={2}
                           className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B6B]/20 ${fieldErrors[`description-${idx}`] ? 'border-[#FF6B6B] focus:border-[#FF6B6B]' : 'border-[#D1D2D4] focus:border-[#FF6B6B]'}`}
                         />

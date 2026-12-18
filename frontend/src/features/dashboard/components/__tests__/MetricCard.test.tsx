@@ -1,7 +1,8 @@
 import React from 'react'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { vi } from 'vitest'
-import MetricCard from '../../analytics/components/MetricCard'
+import MetricCard from '../../../analytics/components/MetricCard'
+import { axe } from 'jest-axe'
 
 const mockValue = 12345
 const mockLabel = 'Total Revenue'
@@ -32,7 +33,7 @@ describe('MetricCard', () => {
   it('renders with currency USD', () => {
     render(<MetricCard label={mockLabel} value={mockValue} currency="USD" />)
     expect(screen.getByText(mockLabel)).toBeInTheDocument()
-    expect(screen.getByText('$12,345')).toBeInTheDocument()
+    expect(screen.getByText('US$12,345')).toBeInTheDocument()
   })
 
   it('renders with onClick handler', () => {
@@ -40,7 +41,8 @@ describe('MetricCard', () => {
     render(<MetricCard label={mockLabel} value={mockValue} onClick={onClick} />)
     expect(screen.getByText(mockLabel)).toBeInTheDocument()
 
-    const card = screen.getByRole('button', { name: new RegExp(mockLabel.replace(/[.*+?^${}()|]/g, '\\$&')) }) as HTMLElement
+    const card = screen.getByRole('group', { name: mockLabel })
+    expect(card).toHaveAttribute('tabIndex', '0')
     fireEvent.click(card)
     expect(onClick).toHaveBeenCalledTimes(1)
   })
@@ -48,33 +50,34 @@ describe('MetricCard', () => {
   it('renders with trend up', () => {
     render(<MetricCard label={mockLabel} value={mockValue} trendDirection="up" trendPercentage="+10%" />)
     expect(screen.getByText(mockLabel)).toBeInTheDocument()
-    expect(screen.getByText('+10%')).toBeInTheDocument()
-    const trendBadge = screen.getByText('↑')
-    expect(trendBadge).toBeInTheDocument()
+    const trendBadge = screen.getByLabelText('Trending up by +10%')
+    expect(trendBadge).toHaveTextContent('↑')
+    expect(trendBadge).toHaveTextContent('+10%')
   })
 
   it('renders with trend down', () => {
     render(<MetricCard label={mockLabel} value={mockValue} trendDirection="down" trendPercentage="-5%" />)
     expect(screen.getByText(mockLabel)).toBeInTheDocument()
-    expect(screen.getByText('-5%')).toBeInTheDocument()
-    const trendBadge = screen.getByText('↓')
-    expect(trendBadge).toBeInTheDocument()
+    const trendBadge = screen.getByLabelText('Trending down by -5%')
+    expect(trendBadge).toHaveTextContent('↓')
+    expect(trendBadge).toHaveTextContent('-5%')
   })
 
   it('renders with trend neutral', () => {
     render(<MetricCard label={mockLabel} value={mockValue} trendDirection="neutral" />)
     expect(screen.getByText(mockLabel)).toBeInTheDocument()
-    expect(screen.getByText('→0')).toBeInTheDocument()
-    const trendBadge = screen.getByText('→')
-    expect(trendBadge).toBeInTheDocument()
+    const trendBadge = screen.getByLabelText('Trending flat by 0')
+    expect(trendBadge).toHaveTextContent('→')
+    expect(trendBadge).toHaveTextContent('0')
   })
 
   it('shows skeleton while loading', () => {
     render(<MetricCard label={mockLabel} loading={true} />)
 
-    const skeleton = screen.getByRole('article', { hidden: true })
-    expect(skeleton).toBeInTheDocument()
-    expect(skeleton).toHaveAttribute('aria-hidden', 'true')
+    const card = screen.getByRole('group', { name: mockLabel })
+    expect(card).toHaveAttribute('aria-busy', 'true')
+    expect(card.querySelector('[aria-hidden="true"]')).not.toBeNull()
+    expect(screen.queryByText(mockLabel)).not.toBeInTheDocument()
   })
 
   it('formats value without currency', () => {
@@ -99,7 +102,8 @@ describe('MetricCard', () => {
 
   it('passes accessibility audit', async () => {
     const { container } = render(<MetricCard label={mockLabel} value={mockValue} onClick={vi.fn()} />)
-    const byRole = screen.getByRole('button', { name: new RegExp(mockLabel.replace(/[.*+?^${}()|]/g, '\\$&')) })
-    expect(byRole).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: mockLabel })).toBeInTheDocument()
+    const results = await axe(container)
+    expect(results).toHaveNoViolations()
   })
 })

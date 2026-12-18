@@ -1,7 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useParams, useNavigate, useOutletContext } from 'react-router-dom';
 import { api, showToast } from '../../../lib/api';
 import { mapEventFormErrors } from '../utils/eventFormErrors';
+import { validateEventTiers } from '../utils/tierValidation';
+import { editableEventStatus, rawEventStatus } from '../utils/eventStatus';
 import Skeleton from '../../../components/Skeleton';
 
 /**
@@ -16,6 +18,7 @@ const EventEditPage = () => {
   // Layout already fetched this event; reuse it instead of a second GET.
   const outletContext = useOutletContext();
   const layoutEvent = outletContext?.event;
+  const populatedEventIdRef = useRef(null);
 
   const [form, setForm] = useState({
     title: '',
@@ -30,7 +33,11 @@ const EventEditPage = () => {
     capacity: '',
     bannerUrl: '',
     isPublic: true,
+    // 'draft' | 'published', or '' for archived/cancelled/flagged events
+    // whose status must not be rewritten by an unrelated edit.
+    status: '',
   });
+  const [rawStatus, setRawStatus] = useState('');
 
   const [tiers, setTiers] = useState([{ name: 'Regular', price: '', quantity: '' }]);
   const [bannerFile, setBannerFile] = useState(null);
@@ -39,6 +46,7 @@ const EventEditPage = () => {
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState({});
+  const [deletedSoldTier, setDeletedSoldTier] = useState(false);
 
   const handleInputChange = useCallback((e) => {
     const { name, value, type, checked } = e.target;
@@ -56,11 +64,30 @@ const EventEditPage = () => {
 
   const removeTier = useCallback((idx) => {
     if (tiers.length <= 1) return;
+    const tier = tiers[idx];
+    const sold = tier?.sold_count ?? 0;
+    // Same flow as the Ticketing tab: deleting a tier with sales needs an
+    // explicit confirm here AND confirm_delete_sold_tiers on save, or the
+    // backend sync rejects the whole update with a 422.
+    const message = sold > 0
+      ? `'${tier.name || 'This tier'}' has ${sold} ticket(s) already sold. Deleting it stops future sales; sold tickets stay valid. Delete anyway?`
+      : 'Delete this tier? This cannot be undone.';
+    if (!window.confirm(message)) return;
+    if (sold > 0) setDeletedSoldTier(true);
     setTiers((prev) => prev.filter((_, i) => i !== idx));
-  }, [tiers.length]);
+  }, [tiers]);
 
   const updateTier = useCallback((idx, field, value) => {
     setTiers((prev) => prev.map((t, i) => (i === idx ? { ...t, [field]: value } : t)));
+    const errorKey = { name: 'tierName', price: 'tierPrice', quantity: 'tierQuantity' }[field];
+    if (errorKey) {
+      setErrors((prev) => {
+        if (!prev[`${errorKey}-${idx}`]) return prev;
+        const next = { ...prev };
+        delete next[`${errorKey}-${idx}`];
+        return next;
+      });
+    }
   }, []);
 
   const validateForm = useCallback(() => {
@@ -68,9 +95,9 @@ const EventEditPage = () => {
     if (!form.title.trim()) n.title = 'Event title is required';
     if (!form.startDate) n.startDate = 'Start date is required';
     if (form.capacity === '' || form.capacity == null || Number(form.capacity) < 0) n.capacity = 'Capacity is required (0 or more)';
-    tiers.forEach((t, i) => {
-      if (!t.name.trim()) n[`tierName-${i}`] = 'Tier name required';
-    });
+    // Price required > 0 (no free tiers); existing-tier quantity may be
+    // blank (= keep current stock), new-tier quantity required > 0.
+    Object.assign(n, validateEventTiers(tiers));
     setErrors(n);
     return Object.keys(n).length === 0;
   }, [form, tiers]);
@@ -92,11 +119,18 @@ const EventEditPage = () => {
         venueAddress: form.venueAddress,
         capacity: form.capacity ? Number(form.capacity) : null,
         isPublic: form.isPublic,
+        // Only draft/published are writable; omit for other states.
+        ...(form.status ? { status: form.status } : {}),
+        confirm_delete_sold_tiers: deletedSoldTier,
         ticketTiers: tiers.map((t) => ({
           id: t.id || undefined,
           name: t.name,
-          price: t.price === '' ? 0 : Number(t.price),
-          quantity: t.quantity === '' ? 0 : Number(t.quantity),
+          price: Number(t.price),
+          // Blank quantity on an existing tier = keep current stock:
+          // omit the key instead of sending 0 (zero stock / below sold).
+          ...(t.quantity === '' || t.quantity == null
+            ? {}
+            : { quantity: Number(t.quantity) }),
         })),
       });
       // Upload banner if a new file was selected
@@ -129,7 +163,7 @@ const EventEditPage = () => {
     } finally {
       setSaving(false);
     }
-  }, [validateForm, form, tiers, bannerFile, eventId, navigate]);
+  }, [validateForm, form, tiers, bannerFile, eventId, navigate, deletedSoldTier]);
 
   const handleArchive = useCallback(async () => {
     if (!window.confirm('Archive this event? This will hide it from listings.')) return;
@@ -171,7 +205,9 @@ const EventEditPage = () => {
       capacity: data.capacity != null ? String(data.capacity) : '',
       bannerUrl: data.banner_image_url || data.banner_url || data.bannerUrl || '',
       isPublic: data.is_public ?? data.isPublic ?? true,
+      status: editableEventStatus(data),
     });
+    setRawStatus(rawEventStatus(data));
     const apiTiers = data.ticket_tiers || data.ticketTiers || data.tiers;
     if (Array.isArray(apiTiers) && apiTiers.length) {
       setTiers(apiTiers.map((t) => ({
@@ -179,6 +215,7 @@ const EventEditPage = () => {
         name: t.name || '',
         price: t.price != null ? String(t.price) : '',
         quantity: t.quantity != null ? String(t.quantity) : t.available != null ? String(t.available) : '',
+        sold_count: t.sold_count ?? 0,
       })));
     }
   }, []);
@@ -187,7 +224,16 @@ const EventEditPage = () => {
     // Layout (OrganizerEventLayout) already loaded this event for the
     // header/tabs — populate from context, no duplicate request.
     if (layoutEvent && String(layoutEvent.id) === String(eventId)) {
-      populateForm(layoutEvent);
+      if (populatedEventIdRef.current === String(eventId)) {
+        // Layout event object changed after first populate (e.g. the
+        // layout Publish/Unpublish button): sync status only, never
+        // overwrite unsaved form/tier edits.
+        setForm((prev) => ({ ...prev, status: editableEventStatus(layoutEvent) }));
+        setRawStatus(rawEventStatus(layoutEvent));
+      } else {
+        populatedEventIdRef.current = String(eventId);
+        populateForm(layoutEvent);
+      }
       setLoading(false);
       return undefined;
     }
@@ -206,6 +252,7 @@ const EventEditPage = () => {
           setError('Event not found');
           return;
         }
+        populatedEventIdRef.current = String(eventId);
         populateForm(data);
       } catch (err) {
         if (cancelled) return;
@@ -292,6 +339,24 @@ const EventEditPage = () => {
                 <span className="text-sm font-medium text-[#333333]">Public Event</span>
               </div>
               <div>
+                <label htmlFor="event-status" className="block text-sm font-medium text-[#333333] mb-1">Status</label>
+                {form.status ? (
+                  <>
+                    <select id="event-status" name="status" value={form.status} onChange={handleInputChange} disabled={saving} className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2.5 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] focus:ring-2 focus:ring-[#FF6B6B]/20">
+                      <option value="draft">Draft — hidden from listings</option>
+                      <option value="published">Published — visible &amp; on sale</option>
+                    </select>
+                    <p className="mt-1 text-xs text-[#999999]">
+                      {form.status === 'draft'
+                        ? 'This event is a draft. Switch to Published and save to publish it.'
+                        : 'This event is published. Switch to Draft and save to unpublish it.'}
+                    </p>
+                  </>
+                ) : (
+                  <p className="py-2.5 text-sm text-[#999999] capitalize">{rawStatus || '—'} (not editable here)</p>
+                )}
+              </div>
+              <div>
                 <label className="block text-sm font-medium text-[#333333] mb-1">Start Date *</label>
                 <input name="startDate" type="date" value={form.startDate} onChange={handleInputChange} disabled={saving} className={`w-full rounded-lg border bg-white py-2.5 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B6B]/20 ${errors.startDate ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`} />
                 {errors.startDate && <p className="mt-1 text-xs text-[#FF6B6B]">{errors.startDate}</p>}
@@ -351,14 +416,21 @@ const EventEditPage = () => {
                     {errors[`tierName-${i}`] && <p className="mt-1 text-xs text-[#FF6B6B]">{errors[`tierName-${i}`]}</p>}
                   </div>
                   <div className="md:col-span-3">
-                    <label className="block text-xs font-medium text-[#333333] mb-1">Price</label>
-                    <input type="number" value={tier.price} onChange={(e) => updateTier(i, 'price', e.target.value)} disabled={saving} placeholder="25.00" className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] ${errors[`tierPrice-${i}`] ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`} />
+                    <label className="block text-xs font-medium text-[#333333] mb-1">Price *</label>
+                    <input type="number" min="0.01" step="0.01" value={tier.price} onChange={(e) => updateTier(i, 'price', e.target.value)} disabled={saving} placeholder="25.00" className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] ${errors[`tierPrice-${i}`] ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`} />
                     {errors[`tierPrice-${i}`] && <p className="mt-1 text-xs text-[#FF6B6B]">{errors[`tierPrice-${i}`]}</p>}
                   </div>
                   <div className="md:col-span-3">
-                    <label className="block text-xs font-medium text-[#333333] mb-1">Quantity</label>
-                    <input type="number" value={tier.quantity} onChange={(e) => updateTier(i, 'quantity', e.target.value)} disabled={saving} placeholder="100" className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] ${errors[`tierQuantity-${i}`] ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`} />
-                    {errors[`tierQuantity-${i}`] && <p className="mt-1 text-xs text-[#FF6B6B]">{errors[`tierQuantity-${i}`]}</p>}
+                    <label className="block text-xs font-medium text-[#333333] mb-1">Quantity{tier.id ? '' : ' *'}</label>
+                    <input type="number" min="1" value={tier.quantity} onChange={(e) => updateTier(i, 'quantity', e.target.value)} disabled={saving} placeholder={tier.id ? 'Leave blank to keep current stock' : '100'} className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] ${errors[`tierQuantity-${i}`] ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`} />
+                    {errors[`tierQuantity-${i}`] ? (
+                      <p className="mt-1 text-xs text-[#FF6B6B]">{errors[`tierQuantity-${i}`]}</p>
+                    ) : (
+                      <p className="mt-1 text-xs text-[#999999]">
+                        {tier.id ? 'Blank keeps current stock' : 'Initial stock'}
+                        {(tier.sold_count ?? 0) > 0 ? ` • ${tier.sold_count} sold` : ''}
+                      </p>
+                    )}
                   </div>
                   <div className="md:col-span-1 flex items-end">
                     <button type="button" onClick={() => removeTier(i)} disabled={saving || tiers.length <= 1} className="w-full rounded-lg border border-[#E3E4E6] bg-white py-2 text-xs font-medium text-[#FF6B6B] hover:bg-[#FF6B6B] hover:text-white disabled:opacity-40">Remove</button>

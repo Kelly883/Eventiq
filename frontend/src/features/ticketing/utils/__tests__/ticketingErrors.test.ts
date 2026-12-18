@@ -37,7 +37,6 @@ describe('mapTicketingErrors', () => {
 describe('ticketingService payload round-trip', () => {
   it('preserves purchase limits and omits quantity for existing tiers', async () => {
     const { api } = await import('../../../../lib/api');
-    // @ts-expect-error plain JS service
     const { ticketingService } = await import('../../services/ticketingService');
     await ticketingService.updateTicketTiers(
       7,
@@ -60,5 +59,27 @@ describe('ticketingService payload round-trip', () => {
     });
     expect(payload.tiers[0]).not.toHaveProperty('quantity');
     expect(payload.tiers[1].quantity).toBe(10);
+  });
+
+  it('sends explicit nulls to clear early-bird, tier image and description', async () => {
+    const { api } = await import('../../../../lib/api');
+    const { ticketingService } = await import('../../services/ticketingService');
+    const put = (api as unknown as { put: ReturnType<typeof vi.fn> }).put;
+    put.mockClear();
+    await ticketingService.updateTicketTiers(7, [{
+      id: 3, name: 'VIP', description: '', price: '5000', quantity: '50',
+      early_bird_price: null, early_bird_end_date: '', tier_image_url: '',
+    }]);
+    const payload = put.mock.calls[0][1];
+    // Keys present with null (omitting them preserved the stored values).
+    expect(payload.tiers[0]).toMatchObject({
+      description: null,
+      benefits_description: null,
+      early_bird_price: null,
+      early_bird_end_date: null,
+      tier_image_url: null,
+    });
+    expect(payload.tiers[0]).toHaveProperty('early_bird_price');
+    expect(payload.tiers[0]).toHaveProperty('tier_image_url');
   });
 });

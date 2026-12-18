@@ -17,8 +17,9 @@ const MapView = ({ events, onEventClick, className = '' }: MapViewProps) => {
     if (!mapRef.current || map) return;
 
     // Check if we have map coordinates for events
+    // EventResource sends latitude/longitude (decimal strings or numbers).
     const eventsWithCoords = events.filter(
-      (e) => (e as any).venue_latitude && (e as any).venue_longitude
+      (e) => e.latitude != null && e.longitude != null
     );
 
     if (eventsWithCoords.length === 0) return;
@@ -29,7 +30,7 @@ const MapView = ({ events, onEventClick, className = '' }: MapViewProps) => {
   }, [events, map]);
 
   const eventsWithCoords = events.filter(
-    (e) => (e as any).venue_latitude && (e as any).venue_longitude
+    (e) => e.latitude != null && e.longitude != null
   );
 
   if (eventsWithCoords.length === 0) {

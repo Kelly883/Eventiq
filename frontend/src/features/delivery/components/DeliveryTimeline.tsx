@@ -20,6 +20,8 @@ interface DeliveryAttempt {
   error?: string;
   /** Optional human-readable description */
   description?: string;
+  /** 1-based position, assigned by DeliveryTimeline when rendering */
+  attemptNumber?: number;
 }
 
 interface DeliveryTimelineItemProps {

@@ -1,12 +1,11 @@
 import React, { useCallback, useState } from 'react';
-import {
-  CartItemRow,
-  OrderConfirmation,
-  OrderSummary,
-  PaymentForm,
-  QRCodeDisplay,
-  TicketCard,
-} from '../components';
+// Direct imports: the '../components' barrel is plain JS (implicit any).
+import CartItemRow from '../components/CartItemRow';
+import OrderConfirmation from '../components/OrderConfirmation';
+import OrderSummary from '../components/OrderSummary';
+import PaymentForm from '../components/PaymentForm';
+import QRCodeDisplay from '../components/QRCodeDisplay';
+import TicketCard from '../components/TicketCard';
 
 type LogEntry = { name: string; payload: unknown };
 
@@ -16,7 +15,7 @@ declare global {
   }
 }
 
-function log(name: string, payload: unknown) {
+function log(name: string, payload?: unknown) {
   if (typeof window === 'undefined') return;
   window.__checkoutGalleryLog = window.__checkoutGalleryLog ?? [];
   window.__checkoutGalleryLog.push({ name, payload });

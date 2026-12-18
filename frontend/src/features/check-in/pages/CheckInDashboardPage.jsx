@@ -24,7 +24,10 @@ const CheckInDashboardPage = () => {
   const history = useOfflineSyncStore((state) => state.history);
   const isSyncing = useOfflineSyncStore((state) => state.isSyncing);
   const syncQueue = useOfflineSyncStore((state) => state.syncQueue);
+  const loadOfflineQueue = useOfflineSyncStore((state) => state.loadOfflineQueue);
   const clearSyncedHistory = useOfflineSyncStore((state) => state.clearSyncedHistory);
+  // Restore queued scans from encrypted IndexedDB (survives reload).
+  useEffect(() => { loadOfflineQueue(); }, [loadOfflineQueue]);
   // Mark first visit as completed after mount
   useEffect(() => {
     localStorage.setItem(CHECKIN_FIRST_VISIT_KEY, "true");

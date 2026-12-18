@@ -2,6 +2,7 @@ import React, { useState, useCallback, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { api, showToast } from '../../../lib/api';
 import { mapEventFormErrors } from '../utils/eventFormErrors';
+import { validateEventTiers } from '../utils/tierValidation';
 
 /**
  * Event Create Page — comprehensive form for creating a new event.
@@ -72,6 +73,15 @@ const EventCreatePage = () => {
 
   const updateTier = useCallback((index, field, value) => {
     setTiers((prev) => prev.map((t, i) => (i === index ? { ...t, [field]: value } : t)));
+    const errorKey = { name: 'tierName', price: 'tierPrice', quantity: 'tierQuantity' }[field];
+    if (errorKey) {
+      setErrors((prev) => {
+        if (!prev[`${errorKey}-${index}`]) return prev;
+        const next = { ...prev };
+        delete next[`${errorKey}-${index}`];
+        return next;
+      });
+    }
   }, []);
 
   const handleBannerChange = useCallback((e) => {
@@ -100,11 +110,9 @@ const EventCreatePage = () => {
     if (!form.startDate) newErrors.startDate = 'Start date is required';
     if (!form.startTime) newErrors.startTime = 'Start time is required';
     if (form.capacity === '' || form.capacity == null || Number(form.capacity) < 0) newErrors.capacity = 'Capacity is required (0 or more)';
-    tiers.forEach((t, i) => {
-      if (!t.name.trim()) newErrors[`tierName-${i}`] = 'Tier name required';
-      if (t.price !== '' && Number(t.price) < 0) newErrors[`tierPrice-${i}`] = 'Price cannot be negative';
-      if (t.quantity !== '' && Number(t.quantity) <= 0) newErrors[`tierQuantity-${i}`] = 'Quantity must be > 0';
-    });
+    // Price/quantity are required and must be > 0: blank must not coerce
+    // to a free (price 0) or zero-stock tier. See tierValidation.js.
+    Object.assign(newErrors, validateEventTiers(tiers));
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   }, [form, tiers]);
@@ -124,8 +132,8 @@ const EventCreatePage = () => {
     status,
     ticketTiers: tiers.map((t) => ({
       name: t.name,
-      price: t.price === '' ? 0 : Number(t.price),
-      quantity: t.quantity === '' ? 0 : Number(t.quantity),
+      price: Number(t.price),
+      quantity: Number(t.quantity),
     })),
   }), [form, tiers]);
 
@@ -435,10 +443,10 @@ const EventCreatePage = () => {
                     {errors[`tierName-${i}`] && <p className="mt-1 text-xs text-[#FF6B6B]">{errors[`tierName-${i}`]}</p>}
                   </div>
                   <div className="md:col-span-3">
-                    <label className="block text-xs font-medium text-[#333333] mb-1">Price</label>
+                    <label className="block text-xs font-medium text-[#333333] mb-1">Price *</label>
                     <input
                       type="number"
-                      min="0"
+                      min="0.01"
                       step="0.01"
                       value={tier.price}
                       onChange={(e) => updateTier(i, 'price', e.target.value)}
@@ -449,7 +457,7 @@ const EventCreatePage = () => {
                     {errors[`tierPrice-${i}`] && <p className="mt-1 text-xs text-[#FF6B6B]">{errors[`tierPrice-${i}`]}</p>}
                   </div>
                   <div className="md:col-span-3">
-                    <label className="block text-xs font-medium text-[#333333] mb-1">Quantity</label>
+                    <label className="block text-xs font-medium text-[#333333] mb-1">Quantity *</label>
                     <input
                       type="number"
                       min="1"

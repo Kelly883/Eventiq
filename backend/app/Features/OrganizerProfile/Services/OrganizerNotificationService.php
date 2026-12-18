@@ -3,43 +3,69 @@
 namespace App\Features\OrganizerProfile\Services;
 
 use App\Features\Checkout\Models\Order;
+use App\Mail\TicketSaleNotification;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 
 class OrganizerNotificationService
 {
     /**
-     * Send notification to organizer about successful payment.
+     * Notify the organizer about a successful payment (ticket sale)
+     * by queued email, honouring their ticketSales preference.
+     *
+     * Never logs buyer PII (the previous log-only placeholder logged
+     * the customer email); log lines carry ids only.
      */
     public function notifyPaymentSuccess(Order $order): void
     {
         $event = $order->event;
-        if (!$event) {
+        if (! $event) {
             Log::warning('OrganizerNotificationService: Order has no event', ['order_id' => $order->id]);
             return;
         }
 
         $organizer = $event->organizer;
-        if (!$organizer) {
+        if (! $organizer) {
             Log::warning('OrganizerNotificationService: Event has no organizer', ['event_id' => $event->id]);
             return;
         }
 
-        if (method_exists($organizer, 'wantsTicketSaleNotifications') && !$organizer->wantsTicketSaleNotifications()) {
+        if (method_exists($organizer, 'wantsTicketSaleNotifications') && ! $organizer->wantsTicketSaleNotifications()) {
             return;
         }
 
-        Log::info('OrganizerNotificationService: Payment success notification', [
-            'order_id' => $order->id,
-            'organizer_id' => $organizer->id,
-            'event_id' => $event->id,
-            'event_title' => $event->title,
-            'total_amount' => $order->total_amount,
-            'ticket_count' => $order->items->sum('quantity'),
-            'customer_email' => $order->user->email,
-        ]);
+        $recipient = $organizer->email ?: $organizer->user?->email;
+        if (! $recipient) {
+            Log::warning('OrganizerNotificationService: Organizer has no email for ticket-sale notification', [
+                'order_id' => $order->id,
+                'organizer_id' => $organizer->id,
+            ]);
+            return;
+        }
 
-        // In production, dispatch a job to send email/push notification
-        // This is a placeholder - the actual notification channel depends on
-        // what the organizer has configured (email, webhook, dashboard notification, etc.)
+        $ticketCount = (int) ($order->relationLoaded('items')
+            ? $order->items->sum('quantity')
+            : $order->items()->sum('quantity'));
+        if ($ticketCount < 1) {
+            $ticketCount = (int) $order->tickets()->count();
+        }
+
+        try {
+            Mail::to($recipient)->queue(new TicketSaleNotification(
+                eventTitle: (string) $event->title,
+                ticketCount: $ticketCount,
+                totalAmount: (string) $order->total_amount,
+                currency: strtoupper((string) ($order->currency ?: 'NGN')),
+                orderId: (string) $order->id,
+            ));
+        } catch (\Throwable $e) {
+            // Exception messages from mail transports can embed the
+            // recipient address; log the class + ids only.
+            Log::warning('OrganizerNotificationService: Failed to queue ticket-sale email', [
+                'order_id' => $order->id,
+                'organizer_id' => $organizer->id,
+                'exception' => $e::class,
+            ]);
+        }
     }
 }

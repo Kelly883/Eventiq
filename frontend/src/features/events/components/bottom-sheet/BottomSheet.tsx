@@ -9,7 +9,7 @@ interface BottomSheetProps {
 
 const BottomSheet = ({ eventId, onClose }: BottomSheetProps) => {
   const navigate = useNavigate();
-  const { event, isLoading, error } = useEvent(eventId as number);
+  const { event, isLoading, error } = useEvent(eventId);
   const [height, setHeight] = useState(0);
   const sheetRef = useRef<HTMLDivElement>(null);
 
@@ -90,37 +90,42 @@ const BottomSheet = ({ eventId, onClose }: BottomSheetProps) => {
         <div className="p-6 space-y-4" style={{ maxHeight: height > 0 ? height : undefined }}>
           <div>
             <p className="text-sm text-gray-500">Date:</p>
-            <p className="text-base">{event.date?.split('T')[0] || 'Date TBA'}</p>
+            <p className="text-base">{event.start_date?.split('T')[0] || 'Date TBA'}</p>
           </div>
           <div>
             <p className="text-sm text-gray-500">Venue:</p>
-            <p className="text-base">{event.venue?.name || 'Unknown venue'}</p>
+            <p className="text-base">{event.venue || event.venue_name || 'Unknown venue'}</p>
           </div>
           <div>
             <p className="text-sm text-gray-500">Time:</p>
             <p className="text-base">
-              {event.startTime?.split('T')[1] || 'TBA'} - {event.endTime?.split('T')[1] || 'TBA'}
+              {event.start_date?.split('T')[1]?.slice(0, 5) || 'TBA'} - {event.end_date?.split('T')[1]?.slice(0, 5) || 'TBA'}
             </p>
           </div>
           <div>
             <p className="text-sm text-gray-500">Organizer:</p>
-            <p className="text-base">{event.organizer?.name || 'Unknown organizer'}</p>
+            <p className="text-base">
+              {(typeof event.organizer === 'string' ? event.organizer : event.organizer?.name) ||
+                'Unknown organizer'}
+            </p>
           </div>
           <div>
             <p className="text-sm text-gray-500">Description:</p>
             <p className="text-base line-clamp-3">{event.description || 'No description available'}</p>
           </div>
-          {event.ticketTiers && event.ticketTiers.length > 0 && (
+          {event.ticket_tiers && event.ticket_tiers.length > 0 && (
             <div>
               <p className="text-sm text-gray-500">Ticket Options:</p>
               <div className="grid grid-cols-2 gap-2">
-                {event.ticketTiers.map((tier: any, index: number) => (
+                {event.ticket_tiers.map((tier, index) => (
                   <div
                     key={index}
                     className="border rounded p-3 hover:bg-slate-50 transition-colors"
                   >
                     <p className="font-medium">{tier.name || 'General'}</p>
-                    <p className="text-right">from €{tier.currentPrice?.toFixed(2) || 'Free'}</p>
+                    <p className="text-right">
+                      {tier.price ? `from ${tier.currency === 'NGN' || !tier.currency ? '₦' : tier.currency + ' '}${Number(tier.price).toFixed(2)}` : 'Free'}
+                    </p>
                   </div>
                 ))}
               </div>

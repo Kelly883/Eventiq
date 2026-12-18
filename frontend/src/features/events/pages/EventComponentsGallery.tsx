@@ -7,6 +7,13 @@ import EventGrid from '../components/EventGrid';
 import PricingWindow from '../components/PricingWindow';
 import OrganizerCard from '../components/OrganizerCard';
 import AvailabilityBadge from '../components/AvailabilityBadge';
+import type { Event, Organizer } from '../types/shared';
+
+declare global {
+  interface Window {
+    __componentGalleryLog?: LogEntry[];
+  }
+}
 
 type LogEntry = { timestamp: string; component: string; action: string; data?: unknown };
 
@@ -20,92 +27,179 @@ function log(component: string, action: string, data?: unknown) {
   console.log(`[${component}] ${action}`, data ?? '');
 }
 
-const mockEvent = {
+const galleryOrganizer = {
   id: 1,
-  title: 'Jazz Night Live at The Blue Note',
-  slug: 'jazz-night-live-blue-note',
-  start_datetime: '2026-12-15T19:00:00Z',
-  start_date: '2026-12-15T19:00:00Z',
-  category: 'Music',
-  venue_name: 'The Blue Note, New York',
-  venue: 'The Blue Note, New York',
-  banner_image_url: 'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?w=600&h=400&fit=crop',
-  image_url: 'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?w=600&h=400&fit=crop',
-  organizer: { name: 'Blue Note Entertainment', id: 1 },
-  ticket_price: 15000,
+  user_id: 1,
+  userId: '1',
+  displayName: 'Blue Note Entertainment',
+  bio: null,
+  avatarUrl: null,
+  email: null,
+  phone: null,
+  website: null,
+  socialLinks: null,
+  brandingColors: null,
+  timezone: null,
   currency: 'NGN',
-  tickets_remaining: 45,
-  capacity: 200,
-  total_capacity: 200,
-  ticket_tiers: [
-    { id: 1, name: 'VIP', price: 25000, currency: 'NGN', quantity: 50, sold_count: 10, available_count: 40, is_visible: true, is_sold_out: false },
-    { id: 2, name: 'General Admission', price: 15000, currency: 'NGN', quantity: 150, sold_count: 105, available_count: 45, is_visible: true, is_sold_out: false },
-  ],
-  rating: 4.5,
-  ratingCount: 128,
+  country: null,
+  verificationStatus: null,
+  paymentDefault: null,
+  commissionRate: null,
+  isPublic: true,
+  emailPublic: false,
+  phonePublic: false,
+  hideSocialLinks: false,
+  hideBrandingColors: false,
+  notificationPreferences: null,
+  totalEventsCreated: 0,
+  totalTicketsSold: 0,
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
+  deletedAt: null,
+} as Organizer;
+
+type GalleryTier = {
+  id: number;
+  name: string;
+  price: number;
+  quantity: number;
+  sold_count: number;
+  available_count: number;
 };
 
-const mockEvents = [
+function makeTier(tier: GalleryTier): Event['ticket_tiers'][number] {
+  return {
+    ...tier,
+    event_id: 1,
+    description: null,
+    min_purchase: 1,
+    max_purchase: null,
+    early_bird_price: null,
+    early_bird_end_date: null,
+    is_active: true,
+    sales_start_date: null,
+    sales_end_date: null,
+    benefits_description: null,
+    tier_image_url: null,
+    max_per_customer: null,
+    tier_order: 0,
+    status: 'published',
+    currency: 'NGN',
+    voucher_code: null,
+    sales_channel: null,
+    published_at: null,
+    created_by: null,
+    updated_by: null,
+    is_visible: true,
+    is_sold_out: tier.available_count <= 0,
+    allow_repurchase: true,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+  };
+}
+
+type GalleryEventInput = {
+  id: number;
+  title: string;
+  start?: string;
+  category?: string;
+  venue?: string;
+  banner?: string | null;
+  capacity?: number;
+  tiers?: GalleryTier[];
+  rating?: number;
+  ratingCount?: number;
+};
+
+// Full EventResource-shaped mock (snake_case); ticket_price /
+// tickets_remaining are the public-payload aggregates EventCard prefers.
+function makeEvent(input: GalleryEventInput): Event {
+  const tiers = (input.tiers ?? []).map(makeTier);
+  const remaining = tiers.reduce((sum, tier) => sum + (tier.available_count ?? 0), 0);
+  return {
+    id: input.id,
+    user_id: 1,
+    organizer_id: 1,
+    title: input.title,
+    description: 'Gallery mock event.',
+    banner_image_url:
+      input.banner === undefined
+        ? 'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?w=600&h=400&fit=crop'
+        : input.banner,
+    start_datetime: input.start ?? '2026-12-15T19:00:00Z',
+    end_datetime: '2026-12-15T23:00:00Z',
+    venue_name: input.venue ?? 'The Blue Note, New York',
+    venue_address: null,
+    latitude: null,
+    longitude: null,
+    capacity: input.capacity ?? 200,
+    status: 'published',
+    category: input.category ?? 'Music',
+    deleted_at: null,
+    ticket_tiers: tiers,
+    organizer: galleryOrganizer,
+    analyticsMetrics: null,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    rating: input.rating ?? 4.5,
+    ratingCount: input.ratingCount ?? 128,
+    ticket_price: tiers.length ? Math.min(...tiers.map((tier) => tier.price)) : null,
+    tickets_remaining: tiers.length ? remaining : null,
+  };
+}
+
+const mockEvent = makeEvent({
+  id: 1,
+  title: 'Jazz Night Live at The Blue Note',
+  tiers: [
+    { id: 1, name: 'VIP', price: 25000, quantity: 50, sold_count: 10, available_count: 40 },
+    { id: 2, name: 'General Admission', price: 15000, quantity: 150, sold_count: 105, available_count: 45 },
+  ],
+});
+
+const mockEvents: Event[] = [
   mockEvent,
-  {
-    ...mockEvent,
+  makeEvent({
     id: 2,
     title: 'Rock Fest 2026',
-    slug: 'rock-fest-2026',
-    start_datetime: '2026-11-20T20:00:00Z',
+    start: '2026-11-20T20:00:00Z',
     category: 'Festival',
-    venue_name: 'Mega Arena, Lagos',
     venue: 'Mega Arena, Lagos',
-    ticket_price: 50000,
-    tickets_remaining: 0,
     capacity: 5000,
-    total_capacity: 5000,
-    ticket_tiers: [
-      { id: 3, name: 'Early Bird', price: 30000, currency: 'NGN', quantity: 1000, sold_count: 1000, available_count: 0, is_visible: true, is_sold_out: true },
-      { id: 4, name: 'Regular', price: 50000, currency: 'NGN', quantity: 4000, sold_count: 4000, available_count: 0, is_visible: true, is_sold_out: true },
-    ],
     rating: 4.8,
     ratingCount: 542,
-  },
-  {
-    ...mockEvent,
+    tiers: [
+      { id: 3, name: 'Early Bird', price: 30000, quantity: 1000, sold_count: 1000, available_count: 0 },
+      { id: 4, name: 'Regular', price: 50000, quantity: 4000, sold_count: 4000, available_count: 0 },
+    ],
+  }),
+  makeEvent({
     id: 3,
     title: 'Tech Conference 2026',
-    slug: 'tech-conference-2026',
-    start_datetime: '2026-10-05T09:00:00Z',
+    start: '2026-10-05T09:00:00Z',
     category: 'Technology',
-    venue_name: 'Convention Center, San Francisco',
     venue: 'Convention Center, San Francisco',
-    ticket_price: 75000,
-    tickets_remaining: 200,
     capacity: 1000,
-    total_capacity: 1000,
-    ticket_tiers: [
-      { id: 5, name: 'Standard', price: 75000, currency: 'NGN', quantity: 800, sold_count: 600, available_count: 200, is_visible: true, is_sold_out: false },
-      { id: 6, name: 'Student', price: 25000, currency: 'NGN', quantity: 200, sold_count: 150, available_count: 50, is_visible: true, is_sold_out: false },
-    ],
     rating: 4.2,
     ratingCount: 89,
-  },
-  {
-    ...mockEvent,
+    tiers: [
+      { id: 5, name: 'Standard', price: 75000, quantity: 800, sold_count: 600, available_count: 200 },
+      { id: 6, name: 'Student', price: 25000, quantity: 200, sold_count: 150, available_count: 50 },
+    ],
+  }),
+  makeEvent({
     id: 4,
     title: 'Comedy Night',
-    slug: 'comedy-night',
-    start_datetime: '2026-12-01T20:00:00Z',
+    start: '2026-12-01T20:00:00Z',
     category: 'Comedy',
-    venue_name: 'Laugh Factory, LA',
     venue: 'Laugh Factory, LA',
-    ticket_price: 8000,
-    tickets_remaining: 12,
     capacity: 100,
-    total_capacity: 100,
-    ticket_tiers: [
-      { id: 7, name: 'General', price: 8000, currency: 'NGN', quantity: 100, sold_count: 88, available_count: 12, is_visible: true, is_sold_out: false },
-    ],
     rating: 4.6,
     ratingCount: 203,
-  },
+    tiers: [
+      { id: 7, name: 'General', price: 8000, quantity: 100, sold_count: 88, available_count: 12 },
+    ],
+  }),
 ];
 
 const mockCategories = [
@@ -211,19 +305,19 @@ export default function ComponentsGallery() {
             isFavorite={false}
           />
           <EventCard
-            event={{ ...mockEvent, id: 2, title: 'Rock Fest 2026', tickets_remaining: 0, capacity: 5000, currency: 'NGN', ticket_price: 50000 }}
+            event={mockEvents[1]}
             onClick={handleEventClick}
             onFavoriteToggle={(id) => log('EventCard', 'onFavoriteToggle', id)}
             isFavorite={true}
           />
           <EventCard
-            event={{ ...mockEvent, id: 3, title: 'Tech Conference 2026', tickets_remaining: 200, capacity: 1000, currency: 'NGN', ticket_price: 75000 }}
+            event={mockEvents[2]}
             onClick={handleEventClick}
             onFavoriteToggle={(id) => log('EventCard', 'onFavoriteToggle', id)}
           />
           <EventCard event={mockEvent} loading={true} />
-          <EventCard event={{ ...mockEvent, id: 4, title: 'Event with very long title that should truncate properly', tickets_remaining: 12, capacity: 100, currency: 'NGN', ticket_price: 8000 }} onClick={handleEventClick} />
-          <EventCard event={{ ...mockEvent, id: 5, title: 'Event without organizer', organizer: undefined, tickets_remaining: 50, capacity: 200, currency: 'NGN', ticket_price: 10000 }} onClick={handleEventClick} />
+          <EventCard event={makeEvent({ id: 4, title: 'Event with very long title that should truncate properly', capacity: 100, tiers: [{ id: 8, name: 'General', price: 8000, quantity: 100, sold_count: 88, available_count: 12 }] })} onClick={handleEventClick} />
+          <EventCard event={makeEvent({ id: 5, title: 'Event without banner image', banner: null, capacity: 200, tiers: [{ id: 9, name: 'General', price: 10000, quantity: 200, sold_count: 150, available_count: 50 }] })} onClick={handleEventClick} />
         </div>
       </section>
 
@@ -327,7 +421,7 @@ export default function ComponentsGallery() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 max-w-2xl">
           <PricingWindow pricing={mockPricing} currency="NGN" />
           <PricingWindow pricing={{ ...mockPricing, nextPrice: null, nextPriceChangeAt: null }} currency="NGN" />
-          <PricingWindow pricing={{ ...mockPricing, currency: 'USD', currentPrice: 150, nextPrice: 200 }} currency="USD" />
+          <PricingWindow pricing={{ ...mockPricing, currentPrice: 150, nextPrice: 200 }} currency="USD" />
         </div>
       </section>
 
@@ -389,7 +483,7 @@ export default function ComponentsGallery() {
           data-testid="component-cb-log"
           className="bg-slate-900 text-slate-300 text-xs rounded p-4 overflow-auto max-h-64 font-mono"
         >
-          {JSON.stringify((typeof window !== 'undefined' ? (window as any).__componentGalleryLog : []) ?? [], null, 2)}
+          {JSON.stringify((typeof window !== 'undefined' ? window.__componentGalleryLog : []) ?? [], null, 2)}
         </pre>
       </section>
     </div>

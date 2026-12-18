@@ -16,12 +16,19 @@ export default [
   },
   {
     // Service workers
-    files: ["public/firebase-messaging-sw.js"],
+    files: ["firebase-messaging-sw.template.js"],
     languageOptions: {
       ecmaVersion: 2020,
       globals: {
         ...globals.serviceworker,
         firebase: "readonly",
+        // Build-time placeholders substituted by vite.config.js
+        __FIREBASE_API_KEY__: "readonly",
+        __FIREBASE_AUTH_DOMAIN__: "readonly",
+        __FIREBASE_PROJECT_ID__: "readonly",
+        __FIREBASE_STORAGE_BUCKET__: "readonly",
+        __FIREBASE_MESSAGING_SENDER_ID__: "readonly",
+        __FIREBASE_APP_ID__: "readonly",
       },
     },
     rules: {
@@ -89,7 +96,7 @@ export default [
   {
     // JS/JSX files
     files: ["**/*.{js,jsx}"],
-    ignores: ["public/firebase-messaging-sw.js"],
+    ignores: ["firebase-messaging-sw.template.js"],
     languageOptions: {
       ecmaVersion: 2020,
       globals: globals.browser,

@@ -7,6 +7,39 @@ import react from '@vitejs/plugin-react'
 // permanent white page. This build-time gate makes the failure loud, early,
 // and fixable before anything is deployed.
 import path from 'path'
+import fs from 'fs'
+
+// Emits /firebase-messaging-sw.js from firebase-messaging-sw.template.js
+// with VITE_FIREBASE_* public client config injected at build time, so
+// no Firebase values are committed to the repo. Also serves it in dev.
+function firebaseServiceWorker(env) {
+  const render = () => {
+    const template = fs.readFileSync(
+      path.resolve(__dirname, 'firebase-messaging-sw.template.js'), 'utf8');
+    const values = {
+      __FIREBASE_API_KEY__: env.VITE_FIREBASE_API_KEY || '',
+      __FIREBASE_AUTH_DOMAIN__: env.VITE_FIREBASE_AUTH_DOMAIN || '',
+      __FIREBASE_PROJECT_ID__: env.VITE_FIREBASE_PROJECT_ID || '',
+      __FIREBASE_STORAGE_BUCKET__: env.VITE_FIREBASE_STORAGE_BUCKET || '',
+      __FIREBASE_MESSAGING_SENDER_ID__: env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
+      __FIREBASE_APP_ID__: env.VITE_FIREBASE_APP_ID || '',
+    };
+    return Object.entries(values).reduce(
+      (out, [key, value]) => out.split(key).join(JSON.stringify(value)), template);
+  };
+  return {
+    name: 'firebase-messaging-sw',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'firebase-messaging-sw.js', source: render() });
+    },
+    configureServer(server) {
+      server.middlewares.use('/firebase-messaging-sw.js', (req, res) => {
+        res.setHeader('Content-Type', 'application/javascript');
+        res.end(render());
+      });
+    },
+  };
+}
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
@@ -23,7 +56,7 @@ export default defineConfig(({ mode }) => {
         '@': path.resolve(__dirname, 'src')
       }
     },
-    plugins: [react({ jsxRuntime: 'automatic' })],
+    plugins: [react({ jsxRuntime: 'automatic' }), firebaseServiceWorker(env)],
   server: {
     port: 3000,
     host: '0.0.0.0',
@@ -77,7 +110,7 @@ export default defineConfig(({ mode }) => {
     environment: 'jsdom',
     globals: true,
     setupFiles: './tests/setup.ts',
-    include: ['**/*.test.{ts,tsx}'],
+    include: ['src/**/*.test.{ts,tsx}'], // scripts/*.test.ts are node:test files, run via `node --import tsx --test`
   }
   }
 })

@@ -27,12 +27,10 @@ const FilterBar: React.FC<FilterBarProps> = ({
     }
   }, [dateFrom, dateTo]);
 
-  const handleRiskChange = (value: FraudAlertFilters['risk_level']) => {
-    setRiskLevel(value);
-    onFilterChange({
-      ...filters,
-      risk_level: value === 'All' ? undefined : (value as FraudAlertFilters['risk_level']),
-    });
+  const handleRiskChange = (value: string) => {
+    const risk_level = value === 'All' ? undefined : (value as FraudAlertFilters['risk_level']);
+    setRiskLevel(risk_level);
+    onFilterChange({ ...filters, risk_level });
   };
 
   const handleDateChange = (from: string, to: string) => {
@@ -71,7 +69,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
           <select
             className="w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
             value={riskLevel ?? 'All'}
-            onChange={(e) => handleRiskChange(e.target.value as FraudAlertFilters['risk_level'])}
+            onChange={(e) => handleRiskChange(e.target.value)}
             aria-label="Filter by risk level"
           >
             <option value="All">All</option>

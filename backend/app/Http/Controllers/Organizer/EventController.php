@@ -310,7 +310,13 @@ class EventController extends Controller
                     // Handle ticket tiers if provided
                     if (array_key_exists('ticket_tiers', $validated)) {
                         $incomingTiers = $validated['ticket_tiers'] ?? [];
-                        $updatedTiers = $this->tierService->syncTiers($lockedEvent->id, $incomingTiers);
+                        $updatedTiers = $this->tierService->syncTiers(
+                            $lockedEvent->id,
+                            $incomingTiers,
+                            null,
+                            null,
+                            (bool) ($validated['confirm_delete_sold_tiers'] ?? false),
+                        );
                         $lockedEvent->setRelation('ticketTiers', $updatedTiers);
                     }
 

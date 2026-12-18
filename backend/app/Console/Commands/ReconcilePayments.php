@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\Log;
 class ReconcilePayments extends Command
 {
     protected $signature = 'payments:reconcile
-                            {--hours=24 : Look back this many hours}
+                            {--hours= : Look back this many hours (default: config payment.reconcile.lookback_hours)}
                             {--gateway= : Specific gateway (paystack|flutterwave), default both}
                             {--dry-run : Report only, make no changes}';
 
@@ -39,7 +39,12 @@ class ReconcilePayments extends Command
         PaystackService $paystack,
         FlutterwaveService $flutterwave,
     ): int {
-        $hours = (int) $this->option('hours');
+        $hours = $this->option('hours') !== null && $this->option('hours') !== ''
+            ? (int) $this->option('hours')
+            : (int) config('payment.reconcile.lookback_hours', 720);
+        if ($hours < 1) {
+            $hours = (int) config('payment.reconcile.lookback_hours', 720);
+        }
         $gateway = $this->option('gateway');
         $dryRun = $this->option('dry-run');
 

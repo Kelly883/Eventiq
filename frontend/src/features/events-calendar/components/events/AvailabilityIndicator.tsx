@@ -3,24 +3,30 @@ import { AVAILABILITY_COLORS, AvailabilityStatus } from '../../utils/dateConstan
 
 const ICONS: Record<AvailabilityStatus, string> = {
   available: '✓',
-  low: '⚠',
+  low_stock: '⚠',
   sold_out: '✗',
+  unavailable: '—',
+  low: '⚠',
 };
 
 const AvailabilityIndicator = ({
   availability = 'available',
   ticketsRemaining,
 }: {
-  availability: 'available' | 'low' | 'sold_out';
+  // CalendarEventResource availability_status, plus the legacy 'low'
+  // alias the events browse card still passes.
+  availability: AvailabilityStatus;
   ticketsRemaining?: number;
 }) => {
   const color = AVAILABILITY_COLORS[availability] ?? AVAILABILITY_COLORS.available;
   const label =
     availability === 'available'
       ? `${ticketsRemaining ?? 0} tickets remaining`
-      : availability === 'low'
-      ? `${ticketsRemaining ?? 'few'} tickets remaining`
-      : 'Sold Out';
+      : availability === 'low_stock' || availability === 'low'
+        ? `${ticketsRemaining ?? 'few'} tickets remaining`
+        : availability === 'unavailable'
+          ? 'Tickets unavailable'
+          : 'Sold Out';
 
   return (
     <span

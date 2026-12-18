@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React from 'react';
 import { formatCurrency } from '../../../lib/currencyUtils';
 
 interface CartItem {
@@ -17,6 +17,8 @@ interface CartItemRowProps {
   quantity: number;
   onQuantityChange: (newQuantity: number) => void;
   onRemove: () => void;
+  /** Disables quantity controls while a cart update is in flight. */
+  isLoading?: boolean;
 }
 
 const buttonBase =
@@ -45,9 +47,6 @@ const CartItemRow: React.FC<CartItemRowProps> = ({
     onQuantityChange(quantity - 1);
   };
 
-  const isLoadingRef = useRef(isLoading);
-  isLoadingRef.current = isLoading;
-
   const lineTotal = quantity * item.unitPrice;
   const currency = item.currency || 'USD';
 
@@ -70,10 +69,10 @@ const CartItemRow: React.FC<CartItemRowProps> = ({
       <div className="flex items-center gap-2">
         <button
           onClick={handleDecrement}
-          disabled={quantity <= 1 || isLoadingRef.current}
+          disabled={quantity <= 1 || isLoading}
           aria-label={`Decrease ${item.tierName} quantity`}
           aria-controls="cart-item-quantity"
-          className={getDecrementClass(quantity, isLoadingRef.current)}
+          className={getDecrementClass(quantity, isLoading)}
         >
           -
         </button>
@@ -87,10 +86,10 @@ const CartItemRow: React.FC<CartItemRowProps> = ({
         </span>
         <button
           onClick={handleIncrement}
-          disabled={isLoadingRef.current}
+          disabled={isLoading}
           aria-label={`Increase ${item.tierName} quantity`}
           aria-controls="cart-item-quantity"
-          className={getIncrementClass(quantity, isLoadingRef.current)}
+          className={getIncrementClass(quantity, isLoading)}
         >
           +
         </button>

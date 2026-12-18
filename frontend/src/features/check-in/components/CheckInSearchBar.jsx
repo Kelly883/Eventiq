@@ -1,36 +1,95 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import EmptyState from '../../../components/EmptyState';
+import { api } from '../../../lib/api';
 import { useOfflineSyncStore } from '../../offline/services/offlineSyncStore';
+import { offlineTicketStore } from '../../offline/services/offlineTicketStore';
 
-export const CheckInSearchBar = ({ eventId = 1 }) => {
+/**
+ * Attendee lookup wired to the real search endpoint
+ * (GET /venue/check-ins/search, same as CheckInSearchPage). Offline, it
+ * searches the synced ticket cache instead. No mock attendees.
+ */
+export const CheckInSearchBar = ({ eventId = null }) => {
   const [query, setQuery] = useState('');
+  const [results, setResults] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [searched, setSearched] = useState(false);
   const enqueueScan = useOfflineSyncStore((state) => state.enqueueScan);
+  const requestSeq = useRef(0);
 
-  const mockAttendees = [
-    { name: 'Diana Prince', ticketCode: 'TCK-SUM-2291', status: 'Purchased' },
-    { name: 'Arthur Curry', ticketCode: 'TCK-SUM-8841', status: 'Purchased' },
-    { name: 'Victor Stone', ticketCode: 'TCK-SUM-1192', status: 'Checked In' },
-    { name: 'Barry Allen', ticketCode: 'TCK-SUM-7761', status: 'Purchased' },
-  ];
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2) {
+      setResults([]);
+      setSearched(false);
+      setError('');
+      return undefined;
+    }
+    const seq = ++requestSeq.current;
+    const timer = setTimeout(async () => {
+      setLoading(true);
+      setError('');
+      try {
+        let found;
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          const normalized = q.toLowerCase();
+          const candidates = eventId
+            ? await offlineTicketStore.getTicketsByEventId(eventId)
+            : await offlineTicketStore.getTickets();
+          found = candidates
+            .filter((t) =>
+              [t.ticket_code, t.attendeeName, t.qrCodeData]
+                .some((v) => String(v ?? '').toLowerCase().includes(normalized)))
+            .map((t) => ({
+              id: t.id,
+              eventId: t.event_id,
+              ticketId: t.ticket_code,
+              attendeeName: t.attendeeName,
+              qrCodeData: t.qrCodeData,
+              checkedInAt: t.checkedInAt,
+            }));
+        } else {
+          const response = await api.get('/venue/check-ins/search', {
+            params: { q, event_id: eventId || undefined },
+          });
+          found = response.data?.results || [];
+        }
+        if (requestSeq.current === seq) {
+          setResults(found);
+          setSearched(true);
+        }
+      } catch (err) {
+        if (requestSeq.current === seq) {
+          setResults([]);
+          setSearched(true);
+          setError(err?.response?.data?.message || 'Search failed. Please try again.');
+        }
+      } finally {
+        if (requestSeq.current === seq) setLoading(false);
+      }
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [query, eventId]);
 
-  const filteredAttendees = query
-    ? mockAttendees.filter(
-        (a) =>
-          a.name.toLowerCase().includes(query.toLowerCase()) ||
-          a.ticketCode.toLowerCase().includes(query.toLowerCase())
-      )
-    : [];
-
-  const handleManualCheckIn = (code) => {
-    enqueueScan(code, eventId);
-    setQuery('');
+  const handleManualCheckIn = async (attendee) => {
+    const code = attendee.qrCodeData || attendee.ticketId;
+    if (!code) return;
+    const result = await enqueueScan(code, eventId ?? attendee.eventId ?? null);
+    setNotice(result.message);
+    if (result.status === 'queued') {
+      setResults((prev) => prev.map((r) => (
+        r.id === attendee.id ? { ...r, checkedInAt: r.checkedInAt || new Date().toISOString() } : r
+      )));
+    }
   };
 
   return (
     <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
       <h3 className="text-base font-bold text-slate-800 mb-2">Attendee Lookup List</h3>
       <p className="text-xs text-slate-500 mb-4 leading-relaxed">
-        Search for ticket holders by name or ticket code to manually complete check-ins.
+        Search for ticket holders by name, email, or ticket code to manually complete check-ins.
       </p>
 
       <div className="relative mb-5">
@@ -44,23 +103,35 @@ export const CheckInSearchBar = ({ eventId = 1 }) => {
         <span className="absolute left-3.5 top-3.5 text-slate-400 text-sm">🔍</span>
       </div>
 
-      {query && filteredAttendees.length > 0 && (
+      {notice && (
+        <div role="status" className="mb-4 p-3 text-xs font-bold rounded-lg bg-indigo-50 border border-indigo-100 text-indigo-700">
+          {notice}
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="mb-4 p-3 text-xs font-bold rounded-lg bg-rose-50 border border-rose-100 text-rose-700">
+          {error}
+        </div>
+      )}
+      {loading && <div className="text-center py-6 text-xs text-slate-400">Searching…</div>}
+
+      {!loading && results.length > 0 && (
         <div className="border border-slate-100 rounded-xl overflow-hidden divide-y divide-slate-100 animate-fadeIn">
-          {filteredAttendees.map((a) => (
-            <div key={a.ticketCode} className="p-4 flex items-center justify-between hover:bg-slate-50 transition-all">
+          {results.map((a) => (
+            <div key={a.id} className="p-4 flex items-center justify-between hover:bg-slate-50 transition-all">
               <div>
-                <span className="font-bold text-slate-800 text-sm block">{a.name}</span>
-                <span className="text-xs font-mono text-slate-400">{a.ticketCode}</span>
+                <span className="font-bold text-slate-800 text-sm block">{a.attendeeName || 'Unknown attendee'}</span>
+                <span className="text-xs font-mono text-slate-400">{a.ticketId || a.qrCodeData}</span>
               </div>
               <div className="flex items-center gap-3">
                 <span className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider ${
-                  a.status === 'Checked In' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' : 'bg-slate-100 text-slate-500'
+                  a.checkedInAt ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' : 'bg-slate-100 text-slate-500'
                 }`}>
-                  {a.status}
+                  {a.checkedInAt ? 'Checked In' : 'Not Checked In'}
                 </span>
-                {a.status !== 'Checked In' && (
+                {!a.checkedInAt && (
                   <button
-                    onClick={() => handleManualCheckIn(a.ticketCode)}
+                    onClick={() => handleManualCheckIn(a)}
                     className="px-3 py-1 bg-indigo-50 hover:bg-indigo-600 text-indigo-600 hover:text-white font-bold text-xs rounded border border-indigo-100 transition-all cursor-pointer"
                   >
                     Check In
@@ -72,7 +143,7 @@ export const CheckInSearchBar = ({ eventId = 1 }) => {
         </div>
       )}
 
-      {query && filteredAttendees.length === 0 && (
+      {!loading && searched && results.length === 0 && !error && (
         <EmptyState
           icon="🎫"
           title="No attendees found"

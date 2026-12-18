@@ -18,8 +18,8 @@ use Illuminate\Support\Facades\DB;
  * entry plus an immutable calculation with line items.
  *
  * Earnings definition (exact):
- * - Gross: SUM(orders.total_amount) for orders with status
- *   'completed' on the organizer's events, created on/before the
+ * - Gross: SUM(orders.total_amount) for non-soft-deleted orders
+ *   with status 'completed' on the organizer's events, created on/before the
  *   period end, not already included in a previous (non-cancelled)
  *   settlement's items. With carry-forward (default), unsettled
  *   orders from before the period start are included — that is how
@@ -79,6 +79,7 @@ class SettlementService
             ->join('events', 'events.id', '=', 'orders.event_id')
             ->where('events.organizer_id', $organizer->id)
             ->where('orders.status', 'completed')
+            ->whereNull('orders.deleted_at')
             ->where('orders.created_at', '<=', $periodEnd)
             ->when(!$carryForward, fn ($q) => $q->where('orders.created_at', '>=', $periodStart))
             ->when($settledOrderIds, fn ($q) => $q->whereNotIn('orders.id', $settledOrderIds))

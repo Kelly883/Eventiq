@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../../lib/api';
 import EventCard from '../components/EventCard';
 
 const CategoryBrowsePage = () => {
+  const navigate = useNavigate();
   const { categoryId } = useParams();
   const department = categoryId || '';
 
@@ -73,17 +74,17 @@ const CategoryBrowsePage = () => {
         <div className="mb-6">
           <h2 className="text-sm font-medium text-slate-500 mb-2">Browse other categories</h2>
           <div className="flex flex-wrap gap-2">
-            {categories.map((name) => (
+            {categories.map((cat) => (
               <Link
-                key={name}
-                to={`/events?category=${encodeURIComponent(name)}`}
+                key={cat.id}
+                to={`/events?category=${encodeURIComponent(cat.slug)}`}
                 className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-md border text-xs font-medium transition-colors ${
-                  name === department
+                  cat.slug === department
                     ? 'border-indigo-600 text-indigo-600 bg-indigo-50'
                     : 'border-slate-200 text-slate-500 hover:border-slate-400 hover:text-slate-700'
                 }`}
               >
-                {name}
+                {cat.name}
               </Link>
             ))}
           </div>
@@ -109,7 +110,7 @@ const CategoryBrowsePage = () => {
         ) : events.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
             {events.map((event) => (
-              <EventCard key={event.id} event={event} />
+              <EventCard key={event.id} event={event} onClick={(e) => navigate(`/events/${e.id}`)} />
             ))}
           </div>
         ) : (

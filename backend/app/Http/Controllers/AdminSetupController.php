@@ -4,45 +4,54 @@ namespace App\Http\Controllers;
 
 use App\Models\Role;
 use App\Models\User;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 
 class AdminSetupController extends Controller
 {
     /**
+     * Every spelling of an administrative role that exists in this
+     * codebase (role column, role_id and the role_user pivot are all
+     * sources of truth in different subsystems). A superadmin must
+     * count toward the bootstrap limit exactly like an admin —
+     * otherwise a platform whose only privileged account is a
+     * superadmin would still expose first-admin registration.
+     */
+    private const ADMIN_ROLE_NAMES = ['admin', 'superadmin', 'super_admin', 'super-admin'];
+
+    /** Cache lock serialising concurrent bootstrap attempts. */
+    private const BOOTSTRAP_LOCK = 'admin-setup:bootstrap';
+
+    /**
      * GET /api/auth/admin-setup
      *
-     * Returns whether the platform still needs initial admin bootstrap.
-     * Always returns 200 with `{ "required": true|false }` so the frontend
-     * can decide whether to show the setup page without leaking state via
-     * status codes.
+     * Returns only whether the platform still needs initial admin
+     * bootstrap — no counts or limits, which would leak how many
+     * privileged accounts exist. The frontend needs nothing else.
+     * Throttled via the admin-setup-check limiter (routes/api.php).
      */
     public function index(Request $request): JsonResponse
     {
-        $adminCount = User::whereHas('roles', function ($q) {
-            $q->where('name', 'admin');
-        })
-            ->orWhere('role', 'admin')
-            ->count();
-
-        $maxAdmins = config('eventiq.admin_limit', 1);
-
         return response()->json([
-            'required' => $adminCount < $maxAdmins,
-            'admin_count' => $adminCount,
-            'max_admins' => $maxAdmins,
+            'required' => $this->adminCount() < $this->maxAdmins(),
         ]);
     }
 
     /**
      * POST /api/auth/admin-setup
      *
-     * One-time bootstrap endpoint: creates the first platform administrator.
-     * After any admin exists, this endpoint always returns 404 to prevent
-     * discovery/abuse (same generic response regardless of whether an admin
-     * already exists).
+     * One-time bootstrap endpoint: creates the first platform
+     * administrator(s), up to config('setup.admin_limit'). Once the
+     * limit is reached it returns a generic 404. If
+     * ADMIN_SETUP_TOKEN is configured, the caller must also present
+     * it via the X-Admin-Setup-Token header or a setup_token body
+     * field; a missing/wrong token gets the same generic 404 so the
+     * gate itself is not discoverable.
      */
     public function store(Request $request): JsonResponse
     {
@@ -56,18 +65,12 @@ class AdminSetupController extends Controller
 
         RateLimiter::hit($limiterKey, 3600);
 
-        $adminCount = User::whereHas('roles', function ($q) {
-            $q->where('name', 'admin');
-        })
-            ->orWhere('role', 'admin')
-            ->count();
+        if (! $this->setupTokenAccepted($request)) {
+            return $this->limitReachedResponse();
+        }
 
-        $maxAdmins = config('eventiq.admin_limit', 1);
-
-        if ($adminCount >= $maxAdmins) {
-            return response()->json([
-                'message' => 'Maximum administrator accounts reached. The platform allows a maximum of ' . $maxAdmins . ' administrator accounts.',
-            ], 404);
+        if ($this->adminCount() >= $this->maxAdmins()) {
+            return $this->limitReachedResponse();
         }
 
         $validated = $request->validate([
@@ -86,21 +89,50 @@ class AdminSetupController extends Controller
             ], 422);
         }
 
-        $adminRole = Role::firstOrCreate(
-            ['name' => 'admin'],
-            ['description' => 'Administrator', 'isSystemRole' => true]
-        );
+        try {
+            // Atomic guard against the check-then-create race: two
+            // concurrent requests could both pass the count check
+            // above. The cache lock serialises bootstrap attempts,
+            // and inside it the count is re-checked in a transaction
+            // that also row-locks the admin role, so creators on
+            // separate pods sharing one database still serialise on
+            // Postgres even if their cache stores differ.
+            $user = Cache::lock(self::BOOTSTRAP_LOCK, 10)->block(3, function () use ($validated) {
+                return DB::transaction(function () use ($validated) {
+                    $adminRole = Role::firstOrCreate(
+                        ['name' => 'admin'],
+                        ['description' => 'Administrator', 'isSystemRole' => true]
+                    );
+                    Role::where('id', $adminRole->id)->lockForUpdate()->first();
 
-        $user = User::unguarded(fn () => User::create([
-            'name' => $validated['name'],
-            'email' => $validated['email'],
-            'passwordHash' => Hash::make($validated['password']),
-            'role' => 'admin',
-            'emailVerified' => true,
-            'status' => 'active',
-        ]));
+                    if ($this->adminCount() >= $this->maxAdmins()) {
+                        return null;
+                    }
 
-        $user->roles()->syncWithoutDetaching([$adminRole->id]);
+                    $user = User::unguarded(fn () => User::create([
+                        'name' => $validated['name'],
+                        'email' => $validated['email'],
+                        'passwordHash' => Hash::make($validated['password']),
+                        'role' => 'admin',
+                        'role_id' => $adminRole->id,
+                        'emailVerified' => true,
+                        'status' => 'active',
+                    ]));
+
+                    $user->roles()->syncWithoutDetaching([$adminRole->id]);
+
+                    return $user;
+                });
+            });
+        } catch (LockTimeoutException) {
+            return response()->json([
+                'message' => 'Too many attempts. Please try again later.',
+            ], 429);
+        }
+
+        if ($user === null) {
+            return $this->limitReachedResponse();
+        }
 
         return response()->json([
             'message' => 'Administrator account created successfully. You may now sign in.',
@@ -111,5 +143,47 @@ class AdminSetupController extends Controller
                 'role' => $user->role,
             ],
         ], 201);
+    }
+
+    /** Distinct users holding any admin/superadmin variant, any source. */
+    private function adminCount(): int
+    {
+        return User::query()
+            ->where(function ($query) {
+                $query->whereIn('role', self::ADMIN_ROLE_NAMES)
+                    ->orWhereHas('roles', fn ($q) => $q->whereIn('roles.name', self::ADMIN_ROLE_NAMES))
+                    ->orWhereHas('roleRelation', fn ($q) => $q->whereIn('roles.name', self::ADMIN_ROLE_NAMES));
+            })
+            ->count();
+    }
+
+    private function maxAdmins(): int
+    {
+        // Canonical home is config/setup.php; config/app.php carried
+        // admin_limit historically (the controller used to read a
+        // non-existent config('eventiq.admin_limit'), so ADMIN_LIMIT
+        // was silently ignored), so honour it as a fallback.
+        $limit = config('setup.admin_limit', config('app.admin_limit', 1));
+
+        return max(0, (int) $limit);
+    }
+
+    private function setupTokenAccepted(Request $request): bool
+    {
+        $expected = config('setup.setup_token');
+        if (! is_string($expected) || $expected === '') {
+            return true;
+        }
+
+        $provided = $request->header('X-Admin-Setup-Token') ?? $request->input('setup_token');
+
+        return is_string($provided) && hash_equals($expected, $provided);
+    }
+
+    private function limitReachedResponse(): JsonResponse
+    {
+        return response()->json([
+            'message' => 'Maximum administrator accounts reached. The platform allows a maximum of ' . $this->maxAdmins() . ' administrator accounts.',
+        ], 404);
     }
 }

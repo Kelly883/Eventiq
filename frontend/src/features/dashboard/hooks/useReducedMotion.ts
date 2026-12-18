@@ -7,14 +7,22 @@ export function useReducedMotion(): boolean {
     if (typeof window === 'undefined') return;
 
     const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-    setReduced(mediaQuery.matches);
+    // Saved accessibility preference (data-reduced-motion on <html>) wins
+    // alongside the OS setting.
+    const prefReduced = () => document.documentElement?.dataset.reducedMotion === 'true';
+    setReduced(mediaQuery.matches || prefReduced());
 
     const handler = (event: MediaQueryListEvent) => {
-      setReduced(event.matches);
+      setReduced(event.matches || prefReduced());
     };
+    const prefHandler = () => setReduced(mediaQuery.matches || prefReduced());
 
     mediaQuery.addEventListener('change', handler);
-    return () => mediaQuery.removeEventListener('change', handler);
+    window.addEventListener('eventiq:accessibility-changed', prefHandler);
+    return () => {
+      mediaQuery.removeEventListener('change', handler);
+      window.removeEventListener('eventiq:accessibility-changed', prefHandler);
+    };
   }, []);
 
   return reduced;

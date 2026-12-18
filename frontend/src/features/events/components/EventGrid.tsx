@@ -83,7 +83,7 @@ const EventGrid = ({ events, isLoading, hasMore, onLoadMore, onEventClick }: Eve
               <h3 className="text-sm font-medium text-gray-700 line-clamp-1">
                 {event.title.length > 30 ? event.title.slice(0, 30) + '...' : event.title}
               </h3>
-              <p className="text-xs text-gray-500">{event.venue?.name || 'Unknown venue'}</p>
+              <p className="text-xs text-gray-500">{event.venue_name || event.venue || 'Unknown venue'}</p>
             </div>
           ))}
         </div>

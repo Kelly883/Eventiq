@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, showToast } from '../../../lib/api';
 import PaymentPageHeader from '../components/PaymentPageHeader';
+import SavedPaymentMethodCard from '../components/SavedPaymentMethodCard';
 
 const GATEWAYS = [
   {
@@ -14,37 +15,6 @@ const GATEWAYS = [
     badgeClass: 'bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-200',
   },
 ];
-
-const TYPE_LABELS = {
-  card: 'Card',
-  bank_transfer: 'Bank transfer',
-  ussd: 'USSD',
-  qr: 'QR',
-  mobile_money: 'Mobile money',
-};
-
-const gatewayLabel = (gateway) => {
-  const match = GATEWAYS.find((g) => g.gateway === gateway);
-  return match ? match.label : (gateway ?? 'Unknown');
-};
-
-const formatMethod = (method) => {
-  const typeLabel = TYPE_LABELS[method.type] ?? method.type ?? 'Payment method';
-  let primary = typeLabel;
-  let secondary = null;
-
-  if (method.type === 'card') {
-    const brand = method.brand ? `${method.brand} ` : '';
-    primary = brand + (method.lastFour ? `•••• ${method.lastFour}` : typeLabel);
-    if (method.expiryMonth && method.expiryYear) {
-      secondary = `Expires ${String(method.expiryMonth).padStart(2, '0')}/${method.expiryYear}`;
-    }
-  } else if (method.lastFour) {
-    primary = `${typeLabel} · ${method.lastFour}`;
-  }
-
-  return { primary, secondary };
-};
 
 export default function PaymentMethodsPage() {
   const [methods, setMethods] = useState([]);
@@ -116,8 +86,9 @@ export default function PaymentMethodsPage() {
       <div className="rounded-xl border border-slate-200 bg-white p-5 mb-6">
         <h3 className="text-sm font-semibold text-slate-900">Supported gateways</h3>
         <p className="mt-1 text-xs text-slate-500">
-          Eventiq accepts payments through Paystack and Flutterwave. New cards, bank transfers, and mobile
-          money methods are saved automatically when you pay at checkout.
+          Eventiq accepts payments through Paystack and Flutterwave. A method is only saved when you
+          tick “Save this payment method” at checkout. Methods marked “Ready to pay” can be charged
+          in one click; “Display only” methods cannot be charged and must be re-saved at checkout.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           {GATEWAYS.map((g) => (
@@ -148,60 +119,36 @@ export default function PaymentMethodsPage() {
         </div>
       ) : methods.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
-          No saved payment methods yet. Cards and payment options you use at checkout will appear here.
+          No saved payment methods yet. Tick “Save this payment method” at checkout and it will appear here.
         </div>
       ) : (
         <ul className="space-y-3" aria-label="Saved payment methods">
           {methods.map((method) => {
-            const { primary, secondary } = formatMethod(method);
             const isBusy = busyId === method.id;
+            const chargeable = method.chargeable === true && !method.isExpired;
             return (
-              <li key={method.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <span
-                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${
-                        GATEWAYS.find((g) => g.gateway === method.gateway)?.badgeClass ?? 'bg-slate-100 text-slate-700 ring-slate-200'
-                      }`}
-                    >
-                      {gatewayLabel(method.gateway)}
-                    </span>
-                    <div>
-                      <div className="text-sm font-semibold text-slate-900">{primary}</div>
-                      {secondary && <div className="text-xs text-slate-500">{secondary}</div>}
-                    </div>
-                    {method.isDefault && (
-                      <span className="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
-                        Default
-                      </span>
-                    )}
-                    {method.isExpired && (
-                      <span className="inline-flex items-center rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700 ring-1 ring-inset ring-amber-200">
-                        Expired
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {!method.isDefault && (
-                      <button
-                        type="button"
-                        onClick={() => handleSetDefault(method.id)}
-                        disabled={isBusy}
-                        className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50 transition-colors"
-                      >
-                        Set as default
-                      </button>
-                    )}
+              <li key={method.id}>
+                <SavedPaymentMethodCard method={method}>
+                  {!method.isDefault && (
                     <button
                       type="button"
-                      onClick={() => handleRemove(method.id)}
-                      disabled={isBusy}
-                      className="rounded-lg px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50 transition-colors"
+                      onClick={() => handleSetDefault(method.id)}
+                      disabled={isBusy || !chargeable}
+                      title={chargeable ? undefined : 'Only a chargeable method can be your default'}
+                      className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50 transition-colors"
                     >
-                      Remove
+                      Set as default
                     </button>
-                  </div>
-                </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleRemove(method.id)}
+                    disabled={isBusy}
+                    className="rounded-lg px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50 transition-colors"
+                  >
+                    Remove
+                  </button>
+                </SavedPaymentMethodCard>
               </li>
             );
           })}

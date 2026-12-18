@@ -21,6 +21,11 @@ export interface QueuedCheckIn {
   retryCount: number;
 }
 
+export interface EnqueueScanResult {
+  status: 'queued' | 'duplicate' | 'already-checked-in';
+  message: string;
+}
+
 interface OfflineCheckInStoreState {
   queue: QueuedCheckIn[];
   history: QueuedCheckIn[];
@@ -34,7 +39,7 @@ interface OfflineCheckInStoreState {
   
   // Actions
   setOnlineStatus: (isOnline: boolean) => void;
-  enqueueScan: (ticketCode: string, eventId: number | string) => Promise<void>;
+  enqueueScan: (ticketCode: string, eventId: number | string | null) => Promise<EnqueueScanResult>;
   syncQueue: () => Promise<void>;
   syncTickets: () => Promise<void>;
   clearSyncedHistory: () => void;
@@ -101,18 +106,45 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
       loadOfflineQueue: async () => {
         const checkins = await indexedDbStore.getAllCheckIns();
         if (checkins && checkins.length > 0) {
-          set({ queue: checkins });
+          // Merge with in-memory queue (dedupe by id) instead of replacing.
+          set((state) => {
+            const known = new Set(state.queue.map((q) => q.id));
+            return { queue: [...state.queue, ...checkins.filter((c) => !known.has(c.id))] };
+          });
+          if (get().isOnline) get().syncQueue();
         }
       },
 
       enqueueScan: async (ticketCode, eventId) => {
+        const code = String(ticketCode).trim();
+        const sameTicket = (q: QueuedCheckIn) =>
+          q.ticketCode === code && String(q.eventId ?? '') === String(eventId ?? '');
+        // Same-device dedupe: already queued or already synced here.
+        if (get().queue.some(sameTicket)) {
+          return { status: 'duplicate' as const, message: 'Already queued on this device — not scanned twice.' };
+        }
+        if (get().history.some((h) => sameTicket(h) && h.status === 'synced')) {
+          return { status: 'already-checked-in' as const, message: 'Already checked in on this device.' };
+        }
+        // Known checked-in from the synced ticket cache: warn, don't enqueue.
+        try {
+          const cached = await offlineTicketStore.getTicketByCode(code);
+          if (cached?.checkedInAt) {
+            return {
+              status: 'already-checked-in' as const,
+              message: `Already checked in at ${cached.checkedInAt} (per last sync).`,
+            };
+          }
+        } catch {
+          // Cache unreadable — server conflict handling remains the guard.
+        }
         const clockDrift = get().clockDriftOffset;
         const adjustedScannedAt = new Date(Date.now() + clockDrift).toISOString();
 
         const newScan: QueuedCheckIn = {
           id: generateId(),
-          ticketCode,
-          eventId,
+          ticketCode: code,
+          eventId: eventId ?? '',
           scannedAt: adjustedScannedAt,
           status: 'pending',
           retryCount: 0,
@@ -134,6 +166,7 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
         if (get().isOnline) {
           get().syncQueue();
         }
+        return { status: 'queued' as const, message: 'Queued for check-in.' };
       },
 
       syncQueue: async () => {
@@ -162,7 +195,7 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
             // checked in) instead of silently succeeding. (Direct
             // POST /api/venue/check-in remains supported server-side
             // for online scans with the same authorization.)
-            await enqueueOfflineOperation({
+            const enqueued = await enqueueOfflineOperation({
               client_id: getDeviceToken(),
               op_type: 'check_in',
               entity_id: item.ticketCode,
@@ -174,7 +207,23 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
               },
             });
             const applied = await applyDueOfflineOperations(50);
-            const result = applied.results[0];
+            // Attribute by client_mutation_id (fallback: inbox id), NOT
+            // results[0] — apply-due processes the device's whole due
+            // queue, so the first result may belong to an older scan.
+            const result = applied.results.find(
+              (r) => r.idempotency?.client_mutation_id === item.id || r.id === enqueued.id,
+            );
+            if (!result && enqueued.status !== 'applied') {
+              // Not processed yet (e.g. >50 due ops ahead of it): keep it
+              // pending for the next sync instead of falsely marking synced.
+              set((state) => ({
+                queue: state.queue.map((q) =>
+                  q.id === item.id ? { ...q, status: 'pending' as const } : q
+                ),
+                isSyncing: false,
+              }));
+              return;
+            }
             if (result && result.status === 'conflict') {
               throw Object.assign(new Error(result.error || 'Ticket already checked in'), {
                 response: { data: { message: result.error || 'Ticket already checked in' } },
@@ -306,9 +355,16 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
     }),
     {
       name: 'eventiq-offline-checkin-queue',
+      // v2: queue/history no longer persisted to localStorage — they hold
+      // plaintext ticket codes, defeating IndexedDB encryption. The queue
+      // is durable in (encrypted) IndexedDB via loadOfflineQueue();
+      // history is session-only display state.
+      version: 2,
+      migrate: (persisted: unknown) => {
+        const state = (persisted ?? {}) as Record<string, unknown>;
+        return { lastSyncAt: state.lastSyncAt ?? null, syncVersion: state.syncVersion ?? 0 };
+      },
       partialize: (state) => ({
-        queue: state.queue,
-        history: state.history,
         lastSyncAt: state.lastSyncAt,
         syncVersion: state.syncVersion,
       }),

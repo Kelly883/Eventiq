@@ -27,6 +27,7 @@ describe('EventCard', () => {
         onViewAnalytics={() => {}}
         onManageInventory={() => {}}
         onEditEvent={() => {}}
+        onToggle={() => {}}
       />
     )
     expect(screen.getByRole('heading', { name: 'Tech Conference 2024' })).toBeInTheDocument()
@@ -48,6 +49,7 @@ describe('EventCard', () => {
         onViewAnalytics={onViewAnalytics}
         onManageInventory={onManageInventory}
         onEditEvent={onEditEvent}
+        onToggle={() => {}}
       />
     )
 
@@ -69,6 +71,7 @@ describe('EventCard', () => {
         onViewAnalytics={() => {}}
         onManageInventory={() => {}}
         onEditEvent={() => {}}
+        onToggle={() => {}}
       />
     )
     const results = await axe(container)
@@ -83,6 +86,7 @@ describe('EventCard', () => {
         onViewAnalytics={() => {}}
         onManageInventory={() => {}}
         onEditEvent={() => {}}
+        onToggle={() => {}}
       />
     )
 

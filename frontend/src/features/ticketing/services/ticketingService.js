@@ -23,9 +23,11 @@ export const ticketingService = {
         id: t.id || null,
         event_id: Number(eventId),
         name: t.name,
-        description: t.description,
-        benefits_description: t.description,
-        price: Number(t.price) || 0,
+        // Description is optional (backend: nullable, max 2000); blank
+        // clears it instead of failing validation.
+        description: t.description?.trim() ? t.description : null,
+        benefits_description: t.description?.trim() ? t.description : null,
+        price: Number(t.price),
         ...(t.id ? {} : { quantity: numOrNull(t.quantity) }),
         sales_start_date: t.sales_start_date || null,
         sales_end_date: t.sales_end_date || null,
@@ -36,9 +38,12 @@ export const ticketingService = {
         max_per_customer: numOrNull(t.max_per_customer),
         min_purchase: numOrNull(t.min_purchase) ?? 1,
         max_purchase: numOrNull(t.max_purchase),
-        ...(t.early_bird_price ? { early_bird_price: Number(t.early_bird_price) } : {}),
-        ...(t.early_bird_end_date ? { early_bird_end_date: t.early_bird_end_date } : {}),
-        ...(t.tier_image_url ? { tier_image_url: t.tier_image_url } : {}),
+        // Explicit nulls, not omitted keys: omitting meant the backend
+        // preserved the stored value, so early-bird pricing / tier image
+        // could never be cleared once set.
+        early_bird_price: numOrNull(t.early_bird_price),
+        early_bird_end_date: t.early_bird_end_date || null,
+        tier_image_url: t.tier_image_url || null,
       })),
     };
     const res = await api.put(`/organizer/events/${eventId}/ticketing`, payload);

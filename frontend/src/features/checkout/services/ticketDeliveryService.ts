@@ -28,17 +28,31 @@ const TICKET_PRINT_STYLE = `
   </style>
 `;
 
+export interface DeliverableTicket {
+  id: string | number;
+  orderId?: string | number;
+  eventTitle: string;
+  eventDate?: string;
+  eventVenue?: string;
+  qrCodeData?: string;
+  status?: string;
+}
+
+export interface TicketDeliveryInput {
+  ticket: DeliverableTicket;
+  event?: { title?: string; date?: string; venue?: string } | null;
+  ticketTier?: { name?: string } | null;
+  qrDataUrl?: string;
+}
+
 /**
  * Builds a print-friendly ticket HTML document. Returns a string.
  */
-export function buildTicketHtml({ ticket, event, ticketTier, qrDataUrl }) {
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;',
-  }[c]));
+export function buildTicketHtml({ ticket, event, ticketTier, qrDataUrl }: TicketDeliveryInput): string {
+  const esc = (s: unknown): string =>
+    String(s ?? '').replace(/[&<>"']/g, (c) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string,
+    );
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -82,8 +96,8 @@ export function buildTicketHtml({ ticket, event, ticketTier, qrDataUrl }) {
  * Opens the ticket in a new print-friendly window so the user can save as PDF.
  * Returns a Promise that resolves when the print dialog is triggered.
  */
-export function downloadTicketPdf({ ticket, event, ticketTier, qrDataUrl }) {
-  return new Promise((resolve, reject) => {
+export function downloadTicketPdf({ ticket, event, ticketTier, qrDataUrl }: TicketDeliveryInput): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
     try {
       const html = buildTicketHtml({ ticket, event, ticketTier, qrDataUrl });
       const win = window.open('', '_blank', 'width=800,height=900');
@@ -112,7 +126,7 @@ export function downloadTicketPdf({ ticket, event, ticketTier, qrDataUrl }) {
  * Expects a server-side endpoint at /api/tickets/:id/wallet-pass.
  * Returns the pass download URL on success.
  */
-export async function addToWallet({ ticketId, baseUrl = '' }) {
+export async function addToWallet({ ticketId, baseUrl = '' }: { ticketId: string | number; baseUrl?: string }): Promise<string | undefined> {
   const response = await fetch(`${baseUrl}/api/tickets/${encodeURIComponent(ticketId)}/wallet-pass`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

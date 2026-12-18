@@ -134,6 +134,25 @@ export interface Event {
   readonly updated_at: string;
   readonly rating?: number | null;
   readonly ratingCount?: number | null;
+  /*
+   * Optional aliases present only on the public discovery payload
+   * (App\Http\Resources\EventPublicResource, GET /events): venue is a plain
+   * string there, dates arrive as start_date/end_date, the banner as
+   * image_url, and price/availability as ticket_price/tickets_remaining
+   * aggregates (ticket_tiers then carry only id/name/price/currency/
+   * is_available). Present-but-null is meaningful: ticket_price null = no
+   * available tier, tickets_remaining null = unlimited/unknown stock.
+   * Organizer payloads (EventResource) omit these keys entirely.
+   */
+  readonly slug?: string | null;
+  readonly start_date?: string | null;
+  readonly end_date?: string | null;
+  readonly venue?: string | null;
+  readonly location?: string | null;
+  readonly image_url?: string | null;
+  readonly ticket_price?: number | null;
+  readonly tickets_remaining?: number | null;
+  readonly tickets_sold?: number;
 }
 
 /* ---------------------------------------------------------------------------
@@ -178,7 +197,8 @@ export interface PublicEvent {
   readonly end_datetime?: string | null;
   readonly status?: string | null;
   readonly category?: string | null;
-  readonly organizer?: PublicOrganizerSummary | null;
+  /** {name, avatar} on Features\Public; plain display-name string on EventPublicResource. */
+  readonly organizer?: PublicOrganizerSummary | string | null;
   readonly ticket_tiers?: PublicTicketTier[];
   readonly ticket_availability?: number | null;
   readonly popularity_score?: number | null;
@@ -277,11 +297,14 @@ export interface SharedTicketTier {
   readonly id?: number | string;
   readonly name?: string | null;
   readonly price?: number | string | null;
+  readonly effective_price?: number | string | null;
   readonly currency?: string | null;
   readonly quantity?: number | null;
   readonly sold_count?: number | null;
   readonly available_count?: number | null;
   readonly is_active?: boolean | null;
+  readonly is_sold_out?: boolean | null;
+  readonly is_available?: boolean | null;
   readonly status?: string | null;
 }
 

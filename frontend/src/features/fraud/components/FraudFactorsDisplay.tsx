@@ -55,9 +55,9 @@ const FraudFactorsDisplay: React.FC<FraudFactorsDisplayProps> = ({
   detectionMethod,
   isLoading,
 }) => {
-  const activeFactors = Object.entries(fraudFactors)
-    .filter(([, triggered]) => triggered)
-    .map(([key]) => factorLabels[key]);
+  const activeFactors = (Object.keys(factorLabels) as Array<keyof FraudFactors>)
+    .filter((key) => fraudFactors[key])
+    .map((key) => factorLabels[key]);
 
   // Truncate long labels with tooltip
   const truncateLabel = (label: string) => {

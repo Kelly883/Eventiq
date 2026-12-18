@@ -88,14 +88,18 @@ class UpdateEventRequest extends FormRequest
                 }
             })],
             'ticket_tiers.*.name' => ['required_with:ticket_tiers', 'string', 'max:100'],
-            'ticket_tiers.*.price' => ['required_with:ticket_tiers', 'numeric', 'min:0'],
-            'ticket_tiers.*.quantity' => ['nullable', 'integer', 'min:0'],
+            // Free tiers are not supported (ticketing + checkout require
+            // price > 0); quantity may be omitted/null (= keep current
+            // stock) but an explicit 0 is rejected, never zero stock.
+            'ticket_tiers.*.price' => ['required_with:ticket_tiers', 'numeric', 'gt:0'],
+            'ticket_tiers.*.quantity' => ['nullable', 'integer', 'gt:0'],
+            'confirm_delete_sold_tiers' => ['sometimes', 'boolean'],
             'ticket_tiers.*.sales_start_date' => ['nullable', 'date'],
             'ticket_tiers.*.sales_end_date' => ['nullable', 'date'],
             'ticket_tiers.*.salesStartDate' => ['nullable', 'date'],
             'ticket_tiers.*.salesEndDate' => ['nullable', 'date'],
-            'ticket_tiers.*.early_bird_price' => ['nullable', 'numeric', 'min:0'],
-            'ticket_tiers.*.earlyBirdPrice' => ['nullable', 'numeric', 'min:0'],
+            'ticket_tiers.*.early_bird_price' => ['nullable', 'numeric', 'gt:0'],
+            'ticket_tiers.*.earlyBirdPrice' => ['nullable', 'numeric', 'gt:0'],
             'ticket_tiers.*.early_bird_end_date' => ['nullable', 'date'],
             'ticket_tiers.*.earlyBirdEndDate' => ['nullable', 'date'],
         ];
@@ -175,6 +179,10 @@ class UpdateEventRequest extends FormRequest
             'ticket_tiers.*.early_bird_end_date.before' => 'Early bird end date must be before sales end date.',
             'ticket_tiers.*.earlyBirdEndDate.before' => 'Early bird end date must be before sales end date.',
             'ticket_tiers.max' => 'Maximum 10 ticket tiers per event.',
+            'ticket_tiers.*.price.gt' => 'Price must be greater than 0 — free tiers are not supported.',
+            'ticket_tiers.*.quantity.gt' => 'Quantity must be greater than 0.',
+            'ticket_tiers.*.early_bird_price.gt' => 'Early bird price must be greater than 0 — free tiers are not supported.',
+            'ticket_tiers.*.earlyBirdPrice.gt' => 'Early bird price must be greater than 0 — free tiers are not supported.',
         ];
     }
 }

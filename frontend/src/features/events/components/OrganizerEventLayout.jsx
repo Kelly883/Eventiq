@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link, useParams, useOutletContext, Outlet, useLocation } from 'react-router-dom';
-import { api } from '../../../lib/api';
+import { api, showToast } from '../../../lib/api';
+import { publishToggleStatus, rawEventStatus } from '../utils/eventStatus';
 
 export const useEventContext = () => useOutletContext();
 
@@ -10,6 +11,7 @@ const OrganizerEventLayout = () => {
   const [event, setEvent] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [togglingStatus, setTogglingStatus] = useState(false);
 
   const fetchEvent = useCallback(async () => {
     if (!eventId) {
@@ -44,6 +46,39 @@ const OrganizerEventLayout = () => {
   useEffect(() => {
     fetchEvent();
   }, [fetchEvent]);
+
+  // Publish a draft / unpublish a published event. Sends only the stored
+  // status value ('draft' | 'published') — the API's display value for a
+  // published event is 'live', which the update endpoint rejects.
+  const togglePublish = useCallback(async () => {
+    const nextStatus = publishToggleStatus(event);
+    if (!nextStatus || togglingStatus) return;
+    if (nextStatus === 'draft'
+      && !window.confirm('Unpublish this event? It will be hidden from listings and stop selling.')) {
+      return;
+    }
+    setTogglingStatus(true);
+    try {
+      const res = await api.patch(`/organizer/events/${eventId}`, { status: nextStatus });
+      const updated = res.data?.data || res.data;
+      setEvent((prev) => ({ ...prev, ...(updated && updated.id ? updated : {}), status: nextStatus === 'published' ? 'live' : 'draft', raw_status: nextStatus }));
+      showToast(
+        nextStatus === 'published' ? 'Event published' : 'Event unpublished',
+        nextStatus === 'published'
+          ? 'Your event is now visible and on sale.'
+          : 'Your event is back to draft and hidden from listings.',
+        'success',
+      );
+    } catch (err) {
+      showToast(
+        nextStatus === 'published' ? 'Publish failed' : 'Unpublish failed',
+        err?.response?.data?.message || 'Could not update event status.',
+        'error',
+      );
+    } finally {
+      setTogglingStatus(false);
+    }
+  }, [event, eventId, togglingStatus]);
 
   const tabs = [
     { to: `/organizer/events/${eventId}`, label: 'Overview', icon: '📋', end: true },
@@ -123,18 +158,34 @@ const OrganizerEventLayout = () => {
               {event?.title || 'Event'}
             </h1>
             <p className="mt-1 text-sm text-[#999999]">
-              ID: {eventId} • {event?.status || 'published'}
+              ID: {eventId} • {rawEventStatus(event) || 'published'}
             </p>
           </div>
-          <span
-            className={`px-2 py-1 rounded text-xs font-medium border self-start ${
-              event?.status === 'draft'
-                ? 'bg-[#FFDA6B]/30 border-[#FFDA6B]'
-                : 'bg-[#4ECDC4]/10 border-[#4ECDC4]/20'
-            }`}
-          >
-            {event?.status || 'published'}
-          </span>
+          <div className="flex items-center gap-2 self-start">
+            <span
+              className={`px-2 py-1 rounded text-xs font-medium border ${
+                rawEventStatus(event) === 'draft'
+                  ? 'bg-[#FFDA6B]/30 border-[#FFDA6B]'
+                  : 'bg-[#4ECDC4]/10 border-[#4ECDC4]/20'
+              }`}
+            >
+              {rawEventStatus(event) || 'published'}
+            </span>
+            {publishToggleStatus(event) && (
+              <button
+                type="button"
+                onClick={togglePublish}
+                disabled={togglingStatus}
+                className="inline-flex items-center justify-center px-4 py-2 rounded-lg text-sm font-semibold bg-[#FF6B6B] text-white hover:bg-[#D94545] disabled:opacity-50 shadow-sm"
+              >
+                {togglingStatus
+                  ? 'Updating...'
+                  : publishToggleStatus(event) === 'published'
+                    ? 'Publish event'
+                    : 'Unpublish'}
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="bg-white rounded-xl border border-[#E3E4E6] p-1.5 mb-6 shadow-sm flex flex-wrap gap-1">
@@ -153,7 +204,7 @@ const OrganizerEventLayout = () => {
           ))}
         </div>
 
-        <Outlet context={{ event, eventId, refreshEvent: fetchEvent }} />
+        <Outlet context={{ event, eventId, refreshEvent: fetchEvent, togglePublish, togglingStatus }} />
       </div>
     </div>
   );

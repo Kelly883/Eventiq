@@ -83,7 +83,9 @@ export interface FraudDashboardStats {
 
 export interface FraudAlertFilters {
   status?: FraudAlertStatus[];
-  risk_level?: FraudRiskLevel[];
+  /** Single-select in FilterBar; emitted as one level, undefined for "All". */
+  risk_level?: FraudRiskLevel;
+  payment_method?: string;
   event_type?: EventType[];
   date_from?: string;
   date_to?: string;
@@ -126,6 +128,24 @@ export interface FraudFactors {
   readonly geolocationAnomaly: boolean;
   readonly cardTestingPattern: boolean;
   readonly highRiskPaymentMethod: boolean;
+  readonly duplicateCheckin?: boolean;
+  readonly invalidQr?: boolean;
+  readonly manualOverride?: boolean;
+}
+
+/** Row shape consumed by FraudTransactionTable. */
+export interface FraudTransaction {
+  id: string;
+  amount: number;
+  timestamp?: string;
+  riskScore?: number;
+  reason?: string;
+  status?: string;
+}
+
+export interface PaymentMethodVelocity {
+  readonly usersOnSameCard: number;
+  readonly totalSpendOnCard: number;
 }
 
 export interface PaymentDetails {

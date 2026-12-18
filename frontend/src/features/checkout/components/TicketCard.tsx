@@ -22,6 +22,8 @@ interface TicketTier {
   readonly name: string;
   readonly price: number;
   readonly currency: string;
+  /** BCP 47 locale for price formatting; tiers carry currency, not locale. */
+  readonly locale?: string;
 }
 
 interface TicketCardProps {

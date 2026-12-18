@@ -1,5 +1,5 @@
 import React from 'react';
-import { VelocityMetrics, PaymentMethodVelocity } from '../types/fraud';
+import type { VelocityMetrics, PaymentMethodVelocity } from '../types/fraud';
 
 interface VelocityMetricsPanelProps {
   velocityMetrics: VelocityMetrics;

@@ -1,61 +1,65 @@
 import React from 'react'
 import { render, screen, fireEvent } from '@testing-library/react'
-import { DashboardHeader } from '../dashboard/components/dashboard/DashboardHeader'
+import { MemoryRouter } from 'react-router-dom'
+import { vi } from 'vitest'
+import { DashboardHeader } from '../dashboard/DashboardHeader'
 
-describe('DashboardHeader', () => {
-  const mockOnCreateEvent = jest.fn()
-  const mockOnFilterChange = jest.fn()
-  const mockOnDateRangeChange = jest.fn()
-
-  it('shows Create New Event button, filter dropdown, date range picker, and live indicator', () => {
-    render(
+const renderHeader = (props: Partial<React.ComponentProps<typeof DashboardHeader>> = {}) =>
+  render(
+    <MemoryRouter>
       <DashboardHeader
         user={{ name: 'John Doe' }}
-        onFilterChange={mockOnFilterChange}
-        onDateRangeChange={mockOnDateRangeChange}
-        onCreateEvent={mockOnCreateEvent}
         filterOptions={[
           { value: 'all', label: 'All Events' },
           { value: 'concert', label: 'Concerts' },
           { value: 'summit', label: 'Summits' },
           { value: 'workshop', label: 'Workshops' },
         ]}
+        {...props}
       />
-    )
+    </MemoryRouter>
+  )
 
-    expect(screen.getByText('Create New Event')).toBeInTheDocument()
-    expect(screen.getByText('John Doe')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /all events/i })).toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: /date range/i })).toBeInTheDocument()
-    expect(screen.getByText(/live/i) || screen.getByRole('img', { name: /live indicator/i })).toBeInTheDocument()
+describe('DashboardHeader', () => {
+  it('shows greeting, Create New Event button, filter dropdown, date range picker, and live indicator', () => {
+    renderHeader()
+
+    // Greeting uses the first name only
+    expect(screen.getByRole('heading', { name: /,\s*John$/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /create new event/i })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: /filter by category/i })).toHaveValue('all')
+    expect(screen.getByRole('option', { name: 'Concerts' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: /select date range/i })).toBeInTheDocument()
+    expect(screen.getByLabelText('Live')).toBeInTheDocument()
   })
 
   it('filter dropdown and date range picker callbacks fire', () => {
-    render(
-      <DashboardHeader
-        user={{ name: 'John Doe' }}
-        onFilterChange={mockOnFilterChange}
-        onDateRangeChange={mockOnDateRangeChange}
-        onCreateEvent={() => {}}
-        filterOptions={[
-          { value: 'all', label: 'All Events' },
-          { value: 'concert', label: 'Concerts' },
-        ]}
-      />
-    )
+    const onFilterChange = vi.fn()
+    const onDateRangeChange = vi.fn()
+    renderHeader({ onFilterChange, onDateRangeChange })
 
-    // Change filter
-    const filterSelect = screen.getByRole('combobox', { name: /filter by category/i })
-    if (filterSelect) {
-      fireEvent.change(filterSelect, { target: { value: 'concert' } })
-      expect(mockOnFilterChange).toHaveBeenCalledWith('concert')
-    }
+    fireEvent.change(screen.getByRole('combobox', { name: /filter by category/i }), {
+      target: { value: 'concert' },
+    })
+    expect(onFilterChange).toHaveBeenCalledWith('concert')
 
-    // Change date range
-    const dateSelect = screen.getByRole('combobox', { name: /select date range/i })
-    if (dateSelect) {
-      fireEvent.change(dateSelect, { target: { value: '30d' } })
-      expect(mockOnDateRangeChange).toHaveBeenCalled()
-    }
+    fireEvent.change(screen.getByRole('combobox', { name: /select date range/i }), {
+      target: { value: '30d' },
+    })
+    expect(onDateRangeChange).toHaveBeenCalledTimes(1)
+    const range = onDateRangeChange.mock.calls[0][0] as { from: Date; to: Date }
+    expect(range.from).toBeInstanceOf(Date)
+    expect(range.to).toBeInstanceOf(Date)
+    const days = (range.to.getTime() - range.from.getTime()) / 86_400_000
+    expect(days).toBeGreaterThan(29)
+    expect(days).toBeLessThan(31)
+  })
+
+  it('Create New Event button fires onCreateEvent when provided', () => {
+    const onCreateEvent = vi.fn()
+    renderHeader({ onCreateEvent })
+
+    fireEvent.click(screen.getByRole('button', { name: /create new event/i }))
+    expect(onCreateEvent).toHaveBeenCalledTimes(1)
   })
 })

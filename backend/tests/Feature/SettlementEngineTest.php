@@ -203,4 +203,21 @@ class SettlementEngineTest extends TestCase
 
         $this->assertSame(1, Payout::count());
     }
+
+    public function test_soft_deleted_completed_orders_are_excluded(): void
+    {
+        $this->policy();
+        $live = $this->order('100000.00');
+        $deleted = $this->order('50000.00', '2026-12-04 10:00:00');
+        DB::table('orders')->where('id', $deleted->id)
+            ->update(['deleted_at' => '2026-12-05 10:00:00']);
+
+        $result = app(SettlementService::class)
+            ->generateForOrganizer($this->organizer, $this->start, $this->end);
+
+        $this->assertTrue($result['created']);
+        $this->assertSame('100000.00', $result['payout']->gross_revenue);
+        $this->assertSame(1, $result['payout']->calculation->total_order_count);
+        $this->assertSame([$live->id], $result['payout']->calculation->order_ids);
+    }
 }

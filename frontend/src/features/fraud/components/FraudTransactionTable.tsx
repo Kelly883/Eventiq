@@ -1,5 +1,5 @@
 import React, { useMemo, useCallback } from 'react';
-import { FraudTransaction } from '../types/fraud';
+import type { FraudTransaction } from '../types/fraud';
 
 interface FraudTransactionTableProps {
   transactions: FraudTransaction[];
@@ -32,7 +32,7 @@ const getSortDirection = (sortBy: string | undefined, sortOrder: string | undefi
   return sortOrder === 'asc' ? 'asc' : 'desc';
 };
 
-const getAriaSort = (sortBy: string | undefined, sortOrder: string | undefined, column: string): string => {
+const getAriaSort = (sortBy: string | undefined, sortOrder: string | undefined, column: string): 'none' | 'ascending' | 'descending' => {
   if (sortBy !== column) return 'none';
   return sortOrder === 'asc' ? 'ascending' : 'descending';
 };
@@ -140,7 +140,7 @@ const FraudTransactionTable: React.FC<FraudTransactionTableProps> = ({
 
   return (
     <div className="overflow-x-auto" aria-label="Fraud transactions table">
-      <table className="w-full rounded border border-slate-200" aria-rowindex="1">
+      <table className="w-full rounded border border-slate-200" aria-rowindex={1}>
         <thead>
           <tr className="border-b border-slate-300 bg-slate-50">
             <th

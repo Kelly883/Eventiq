@@ -3,6 +3,7 @@ import { api, refreshCsrf, showToast } from '../../../lib/api';
 import { getUserRoles } from '../../../lib/authRoles';
 import { clearStoredDeviceToken } from '../../offline/services/deviceToken';
 import { getAuthToken, hasAuthToken, setAuthToken, clearAuthToken, isRememberedSession } from '../services/authTokenStorage';
+import { loadAndApplyUserPreferences } from '../../../lib/userPreferences';
 
 const AuthContext = createContext(null);
 
@@ -60,6 +61,24 @@ export const AuthProvider = ({ children }) => {
   const [sessionExpired, setSessionExpired] = useState(false);
   const [organizerId, setOrganizerId] = useState(null);
 
+  // The organizer row id (bigint) is NOT the user id (UUID) — resolving it
+  // via GET /organizers/{userId} 404s / finds the wrong row, which left
+  // /my/profile permanently empty. /organizers/me resolves the caller's
+  // own organizer profile from the bearer token. Attendees (403) and
+  // organizers without a profile row yet (404) simply have no organizerId;
+  // a transient failure keeps any previously resolved id.
+  const resolveOrganizerId = useCallback(async () => {
+    try {
+      const res = await api.get('/organizers/me');
+      setOrganizerId(res.data?.data?.id ?? res.data?.id ?? null);
+    } catch (e) {
+      const status = e?.response?.status;
+      if (status === 403 || status === 404) {
+        setOrganizerId(null);
+      }
+    }
+  }, []);
+
   const refreshAuth = useCallback(async () => {
     // NOTE: this is a background poll. It must NOT touch `loading` —
     // `loading` gates ProtectedRoute. Setting it true here would hide the
@@ -70,17 +89,7 @@ export const AuthProvider = ({ children }) => {
       const res = await api.get('/auth/me');
       setUser(res.data);
       setSessionExpired(false);
-      const userId = res.data?.id;
-      if (userId) {
-        try {
-          const meRes = await api.get(`/organizers/${userId}`);
-          setOrganizerId(meRes.data?.data?.id || null);
-        } catch {
-          // An attendee or venue staff member may not have an organizer
-          // profile; that must not invalidate their authenticated session.
-          setOrganizerId(null);
-        }
-      }
+      await resolveOrganizerId();
     } catch (e) {
       const status = e?.response?.status;
       const hasTokenNow = hasAuthToken();
@@ -90,13 +99,14 @@ export const AuthProvider = ({ children }) => {
         // (no token) that resolves AFTER login stored the token is not a
         // session expiry — ignore it.
         setUser(null);
+        setOrganizerId(null);
         setSessionExpired(true);
       }
       // Any other error (network, timeout, 5xx) is transient — keep the
       // user logged in. The next poll or the next focus/visibility check
       // will re-evaluate.
     }
-  }, []);
+  }, [resolveOrganizerId]);
 
   useEffect(() => {
     if (!user) return; // start polling only after authentication
@@ -123,6 +133,9 @@ export const AuthProvider = ({ children }) => {
         }
         return fetchedUser;
       });
+      // Boot/session-restore: apply saved accessibility + language prefs.
+      loadAndApplyUserPreferences().catch(() => {});
+      await resolveOrganizerId();
     } catch (err) {
       const status = err?.response?.status;
       if (status === 401) {
@@ -132,7 +145,7 @@ export const AuthProvider = ({ children }) => {
       // Non-401 errors: propagate so UI can handle (e.g., network issues).
       throw err;
     }
-  }, []);
+  }, [resolveOrganizerId]);
 
   const logout = useCallback(async () => {
     try {
@@ -291,6 +304,7 @@ export const AuthProvider = ({ children }) => {
         if (!fromOtherTab) return;
         clearAuthToken();
         setUser(null);
+        setOrganizerId(null);
         showToast('Session ended', 'Your session was terminated in another tab.', 'info');
         emitRedirectToLogin({ source: 'broadcast-session-ended' });
       } else if (event?.data?.type === 'session-established') {
@@ -313,6 +327,7 @@ export const AuthProvider = ({ children }) => {
           } else if (eventData.type === 'session-ended') {
             clearAuthToken();
             setUser(null);
+            setOrganizerId(null);
             showToast('Session ended', 'Your session was terminated in another tab.', 'info');
             emitRedirectToLogin({ source: 'storage-session-ended' });
           } else if (eventData.type === 'session-established') {
@@ -349,6 +364,7 @@ export const AuthProvider = ({ children }) => {
       // Fired by api.ts when a 401 refresh fails — shows modal.
       clearAuthToken();
       setUser(null);
+      setOrganizerId(null);
       window.dispatchEvent(new CustomEvent('session-expired'));
       emitRedirectToLogin({ source: 'session-expired' });
     };
@@ -393,7 +409,11 @@ export const AuthProvider = ({ children }) => {
       setAuthToken(token, Boolean(rememberMe));
       setUser(user);
       setSessionExpired(false);
+      setOrganizerId(null);
+      await resolveOrganizerId();
       broadcastAuthEvent('session-established');
+      // Login: apply saved accessibility + language prefs immediately.
+      loadAndApplyUserPreferences().catch(() => {});
       return { user, remember_me: response.data?.remember_me ?? false, token };
     }
 
@@ -402,9 +422,11 @@ export const AuthProvider = ({ children }) => {
     const res = await api.get('/auth/me');
     setUser(res.data);
     setSessionExpired(false);
+    setOrganizerId(null);
+    await resolveOrganizerId();
     broadcastAuthEvent('session-established');
     return { user: res.data, remember_me: response.data?.remember_me ?? false };
-  }, []);
+  }, [resolveOrganizerId]);
 
   const register = useCallback(async (email, password, name, passwordConfirmation = null) => {
     await refreshCsrf();
@@ -436,17 +458,20 @@ export const AuthProvider = ({ children }) => {
     await api.post('/auth/forgot-password', { email });
   }, []);
 
-  const resetPassword = useCallback(async (token, email, password, passwordConfirmation = null) => {
+  // Backend contract (AuthController::resetPassword): token + newPassword
+  // only — no email, no password_confirmation. The page already checks the
+  // confirmation matches before calling this; extra positional args are
+  // accepted for caller compatibility and intentionally not sent.
+  const resetPassword = useCallback(async (token, _email, password) => {
     await refreshCsrf();
     await api.post('/auth/reset-password', {
       token,
-      email,
-      password,
-      password_confirmation: passwordConfirmation ?? password,
+      newPassword: password,
     });
     localStorage.removeItem(REMEMBER_ME_KEY);
     clearAuthToken();
     setUser(null);
+    setOrganizerId(null);
     // Broadcast session invalidation to all tabs
     broadcastAuthEvent('session-ended');
   }, []);

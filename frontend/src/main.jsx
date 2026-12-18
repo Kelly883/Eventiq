@@ -13,8 +13,12 @@ import GlobalErrorBoundary from './features/common/components/ErrorBoundary'
 import { initAnalytics } from './lib/analytics'
 import { initAccessibilityLocalizationI18n } from './features/accessibility-localization/i18n/config'
 import { runBootDiagnostics } from './lib/bootDiagnostics'
+import { applyCachedAccessibilityPreferences } from './lib/userPreferences'
 
 async function bootstrap() {
+  // Apply last-known accessibility prefs before first paint (no flash);
+  // AuthContext refreshes them from the server once authenticated.
+  applyCachedAccessibilityPreferences()
   // Start MSW (dev + flag only) before the first render so the homepage's
   // initial /events and /categories requests are intercepted from the start.
   // Dynamic import keeps msw out of production bundles entirely.

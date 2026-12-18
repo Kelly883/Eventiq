@@ -5,6 +5,8 @@
  * endpoint; in production they hit the real Laravel checkout endpoints.
  */
 
+import { api } from '../../../lib/api';
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
 
 async function request(path, { method = 'GET', body, headers = {} } = {}) {
@@ -23,7 +25,35 @@ async function request(path, { method = 'GET', body, headers = {} } = {}) {
   return response.json();
 }
 
+/**
+ * Payload for POST /checkout/create-payment-intent (CheckoutController).
+ * Saved method: send payment_method_id + its gateway (backend rejects a
+ * mismatched gateway; amount is derived server-side). New payment: send
+ * the chosen gateway and the explicit save consent flag — a method is
+ * only captured after success when save_payment_method is true.
+ */
+export function buildCreatePaymentIntentPayload({
+  eventId, items, gateway, paymentMethod = null, savePaymentMethod = false, idempotencyKey,
+} = {}) {
+  const payload = { event_id: eventId, items };
+  if (paymentMethod) {
+    payload.payment_method_id = paymentMethod.id;
+    payload.gateway = paymentMethod.gateway;
+  } else {
+    payload.gateway = gateway;
+    payload.save_payment_method = Boolean(savePaymentMethod);
+  }
+  if (idempotencyKey) payload.idempotency_key = idempotencyKey;
+  return payload;
+}
+
 export const checkoutService = {
+  /** Create a payment intent via the authenticated api client (baseURL ends in /api). */
+  async createPaymentIntent(options) {
+    const res = await api.post('/checkout/create-payment-intent', buildCreatePaymentIntentPayload(options));
+    return res.data;
+  },
+
   /** Fetch the current cart from the server. */
   async getCart() {
     return request('/api/cart');

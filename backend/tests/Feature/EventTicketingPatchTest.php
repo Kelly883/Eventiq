@@ -914,4 +914,51 @@ class EventTicketingPatchTest extends TestCase
             ->assertStatus(200);
         $this->assertSoftDeleted('ticket_tiers', ['id' => $this->existingTier1->id]);
     }
+
+    public function test_clearing_early_bird_image_and_description_with_nulls(): void
+    {
+        $this->existingTier1->forceFill([
+            'description' => 'Front row',
+            'benefits_description' => 'Front row',
+            'tier_image_url' => 'https://example.com/tier.png',
+        ])->saveQuietly();
+        $this->assertNotNull($this->existingTier1->fresh()->early_bird_price);
+
+        $this->patchWithAuthToken("/api/organizer/events/{$this->event->id}/ticketing", [
+            'ticketTiers' => [
+                [
+                    'id' => $this->existingTier1->id, 'name' => 'VIP', 'price' => 5000, 'quantity' => 50,
+                    'description' => null, 'benefits_description' => null,
+                    'early_bird_price' => null, 'early_bird_end_date' => null,
+                    'tier_image_url' => null,
+                ],
+                ['id' => $this->existingTier2->id, 'name' => 'Regular', 'price' => 1000, 'quantity' => 200],
+            ],
+        ])->assertStatus(200);
+
+        $tier = $this->existingTier1->fresh();
+        $this->assertNull($tier->early_bird_price);
+        $this->assertNull($tier->early_bird_end_date);
+        $this->assertNull($tier->tier_image_url);
+        $this->assertNull($tier->description);
+        $this->assertNull($tier->benefits_description);
+    }
+
+    public function test_new_tier_defaults_to_published_and_description_is_optional(): void
+    {
+        $this->patchWithAuthToken("/api/organizer/events/{$this->event->id}/ticketing", [
+            'ticketTiers' => [
+                ['id' => $this->existingTier1->id, 'name' => 'VIP', 'price' => 5000, 'quantity' => 50],
+                ['id' => $this->existingTier2->id, 'name' => 'Regular', 'price' => 1000, 'quantity' => 200],
+                ['name' => 'Student', 'price' => 500, 'quantity' => 30],
+            ],
+        ])->assertStatus(200);
+
+        $this->assertDatabaseHas('ticket_tiers', [
+            'event_id' => $this->event->id,
+            'name' => 'Student',
+            'status' => 'published',
+            'description' => null,
+        ]);
+    }
 }

@@ -156,9 +156,27 @@ export const handlers = [
     const body = await request.json()
     await delay(200)
     if (!body?.token) return json({ message: 'This link has expired or is invalid' }, 400)
+    // Backend contract: token + newPassword (min 8), no confirmation field.
+    if (!body?.newPassword || String(body.newPassword).length < 8) {
+      return json(
+        { message: 'The new password field must be at least 8 characters.', errors: { newPassword: ['The new password field must be at least 8 characters.'] } },
+        422,
+      )
+    }
     return json({ message: 'Password reset successfully' })
   }),
-  http.get('*/organizers/:userId', async () => json({ data: null })),
+  // Own organizer profile (bigint id), resolved from the bearer token —
+  // must precede the public /organizers/:id pattern below.
+  http.get('*/organizers/me', async () => {
+    const isOrganizer = (currentAuthUser.roles || []).some((r) => r.name === 'organizer')
+    if (!isAuthenticated || !isOrganizer) {
+      return json({ message: 'Forbidden — organizer role required' }, 403)
+    }
+    return json({
+      data: { id: 1, displayName: currentAuthUser.name, totalEventsCreated: 0, totalTicketsSold: 0 },
+    })
+  }),
+  http.get('*/organizers/:organizerId', async () => json({ data: null })),
 
   /* ------------------------------ check-in ------------------------------ */
   http.get('*/venue/check-ins/stats', async () => {

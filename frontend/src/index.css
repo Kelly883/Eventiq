@@ -117,3 +117,63 @@ select,
 textarea {
   font-family: inherit;
 }
+
+/* --- Accessibility preferences (applied app-wide by lib/userPreferences) ---
+   Root font-size is set inline so rem units scale; the vars/attributes below
+   carry the rest. Defaults are inert until a user saves preferences. */
+:root {
+  --a11y-font-size: 16px;
+  --a11y-line-height: 1.5;
+  --a11y-letter-spacing: 0em;
+  --a11y-word-spacing: 0em;
+}
+body {
+  font-size: var(--a11y-font-size);
+  line-height: var(--a11y-line-height);
+  letter-spacing: var(--a11y-letter-spacing);
+  word-spacing: var(--a11y-word-spacing);
+}
+/* High contrast: strengthen text/border tokens + force readable surfaces. */
+:root[data-high-contrast='true'] {
+  --color-text: #000000;
+  --color-text-secondary: #1a1a1a;
+  --color-text-muted: #333333;
+  --color-border: #555555;
+  --color-border-light: #777777;
+  --color-bg: #ffffff;
+  --color-surface: #ffffff;
+  color: #000000;
+  background-color: #ffffff;
+}
+:root[data-high-contrast='true'] body { background-color: #ffffff; color: #000000; }
+:root[data-high-contrast='true'] a { text-decoration: underline; }
+:root[data-high-contrast='true'] button,
+:root[data-high-contrast='true'] input,
+:root[data-high-contrast='true'] select,
+:root[data-high-contrast='true'] textarea { border-color: #000000; }
+/* Reduced motion (user pref, in addition to the OS media query). */
+:root[data-reduced-motion='true'] *,
+:root[data-reduced-motion='true'] *::before,
+:root[data-reduced-motion='true'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+/* Enhanced focus indicator. */
+:root[data-focus-enhanced='true'] :focus-visible {
+  outline: 3px solid #000000 !important;
+  outline-offset: 2px !important;
+}
+/* Color-blindness modes: best-effort hue rotation filters. */
+:root[data-color-blindness='protanopia'] body { filter: saturate(0.85) hue-rotate(-12deg); }
+:root[data-color-blindness='deuteranopia'] body { filter: saturate(0.85) hue-rotate(12deg); }
+:root[data-color-blindness='tritanopia'] body { filter: saturate(0.9) hue-rotate(35deg); }

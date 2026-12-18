@@ -37,6 +37,9 @@ vi.mock('../../services/ticketDeliveryService', () => ({
   addToWallet: vi.fn().mockResolvedValue('https://example.com/pass.pkpass'),
 }));
 
+const mockDownloadTicketPdf = vi.mocked(downloadTicketPdf);
+const mockAddToWallet = vi.mocked(addToWallet);
+
 describe('TicketCard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -58,7 +61,7 @@ describe('TicketCard', () => {
     expect(screen.getByText('December 15, 2026')).toBeInTheDocument();
     expect(screen.getByText('The Blue Note, New York')).toBeInTheDocument();
     expect(screen.getByText('VIP')).toBeInTheDocument();
-    expect(screen.getByText('$15,000.00')).toBeInTheDocument();
+    expect(screen.getByText('US$15,000.00')).toBeInTheDocument();
   });
 
   it('renders QR code', () => {
@@ -113,7 +116,7 @@ describe('TicketCard', () => {
   });
 
   it('shows loading state during PDF generation', async () => {
-    downloadTicketPdf.mockImplementation(() => new Promise(resolve => setTimeout(resolve, 100)));
+    mockDownloadTicketPdf.mockImplementation(() => new Promise(resolve => setTimeout(resolve, 100)));
     
     render(<TicketCard ticket={mockTicket} event={mockEvent} ticketTier={mockTicketTier} />);
     
@@ -129,7 +132,7 @@ describe('TicketCard', () => {
   });
 
   it('shows error message when PDF generation fails', async () => {
-    downloadTicketPdf.mockRejectedValue(new Error('Failed to generate PDF'));
+    mockDownloadTicketPdf.mockRejectedValue(new Error('Failed to generate PDF'));
     
     render(<TicketCard ticket={mockTicket} event={mockEvent} ticketTier={mockTicketTier} />);
     
@@ -142,7 +145,7 @@ describe('TicketCard', () => {
   });
 
   it('shows error message when wallet provisioning fails', async () => {
-    addToWallet.mockRejectedValue(new Error('Wallet provisioning failed'));
+    mockAddToWallet.mockRejectedValue(new Error('Wallet provisioning failed'));
     
     render(<TicketCard ticket={mockTicket} event={mockEvent} ticketTier={mockTicketTier} />);
     
@@ -156,7 +159,7 @@ describe('TicketCard', () => {
 
   it('can dismiss error message', async () => {
     const { downloadTicketPdf } = await import('../../services/ticketDeliveryService');
-    downloadTicketPdf.mockRejectedValue(new Error('Failed to generate PDF'));
+    mockDownloadTicketPdf.mockRejectedValue(new Error('Failed to generate PDF'));
     
     render(<TicketCard ticket={mockTicket} event={mockEvent} ticketTier={mockTicketTier} />);
     
@@ -192,7 +195,7 @@ describe('TicketCard', () => {
     render(<TicketCard ticket={mockTicket} event={mockEvent} ticketTier={freeTicketTier} />);
     
     expect(screen.queryByText('$0.00')).not.toBeInTheDocument();
-    expect(screen.queryByText('$15,000.00')).not.toBeInTheDocument();
+    expect(screen.queryByText('US$15,000.00')).not.toBeInTheDocument();
   });
 });
 

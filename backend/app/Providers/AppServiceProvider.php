@@ -43,6 +43,13 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perHour(5)->by($request->ip());
         });
 
+        // Admin setup status check (GET): the register page calls this
+        // once per visit; 20/min per IP is ample and stops enumeration
+        // polling of whether bootstrap is still open.
+        RateLimiter::for('admin-setup-check', function ($request) {
+            return Limit::perMinute(20)->by($request->ip());
+        });
+
         // Login: 5 attempts per 15 minutes per IP + 10 per 15m per email.
         // The per-email limit prevents distributed brute-force (botnet rotating
         // IPs against a single account). Both must pass (array).

@@ -1,53 +1,79 @@
 import React from 'react'
 import { render, screen, fireEvent } from '@testing-library/react'
-import { axe, toHaveNoViolations } from 'jest-axe'
-import EventCard from '../EventCard'
+import { axe } from 'jest-axe'
 import { vi } from 'vitest'
+import EventCard from '../EventCard'
+import type { Event } from '../../types/shared'
 
-expect.extend(toHaveNoViolations);
+vi.mock('../../../../lib/api', () => ({
+  api: {
+    post: vi.fn().mockResolvedValue({}),
+    delete: vi.fn().mockResolvedValue({}),
+    get: vi.fn().mockResolvedValue({ data: {} }),
+    put: vi.fn().mockResolvedValue({}),
+    patch: vi.fn().mockResolvedValue({}),
+  },
+}))
 
-vi.mock('../../../lib/api', () => {
-  const mockPost = vi.fn().mockResolvedValue({});
-  const mockDelete = vi.fn().mockResolvedValue({});
-  return {
-    api: {
-      post: mockPost,
-      delete: mockDelete,
-      get: vi.fn().mockResolvedValue({ data: {} }),
-      put: vi.fn().mockResolvedValue({}),
-      patch: vi.fn().mockResolvedValue({}),
-    },
-  };
-});
-
+// Real API contract: EventResource snake_case fields (venue_name,
+// start_datetime, ticket_tiers[].quantity/sold_count/available_count).
 const mockEvent = {
   id: 1,
   title: 'Lagos Jazz Night',
   category: 'Music',
-  start_datetime: '2026-12-01T19:00:00Z',
-  venue_name: 'Eko Convention Centre',
-  organizer: { name: 'Amaka Okonkwo' },
-  ticket_price: 5000,
-  currency: 'NGN',
-  tickets_remaining: 160,
-  capacity: 200,
   banner_image_url: 'https://example.com/image.jpg',
-}
+  venue_name: 'Eko Convention Centre',
+  start_datetime: '2026-12-01T19:00:00Z',
+  capacity: 200,
+  ticket_tiers: [
+    {
+      id: 11,
+      name: 'General Admission',
+      price: 5000,
+      currency: 'NGN',
+      quantity: 200,
+      sold_count: 40,
+      available_count: 160,
+    },
+  ],
+} as unknown as Event
+
+const withTier = (available: number, total = 200): Event =>
+  ({
+    ...mockEvent,
+    ticket_tiers: [
+      {
+        id: 11,
+        name: 'General Admission',
+        price: 5000,
+        currency: 'NGN',
+        quantity: total,
+        sold_count: total - available,
+        available_count: available,
+      },
+    ],
+  }) as unknown as Event
 
 describe('EventCard', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-  });
+    vi.clearAllMocks()
+  })
 
-  it('renders event image, title, organizer, date, venue, price and availability badge', () => {
+  it('renders event image, title, date, venue, price and availability', () => {
     render(<EventCard event={mockEvent} />)
 
-    expect(screen.getByAltText('Lagos Jazz Night')).toBeInTheDocument()
+    expect(screen.getByAltText('Lagos Jazz Night')).toHaveAttribute(
+      'src',
+      'https://example.com/image.jpg'
+    )
     expect(screen.getByText('Lagos Jazz Night')).toBeInTheDocument()
-    expect(screen.getByText('Amaka Okonkwo')).toBeInTheDocument()
-    expect(screen.getByText('Eko Convention Centre')).toBeInTheDocument()
-    expect(screen.getByText('₦5,000')).toBeInTheDocument()
-    expect(screen.getByText('160 tickets left')).toBeInTheDocument()
+    // Venue renders in both the image overlay and the card body
+    expect(screen.getAllByText('Eko Convention Centre')).toHaveLength(2)
+    expect(screen.getByText('2026-12-01')).toBeInTheDocument()
+    expect(screen.getByText('₦5000.00')).toBeInTheDocument()
+    // 160/200 available: no low/sold-out indicator
+    expect(screen.queryByText(/tickets remaining/i)).not.toBeInTheDocument()
+    expect(screen.queryByText('Sold Out')).not.toBeInTheDocument()
   })
 
   it('View Event button triggers the onClick callback', () => {
@@ -59,85 +85,145 @@ describe('EventCard', () => {
     expect(onClick).toHaveBeenCalledWith(mockEvent)
   })
 
-  it('favorite button toggles favorites without opening the event', () => {
+  it('favorite button toggles favorites without opening the event', async () => {
     const onClick = vi.fn()
     const onFavoriteToggle = vi.fn()
     render(<EventCard event={mockEvent} onClick={onClick} onFavoriteToggle={onFavoriteToggle} />)
 
-    const favoriteBtn = screen.getByRole('button', { name: /add to favorites/i })
-    fireEvent.click(favoriteBtn)
+    fireEvent.click(
+      screen.getByRole('button', { name: /add lagos jazz night to favorites/i })
+    )
+    const removeButton = await screen.findByRole('button', {
+      name: /remove lagos jazz night from favorites/i,
+    })
     expect(onFavoriteToggle).toHaveBeenCalledWith(1)
     expect(onClick).not.toHaveBeenCalled()
+    expect(removeButton).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('renders the public payload (venue/start_date/image_url aggregates)', () => {
+    // GET /events EventPublicResource shape: no venue_name/start_datetime/
+    // banner_image_url, tiers reduced to id/name/price/currency/is_available.
+    const publicEvent = {
+      id: 9,
+      title: 'Public Jazz Night',
+      venue: 'Freedom Park',
+      start_date: '2026-12-05T19:00:00Z',
+      image_url: 'https://example.com/public.jpg',
+      ticket_price: 7500,
+      tickets_remaining: 30,
+      capacity: 200,
+      ticket_tiers: [
+        { id: 21, name: 'General', price: 7500, currency: 'NGN', is_available: true },
+      ],
+    } as unknown as Event
+    render(<EventCard event={publicEvent} />)
+
+    expect(screen.getAllByText('Freedom Park')).toHaveLength(2)
+    expect(screen.getByText('2026-12-05')).toBeInTheDocument()
+    expect(screen.getByText('₦7500.00')).toBeInTheDocument()
+    expect(screen.getByAltText('Public Jazz Night')).toHaveAttribute(
+      'src',
+      'https://example.com/public.jpg'
+    )
+    expect(screen.queryByText('Unknown venue')).not.toBeInTheDocument()
+    expect(screen.queryByText('Date TBA')).not.toBeInTheDocument()
+    expect(screen.queryByText('Sold Out')).not.toBeInTheDocument()
+  })
+
+  it('does not fabricate Sold Out when stock data is absent', () => {
+    const noStock = {
+      ...mockEvent,
+      id: 10,
+      ticket_tiers: [],
+    } as unknown as Event
+    render(<EventCard event={noStock} />)
+    expect(screen.queryByText('Sold Out')).not.toBeInTheDocument()
+    expect(screen.queryByText(/tickets remaining/i)).not.toBeInTheDocument()
   })
 
   it('shows a skeleton while loading', () => {
-    render(<EventCard event={mockEvent} loading={true} />)
+    const { container } = render(<EventCard event={mockEvent} loading={true} />)
 
-    const skeleton = screen.getByRole('article', { hidden: true })
-    expect(skeleton).toBeInTheDocument()
-    expect(skeleton).toHaveAttribute('aria-hidden', 'true')
+    const card = screen.getByLabelText('Loading event: Lagos Jazz Night')
+    expect(card).toBeInTheDocument()
+    expect(card).toHaveAttribute('aria-busy', 'true')
+    expect(container.querySelector('[aria-hidden="true"]')).not.toBeNull()
+    expect(screen.queryByText('Lagos Jazz Night')).not.toBeInTheDocument()
   })
 
-  it('handles edge cases: long title, missing image, no organizer, sold out', () => {
-    const longTitleEvent = {
-      ...mockEvent,
-      id: 2,
-      title: 'Extraordinarily Long Annual Event Name That Should Truncate Properly',
-    }
-    render(<EventCard event={longTitleEvent} />)
-    expect(screen.getByText('Extraordinarily Long Annual Event Name That Should Truncate Properly')).toBeInTheDocument()
+  it('handles edge cases: long title, missing image, missing venue, low stock, sold out', () => {
+    const longTitle =
+      'Extraordinarily Long Annual Event Name That Should Truncate Properly'
+    const { unmount } = render(
+      <EventCard event={{ ...mockEvent, id: 2, title: longTitle } as Event} />
+    )
+    // Visible text truncates at 40 chars; full title stays in the tooltip
+    const heading = screen.getByRole('heading')
+    expect(heading).toHaveTextContent(`${longTitle.slice(0, 40)}...`)
+    expect(heading).toHaveAttribute('title', longTitle)
+    unmount()
 
-    const noImageEvent = { ...mockEvent, id: 3, banner_image_url: undefined }
-    render(<EventCard event={noImageEvent} />)
-    const img = screen.getByAltText('Lagos Jazz Night')
-    expect(img).toHaveAttribute('src', expect.stringContaining('unsplash'))
+    const noImage = render(
+      <EventCard event={{ ...mockEvent, id: 3, banner_image_url: null } as Event} />
+    )
+    expect(screen.getByAltText('Lagos Jazz Night').getAttribute('src')).toContain('unsplash')
+    noImage.unmount()
 
-    const noOrganizerEvent = { ...mockEvent, id: 4, organizer: undefined }
-    render(<EventCard event={noOrganizerEvent} />)
-    expect(screen.getByText('Unknown Organizer')).toBeInTheDocument()
+    const noVenue = render(
+      <EventCard event={{ ...mockEvent, id: 4, venue_name: '' } as unknown as Event} />
+    )
+    expect(screen.getAllByText('Unknown venue').length).toBeGreaterThan(0)
+    noVenue.unmount()
 
-    const soldOutEvent = { ...mockEvent, id: 5, tickets_remaining: 0, capacity: 200 }
-    render(<EventCard event={soldOutEvent} />)
+    const low = render(<EventCard event={withTier(10)} />)
+    expect(screen.getByText('10 tickets remaining')).toBeInTheDocument()
+    low.unmount()
+
+    render(<EventCard event={withTier(0)} />)
     expect(screen.getByText('Sold Out')).toBeInTheDocument()
   })
 
-  it('passes accessibility audit', async () => {
-    const { container } = render(<EventCard event={mockEvent} onClick={vi.fn()} />)
+  it('passes accessibility audit (no nested-interactive)', async () => {
+    const { container } = render(
+      <EventCard event={mockEvent} onClick={vi.fn()} onFavoriteToggle={vi.fn()} />
+    )
     const results = await axe(container)
-    expect(results).toHaveNoViolations()
+    expect(results.violations).toEqual([])
   })
 
   it('has proper keyboard navigation and ARIA attributes', () => {
     render(<EventCard event={mockEvent} onClick={vi.fn()} />)
 
-    const viewEventBtn = screen.getByRole('button', { name: /view details for lagos jazz night/i })
-    expect(viewEventBtn).toBeInTheDocument()
-
-    const favoriteBtn = screen.getByRole('button', { name: /add to favorites/i })
-    expect(favoriteBtn).toBeInTheDocument()
-    expect(favoriteBtn).toHaveAttribute('aria-label', 'Add to favorites')
+    // The article is not itself interactive; the View Event button is the
+    // keyboard target (native button = Enter/Space activation).
+    const viewButton = screen.getByRole('button', {
+      name: /view details for lagos jazz night/i,
+    })
+    expect(viewButton.tagName).toBe('BUTTON')
+    viewButton.focus()
+    expect(viewButton).toHaveFocus()
   })
 
-  it('activates on Enter and Space key presses', () => {
-    const onClick = jest.fn()
-    render(<EventCard event={mockEvent} onClick={onClick} />)
+  it('activates via the View Event button and card click', () => {
+    const onClick = vi.fn()
+    const { container } = render(<EventCard event={mockEvent} onClick={onClick} />)
 
-    const card = screen.getByRole('button', { name: /lagos jazz night event by amaka okonkwo/i })
-
-    fireEvent.keyDown(card, { key: 'Enter' })
+    fireEvent.click(
+      screen.getByRole('button', { name: /view details for lagos jazz night/i })
+    )
     expect(onClick).toHaveBeenCalledTimes(1)
+    expect(onClick).toHaveBeenCalledWith(mockEvent)
 
-    fireEvent.keyDown(card, { key: ' ' })
+    fireEvent.click(container.querySelector('article') as HTMLElement)
     expect(onClick).toHaveBeenCalledTimes(2)
   })
 
   it('has tooltips for truncated text', () => {
     render(<EventCard event={mockEvent} />)
 
-    const title = screen.getByText('Lagos Jazz Night')
-    expect(title).toHaveAttribute('title', 'Lagos Jazz Night')
-
-    const venue = screen.getByText('Eko Convention Centre')
-    expect(venue).toHaveAttribute('title', 'Eko Convention Centre')
+    expect(screen.getByText('Lagos Jazz Night')).toHaveAttribute('title', 'Lagos Jazz Night')
+    const venues = screen.getAllByText('Eko Convention Centre')
+    expect(venues.some((v) => v.getAttribute('title') === 'Eko Convention Centre')).toBe(true)
   })
 })

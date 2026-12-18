@@ -90,15 +90,13 @@ export const QRCodeDisplay: React.FC<QRCodeDisplayProps> = ({
       <div className={qrSize} />
       
       {/* Download button */}
-      {onDownload || (
-        <button
-          onClick={handleDownload}
-          className="px-4 py-2 text-sm font-medium text-indigo-600 hover:text-indigo-800 rounded-md transition-colors"
-          aria-label="Download QR code"
-        >
-          Download
-        </button>
-      )}
+      <button
+        onClick={handleDownload}
+        className="px-4 py-2 text-sm font-medium text-indigo-600 hover:text-indigo-800 rounded-md transition-colors"
+        aria-label="Download QR code"
+      >
+        Download
+      </button>
     </div>
   );
 };

@@ -1,9 +1,13 @@
 import { openDB, IDBPDatabase } from 'idb';
 import { QueuedCheckIn } from './offlineSyncStore';
+import { decryptJson, encryptJson, isEncryptedRecord } from './offlineCrypto';
 
 const DB_NAME = 'eventiq-offline-db';
 const STORE_NAME = 'checkins';
-const DB_VERSION = 1;
+// v2: records encrypted at rest (AES-GCM, see offlineCrypto). The store
+// shape/keyPath is unchanged ({id, __enc, iv, data}); v1 plaintext rows
+// are read through and rewritten encrypted on first read.
+const DB_VERSION = 2;
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
 
@@ -26,20 +30,39 @@ const getDB = (): Promise<IDBPDatabase> => {
 
 export const indexedDbStore = {
   /**
-   * Save a single queued check-in to IndexedDB.
+   * Save a single queued check-in to IndexedDB (encrypted at rest; the
+   * row id stays plaintext as the keyPath).
    */
   async saveCheckIn(checkIn: QueuedCheckIn): Promise<void> {
     const db = await getDB();
-    await db.put(STORE_NAME, checkIn);
+    const encrypted = await encryptJson(checkIn);
+    await db.put(STORE_NAME, encrypted ? { id: checkIn.id, ...encrypted } : checkIn);
   },
 
   /**
-   * Retrieve all queued check-ins from IndexedDB.
+   * Retrieve all queued check-ins. Legacy plaintext rows are migrated to
+   * encrypted form; undecryptable rows (key lost) are dropped + deleted.
    */
   async getAllCheckIns(): Promise<QueuedCheckIn[]> {
     try {
       const db = await getDB();
-      return await db.getAll(STORE_NAME);
+      const rows = await db.getAll(STORE_NAME);
+      const checkIns: QueuedCheckIn[] = [];
+      for (const row of rows) {
+        const decrypted = await decryptJson<QueuedCheckIn>(row);
+        if (!decrypted || typeof decrypted !== 'object' || !('ticketCode' in decrypted)) {
+          // Stored rows carry the plaintext keyPath id alongside __enc.
+          const rowId = (row as { id?: string }).id;
+          if (isEncryptedRecord(row) && rowId) await db.delete(STORE_NAME, rowId).catch(() => {});
+          continue;
+        }
+        checkIns.push(decrypted);
+        if (!isEncryptedRecord(row)) {
+          // Migrate legacy plaintext row.
+          await this.saveCheckIn(decrypted).catch(() => {});
+        }
+      }
+      return checkIns;
     } catch (e) {
       console.warn('Failed to read check-ins from IndexedDB:', e);
       return [];

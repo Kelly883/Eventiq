@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api, showToast } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
+import { applyAccessibilityPreferences } from '../../../lib/userPreferences';
 
 const DEFAULTS = {
   fontSize: 16,
@@ -115,7 +116,7 @@ const AccessibilitySettingsPage = () => {
       .then((response) => {
         if (cancelled) return;
         const data = response.data ?? {};
-        setPreferences({
+        const loaded = {
           fontSize: data.fontSize ?? DEFAULTS.fontSize,
           highContrast: data.highContrast ?? DEFAULTS.highContrast,
           screenReaderOptimized: data.screenReaderOptimized ?? DEFAULTS.screenReaderOptimized,
@@ -125,7 +126,9 @@ const AccessibilitySettingsPage = () => {
           letterSpacing: data.letterSpacing ?? DEFAULTS.letterSpacing,
           wordSpacing: data.wordSpacing ?? DEFAULTS.wordSpacing,
           colorBlindnessMode: data.colorBlindnessMode ?? DEFAULTS.colorBlindnessMode,
-        });
+        };
+        setPreferences(loaded);
+        applyAccessibilityPreferences(loaded);
       })
       .catch(() => {
         if (!cancelled) {
@@ -142,11 +145,17 @@ const AccessibilitySettingsPage = () => {
   }, []);
 
   const updatePreference = (key, value) => {
-    setPreferences((prev) => ({ ...prev, [key]: value }));
+    setPreferences((prev) => {
+      const next = { ...prev, [key]: value };
+      // Live preview app-wide; Save persists server-side.
+      applyAccessibilityPreferences(next);
+      return next;
+    });
   };
 
   const resetToDefaults = () => {
     setPreferences(DEFAULTS);
+    applyAccessibilityPreferences(DEFAULTS);
     showToast('Preferences reset to defaults', '', 'info');
   };
 
@@ -154,6 +163,7 @@ const AccessibilitySettingsPage = () => {
     setSaving(true);
     try {
       await api.patch('/users/me/accessibility-preferences/update', preferences);
+      applyAccessibilityPreferences(preferences);
       showToast('Accessibility preferences saved', '', 'success');
     } catch {
       showToast('Failed to save accessibility preferences', '', 'warning');

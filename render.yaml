@@ -7,7 +7,12 @@ services:
       cd backend
       composer install --no-interaction --prefer-dist --no-progress
       php artisan config:cache
-      php artisan route:cache
+      # NOTE: no route cache — closure routes cannot be cached and a stale
+      # route cache has masked new routes before. config:cache only.
+    # Migrations run once, on the web service only, after build and
+    # before the new instance serves traffic (Render preDeployCommand).
+    # Worker/scheduler deliberately do NOT migrate (no concurrent races).
+    preDeployCommand: cd backend && php artisan migrate --force
     startCommand: cd backend && php artisan serve --host=0.0.0.0 --port=$PORT
     healthCheckPath: /health
     envVars:
@@ -34,10 +39,9 @@ services:
       - key: APP_KEY
         generateValue: true
       # Stateless sessions (signed cookies) so the web middleware group never
-      # touches the database. This keeps GET /health (healthCheckPath) 200
-      # and all routes healthy even if the Postgres resource is briefly
-      # unreachable; Sanctum web/session auth still works. Postgres still
-      # stores all application data (users, events, tickets, etc.).
+      # touches the database for session storage. GET /health additionally
+      # probes the DB (select 1) and returns 503 when it is unreachable, so
+      # Render does not route traffic to an instance that cannot serve.
       - key: SESSION_DRIVER
         value: cookie
       - key: DB_CONNECTION
@@ -73,13 +77,9 @@ services:
         sync: false
       - key: FLUTTERWAVE_WEBHOOK_SECRET_HASH
         sync: false
-      - key: FIREBASE_PROJECT_ID
-        sync: false
       - key: SIFT_API_KEY
         sync: false
       - key: SIFT_ACCOUNT_ID
-        sync: false
-      - key: TERMII_API_KEY
         sync: false
       - key: MJML_ENABLED
         value: false
@@ -114,6 +114,40 @@ services:
         value: 3310
       - key: VIRUSTOTAL_API_KEY
         sync: false
+      # --- Env parity block (web/worker/scheduler must match) ---
+      # sync:false = set the SAME value in the dashboard on EACH service.
+      - key: LOG_LEVEL
+        value: warning
+      - key: SESSION_SECURE_COOKIE
+        value: "true"
+      - key: QR_ENCRYPTION_KEY
+        sync: false
+      - key: MAIL_MAILER
+        sync: false
+      - key: MAIL_HOST
+        sync: false
+      - key: MAIL_PORT
+        sync: false
+      - key: MAIL_USERNAME
+        sync: false
+      - key: MAIL_PASSWORD
+        sync: false
+      - key: MAIL_FROM_ADDRESS
+        sync: false
+      - key: MAIL_FROM_NAME
+        sync: false
+      - key: MAIL_SCHEME
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_CREDENTIALS_JSON
+        sync: false
+      - key: TERMII_API_KEY
+        sync: false
+      - key: TERMII_BASE_URL
+        value: https://api.ng.termii.com
+      - key: TERMII_CHANNEL
+        value: dnd
       - key: AWS_ACCESS_KEY_ID
         sync: false
       - key: AWS_SECRET_ACCESS_KEY
@@ -181,9 +215,26 @@ services:
         value: 1
       - key: QUEUE_CONNECTION
         value: redis
-      # Mail: MAIL_MAILER defaults to "log", which only writes messages to the
-      # log file and delivers nothing. Set a real transport (smtp/ ses/ etc.)
-      # in the dashboard for this worker service or ticket emails stay silent.
+      - key: PAYSTACK_PUBLIC_KEY
+        sync: false
+      - key: PAYSTACK_SECRET_KEY
+        sync: false
+      - key: FLUTTERWAVE_PUBLIC_KEY
+        sync: false
+      - key: FLUTTERWAVE_SECRET_KEY
+        sync: false
+      - key: FLUTTERWAVE_ENCRYPTION_KEY
+        sync: false
+      - key: FLUTTERWAVE_WEBHOOK_SECRET_HASH
+        sync: false
+      # --- Env parity block (web/worker/scheduler must match) ---
+      # sync:false = set the SAME value in the dashboard on EACH service.
+      - key: LOG_LEVEL
+        value: info
+      - key: SESSION_SECURE_COOKIE
+        value: "true"
+      - key: QR_ENCRYPTION_KEY
+        sync: false
       - key: MAIL_MAILER
         sync: false
       - key: MAIL_HOST
@@ -196,17 +247,29 @@ services:
         sync: false
       - key: MAIL_FROM_ADDRESS
         sync: false
-      - key: PAYSTACK_PUBLIC_KEY
+      - key: MAIL_FROM_NAME
         sync: false
-      - key: PAYSTACK_SECRET_KEY
+      - key: MAIL_SCHEME
         sync: false
-      - key: FLUTTERWAVE_PUBLIC_KEY
+      - key: FIREBASE_PROJECT_ID
         sync: false
-      - key: FLUTTERWAVE_SECRET_KEY
+      - key: FIREBASE_CREDENTIALS_JSON
         sync: false
-      - key: FLUTTERWAVE_ENCRYPTION_KEY
+      - key: TERMII_API_KEY
         sync: false
-      - key: FLUTTERWAVE_WEBHOOK_SECRET_HASH
+      - key: TERMII_BASE_URL
+        value: https://api.ng.termii.com
+      - key: TERMII_CHANNEL
+        value: dnd
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_BUCKET
+        sync: false
+      - key: AWS_DEFAULT_REGION
+        value: us-east-1
+      - key: AWS_URL
         sync: false
 
   # Scheduler: drives everything registered in routes/console.php - pending
@@ -271,11 +334,57 @@ services:
         sync: false
       - key: FLUTTERWAVE_WEBHOOK_SECRET_HASH
         sync: false
-
+      # --- Env parity block (web/worker/scheduler must match) ---
+      # sync:false = set the SAME value in the dashboard on EACH service.
+      - key: LOG_LEVEL
+        value: info
+      - key: SESSION_SECURE_COOKIE
+        value: "true"
+      - key: QR_ENCRYPTION_KEY
+        sync: false
+      - key: MAIL_MAILER
+        sync: false
+      - key: MAIL_HOST
+        sync: false
+      - key: MAIL_PORT
+        sync: false
+      - key: MAIL_USERNAME
+        sync: false
+      - key: MAIL_PASSWORD
+        sync: false
+      - key: MAIL_FROM_ADDRESS
+        sync: false
+      - key: MAIL_FROM_NAME
+        sync: false
+      - key: MAIL_SCHEME
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_CREDENTIALS_JSON
+        sync: false
+      - key: TERMII_API_KEY
+        sync: false
+      - key: TERMII_BASE_URL
+        value: https://api.ng.termii.com
+      - key: TERMII_CHANNEL
+        value: dnd
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_BUCKET
+        sync: false
+      - key: AWS_DEFAULT_REGION
+        value: us-east-1
+      - key: AWS_URL
+        sync: false
   - type: redis
     name: eventiq-redis
     plan: free
-    maxmemoryPolicy: allkeys-lru
+    # noeviction: this Redis holds the job queue — evicting queued jobs
+    # under memory pressure silently loses ticket emails/push. Writes
+    # failing loudly is preferable; monitor memory and upgrade plan.
+    maxmemoryPolicy: noeviction
     ipAllowList: [] # only internal connections from eventiq-api
 
   # Frontend (React SPA)
@@ -306,6 +415,33 @@ services:
         value: 20
       - key: VITE_API_BASE_URL
         value: https://eventiq-qvh2.onrender.com
+      # Public client keys (baked into the JS bundle at build time; safe
+      # to expose, but dashboard-managed so they are not committed).
+      # Changing any of these requires a frontend rebuild/redeploy.
+      - key: VITE_PAYSTACK_PUBLIC_KEY
+        sync: false
+      - key: VITE_FLUTTERWAVE_PUBLIC_KEY
+        sync: false
+      - key: VITE_FIREBASE_API_KEY
+        sync: false
+      - key: VITE_FIREBASE_AUTH_DOMAIN
+        sync: false
+      - key: VITE_FIREBASE_PROJECT_ID
+        sync: false
+      - key: VITE_FIREBASE_STORAGE_BUCKET
+        sync: false
+      - key: VITE_FIREBASE_MESSAGING_SENDER_ID
+        sync: false
+      - key: VITE_FIREBASE_APP_ID
+        sync: false
+      - key: VITE_FIREBASE_VAPID_KEY
+        sync: false
+      - key: VITE_TURNSTILE_SITE_KEY
+        sync: false
+      - key: VITE_PUSHER_APP_KEY
+        sync: false
+      - key: VITE_PUSHER_APP_CLUSTER
+        sync: false
 
 # NOTE: the old Render Postgres resource (eventiq-db) has been migrated to
 # Neon and is no longer declared here. Delete it manually from the Render

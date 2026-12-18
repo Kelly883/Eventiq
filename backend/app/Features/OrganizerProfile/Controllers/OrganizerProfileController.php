@@ -74,7 +74,11 @@ class OrganizerProfileController extends Controller
         $offset = (int) ($validated['offset'] ?? 0);
         $status = $validated['status'] ?? null;
 
-        $query = Event::where('organizer_id', $organizer->id);
+        // Public endpoint: published events only — drafts/cancelled/
+        // flagged events must never leak here (owners manage those via
+        // the authenticated /organizer/events routes).
+        $query = Event::where('organizer_id', $organizer->id)
+            ->where('status', 'published');
 
         if ($status === 'upcoming') {
             $query->where('start_datetime', '>', now());

@@ -536,6 +536,92 @@ class OrganizerEventControllerTest extends TestCase
         $response->assertStatus(200)->assertJsonPath('data.status', 'live');
     }
 
+    public function test_update_event_to_draft_status_unpublishes(): void
+    {
+        $event = Event::factory()->create(['organizer_id' => $this->organizer->id, 'status' => 'published']);
+        $response = $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->patchJson("/api/organizer/events/{$event->id}", ['status' => 'draft']);
+        $response->assertStatus(200)->assertJsonPath('data.status', 'draft');
+        $this->assertDatabaseHas('events', ['id' => $event->id, 'status' => 'draft']);
+    }
+
+    public function test_create_event_rejects_free_tier_price_zero(): void
+    {
+        $payload = [
+            'title' => 'Free Gig', 'start_datetime' => now()->addDays(5)->toDateTimeString(),
+            'end_datetime' => now()->addDays(5)->addHours(2)->toDateTimeString(),
+            'capacity' => 100, 'status' => 'draft',
+            'ticket_tiers' => [['name' => 'Regular', 'price' => 0, 'quantity' => 10]],
+        ];
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->postJson('/api/organizer/events', $payload)
+            ->assertStatus(422)
+            // Custom handler nests dotted keys: errors.ticket_tiers[0].price[]
+            ->assertJsonPath('errors.ticket_tiers.0.price.0', 'Price must be greater than 0 — free tiers are not supported.');
+        $this->assertDatabaseMissing('events', ['title' => 'Free Gig']);
+    }
+
+    public function test_create_event_rejects_zero_tier_quantity(): void
+    {
+        $payload = [
+            'title' => 'Zero Stock Gig', 'start_datetime' => now()->addDays(5)->toDateTimeString(),
+            'end_datetime' => now()->addDays(5)->addHours(2)->toDateTimeString(),
+            'capacity' => 100, 'status' => 'draft',
+            'ticket_tiers' => [['name' => 'Regular', 'price' => 1000, 'quantity' => 0]],
+        ];
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->postJson('/api/organizer/events', $payload)
+            ->assertStatus(422)
+            ->assertJsonPath('errors.ticket_tiers.0.quantity.0', 'Quantity must be greater than 0.');
+    }
+
+    public function test_update_event_rejects_free_tier_price_zero(): void
+    {
+        $event = Event::factory()->create(['organizer_id' => $this->organizer->id]);
+        $tier = TicketTier::factory()->create(['event_id' => $event->id, 'name' => 'Regular', 'price' => 1000, 'quantity' => 50]);
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->patchJson("/api/organizer/events/{$event->id}", [
+                'ticket_tiers' => [['id' => $tier->id, 'name' => 'Regular', 'price' => 0, 'quantity' => 50]],
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.ticket_tiers.0.price.0', 'Price must be greater than 0 — free tiers are not supported.');
+        $this->assertDatabaseHas('ticket_tiers', ['id' => $tier->id, 'price' => 1000]);
+    }
+
+    public function test_update_event_blank_tier_quantity_keeps_current_stock(): void
+    {
+        $event = Event::factory()->create(['organizer_id' => $this->organizer->id]);
+        $tier = TicketTier::factory()->create(['event_id' => $event->id, 'name' => 'Regular', 'price' => 1000, 'quantity' => 50]);
+        // Null (blank in the edit form) and omitted quantity both preserve stock.
+        foreach ([['id' => $tier->id, 'name' => 'Regular', 'price' => 1000, 'quantity' => null],
+                  ['id' => $tier->id, 'name' => 'Regular', 'price' => 1000]] as $tierPayload) {
+            $this->withHeader('Authorization', 'Bearer ' . $this->token)
+                ->patchJson("/api/organizer/events/{$event->id}", ['ticket_tiers' => [$tierPayload]])
+                ->assertStatus(200);
+            $this->assertDatabaseHas('ticket_tiers', ['id' => $tier->id, 'quantity' => 50]);
+        }
+    }
+
+    public function test_update_event_deleting_sold_tier_requires_confirmation(): void
+    {
+        $event = Event::factory()->create(['organizer_id' => $this->organizer->id]);
+        $soldTier = TicketTier::factory()->create(['event_id' => $event->id, 'name' => 'Regular', 'price' => 1000, 'quantity' => 50]);
+        $soldTier->forceFill(['sold_count' => 3])->saveQuietly();
+        $keepTier = TicketTier::factory()->create(['event_id' => $event->id, 'name' => 'VIP', 'price' => 5000, 'quantity' => 20]);
+
+        $payload = ['ticket_tiers' => [['id' => $keepTier->id, 'name' => 'VIP', 'price' => 5000, 'quantity' => 20]]];
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->patchJson("/api/organizer/events/{$event->id}", $payload)
+            ->assertStatus(422);
+        $this->assertNotSoftDeleted('ticket_tiers', ['id' => $soldTier->id]);
+
+        $payload['confirm_delete_sold_tiers'] = true;
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->patchJson("/api/organizer/events/{$event->id}", $payload)
+            ->assertStatus(200);
+        $this->assertSoftDeleted('ticket_tiers', ['id' => $soldTier->id]);
+    }
+
     public function test_deleted_event_does_not_appear_in_list(): void
     {
         $active = Event::factory()->create(['organizer_id' => $this->organizer->id]);

@@ -96,6 +96,24 @@ return [
     | Payment HTTP Client Performance Defaults
     |--------------------------------------------------------------------------
     */
+    /*
+    |--------------------------------------------------------------------------
+    | Payment Reconciliation (payments:reconcile)
+    |--------------------------------------------------------------------------
+    |
+    | How far back the scheduled reconciliation sweep looks for
+    | pending/processing/initiated payments. The old fixed 72h window
+    | stranded any payment still unresolved after 72h (scheduler
+    | downtime, long-pending gateway charges): it was never checked
+    | again. 30 days keeps stranded payments recoverable; the sweep
+    | only ever touches non-terminal payments, so the wider window
+    | does not re-scan settled history.
+    |
+    */
+    'reconcile' => [
+        'lookback_hours' => (int) env('PAYMENT_RECONCILE_LOOKBACK_HOURS', 720),
+    ],
+
     'http_timeout' => (int) env('PAYMENT_HTTP_TIMEOUT', 5),
     'http_retry_attempts' => (int) env('PAYMENT_HTTP_RETRY_ATTEMPTS', 3),
     'http_retry_base_delay_ms' => (int) env('PAYMENT_HTTP_RETRY_BASE_DELAY_MS', 200),

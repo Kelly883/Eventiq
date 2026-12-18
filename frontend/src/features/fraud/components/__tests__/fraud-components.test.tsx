@@ -232,7 +232,7 @@ describe('VelocityMetricsPanel', () => {
     const paymentMethodVelocity = {
       usersOnSameCard: 8,
       totalSpendOnCard: 12500,
-    } as never; // cast since type not exported (see type bug noted in advice)
+    };
     render(
       <VelocityMetricsPanel velocityMetrics={mockVelocity} paymentMethodVelocity={paymentMethodVelocity} />
     );
@@ -286,7 +286,7 @@ describe('FilterBar', () => {
   });
 
   it('emits undefined risk_level when "All" is selected', () => {
-    render(<FilterBar onFilterChange={onFilterChange} filters={{ ...defaultFilters, risk_level: ['high'] as never }} />);
+    render(<FilterBar onFilterChange={onFilterChange} filters={{ ...defaultFilters, risk_level: 'high' }} />);
     const riskSelect = screen.getByLabelText(/Filter by risk level/i);
     fireEvent.change(riskSelect, { target: { value: 'All' } });
     const call = onFilterChange.mock.calls[onFilterChange.mock.calls.length - 1][0];
@@ -305,7 +305,13 @@ describe('FilterBar', () => {
   });
 
   it('emits onFilterChange when payment method changes', () => {
-    render(<FilterBar onFilterChange={onFilterChange} filters={defaultFilters} />);
+    render(
+      <FilterBar
+        onFilterChange={onFilterChange}
+        filters={defaultFilters}
+        paymentMethods={[{ value: 'card', label: 'Card' }, { value: 'transfer', label: 'Transfer' }]}
+      />
+    );
     const pmSelect = screen.getByLabelText(/Filter by payment method/i);
     fireEvent.change(pmSelect, { target: { value: 'card' } });
     const call = onFilterChange.mock.calls[onFilterChange.mock.calls.length - 1][0];
@@ -385,38 +391,63 @@ describe('FraudTransactionTable', () => {
   });
 
   it('provides keyboard accessibility with Enter/Space keys', () => {
-    renderTable();
-    const row = screen.getByRole('button', { name: /Transaction: txn_101 - Suspicious velocity/ });
-    expect(row).toBeInTheDocument();
-
-    // Test Enter key activates onRowClick
     const onRowClick = vi.fn();
     renderTable({ onRowClick });
+    const row = screen.getByRole('button', { name: /Transaction: txn_101 - Suspicious velocity/ });
+    expect(row).toBeInTheDocument();
+    expect(row).toHaveAttribute('tabIndex', '0');
+
     fireEvent.keyDown(row, { key: 'Enter' });
     expect(onRowClick).toHaveBeenCalledTimes(1);
+    expect(onRowClick).toHaveBeenCalledWith(mockTransactions[0]);
+
+    fireEvent.keyDown(row, { key: ' ' });
+    expect(onRowClick).toHaveBeenCalledTimes(2);
   });
 
   it('displays pagination controls and navigates between pages', () => {
-    renderTable({ page: 1, limit: 2, total: mockTransactions.length });
+    // Controlled component: page comes from the parent, controls emit
+    // onPageChange and the parent re-renders with the new page.
+    const onPageChange = vi.fn();
+    const { rerender } = renderTable({ page: 1, limit: 2, total: mockTransactions.length, onPageChange });
+    const table = (page: number) => (
+      <FraudTransactionTable
+        transactions={mockTransactions}
+        isLoading={false}
+        onRowClick={onRowClick}
+        sortOrder="desc"
+        onSort={onSort}
+        page={page}
+        limit={2}
+        total={mockTransactions.length}
+        onPageChange={onPageChange}
+      />
+    );
 
     // Page 1 shows first 2 transactions
     expect(screen.getByText(/₦25,000/)).toBeInTheDocument();
     expect(screen.getByText(/₦4,500/)).toBeInTheDocument();
     expect(screen.queryByText(/₦120,000/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Page 1 of 3/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Previous page/i })).toBeDisabled();
 
     // Navigate to page 2
     fireEvent.click(screen.getByRole('button', { name: /Next page/i }));
+    expect(onPageChange).toHaveBeenCalledWith(2);
+    rerender(table(2));
     expect(screen.getByText(/₦120,000/)).toBeInTheDocument();
     expect(screen.queryByText(/₦25,000/)).not.toBeInTheDocument();
 
     // Navigate back to page 1
     fireEvent.click(screen.getByRole('button', { name: /Previous page/i }));
+    expect(onPageChange).toHaveBeenCalledWith(1);
+    rerender(table(1));
     expect(screen.getByText(/₦25,000/)).toBeInTheDocument();
   });
 
   it('shows reason as tooltip on hover', () => {
     renderTable();
-    const reasonCell = screen.getByRole('gridcell', { name: /Suspicious velocity and device mismatch/ });
+    const reasonCell = screen.getByRole('cell', { name: /Suspicious velocity and device mismatch/ });
     expect(reasonCell).toBeInTheDocument();
 
     // The reason cell should have a title attribute for tooltip
@@ -448,46 +479,58 @@ describe('FraudTransactionTable', () => {
     );
 
     expect(screen.getByText(/₦0.00/)).toBeInTheDocument();
-    expect(screen.getByText('N/A')).toBeInTheDocument();
+    // N/A fallback for both missing riskScore and missing reason
+    expect(screen.getAllByText('N/A')).toHaveLength(2);
   });
 
   it('supports keyboard navigation on table rows', () => {
-    renderTable();
+    const onRowClick = vi.fn();
+    renderTable({ onRowClick });
     const row = screen.getByRole('button', { name: /Transaction: txn_101 - Suspicious velocity/ });
     expect(row).toBeInTheDocument();
 
-    // Test Tab navigation
+    // Row is focusable and unrelated keys do not activate it
+    row.focus();
+    expect(row).toHaveFocus();
     fireEvent.keyDown(row, { key: 'Tab' });
-    // Focus should remain within the row
+    expect(onRowClick).not.toHaveBeenCalled();
 
-    // Test Enter key activates onRowClick
-    const onRowClick = vi.fn();
-    renderTable({ onRowClick });
     fireEvent.keyDown(row, { key: 'Enter' });
     expect(onRowClick).toHaveBeenCalledTimes(1);
   });
 
   it('renders only the transactions for the current page', () => {
-    renderTable({ page: 1, limit: 2, total: mockTransactions.length });
+    const onPageChange = vi.fn();
+    const { rerender } = renderTable({ page: 1, limit: 2, total: mockTransactions.length, onPageChange });
 
-    // Page 1 shows first 2 transactions
-    expect(screen.getByText('25,000')).toBeInTheDocument();
-    expect(screen.getByText('4,500')).toBeInTheDocument();
+    // Page 1 shows first 2 transactions (amounts render as ₦25,000.00 etc.)
+    expect(screen.getByText(/₦25,000\.00/)).toBeInTheDocument();
+    expect(screen.getByText(/₦4,500\.00/)).toBeInTheDocument();
     expect(screen.queryByText(/₦120,000/)).not.toBeInTheDocument();
 
-    // Navigate to page 2
+    // Parent applies the requested page
     fireEvent.click(screen.getByRole('button', { name: /Next page/i }));
-    expect(screen.getByText('120,000')).toBeInTheDocument();
+    expect(onPageChange).toHaveBeenCalledWith(2);
+    rerender(
+      <FraudTransactionTable
+        transactions={mockTransactions}
+        isLoading={false}
+        onRowClick={onRowClick}
+        sortOrder="desc"
+        onSort={onSort}
+        page={2}
+        limit={2}
+        total={mockTransactions.length}
+        onPageChange={onPageChange}
+      />
+    );
+    expect(screen.getByText(/₦120,000\.00/)).toBeInTheDocument();
     expect(screen.queryByText(/₦25,000/)).not.toBeInTheDocument();
-
-    // Navigate back to page 1
-    fireEvent.click(screen.getByRole('button', { name: /Previous page/i }));
-    expect(screen.getByText('25,000')).toBeInTheDocument();
   });
 
   it('adds a title tooltip to the reason cell', () => {
     renderTable();
-    const reasonCell = screen.getByRole('gridcell', { name: /Suspicious velocity and device mismatch/ });
+    const reasonCell = screen.getByRole('cell', { name: /Suspicious velocity and device mismatch/ });
     expect(reasonCell).toBeInTheDocument();
 
     // The reason cell should have a title attribute for tooltip
@@ -519,28 +562,31 @@ describe('FraudTransactionTable', () => {
     );
 
     expect(screen.getByText(/₦0.00/)).toBeInTheDocument();
-    expect(screen.getByText('N/A')).toBeInTheDocument();
+    // N/A fallback for both missing riskScore and missing reason
+    expect(screen.getAllByText('N/A')).toHaveLength(2);
   });
 
   it('re-renders with the correct slice when the page changes', () => {
     // page 1, limit 2 -> first 2 transactions
     renderTable({ page: 1, limit: 2, total: mockTransactions.length });
-    expect(screen.getByText('25,000')).toBeInTheDocument();
-    expect(screen.getByText('4,500')).toBeInTheDocument();
-    expect(screen.queryByText('120,000')).not.toBeInTheDocument();
+    expect(screen.getByText(/₦25,000\.00/)).toBeInTheDocument();
+    expect(screen.getByText(/₦4,500\.00/)).toBeInTheDocument();
+    expect(screen.queryByText(/₦120,000/)).not.toBeInTheDocument();
 
     cleanup();
 
     // re-render on page 2
     renderTable({ page: 2, limit: 2, total: mockTransactions.length });
-    expect(screen.getByText('120,000')).toBeInTheDocument();
-    expect(screen.queryByText('25,000')).not.toBeInTheDocument();
+    expect(screen.getByText(/₦120,000\.00/)).toBeInTheDocument();
+    expect(screen.queryByText(/₦25,000/)).not.toBeInTheDocument();
   });
 
   it('calls onPageChange when a page control is interacted with', () => {
-    // Component computes totalPages but renders no pagination UI, so we
-    // verify onPageChange is wired through the prop and triggered externally.
-    expect(typeof onPageChange).toBe('function');
+    const onPageChange = vi.fn();
+    renderTable({ page: 1, limit: 2, total: mockTransactions.length, onPageChange });
+    fireEvent.click(screen.getByRole('button', { name: /Next page/i }));
+    expect(onPageChange).toHaveBeenCalledTimes(1);
+    expect(onPageChange).toHaveBeenCalledWith(2);
   });
 
   it('clicking a table row triggers onRowClick with the transaction', () => {

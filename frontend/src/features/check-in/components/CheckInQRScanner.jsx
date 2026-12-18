@@ -19,12 +19,6 @@ export const CheckInQRScanner = ({ eventId = null }) => {
   const enqueueScan = useOfflineSyncStore((state) => state.enqueueScan);
   const isOnline = useOfflineSyncStore((state) => state.isOnline);
 
-  const sampleTickets = [
-    { code: 'TCK-SUM-9281', name: 'Alice Smith (VIP)' },
-    { code: 'TCK-SUM-3810', name: 'Bob Johnson (General)' },
-    { code: 'TCK-SUM-5749', name: 'Charlie Davis (General)' },
-    { code: 'TCK-ERR-EXPIRED', name: 'Expired Ticket (Test Error)' },
-  ];
 
   const flashMessage = (type, text) => {
     if (messageTimerRef.current) clearTimeout(messageTimerRef.current);
@@ -33,7 +27,7 @@ export const CheckInQRScanner = ({ eventId = null }) => {
   };
 
   // Single intake path for BOTH camera scans and manual codes.
-  const handleScan = useCallback((rawCode) => {
+  const handleScan = useCallback(async (rawCode) => {
     const code = String(rawCode || '').trim();
     if (!code) return;
 
@@ -42,7 +36,11 @@ export const CheckInQRScanner = ({ eventId = null }) => {
       return;
     }
 
-    enqueueScan(code, eventId);
+    const result = await enqueueScan(code, eventId);
+    if (result.status !== 'queued') {
+      flashMessage('error', result.message);
+      return;
+    }
     flashMessage(
       'success',
       `Scanned: ${code} — buffered ${isOnline ? 'online' : 'offline (will sync)'}`
@@ -77,7 +75,7 @@ export const CheckInQRScanner = ({ eventId = null }) => {
             <input
               type="text"
               aria-label="Ticket code"
-              placeholder="e.g. TCK-SUM-9281"
+              placeholder="Enter ticket code"
               value={inputCode}
               onChange={(e) => setInputCode(e.target.value)}
               className="flex-1 bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder-slate-400"
@@ -103,25 +101,6 @@ export const CheckInQRScanner = ({ eventId = null }) => {
               {scanMessage.text}
             </div>
           )}
-
-          <div>
-            <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
-              Test Presets (Click to Scan)
-            </span>
-            <div className="space-y-1.5">
-              {sampleTickets.map((t) => (
-                <button
-                  key={t.code}
-                  type="button"
-                  onClick={() => handleScan(t.code)}
-                  className="w-full text-left px-3 py-2 bg-slate-50 hover:bg-indigo-50/50 border border-slate-100 hover:border-indigo-100 rounded-lg text-xs font-medium text-slate-700 transition-all flex items-center justify-between"
-                >
-                  <span className="font-mono text-slate-900">{t.code}</span>
-                  <span className="text-[10px] text-slate-400">{t.name}</span>
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
 
         <div className="mt-5 border-t border-slate-100 pt-4 text-[10px] text-slate-400 flex items-center justify-between">

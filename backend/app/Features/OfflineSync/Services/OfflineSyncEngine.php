@@ -111,7 +111,7 @@ class OfflineSyncEngine
             }
 
             if ($locked->status === 'applied') {
-                return ['status' => 'applied_noop', 'id' => $locked->id];
+                return ['status' => 'applied_noop', 'id' => $locked->id, 'idempotency' => $this->idempotency($locked)];
             }
 
             $locked->status = 'processing';
@@ -132,15 +132,25 @@ class OfflineSyncEngine
                     : null;
                 $locked->save();
 
-                return array_merge(['id' => $locked->id], $result);
+                return array_merge(['id' => $locked->id, 'idempotency' => $this->idempotency($locked)], $result);
             } catch (\Throwable $e) {
                 $locked->status = 'failed';
                 $locked->error_message = $e->getMessage();
                 $locked->save();
 
-                return ['status' => 'failed', 'id' => $locked->id, 'error' => $e->getMessage()];
+                return ['status' => 'failed', 'id' => $locked->id, 'idempotency' => $this->idempotency($locked), 'error' => $e->getMessage()];
             }
         });
+    }
+
+    private function idempotency(OfflineSyncInboxItem $item): array
+    {
+        return [
+            'client_id' => $item->client_id,
+            'op_type' => $item->op_type,
+            'entity_id' => $item->entity_id,
+            'client_mutation_id' => $item->client_mutation_id,
+        ];
     }
 
     private function applyOperation(OfflineSyncInboxItem $item, ?User $actor): array

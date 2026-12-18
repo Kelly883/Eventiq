@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Tests\TestCase;
 
 class AdminSetupTest extends TestCase
@@ -174,5 +175,123 @@ class AdminSetupTest extends TestCase
         ]);
 
         $response->assertStatus(429);
+    }
+
+    private function payload(string $email = 'new-admin@eventiq.test'): array
+    {
+        return [
+            'name' => 'New Admin',
+            'email' => $email,
+            'password' => 'SecurePass123!',
+            'password_confirmation' => 'SecurePass123!',
+        ];
+    }
+
+    private function makeUserWithRoleColumn(string $role, string $email): User
+    {
+        return User::unguarded(fn () => User::create([
+            'name' => 'Existing',
+            'email' => $email,
+            'passwordHash' => bcrypt('password'),
+            'role' => $role,
+            'emailVerified' => true,
+            'status' => 'active',
+        ]));
+    }
+
+    /** @dataProvider superadminRoleColumnProvider */
+    public function test_superadmin_role_column_variants_block_setup(string $role): void
+    {
+        $this->makeUserWithRoleColumn($role, 'existing@eventiq.test');
+
+        $this->getJson('/api/auth/admin-setup')
+            ->assertOk()
+            ->assertExactJson(['required' => false]);
+        $this->postJson('/api/auth/admin-setup', $this->payload())->assertNotFound();
+        $this->assertDatabaseMissing('users', ['email' => 'new-admin@eventiq.test']);
+    }
+
+    public static function superadminRoleColumnProvider(): array
+    {
+        return [['superadmin'], ['super_admin'], ['super-admin']];
+    }
+
+    public function test_superadmin_pivot_and_role_id_variants_block_setup(): void
+    {
+        $role = Role::firstOrCreate(['name' => 'super-admin'], ['description' => 'Super', 'isSystemRole' => true]);
+        $pivotUser = $this->makeUserWithRoleColumn('attendee', 'pivot@eventiq.test');
+        $pivotUser->roles()->syncWithoutDetaching([$role->id]);
+
+        $this->postJson('/api/auth/admin-setup', $this->payload())->assertNotFound();
+        $this->assertDatabaseMissing('users', ['email' => 'new-admin@eventiq.test']);
+    }
+
+    public function test_superadmin_role_id_blocks_setup(): void
+    {
+        $role = Role::firstOrCreate(['name' => 'superadmin'], ['description' => 'Super', 'isSystemRole' => true]);
+        $user = $this->makeUserWithRoleColumn('attendee', 'roleid@eventiq.test');
+        $user->forceFill(['role_id' => $role->id])->save();
+
+        $this->getJson('/api/auth/admin-setup')->assertExactJson(['required' => false]);
+        $this->postJson('/api/auth/admin-setup', $this->payload())->assertNotFound();
+    }
+
+    public function test_get_setup_is_minimized_to_required_only(): void
+    {
+        $this->getJson('/api/auth/admin-setup')
+            ->assertOk()
+            ->assertExactJson(['required' => true]);
+    }
+
+    public function test_get_setup_is_throttled(): void
+    {
+        for ($i = 0; $i < 20; $i++) {
+            $this->getJson('/api/auth/admin-setup')->assertOk();
+        }
+        $this->getJson('/api/auth/admin-setup')->assertStatus(429);
+    }
+
+    public function test_admin_limit_config_is_honoured(): void
+    {
+        config(['setup.admin_limit' => 2]);
+        $this->makeUserWithRoleColumn('admin', 'one@eventiq.test');
+
+        $this->getJson('/api/auth/admin-setup')->assertExactJson(['required' => true]);
+        $this->postJson('/api/auth/admin-setup', $this->payload('two@eventiq.test'))->assertCreated();
+        $this->postJson('/api/auth/admin-setup', $this->payload('three@eventiq.test'))->assertNotFound();
+        $this->assertDatabaseMissing('users', ['email' => 'three@eventiq.test']);
+    }
+
+    public function test_setup_token_gate_when_configured(): void
+    {
+        config(['setup.setup_token' => 'test-setup-token-value']);
+
+        $this->postJson('/api/auth/admin-setup', $this->payload())->assertNotFound();
+        $this->withHeaders(['X-Admin-Setup-Token' => 'wrong'])
+            ->postJson('/api/auth/admin-setup', $this->payload())->assertNotFound();
+        $this->assertDatabaseMissing('users', ['email' => 'new-admin@eventiq.test']);
+
+        $this->withHeaders(['X-Admin-Setup-Token' => 'test-setup-token-value'])
+            ->postJson('/api/auth/admin-setup', $this->payload())->assertCreated();
+    }
+
+    public function test_setup_token_accepted_in_body(): void
+    {
+        config(['setup.setup_token' => 'body-token-value']);
+
+        $this->postJson('/api/auth/admin-setup', $this->payload() + ['setup_token' => 'body-token-value'])
+            ->assertCreated();
+    }
+
+    public function test_setup_is_blocked_while_bootstrap_lock_held(): void
+    {
+        $lock = Cache::lock('admin-setup:bootstrap', 10);
+        $this->assertTrue($lock->acquire());
+        try {
+            $this->postJson('/api/auth/admin-setup', $this->payload())->assertStatus(429);
+            $this->assertDatabaseMissing('users', ['email' => 'new-admin@eventiq.test']);
+        } finally {
+            $lock->release();
+        }
     }
 }
