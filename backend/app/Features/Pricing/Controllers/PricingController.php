@@ -31,9 +31,16 @@ class PricingController extends Controller
             return response()->json(['message' => 'Pricing not available for this event'], 404);
         }
 
-        // Get currently active windows, ordered by priority then start date
+        // Currently active windows with quantity still available — an
+        // exhausted window no longer prices anything (checkout falls back
+        // to early-bird/base), so it must not be displayed as current.
         $windows = PricingWindow::forEvent($eventId)
             ->active()
+            ->where('price', '>', 0)
+            ->where(function ($q) {
+                $q->whereNull('quantity_limit')
+                    ->orWhereRaw('quantity_sold < quantity_limit');
+            })
             ->with(['ticketTier'])
             ->prioritized()
             ->get();
@@ -43,12 +50,27 @@ class PricingController extends Controller
             return PricingWindowResource::collection($group);
         });
 
+        // Effective price per tier (window > early-bird > base) — the same
+        // resolver checkout charges with, so display cannot drift.
+        $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
+        $effectivePricing = $event->ticketTiers()->get()->mapWithKeys(function ($tier) use ($pricing) {
+            $quote = $pricing->resolve($tier, 1);
+
+            return [(string) $tier->id => [
+                'ticket_tier_id' => $tier->id,
+                'price' => $quote['price'],
+                'source' => $quote['source'],
+                'pricing_window_id' => $quote['window']?->id,
+            ]];
+        });
+
         return response()->json([
             'event_id' => (string) $event->id,
             'event_title' => $event->title,
             'status' => $event->status,
             'pricing_windows' => $grouped,
             'total_windows' => $windows->count(),
+            'effective_pricing' => $effectivePricing,
         ]);
     }
 }

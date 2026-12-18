@@ -97,7 +97,7 @@ class CheckoutController extends Controller
         foreach ($validated['items'] as $item) {
             $tier = TicketTier::find($item['ticket_tier_id']);
             if ($tier) {
-                $estimatedAmount += ($tier->price ?? 0) * ($item['quantity'] ?? 1);
+                $estimatedAmount += $tier->getEffectivePrice() * ($item['quantity'] ?? 1);
             }
         }
 
@@ -200,11 +200,23 @@ class CheckoutController extends Controller
                     ]);
                 }
 
-                $unitPrice = ($tier->early_bird_price && $tier->early_bird_end_date && now()->lt($tier->early_bird_end_date))
-                    ? $tier->early_bird_price
-                    : $tier->price;
+                // Pricing precedence: active pricing window > early-bird
+                // > base (EffectivePricingService). A winning window's
+                // quantity is reserved atomically here, at order creation,
+                // because the price locks now; if it was exhausted before
+                // the reservation landed the line re-prices to the next
+                // applicable price — window quantity is never oversold.
+                $quote = app(\App\Features\Pricing\Services\EffectivePricingService::class)
+                    ->resolveAndReserve($tier, $quantity);
+                $unitPrice = $quote['price'];
 
-                $lineItems[] = ['tier' => $tier, 'quantity' => $quantity, 'unit_price' => $unitPrice];
+                $lineItems[] = [
+                    'tier' => $tier,
+                    'quantity' => $quantity,
+                    'unit_price' => $unitPrice,
+                    'pricing_window_id' => $quote['window']?->id,
+                    'pricing_window_reserved' => $quote['reserved'],
+                ];
                 $total += $unitPrice * $quantity;
             }
 
@@ -227,6 +239,8 @@ class CheckoutController extends Controller
                     'ticket_tier_id' => $line['tier']->id,
                     'quantity' => $line['quantity'],
                     'unit_price' => $line['unit_price'],
+                    'pricing_window_id' => $line['pricing_window_id'],
+                    'pricing_window_reserved' => $line['pricing_window_reserved'],
                 ]);
             }
 

@@ -215,7 +215,20 @@ class ReconcilePayments extends Command
         $this->info("Payment {$payment->id}: gateway SUCCESS, completing order {$order->id}");
         $this->results['matched']++;
 
+        // A released pricing-window reservation (expired/failed order) must
+        // fit again before completing, or the window quantity oversells.
+        $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
+        if ($pricing->orderNeedsReReserve($order) && ! $pricing->canReReserveOrder($order)) {
+            $this->error("Payment {$payment->id}: pricing window quantity exhausted for order {$order->id} - manual refund required");
+            $this->results['discrepancies']++;
+            if (!$dryRun) {
+                $this->logDiscrepancy($payment, 'pricing_window_exhausted', $verification, false);
+            }
+            return;
+        }
+
         if (!$dryRun) {
+            $pricing->reReserveOrder($order);
             $payment->update([
                 'status' => 'success',
                 'action_type' => null,

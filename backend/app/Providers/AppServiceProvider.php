@@ -334,6 +334,7 @@ class AppServiceProvider extends ServiceProvider
         // Developer webhooks: domain changes fan out to subscribed endpoints.
         $webhookObserver = \App\Features\ApiKeys\Observers\WebhookEventObserver::class;
         \App\Features\Checkout\Models\Order::observe($webhookObserver);
+        \App\Features\Checkout\Models\Order::observe(\App\Features\Checkout\Observers\OrderPricingWindowObserver::class);
         Ticket::observe($webhookObserver);
         \App\Features\Checkout\Models\Payment::observe($webhookObserver);
         \App\Features\Refunds\Models\RefundRequest::observe($webhookObserver);

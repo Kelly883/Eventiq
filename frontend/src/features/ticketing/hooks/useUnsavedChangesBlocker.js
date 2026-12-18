@@ -11,11 +11,17 @@ import { useBlocker } from 'react-router-dom';
  * beforeunload covers refresh / tab close, which the router cannot see.
  *
  * `confirmLeave` is injectable for tests; defaults to window.confirm.
+ * `shouldBlock` optionally narrows which transitions block (e.g. allow
+ * opening a nested preview route that keeps the form mounted underneath);
+ * it receives { currentLocation, nextLocation } and defaults to blocking
+ * every pathname change.
  */
-export function useUnsavedChangesBlocker(isDirty, confirmLeave) {
+export function useUnsavedChangesBlocker(isDirty, confirmLeave, shouldBlock) {
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
-      isDirty && currentLocation.pathname !== nextLocation.pathname,
+      isDirty &&
+      currentLocation.pathname !== nextLocation.pathname &&
+      (!shouldBlock || shouldBlock({ currentLocation, nextLocation })),
   );
 
   useEffect(() => {

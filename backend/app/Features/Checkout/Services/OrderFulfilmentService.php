@@ -63,6 +63,25 @@ class OrderFulfilmentService
                 if ($tier) {
                     $tier->increment('sold_count', $item->quantity);
                 }
+                // Pricing-window quantity was reserved at order creation
+                // (price lock point), so fulfilment must NOT increment it
+                // again. Only a line whose reservation was released and
+                // somehow reached fulfilment without the webhook/
+                // reconciliation re-reserve guard is claimed here; if the
+                // window is exhausted the paid tickets still issue and the
+                // shortfall is logged rather than overselling the count.
+                if (! empty($item->pricing_window_id) && ! $item->pricing_window_reserved) {
+                    $window = \App\Features\Pricing\Models\PricingWindow::withTrashed()
+                        ->find($item->pricing_window_id);
+                    if ($window && $window->incrementSold((int) $item->quantity)) {
+                        $item->update(['pricing_window_reserved' => true]);
+                    } else {
+                        \Illuminate\Support\Facades\Log::warning(
+                            'OrderFulfilmentService: pricing window quantity exhausted for paid order item',
+                            ['order_id' => $locked->id, 'order_item_id' => $item->id, 'pricing_window_id' => $item->pricing_window_id]
+                        );
+                    }
+                }
                 if ($inventory) {
                     $inventory->increment('total_sold', $item->quantity);
                 }

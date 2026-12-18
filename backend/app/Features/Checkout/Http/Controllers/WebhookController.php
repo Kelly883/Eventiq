@@ -101,6 +101,12 @@ class WebhookController extends Controller
             return response()->json(['received' => true]); // Already processed - webhook delivery isn't guaranteed exactly-once
         }
 
+        if (in_array($order->status, ['refunded', 'chargeback'], true)) {
+            // A success event must never resurrect a refunded/charged-back
+            // order (tickets already void, window quantity released).
+            return response()->json(['received' => true]);
+        }
+
         // Event ID deduplication: prevent duplicate webhook processing
         $eventId = $this->extractEventId($request, $gateway);
         if ($eventId && $this->isEventAlreadyProcessed($eventId)) {
@@ -163,7 +169,12 @@ class WebhookController extends Controller
         // ExpirePendingOrders (inventory released) before the customer's
         // money actually arrived. Those payments must not be silently
         // fulfilled against re-sold inventory.
-        $isLatePayment = $order->status === 'expired';
+        // Also covers failed/abandoned/cancelled orders whose pricing-window
+        // reservation was released: a later success must re-reserve window
+        // quantity (or be refunded) instead of overselling the window.
+        $isLatePayment = $order->status === 'expired'
+            || (in_array($order->status, ['failed', 'abandoned', 'cancelled'], true)
+                && app(\App\Features\Pricing\Services\EffectivePricingService::class)->orderNeedsReReserve($order));
 
         // Amount verification: defense in depth
         // Ensure gateway amount matches order total (with small tolerance for rounding)
@@ -260,6 +271,9 @@ class WebhookController extends Controller
                     if (! $this->hasInventoryForOrder($order, lockRows: true)) {
                         throw new \RuntimeException('inventory_no_longer_available');
                     }
+                    if (! app(\App\Features\Pricing\Services\EffectivePricingService::class)->reReserveOrder($order)) {
+                        throw new \RuntimeException('inventory_no_longer_available');
+                    }
                     $order->update(['status' => 'pending']);
                 }
 
@@ -336,7 +350,9 @@ class WebhookController extends Controller
             }
         }
 
-        return true;
+        // Released pricing-window reservations must also fit again.
+        return app(\App\Features\Pricing\Services\EffectivePricingService::class)
+            ->canReReserveOrder($order, $lockRows);
     }
 
     /**

@@ -91,11 +91,11 @@ class CartController extends Controller
                 continue;
             }
 
-            // Honor early-bird pricing if still active, matching TicketTier's
-            // own fields (early_bird_price / early_bird_end_date).
-            $unitPrice = ($tier->early_bird_price && $tier->early_bird_end_date && now()->lt($tier->early_bird_end_date))
-                ? $tier->early_bird_price
-                : $tier->price;
+            // Same precedence checkout charges (active pricing window >
+            // early-bird > base), quoted for the full line quantity.
+            $quote = app(\App\Features\Pricing\Services\EffectivePricingService::class)
+                ->resolve($tier, (int) $item['quantity']);
+            $unitPrice = $quote['price'];
 
             $lineTotal = $unitPrice * $item['quantity'];
             $total += $lineTotal;
@@ -106,6 +106,8 @@ class CartController extends Controller
                 'quantity' => $item['quantity'],
                 'unit_price' => (float) $unitPrice,
                 'line_total' => (float) $lineTotal,
+                'pricing_source' => $quote['source'],
+                'pricing_window_id' => $quote['window']?->id,
             ];
         }
 

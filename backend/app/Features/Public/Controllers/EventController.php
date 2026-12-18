@@ -190,7 +190,15 @@ class EventController extends Controller
             ->where('start_date_time', '<=', $now)
             ->where('end_date_time', '>=', $now)
             ->whereNull('deleted_at')
+            ->where('price', '>', 0)
+            ->where(function ($q) {
+                $q->whereNull('quantity_limit')
+                    ->orWhereRaw('quantity_sold < quantity_limit');
+            })
             ->orderBy('priority', 'desc')
+            ->orderBy('start_date_time')
+            ->orderBy('created_at')
+            ->orderBy('id')
             ->first();
 
         // Find next upcoming pricing window
@@ -209,6 +217,7 @@ class EventController extends Controller
                 'id' => $tier->id,
                 'name' => $tier->name,
                 'price' => (float) $tier->price,
+                'effective_price' => $tier->getEffectivePrice(),
                 'currency' => $tier->currency ?? 'USD',
                 'quantity' => $tier->quantity,
                 'sold_count' => $tier->sold_count,
@@ -329,6 +338,7 @@ class EventController extends Controller
                 'id' => $tier->id,
                 'name' => $tier->name,
                 'price' => $tier->price,
+                'effective_price' => $tier->getEffectivePrice(),
                 'currency' => $tier->currency,
                 'quantity' => $tier->quantity,
                 'sold_count' => $tier->sold_count,

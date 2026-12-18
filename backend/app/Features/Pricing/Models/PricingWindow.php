@@ -9,7 +9,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Str;
-use Illuminate\Support\Facades\DB;
 
 class PricingWindow extends Model
 {
@@ -130,25 +129,49 @@ class PricingWindow extends Model
     }
 
     /**
-     * Increment the sold count atomically (for race-safe checkout).
-     * Uses SQL-level atomic increment and whereColumn to prevent overselling
-     * under concurrent requests.
+     * Reserve window quantity atomically (race-safe checkout): a single
+     * conditional UPDATE only lands when the whole quantity still fits
+     * under quantity_limit, so concurrent checkouts can never oversell.
+     * quantity_sold therefore counts paid orders plus live pending
+     * reservations; see EffectivePricingService for the lifecycle.
      */
     public function incrementSold(int $quantity = 1): bool
     {
-        $affected = DB::transaction(function () use ($quantity) {
-            $fresh = static::where('id', $this->id)->lockForUpdate()->first();
+        if ($quantity < 1) {
+            return false;
+        }
 
-            if (!$fresh) {
-                return 0;
-            }
+        $affected = static::withTrashed()
+            ->where('id', $this->id)
+            ->where(function ($q) use ($quantity) {
+                $q->whereNull('quantity_limit')
+                    ->orWhereRaw('quantity_sold + ? <= quantity_limit', [$quantity]);
+            })
+            ->increment('quantity_sold', $quantity);
 
-            if ($fresh->quantity_limit !== null && $fresh->quantity_sold >= $fresh->quantity_limit) {
-                return 0;
-            }
+        if ($affected > 0) {
+            $this->refresh();
+            return true;
+        }
 
-            return $fresh->where('id', $this->id)->increment('quantity_sold', $quantity);
-        });
+        return false;
+    }
+
+    /**
+     * Release previously reserved/sold window quantity. Conditional on
+     * quantity_sold covering the release, so it can never go negative
+     * even if called twice (callers also claim the order-item flag).
+     */
+    public function decrementSold(int $quantity = 1): bool
+    {
+        if ($quantity < 1) {
+            return false;
+        }
+
+        $affected = static::withTrashed()
+            ->where('id', $this->id)
+            ->where('quantity_sold', '>=', $quantity)
+            ->decrement('quantity_sold', $quantity);
 
         if ($affected > 0) {
             $this->refresh();

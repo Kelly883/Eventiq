@@ -35,11 +35,18 @@ class OrderItem extends Model
         });
     }
 
-    protected $fillable = ['order_id', 'ticket_tier_id', 'quantity', 'unit_price'];
+    protected $fillable = [
+        'order_id', 'ticket_tier_id', 'quantity', 'unit_price',
+        // Pricing-window snapshot: which window priced this line (null for
+        // early-bird/base) and whether it currently holds a quantity
+        // reservation against that window.
+        'pricing_window_id', 'pricing_window_reserved',
+    ];
 
     protected $casts = [
         'unit_price' => 'decimal:2',
         'quantity' => 'integer',
+        'pricing_window_reserved' => 'boolean',
     ];
 
     public function order(): BelongsTo
@@ -50,6 +57,11 @@ class OrderItem extends Model
     public function ticketTier(): BelongsTo
     {
         return $this->belongsTo(\App\Models\TicketTier::class);
+    }
+
+    public function pricingWindow(): BelongsTo
+    {
+        return $this->belongsTo(\App\Features\Pricing\Models\PricingWindow::class)->withTrashed();
     }
 
     public function getLineTotal(): string

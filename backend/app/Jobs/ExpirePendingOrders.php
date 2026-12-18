@@ -29,9 +29,19 @@ class ExpirePendingOrders implements ShouldQueue
             config('app.pending_order_expiration_hours', 1)
         );
 
-        $expiredCount = Order::pendingOlderThan($expirationThreshold)
-            ->lockForUpdate()
-            ->update(['status' => 'expired']);
+        // Update models individually (not a mass query update) so the
+        // order observer releases any pricing-window quantity reservation
+        // held by the expired order.
+        $expiredCount = 0;
+        Order::pendingOlderThan($expirationThreshold)
+            ->chunkById(100, function ($orders) use (&$expiredCount) {
+                foreach ($orders as $order) {
+                    if ($order->status === 'pending') {
+                        $order->update(['status' => 'expired']);
+                        $expiredCount++;
+                    }
+                }
+            });
 
         if ($expiredCount > 0) {
             Log::info("ExpirePendingOrders: expired {$expiredCount} pending orders older than {$expirationThreshold->toDateTimeString()}");

@@ -34,6 +34,7 @@ class EventResource extends JsonResource
                 'id' => $tier->id,
                 'name' => $tier->name,
                 'price' => $tier->price,
+                'effective_price' => $tier->getEffectivePrice(),
                 'currency' => $tier->currency,
                 'quantity' => $tier->quantity,
                 'sold_count' => $tier->sold_count,

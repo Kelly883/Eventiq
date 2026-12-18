@@ -172,9 +172,27 @@ class TicketTier extends Model
             && $now->isBefore($this->early_bird_end_date);
     }
 
+    public function pricingWindows()
+    {
+        return $this->hasMany(\App\Features\Pricing\Models\PricingWindow::class, 'ticket_category_id');
+    }
+
+    /**
+     * Price a buyer is shown and charged for one ticket right now:
+     * active pricing window > early-bird > base. Delegates to
+     * EffectivePricingService so every display surface (tier/event
+     * resources, public pricing) matches checkout. Checkout quotes the
+     * full line quantity, so a window with less remaining than the line
+     * quantity re-prices the whole line to the next applicable price.
+     */
     public function getEffectivePrice(?\Carbon\Carbon $now = null): float
     {
-        return $this->isEarlyBirdActive($now) ? (float) $this->early_bird_price : (float) $this->price;
+        if (! $this->exists) {
+            return $this->isEarlyBirdActive($now) ? (float) $this->early_bird_price : (float) $this->price;
+        }
+
+        return app(\App\Features\Pricing\Services\EffectivePricingService::class)
+            ->resolve($this, 1, $now)['price'];
     }
 
     public function isAvailable(?\Carbon\Carbon $now = null): bool

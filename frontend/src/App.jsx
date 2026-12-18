@@ -72,7 +72,9 @@ const AttendeeLayout = lazy(() => import('./features/dashboard/components/Attend
 const TicketInventoryDashboardPage = lazy(() => import('./features/ticket-inventory/pages').then(m => ({ default: m.TicketInventoryDashboardPage })));
 const TicketTierManagementPage = lazy(() => import('./features/ticketing/pages').then(m => ({ default: m.TicketTierManagementPage })));
 const EventPricingConfigPage = lazy(() => import('./features/pricing/pages').then(m => ({ default: m.EventPricingConfigPage })));
+const PricingPreviewPage = lazy(() => import('./features/pricing/pages').then(m => ({ default: m.PricingPreviewPage })));
 const OrganizerEventLayout = lazy(() => import('./features/events/components/OrganizerEventLayout'));
+const OrganizerEventCatchAllRedirect = lazy(() => import('./features/events/components/OrganizerEventLayout').then(m => ({ default: m.OrganizerEventCatchAllRedirect })));
 const SettingsLayout = lazy(() => import('./features/settings/components/SettingsLayout'));
 const AccessibilitySettingsPage = lazy(() => import('./features/settings/pages/AccessibilitySettingsPage'));
 const LanguagePreferencePage = lazy(() => import('./features/settings/pages/LanguagePreferencePage'));
@@ -141,6 +143,7 @@ const OrganizerProfileCompatRedirect = () => {
 
   return <Navigate to={`/o/${organizerId}${location.search}`} replace />;
 };
+
 
 /**
  * /venue/check-in/:eventId was folded into the unified check-in desk.
@@ -473,9 +476,12 @@ function App() {
               <Route path="inventory" element={<TicketInventoryDashboardPage />} />
               <Route path="ticketing" element={<TicketTierManagementPage />} />
               <Route path="ticketing/tier/:tierId/edit" element={<TicketTierManagementPage />} />
-              <Route path="pricing" element={<EventPricingConfigPage />} />
+              <Route path="pricing" element={<EventPricingConfigPage />}>
+                <Route path="preview" element={<PricingPreviewPage />} />
+              </Route>
               <Route path="analytics" element={<SalesAnalyticsDashboardPage />} />
               <Route path="analytics/detailed" element={<DetailedAnalyticsPage />} />
+              <Route path="*" element={<OrganizerEventCatchAllRedirect />} />
             </Route>
             <Route path="/o/:organizerId" element={<OrganizerPublicProfilePage />} />
             <Route path="/organizer/:organizerId" element={<OrganizerProfileCompatRedirect />} />

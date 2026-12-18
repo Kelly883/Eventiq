@@ -1,342 +1,303 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { Link, useParams, useNavigate } from 'react-router-dom';
-import { api, showToast } from '../../../lib/api';
+import React, { useCallback, useMemo, useState } from 'react';
+import { Link, Outlet, useOutletContext, useParams } from 'react-router-dom';
+import { showToast } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
-import PricingPreviewModal from './PricingPreviewModal';
+import { usePricingWindows } from '../hooks/usePricingWindows';
+import { useUnsavedChangesBlocker } from '../../ticketing/hooks/useUnsavedChangesBlocker';
+import PricingWindowCard from '../components/PricingWindowCard';
+import PricingWindowForm from '../components/PricingWindowForm';
+import { PRICING_WINDOW_DEFAULT_PRIORITY } from '../constants/pricing';
+import {
+  buildWindowPayload,
+  mapPricingErrors,
+  validateWindowForm,
+  windowToForm,
+} from '../utils';
 
+const EMPTY_FORM = {
+  window_name: '',
+  ticket_category_id: '',
+  start_date_time: '',
+  end_date_time: '',
+  price: '',
+  quantity_limit: '',
+  priority: String(PRICING_WINDOW_DEFAULT_PRIORITY),
+  is_active: true,
+};
+
+/**
+ * Pricing configuration — /organizer/events/:eventId/pricing
+ * The event comes from OrganizerEventLayout's outlet context (no duplicate
+ * event fetch); this page only loads pricing windows. The preview is a
+ * nested route (pricing/preview) rendered through <Outlet/> as a modal
+ * over this page, so it deep-links, refreshes, and browser-back returns
+ * here with form state intact.
+ */
 const EventPricingConfigPage = () => {
   const { eventId } = useParams();
-  const navigate = useNavigate();
-  const [event, setEvent] = useState(null);
-  const [windows, setWindows] = useState([]);
-  const [tiers, setTiers] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [accessDenied, setAccessDenied] = useState(false);
-  const [showForm, setShowForm] = useState(false);
-  const [savingWindow, setSavingWindow] = useState(false);
-  const [showPreviewModal, setShowPreviewModal] = useState(false);
-  const [formWindow, setFormWindow] = useState({
-    window_name: '',
-    ticket_category_id: '',
-    start_date_time: '',
-    end_date_time: '',
-    price: '',
-    quantity_limit: '',
-    is_active: true,
-  });
+  const outletContext = useOutletContext() || {};
+  const event = outletContext.event || null;
+  const tiers = useMemo(() => {
+    const t = event?.ticket_tiers || event?.ticketTiers || [];
+    return Array.isArray(t) ? t : [];
+  }, [event]);
 
-  const fetchEvent = useCallback(async () => {
-    if (!eventId) {
-      setError('Missing event ID');
-      setLoading(false);
+  const {
+    windows,
+    total,
+    loading,
+    error: windowsError,
+    refetch,
+    createWindow,
+    updateWindow,
+    deleteWindow,
+    restoreWindow,
+  } = usePricingWindows(eventId);
+
+  // formState: null | { mode: 'create' } | { mode: 'edit', window }
+  const [formState, setFormState] = useState(null);
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [saving, setSaving] = useState(false);
+  const [busyWindowId, setBusyWindowId] = useState(null);
+  const [formDirty, setFormDirty] = useState(false);
+
+  // Guard unsaved form changes, but allow opening/closing the nested
+  // preview route — the form stays mounted underneath the modal.
+  const previewPath = `/organizer/events/${eventId}/pricing/preview`;
+  const configPath = `/organizer/events/${eventId}/pricing`;
+  useUnsavedChangesBlocker(formDirty && !saving, undefined, ({ nextLocation }) =>
+    nextLocation.pathname !== previewPath && nextLocation.pathname !== configPath,
+  );
+
+  const openCreate = () => {
+    setFieldErrors({});
+    setFormState({ mode: 'create' });
+  };
+
+  const openEdit = (win) => {
+    setFieldErrors({});
+    setFormState({ mode: 'edit', window: win });
+  };
+
+  const closeForm = useCallback(() => {
+    setFormState(null);
+    setFieldErrors({});
+    setFormDirty(false);
+  }, []);
+
+  const handleSubmit = async (form) => {
+    const errors = validateWindowForm(form);
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      showToast('Validation failed', Object.values(errors)[0], 'error');
       return;
     }
-    setLoading(true);
-    setError(null);
-    setAccessDenied(false);
+    setSaving(true);
     try {
-      const [eventRes, windowsRes] = await Promise.allSettled([
-        api.get(`/organizer/events/${eventId}`),
-        api.get(`/organizer/events/${eventId}/pricing-windows`),
-      ]);
-      if (eventRes.status === 'fulfilled') {
-        const data = eventRes.value.data?.event || eventRes.value.data?.data || eventRes.value.data;
-        if (!data || !data.id) {
-          setError('Event not found');
-          return;
-        }
-        setEvent(data);
-        const t = data.ticket_tiers || data.ticketTiers || [];
-        setTiers(Array.isArray(t) ? t : []);
+      const payload = buildWindowPayload(form);
+      if (formState.mode === 'edit') {
+        await updateWindow(formState.window.id, payload);
+        showToast('Pricing window updated', 'Your changes are live in the preview.', 'success');
       } else {
-        const status = eventRes.reason?.response?.status;
-        if (status === 403) {
-          setAccessDenied(true);
-          setError(eventRes.reason?.response?.data?.message || 'You do not own this event.');
-          return;
-        }
-        if (status === 404) {
-          setError('Event not found — it may have been deleted or the ID is invalid.');
-          return;
-        }
-        throw eventRes.reason;
+        await createWindow(payload);
+        showToast('Pricing window created', 'Window created — preview now shows updated pricing.', 'success');
       }
-      if (windowsRes.status === 'fulfilled') {
-        const w = windowsRes.value.data?.data || windowsRes.value.data || [];
-        const list = Array.isArray(w) ? w : w.data || [];
-        setWindows(list);
-      }
+      closeForm();
     } catch (err) {
-      const status = err?.response?.status;
-      if (status === 403) {
-        setAccessDenied(true);
-        setError(err?.response?.data?.message || 'You do not own this event.');
-        return;
+      if (err?.response?.status === 422) {
+        const { fieldErrors: mapped, message } = mapPricingErrors(err);
+        if (Object.keys(mapped).length > 0) setFieldErrors(mapped);
+        showToast('Validation error', message || 'Please fix the highlighted fields.', 'error');
+      } else {
+        showToast(
+          formState.mode === 'edit' ? 'Update failed' : 'Create failed',
+          err?.response?.data?.message || 'Could not save the pricing window.',
+          'error',
+        );
       }
-      if (status === 404) {
-        setError('Event not found — it may have been deleted or the ID is invalid.');
-        return;
-      }
-      setError(err?.response?.data?.message || 'Failed to load event');
     } finally {
-      setLoading(false);
-    }
-  }, [eventId]);
-
-  const handleCreateWindow = async (e) => {
-    e.preventDefault();
-    if (!formWindow.window_name.trim() || !formWindow.ticket_category_id || !formWindow.start_date_time || !formWindow.end_date_time || !formWindow.price) {
-      showToast('Validation failed', 'Window name, tier, start/end and price are required', 'error');
-      return;
-    }
-    setSavingWindow(true);
-    try {
-      await api.post(`/organizer/events/${eventId}/pricing-windows`, {
-        window_name: formWindow.window_name,
-        ticket_category_id: Number(formWindow.ticket_category_id),
-        start_date_time: formWindow.start_date_time,
-        end_date_time: formWindow.end_date_time,
-        price: Number(formWindow.price),
-        quantity_limit: formWindow.quantity_limit ? Number(formWindow.quantity_limit) : null,
-        is_active: !!formWindow.is_active,
-      });
-      showToast('Pricing window created', 'Window created — preview now shows updated pricing.', 'success');
-      setShowForm(false);
-      setFormWindow({ window_name: '', ticket_category_id: '', start_date_time: '', end_date_time: '', price: '', quantity_limit: '', is_active: true });
-      fetchEvent();
-    } catch (err) {
-      const msg = err?.response?.data?.message || JSON.stringify(err?.response?.data?.errors || {}) || 'Failed to create window';
-      showToast('Create failed', msg, 'error');
-    } finally {
-      setSavingWindow(false);
+      setSaving(false);
     }
   };
 
-  const handleDeleteWindow = async (winId) => {
-    if (!window.confirm('Delete this pricing window?')) return;
+  const handleToggleActive = async (win) => {
+    setBusyWindowId(win.id);
     try {
-      await api.delete(`/organizer/events/${eventId}/pricing-windows/${winId}`);
+      // Full-payload update so update-endpoint validation is satisfied.
+      const payload = buildWindowPayload({ ...windowToForm(win), is_active: !win.is_active });
+      await updateWindow(win.id, payload);
+      showToast(
+        win.is_active ? 'Window deactivated' : 'Window reactivated',
+        win.is_active
+          ? 'Buyers will no longer see this window price.'
+          : 'This window can apply at checkout again.',
+        'success',
+      );
+    } catch (err) {
+      const { message } = mapPricingErrors(err);
+      showToast('Update failed', message || 'Could not update the pricing window.', 'error');
+    } finally {
+      setBusyWindowId(null);
+    }
+  };
+
+  const handleDelete = async (win) => {
+    if (!window.confirm(`Delete pricing window "${win.window_name || win.id}"?`)) return;
+    setBusyWindowId(win.id);
+    try {
+      await deleteWindow(win.id);
       showToast('Deleted', 'Pricing window deleted', 'success');
-      fetchEvent();
     } catch (err) {
       showToast('Delete failed', err?.response?.data?.message || 'Could not delete', 'error');
+    } finally {
+      setBusyWindowId(null);
     }
   };
 
-  useEffect(() => {
-    fetchEvent();
-  }, [fetchEvent]);
-
-  // Handle user loses access while on page (e.g., role revoked) — poll or on focus
-  useEffect(() => {
-    const onFocus = () => {
-      // Re-validate on window focus
-      if (event && !loading) fetchEvent();
-    };
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [event, loading, fetchEvent]);
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10">
-        <div className="mx-auto max-w-4xl space-y-6">
-          <Skeleton variant="card" count={1} />
-          <Skeleton variant="table" count={3} />
-        </div>
-      </div>
-    );
-  }
-
-  if (accessDenied) {
-    return (
-      <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10">
-        <div className="mx-auto max-w-xl text-center bg-white rounded-xl border border-[#E3E4E6] p-10 shadow-sm">
-          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-red-50 border border-red-100 text-2xl">🚫</div>
-          <h2 className="text-2xl font-bold text-[#333333]">Access Denied</h2>
-          <p className="mt-2 text-sm text-[#999999]">{error || 'You do not have permission to manage pricing for this event.'}</p>
-          <p className="mt-1 text-xs text-[#B3B3B3]">Event ID: {eventId}</p>
-          <div className="mt-6 flex justify-center gap-3">
-            <Link to="/organizer/events" className="inline-flex px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]">← Back to Events</Link>
-            <button onClick={() => navigate(-1)} className="px-4 py-2 rounded-lg border border-[#D1D2D4] bg-white text-sm font-medium">Go Back</button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (error) {
-    const is404 = error.toLowerCase().includes('not found') || error.toLowerCase().includes('invalid');
-    return (
-      <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10">
-        <div className="mx-auto max-w-xl text-center bg-white rounded-xl border border-[#E3E4E6] p-10 shadow-sm">
-          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#F7F8FA] border border-[#E3E4E6] text-2xl">{is404 ? '🔍' : '⚠️'}</div>
-          <h2 className="text-2xl font-bold text-[#333333]">{is404 ? 'Event Not Found' : 'Unable to load event'}</h2>
-          <p className="mt-2 text-sm text-[#999999]">{error}</p>
-          <p className="mt-1 text-xs text-[#B3B3B3]">Event ID: {eventId}</p>
-          <div className="mt-6 flex justify-center gap-3">
-            <Link to="/organizer/events" className="inline-flex px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]">← Back to Events</Link>
-            <button onClick={fetchEvent} className="px-4 py-2 rounded-lg border border-[#D1D2D4] bg-white text-sm">Retry</button>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const handleRestore = async (win) => {
+    setBusyWindowId(win.id);
+    try {
+      await restoreWindow(win.id);
+      showToast('Restored', 'Pricing window restored', 'success');
+    } catch (err) {
+      showToast('Restore failed', err?.response?.data?.message || 'Could not restore', 'error');
+    } finally {
+      setBusyWindowId(null);
+    }
+  };
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10">
-      <div className="mx-auto max-w-4xl">
-        <Link to="/organizer/events" className="inline-flex items-center gap-2 text-sm font-medium text-[#999999] hover:text-[#333333] mb-3">
-          ← Back to Events
+    <div>
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-6">
+        <div>
+          <h2 className="text-2xl font-bold text-[#333333] tracking-tight">Pricing Configuration</h2>
+          <p className="mt-1 text-sm text-[#999999]">
+            {event?.title ? (
+              <>Windows, early-bird &amp; rules for <span className="font-semibold text-[#333333]">{event.title}</span></>
+            ) : (
+              <>Event ID: {eventId} • Windows, early-bird &amp; rules</>
+            )}
+          </p>
+        </div>
+        <Link
+          to={previewPath}
+          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545] shadow-sm"
+        >
+          👁️ Preview
         </Link>
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-2">
+      </div>
+
+      <div className="bg-white rounded-xl border border-[#E3E4E6] p-8 shadow-sm">
+        <div className="flex items-start justify-between gap-4">
           <div>
-            <h1 className="text-3xl font-bold text-[#333333] tracking-tight" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
-              Pricing Configuration
-            </h1>
+            <h3 className="text-lg font-semibold text-[#333333]">Pricing windows</h3>
             <p className="mt-1 text-sm text-[#999999]">
-              {event?.title ? (
-                <>Configuring pricing for <span className="font-semibold text-[#333333]">{event.title}</span> • ID: {eventId}</>
-              ) : (
-                <>Event ID: {eventId} • Windows, early-bird & rules</>
-              )}
+              Schedule price changes per tier. An active window inside its dates wins over the
+              early-bird and base prices at checkout.
             </p>
           </div>
-          <button
-            onClick={() => setShowPreviewModal(true)}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545] shadow-sm"
+          <Link
+            to={previewPath}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#FF6B6B] text-[#FF6B6B] text-sm font-medium hover:bg-[#FF6B6B] hover:text-white transition-colors"
           >
             👁️ Preview
-          </button>
+          </Link>
         </div>
 
-        <div className="bg-white rounded-xl border border-[#E3E4E6] p-1.5 mb-6 shadow-sm flex flex-wrap gap-1">
-          <Link to={`/organizer/events/${eventId}/ticketing`} className="px-4 py-2 rounded-lg text-sm font-medium text-[#333333] hover:bg-[#F7F8FA] border border-transparent">
-            🎟️ Ticket Tiers
-          </Link>
-          <Link to={`/organizer/events/${eventId}/inventory`} className="px-4 py-2 rounded-lg text-sm font-medium text-[#333333] hover:bg-[#F7F8FA] border border-transparent">
-            📦 Inventory
-          </Link>
-          <Link to={`/organizer/events/${eventId}/pricing`} className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#FF6B6B] text-white shadow-sm" aria-current="page">
-            💰 Pricing
-          </Link>
-          <Link to={`/organizer/events/${eventId}/edit`} className="px-4 py-2 rounded-lg text-sm font-medium text-[#333333] hover:bg-[#F7F8FA] border border-transparent">
-            ✎ Edit Event
-          </Link>
-          <span className="ml-auto hidden md:inline-flex items-center text-xs text-[#999999] px-2">Pricing = windows & rules</span>
-        </div>
-
-        {event && (
-          <div className="bg-white rounded-xl border border-[#E3E4E6] p-4 mb-6 shadow-sm flex items-center justify-between">
-            <div className="text-sm">
-              <p className="font-semibold text-[#333333]">{event.title}</p>
-              <p className="text-xs text-[#999999]">{event.venue_name || event.venueName || 'No venue'} • {event.start_date || event.startDate || ''}</p>
+        <div className="mt-6 space-y-4">
+          {loading ? (
+            <div className="space-y-4" aria-label="Loading pricing windows">
+              <Skeleton variant="table" count={3} />
             </div>
-            <span className={`px-2 py-1 rounded text-xs font-medium border ${event.status === 'draft' ? 'bg-[#FFDA6B]/30 border-[#FFDA6B]' : 'bg-[#4ECDC4]/10 border-[#4ECDC4]/20'}`}>
-              {event.status || 'published'}
-            </span>
-          </div>
-        )}
-
-        <div className="bg-white rounded-xl border border-[#E3E4E6] p-8 shadow-sm">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <h2 className="text-lg font-semibold text-[#333333]">Pricing windows</h2>
-              <p className="mt-1 text-sm text-[#999999]">Configure early-bird, sales windows and tier pricing rules for this event.</p>
+          ) : windowsError ? (
+            <div className="rounded-lg border border-[#FF6B6B]/30 bg-[#FF6B6B]/5 p-6 text-center" role="alert">
+              <h4 className="text-sm font-semibold text-[#333333]">Could not load pricing windows</h4>
+              <p className="mt-1 text-xs text-[#999999] max-w-md mx-auto">
+                {windowsError?.response?.data?.message ||
+                  'Something went wrong while loading pricing windows. Your existing windows are not affected.'}
+              </p>
+              <button
+                type="button"
+                onClick={refetch}
+                className="mt-4 inline-flex px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]"
+              >
+                Retry
+              </button>
             </div>
-            <button
-              onClick={() => setShowPreviewModal(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#FF6B6B] text-[#FF6B6B] text-sm font-medium hover:bg-[#FF6B6B] hover:text-white transition-colors"
-            >
-              👁️ Preview
-            </button>
-          </div>
-
-          <div className="mt-6 space-y-4">
-            {windows.length > 0 ? (
+          ) : windows.length > 0 ? (
+            <>
+              <p className="text-xs text-[#999999]">
+                Showing {windows.length} of {total} pricing window{total === 1 ? '' : 's'}
+              </p>
               <div className="space-y-3">
-                {windows.map((w) => (
-                  <div key={w.id} className="border border-[#E3E4E6] rounded-lg p-4 bg-[#F7F8FA] flex justify-between items-start">
-                    <div>
-                      <p className="text-sm font-semibold text-[#333333]">{w.window_name || w.name || `Window #${w.id}`}</p>
-                      <p className="text-xs text-[#999999] mt-1">Tier #{w.ticket_category_id} • {w.start_date_time || w.start_date} → {w.end_date_time || w.end_date} • Price: {w.price} {w.quantity_limit ? `• Limit: ${w.quantity_limit}` : ''}</p>
-                      <span className={`mt-2 inline-flex px-2 py-0.5 rounded text-xs border ${w.is_active ? 'bg-[#4ECDC4]/10 border-[#4ECDC4]/20 text-[#333333]' : 'bg-white border-[#E3E4E6] text-[#999999]'}`}>{w.is_active ? 'Active' : 'Inactive'}</span>
-                    </div>
-                    <button onClick={() => handleDeleteWindow(w.id)} className="text-xs font-medium text-[#FF6B6B] hover:text-[#D94545] border border-transparent hover:border-[#FF6B6B]/20 px-2 py-1 rounded">Delete</button>
-                  </div>
+                {windows.map((win) => (
+                  <PricingWindowCard
+                    key={win.id}
+                    window={win}
+                    tiers={tiers}
+                    busy={busyWindowId === win.id}
+                    onEdit={openEdit}
+                    onToggleActive={handleToggleActive}
+                    onDelete={handleDelete}
+                    onRestore={handleRestore}
+                  />
                 ))}
               </div>
-            ) : (
-              <div className="rounded-lg border border-dashed border-[#D1D2D4] bg-[#F7F8FA] p-6 text-center">
-                <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-white border border-[#E3E4E6]">💰</div>
-                <h3 className="text-sm font-semibold text-[#333333]">No pricing windows yet</h3>
-                <p className="mt-1 text-xs text-[#999999] max-w-md mx-auto">Create windows to schedule price changes. Preview shows how buyers will see prices — now you can create them here.</p>
-              </div>
-            )}
-            {!showForm ? (
-              <button type="button" onClick={() => setShowForm(true)} className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg border-2 border-dashed border-[#FF6B6B]/30 bg-white text-sm font-semibold text-[#FF6B6B] hover:bg-[#FF6B6B] hover:text-white hover:border-[#FF6B6B] transition-colors">+ Add Pricing Window</button>
-            ) : (
-              <form onSubmit={handleCreateWindow} className="border border-[#E3E4E6] rounded-xl p-6 bg-white shadow-sm space-y-4">
-                <h3 className="text-sm font-semibold text-[#333333]">New Pricing Window</h3>
-                <div className="grid md:grid-cols-2 gap-4">
-                  <div className="md:col-span-2">
-                    <label className="block text-xs font-medium text-[#333333] mb-1">Window Name *</label>
-                    <input value={formWindow.window_name} onChange={(e) => setFormWindow((p) => ({ ...p, window_name: e.target.value }))} placeholder="Early Bird" className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2 px-3 text-sm focus:outline-none focus:border-[#FF6B6B]" required />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#333333] mb-1">Ticket Tier *</label>
-                    <select value={formWindow.ticket_category_id} onChange={(e) => setFormWindow((p) => ({ ...p, ticket_category_id: e.target.value }))} className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2 px-3 text-sm focus:outline-none focus:border-[#FF6B6B]" required>
-                      <option value="">Select tier</option>
-                      {tiers.map((t) => (
-                        <option key={t.id} value={t.id}>{t.name} — {t.price} NGN</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#333333] mb-1">Price *</label>
-                    <input type="number" step="0.01" value={formWindow.price} onChange={(e) => setFormWindow((p) => ({ ...p, price: e.target.value }))} placeholder="1999" className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2 px-3 text-sm focus:outline-none focus:border-[#FF6B6B]" required />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#333333] mb-1">Start *</label>
-                    <input type="datetime-local" value={formWindow.start_date_time} onChange={(e) => setFormWindow((p) => ({ ...p, start_date_time: e.target.value }))} className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2 px-3 text-sm" required />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#333333] mb-1">End *</label>
-                    <input type="datetime-local" value={formWindow.end_date_time} onChange={(e) => setFormWindow((p) => ({ ...p, end_date_time: e.target.value }))} className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2 px-3 text-sm" required />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#333333] mb-1">Quantity Limit</label>
-                    <input type="number" value={formWindow.quantity_limit} onChange={(e) => setFormWindow((p) => ({ ...p, quantity_limit: e.target.value }))} placeholder="Optional" className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2 px-3 text-sm" />
-                  </div>
-                  <div className="flex items-center gap-2 pt-6">
-                    <input type="checkbox" checked={formWindow.is_active} onChange={(e) => setFormWindow((p) => ({ ...p, is_active: e.target.checked }))} className="h-4 w-4 rounded border-[#D1D2D4] text-[#FF6B6B] focus:ring-[#FF6B6B]" />
-                    <span className="text-sm text-[#333333]">Active</span>
-                  </div>
-                </div>
-                <div className="flex gap-3">
-                  <button type="submit" disabled={savingWindow} className="flex-1 inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545] disabled:opacity-50">{savingWindow ? 'Saving...' : 'Create Window'}</button>
-                  <button type="button" onClick={() => setShowForm(false)} className="px-4 py-2 rounded-lg border border-[#D1D2D4] bg-white text-sm font-medium hover:bg-[#F7F8FA]">Cancel</button>
-                </div>
-              </form>
-            )}
-          </div>
+            </>
+          ) : (
+            <div className="rounded-lg border border-dashed border-[#D1D2D4] bg-[#F7F8FA] p-6 text-center">
+              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-white border border-[#E3E4E6]">💰</div>
+              <h4 className="text-sm font-semibold text-[#333333]">No pricing windows yet</h4>
+              <p className="mt-1 text-xs text-[#999999] max-w-md mx-auto">
+                Create windows to schedule price changes. Preview shows how buyers will see prices.
+              </p>
+            </div>
+          )}
 
-          <div className="mt-6 flex justify-between items-center pt-6 border-t border-[#E3E4E6]">
-            <p className="text-xs text-[#B3B3B3]">Deep link: /organizer/events/{eventId}/pricing</p>
-            <button onClick={() => setShowPreviewModal(true)} className="text-sm font-medium text-[#FF6B6B] hover:text-[#D94545]">
-              Preview →
+          {tiers.length === 0 && !loading && !windowsError && (
+            <p className="text-xs text-[#999999]">
+              This event has no ticket tiers yet —{' '}
+              <Link to={`/organizer/events/${eventId}/ticketing`} className="font-medium text-[#FF6B6B] hover:text-[#D94545]">
+                create a tier first
+              </Link>{' '}
+              before adding pricing windows.
+            </p>
+          )}
+
+          {!formState ? (
+            <button
+              type="button"
+              onClick={openCreate}
+              disabled={tiers.length === 0}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg border-2 border-dashed border-[#FF6B6B]/30 bg-white text-sm font-semibold text-[#FF6B6B] hover:bg-[#FF6B6B] hover:text-white hover:border-[#FF6B6B] transition-colors disabled:opacity-50 disabled:hover:bg-white disabled:hover:text-[#FF6B6B]"
+            >
+              + Add Pricing Window
             </button>
-          </div>
+          ) : (
+            <PricingWindowForm
+              key={formState.mode === 'edit' ? `edit-${formState.window.id}` : 'create'}
+              initial={formState.mode === 'edit' ? windowToForm(formState.window) : EMPTY_FORM}
+              tiers={tiers}
+              fieldErrors={fieldErrors}
+              saving={saving}
+              submitLabel={formState.mode === 'edit' ? 'Save Changes' : 'Create Window'}
+              onSubmit={handleSubmit}
+              onCancel={closeForm}
+              onDirtyChange={setFormDirty}
+            />
+          )}
+        </div>
+
+        <div className="mt-6 flex justify-between items-center pt-6 border-t border-[#E3E4E6]">
+          <p className="text-xs text-[#B3B3B3]">Deep link: /organizer/events/{eventId}/pricing</p>
+          <Link to={previewPath} className="text-sm font-medium text-[#FF6B6B] hover:text-[#D94545]">
+            Preview →
+          </Link>
         </div>
       </div>
 
-      {showPreviewModal && (
-        <PricingPreviewModal
-          eventId={eventId}
-          onClose={() => setShowPreviewModal(false)}
-        />
-      )}
+      {/* Nested preview route (pricing/preview) renders as a modal over this page. */}
+      <Outlet context={outletContext} />
     </div>
   );
 };

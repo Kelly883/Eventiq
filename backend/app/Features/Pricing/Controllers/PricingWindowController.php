@@ -124,8 +124,10 @@ class PricingWindowController extends Controller
 
     /**
      * Create a new pricing window.
-     * Note: quantity_sold is forced to 0 on creation — it is only incremented
-     * via incrementSold() during checkout to maintain atomicity.
+     * Note: quantity_sold is forced to 0 on creation — checkout reserves
+     * window quantity atomically at order creation (incrementSold) and
+     * releases it on terminal non-paid / full-refund transitions, so it
+     * counts paid orders plus live pending reservations.
      */
     public function store(StorePricingWindowRequest $request, $event): JsonResponse
     {
@@ -369,11 +371,24 @@ class PricingWindowController extends Controller
         $totalWindows = (clone $query)->toBase()->count();
         $windows = $query->limit($maxWindows)->get();
 
-        // Group by ticket category
-        $grouped = $windows->groupBy('ticket_category_id')->map(function ($group) {
+        // Group by ticket category, annotated with the effective price a
+        // buyer would pay right now (window > early-bird > base) from the
+        // same resolver checkout charges with — preview cannot drift.
+        $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
+        $grouped = $windows->groupBy('ticket_category_id')->map(function ($group) use ($pricing) {
+            $tier = $group->first()->ticketTier;
+            $quote = $tier ? $pricing->resolve($tier, 1) : null;
+
             return [
+                'id' => (string) $group->first()->ticket_category_id,
                 'ticket_category_id' => (string) $group->first()->ticket_category_id,
-                'ticket_category_name' => optional($group->first()->ticketTier)->name,
+                'name' => optional($tier)->name,
+                'ticket_category_name' => optional($tier)->name,
+                'base_price' => $tier ? (float) $tier->price : null,
+                'early_bird_price' => $tier?->early_bird_price !== null ? (float) $tier->early_bird_price : null,
+                'effective_price' => $quote['price'] ?? null,
+                'price_source' => $quote['source'] ?? null,
+                'pricing_window_id' => $quote['window']?->id,
                 'windows' => PricingWindowResource::collection($group),
             ];
         })->values();

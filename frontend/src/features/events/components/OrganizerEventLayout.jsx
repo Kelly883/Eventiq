@@ -1,9 +1,19 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Link, useParams, useOutletContext, Outlet, useLocation } from 'react-router-dom';
+import { Link, Navigate, useParams, useOutletContext, Outlet, useLocation } from 'react-router-dom';
 import { api, showToast } from '../../../lib/api';
 import { publishToggleStatus, rawEventStatus } from '../utils/eventStatus';
 
 export const useEventContext = () => useOutletContext();
+
+/**
+ * Unknown subpaths under /organizer/events/:eventId (typos, stale links)
+ * redirect to the event overview instead of rendering an empty outlet
+ * inside the layout.
+ */
+export const OrganizerEventCatchAllRedirect = () => {
+  const { eventId } = useParams();
+  return <Navigate to={`/organizer/events/${eventId}`} replace />;
+};
 
 const OrganizerEventLayout = () => {
   const { eventId } = useParams();
@@ -11,6 +21,7 @@ const OrganizerEventLayout = () => {
   const [event, setEvent] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [errorStatus, setErrorStatus] = useState(null);
   const [togglingStatus, setTogglingStatus] = useState(false);
 
   const fetchEvent = useCallback(async () => {
@@ -21,16 +32,19 @@ const OrganizerEventLayout = () => {
     }
     setLoading(true);
     setError(null);
+    setErrorStatus(null);
     try {
       const res = await api.get(`/organizer/events/${eventId}`);
       const data = res.data?.event || res.data?.data || res.data;
       if (!data || !data.id) {
+        setErrorStatus(404);
         setError('Event not found');
         return;
       }
       setEvent(data);
     } catch (err) {
       const status = err?.response?.status;
+      setErrorStatus(status || null);
       if (status === 403) {
         setError(err?.response?.data?.message || 'You do not own this event.');
       } else if (status === 404) {
@@ -111,17 +125,25 @@ const OrganizerEventLayout = () => {
   }
 
   if (error) {
-    const is404 = error.toLowerCase().includes('not found') || error.toLowerCase().includes('invalid');
+    // Distinguish ownership (403), missing event (404) and transient
+    // failures — a non-owner must see Access Denied, not a generic
+    // "Unable to load event" with a pointless Retry.
+    const is403 = errorStatus === 403;
+    const is404 = errorStatus === 404;
     return (
       <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10">
         <div className="mx-auto max-w-xl text-center bg-white rounded-xl border border-[#E3E4E6] p-10 shadow-sm">
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#F7F8FA] border border-[#E3E4E6] text-2xl">
-            {is404 ? '🔍' : '⚠️'}
+            {is403 ? '🚫' : is404 ? '🔍' : '⚠️'}
           </div>
           <h2 className="text-2xl font-bold text-[#333333]">
-            {is404 ? 'Event Not Found' : 'Unable to load event'}
+            {is403 ? 'Access Denied' : is404 ? 'Event Not Found' : 'Unable to load event'}
           </h2>
-          <p className="mt-2 text-sm text-[#999999]">{error}</p>
+          <p className="mt-2 text-sm text-[#999999]">
+            {is403
+              ? error || 'You do not own this event, so you cannot manage it.'
+              : error}
+          </p>
           <p className="mt-1 text-xs text-[#B3B3B3]">Event ID: {eventId}</p>
           <div className="mt-6 flex justify-center gap-3">
             <Link
@@ -130,12 +152,14 @@ const OrganizerEventLayout = () => {
             >
               ← Back to Events
             </Link>
-            <button
-              onClick={fetchEvent}
-              className="px-4 py-2 rounded-lg border border-[#D1D2D4] bg-white text-sm"
-            >
-              Retry
-            </button>
+            {!is403 && (
+              <button
+                onClick={fetchEvent}
+                className="px-4 py-2 rounded-lg border border-[#D1D2D4] bg-white text-sm"
+              >
+                Retry
+              </button>
+            )}
           </div>
         </div>
       </div>
