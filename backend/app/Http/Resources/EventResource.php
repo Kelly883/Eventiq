@@ -26,6 +26,12 @@ class EventResource extends JsonResource
         $data['is_public'] = $this->is_public ?? true;
         $data['isPublic'] = $this->is_public ?? true;
 
+        // Aggregate from withSum('ticketTiers as tickets_sold', 'sold_count')
+        // on list endpoints; absent (not zero-filled) elsewhere.
+        if (array_key_exists('tickets_sold', $this->resource->getAttributes())) {
+            $data['tickets_sold'] = (int) ($this->tickets_sold ?? 0);
+        }
+
         $data['ticket_tiers'] = TicketTierResource::collection($this->whenLoaded('ticketTiers'));
         $data['organizer'] = $this->whenLoaded('organizer', function () {
             return new OrganizerPrivateResource($this->organizer);

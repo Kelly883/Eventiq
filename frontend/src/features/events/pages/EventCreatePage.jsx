@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { api, showToast } from '../../../lib/api';
+import { mapEventFormErrors } from '../utils/eventFormErrors';
 
 /**
  * Event Create Page — comprehensive form for creating a new event.
@@ -46,7 +47,7 @@ const EventCreatePage = () => {
     let msg;
     if (name === 'title' && !value.trim()) msg = 'Event title is required';
     if (name === 'startDate' && !value) msg = 'Start date is required';
-    if (name === 'capacity' && value && Number(value) <= 0) msg = 'Capacity must be greater than 0';
+    if (name === 'capacity' && (value === '' || value == null || Number(value) < 0)) msg = 'Capacity is required (0 or more)';
     return msg;
   }, []);
 
@@ -98,7 +99,7 @@ const EventCreatePage = () => {
     if (!form.title.trim()) newErrors.title = 'Event title is required';
     if (!form.startDate) newErrors.startDate = 'Start date is required';
     if (!form.startTime) newErrors.startTime = 'Start time is required';
-    if (form.capacity && Number(form.capacity) <= 0) newErrors.capacity = 'Capacity must be greater than 0';
+    if (form.capacity === '' || form.capacity == null || Number(form.capacity) < 0) newErrors.capacity = 'Capacity is required (0 or more)';
     tiers.forEach((t, i) => {
       if (!t.name.trim()) newErrors[`tierName-${i}`] = 'Tier name required';
       if (t.price !== '' && Number(t.price) < 0) newErrors[`tierPrice-${i}`] = 'Price cannot be negative';
@@ -165,7 +166,9 @@ const EventCreatePage = () => {
       showToast('Event created', 'Event created successfully!', 'success');
       navigate('/organizer/events');
     } catch (err) {
-      const msg = err?.response?.data?.message || err?.response?.data?.errors?.title?.[0] || 'Failed to save draft';
+      const { fieldErrors, message } = mapEventFormErrors(err);
+      if (Object.keys(fieldErrors).length) setErrors((prev) => ({ ...prev, ...fieldErrors }));
+      const msg = message || 'Failed to save draft';
       const status = err?.response?.status;
       if (status === 429) {
         showToast('Too many requests', 'Please wait a moment and try again.', 'warning');
@@ -191,7 +194,9 @@ const EventCreatePage = () => {
       showToast('Event published', 'Event created successfully!', 'success');
       navigate('/organizer/events');
     } catch (err) {
-      const msg = err?.response?.data?.message || err?.response?.data?.errors?.title?.[0] || 'Failed to publish event';
+      const { fieldErrors, message } = mapEventFormErrors(err);
+      if (Object.keys(fieldErrors).length) setErrors((prev) => ({ ...prev, ...fieldErrors }));
+      const msg = message || 'Failed to publish event';
       const status = err?.response?.status;
       if (status === 429) {
         showToast('Too many requests', 'Please wait a moment and try again.', 'warning');
@@ -369,7 +374,7 @@ const EventCreatePage = () => {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-[#333333] mb-1">Total Capacity</label>
+                <label className="block text-sm font-medium text-[#333333] mb-1">Total Capacity *</label>
                 <input
                   name="capacity"
                   type="number"
@@ -379,6 +384,7 @@ const EventCreatePage = () => {
                   onBlur={handleBlur}
                   disabled={isSaving}
                   placeholder="e.g. 500"
+                  required
                   className={`w-full rounded-lg border bg-white py-2.5 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B6B]/20 focus:border-[#FF6B6B] ${errors.capacity ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`}
                 />
                 {errors.capacity && <p className="mt-1 text-xs text-[#FF6B6B]">{errors.capacity}</p>}

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Link, useParams, useNavigate } from 'react-router-dom';
+import { Link, useParams, useNavigate, useOutletContext } from 'react-router-dom';
 import { api, showToast } from '../../../lib/api';
+import { mapEventFormErrors } from '../utils/eventFormErrors';
 import Skeleton from '../../../components/Skeleton';
 
 /**
@@ -12,6 +13,9 @@ import Skeleton from '../../../components/Skeleton';
 const EventEditPage = () => {
   const navigate = useNavigate();
   const { eventId } = useParams();
+  // Layout already fetched this event; reuse it instead of a second GET.
+  const outletContext = useOutletContext();
+  const layoutEvent = outletContext?.event;
 
   const [form, setForm] = useState({
     title: '',
@@ -63,7 +67,7 @@ const EventEditPage = () => {
     const n = {};
     if (!form.title.trim()) n.title = 'Event title is required';
     if (!form.startDate) n.startDate = 'Start date is required';
-    if (form.capacity && Number(form.capacity) <= 0) n.capacity = 'Capacity must be > 0';
+    if (form.capacity === '' || form.capacity == null || Number(form.capacity) < 0) n.capacity = 'Capacity is required (0 or more)';
     tiers.forEach((t, i) => {
       if (!t.name.trim()) n[`tierName-${i}`] = 'Tier name required';
     });
@@ -115,7 +119,9 @@ const EventEditPage = () => {
       showToast('Changes saved', 'Event updated successfully!', 'success');
       navigate('/organizer/events');
     } catch (err) {
-      const msg = err?.response?.data?.message || err?.response?.data?.errors?.title?.[0] || 'Failed to save changes';
+      const { fieldErrors, message } = mapEventFormErrors(err);
+      if (Object.keys(fieldErrors).length) setErrors((prev) => ({ ...prev, ...fieldErrors }));
+      const msg = message || 'Failed to save changes';
       const status = err?.response?.status;
       if (status === 404) setError('Event not found');
       else if (status === 429) showToast('Too many requests', 'Please wait and try again.', 'warning');
@@ -139,7 +145,52 @@ const EventEditPage = () => {
     }
   }, [eventId, navigate]);
 
+  const populateForm = useCallback((data) => {
+    const splitDateTime = (value) => {
+      if (!value) return { date: '', time: '' };
+      const d = new Date(value);
+      if (Number.isNaN(d.getTime())) return { date: '', time: '' };
+      const pad = (n) => String(n).padStart(2, '0');
+      return {
+        date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+        time: `${pad(d.getHours())}:${pad(d.getMinutes())}`,
+      };
+    };
+    const start = splitDateTime(data.start_datetime);
+    const end = splitDateTime(data.end_datetime);
+    setForm({
+      title: data.title || '',
+      description: data.description || '',
+      category: data.category || 'concert',
+      startDate: data.start_date || data.startDate || start.date,
+      endDate: data.end_date || data.endDate || end.date,
+      startTime: data.start_time || data.startTime || start.time,
+      endTime: data.end_time || data.endTime || end.time,
+      venueName: data.venue_name || data.venueName || '',
+      venueAddress: data.venue_address || data.venueAddress || '',
+      capacity: data.capacity != null ? String(data.capacity) : '',
+      bannerUrl: data.banner_image_url || data.banner_url || data.bannerUrl || '',
+      isPublic: data.is_public ?? data.isPublic ?? true,
+    });
+    const apiTiers = data.ticket_tiers || data.ticketTiers || data.tiers;
+    if (Array.isArray(apiTiers) && apiTiers.length) {
+      setTiers(apiTiers.map((t) => ({
+        id: t.id,
+        name: t.name || '',
+        price: t.price != null ? String(t.price) : '',
+        quantity: t.quantity != null ? String(t.quantity) : t.available != null ? String(t.available) : '',
+      })));
+    }
+  }, []);
+
   useEffect(() => {
+    // Layout (OrganizerEventLayout) already loaded this event for the
+    // header/tabs — populate from context, no duplicate request.
+    if (layoutEvent && String(layoutEvent.id) === String(eventId)) {
+      populateForm(layoutEvent);
+      setLoading(false);
+      return undefined;
+    }
     let cancelled = false;
     async function fetchEvent() {
       if (!eventId) {
@@ -155,29 +206,7 @@ const EventEditPage = () => {
           setError('Event not found');
           return;
         }
-        setForm({
-          title: data.title || '',
-          description: data.description || '',
-          category: data.category || 'concert',
-          startDate: data.start_date || data.startDate || '',
-          endDate: data.end_date || data.endDate || '',
-          startTime: data.start_time || data.startTime || '',
-          endTime: data.end_time || data.endTime || '',
-          venueName: data.venue_name || data.venueName || '',
-          venueAddress: data.venue_address || data.venueAddress || '',
-          capacity: data.capacity ? String(data.capacity) : '',
-          bannerUrl: data.banner_url || data.bannerUrl || '',
-          isPublic: data.is_public ?? data.isPublic ?? true,
-        });
-        const apiTiers = data.ticket_tiers || data.ticketTiers || data.tiers;
-        if (Array.isArray(apiTiers) && apiTiers.length) {
-          setTiers(apiTiers.map((t) => ({
-            id: t.id,
-            name: t.name || '',
-            price: t.price != null ? String(t.price) : '',
-            quantity: t.quantity != null ? String(t.quantity) : t.available != null ? String(t.available) : '',
-          })));
-        }
+        populateForm(data);
       } catch (err) {
         if (cancelled) return;
         const status = err?.response?.status;
@@ -190,7 +219,7 @@ const EventEditPage = () => {
     }
     fetchEvent();
     return () => { cancelled = true; };
-  }, [eventId]);
+  }, [eventId, layoutEvent, populateForm]);
 
   if (loading) {
     return (
@@ -296,8 +325,9 @@ const EventEditPage = () => {
                 <input name="venueName" value={form.venueName} onChange={handleInputChange} disabled={saving} className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2.5 px-3 text-sm focus:outline-none focus:border-[#FF6B6B]" />
               </div>
               <div>
-                <label className="block text-sm font-medium text-[#333333] mb-1">Capacity</label>
-                <input name="capacity" type="number" value={form.capacity} onChange={handleInputChange} disabled={saving} className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2.5 px-3 text-sm focus:outline-none focus:border-[#FF6B6B]" />
+                <label className="block text-sm font-medium text-[#333333] mb-1">Capacity *</label>
+                <input name="capacity" type="number" min="0" required value={form.capacity} onChange={handleInputChange} disabled={saving} className={`w-full rounded-lg border bg-white py-2.5 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] ${errors.capacity ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`} />
+                {errors.capacity && <p className="mt-1 text-xs text-[#FF6B6B]">{errors.capacity}</p>}
               </div>
               <div className="md:col-span-2">
                 <label className="block text-sm font-medium text-[#333333] mb-1">Venue Address</label>
@@ -322,11 +352,13 @@ const EventEditPage = () => {
                   </div>
                   <div className="md:col-span-3">
                     <label className="block text-xs font-medium text-[#333333] mb-1">Price</label>
-                    <input type="number" value={tier.price} onChange={(e) => updateTier(i, 'price', e.target.value)} disabled={saving} placeholder="25.00" className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2 px-3 text-sm focus:outline-none focus:border-[#FF6B6B]" />
+                    <input type="number" value={tier.price} onChange={(e) => updateTier(i, 'price', e.target.value)} disabled={saving} placeholder="25.00" className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] ${errors[`tierPrice-${i}`] ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`} />
+                    {errors[`tierPrice-${i}`] && <p className="mt-1 text-xs text-[#FF6B6B]">{errors[`tierPrice-${i}`]}</p>}
                   </div>
                   <div className="md:col-span-3">
                     <label className="block text-xs font-medium text-[#333333] mb-1">Quantity</label>
-                    <input type="number" value={tier.quantity} onChange={(e) => updateTier(i, 'quantity', e.target.value)} disabled={saving} placeholder="100" className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2 px-3 text-sm focus:outline-none focus:border-[#FF6B6B]" />
+                    <input type="number" value={tier.quantity} onChange={(e) => updateTier(i, 'quantity', e.target.value)} disabled={saving} placeholder="100" className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] ${errors[`tierQuantity-${i}`] ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`} />
+                    {errors[`tierQuantity-${i}`] && <p className="mt-1 text-xs text-[#FF6B6B]">{errors[`tierQuantity-${i}`]}</p>}
                   </div>
                   <div className="md:col-span-1 flex items-end">
                     <button type="button" onClick={() => removeTier(i)} disabled={saving || tiers.length <= 1} className="w-full rounded-lg border border-[#E3E4E6] bg-white py-2 text-xs font-medium text-[#FF6B6B] hover:bg-[#FF6B6B] hover:text-white disabled:opacity-40">Remove</button>

@@ -462,9 +462,9 @@ function App() {
               <Route path="*" element={<Navigate to="/organizer/settings" replace />} />
             </Route>
             <Route path="/developer" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access the developer portal." />}><DeveloperPortalPage /></ProtectedRoute>} />
-            <Route path="/organizer/events" element={<ProtectedRoute requiredRole="organizer"><OrganizerEventListPage /></ProtectedRoute>} />
-            <Route path="/organizer/events/create" element={<ProtectedRoute requiredRole="organizer"><EventCreatePage /></ProtectedRoute>} />
-            <Route path="/organizer/events/:eventId" element={<ProtectedRoute requiredRole="organizer"><OrganizerEventLayout /></ProtectedRoute>}>
+            <Route path="/organizer/events" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can manage events." />}><OrganizerEventListPage /></ProtectedRoute>} />
+            <Route path="/organizer/events/create" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can manage events." />}><EventCreatePage /></ProtectedRoute>} />
+            <Route path="/organizer/events/:eventId" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can manage events." />}><OrganizerEventLayout /></ProtectedRoute>}>
               <Route index element={<OrganizerEventOverviewPage />} />
               <Route path="edit" element={<EventEditPage />} />
               <Route path="inventory" element={<TicketInventoryDashboardPage />} />

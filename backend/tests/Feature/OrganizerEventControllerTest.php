@@ -154,6 +154,82 @@ class OrganizerEventControllerTest extends TestCase
         $response->assertStatus(422)->assertJsonValidationErrors(['status']);
     }
 
+    public function test_list_upcoming_includes_future_and_live_excludes_ended_and_draft(): void
+    {
+        $mk = fn (array $attrs) => Event::factory()->create(array_merge(
+            ['organizer_id' => $this->organizer->id, 'status' => 'published'], $attrs));
+        $future = $mk(['title' => 'Future', 'start_datetime' => now()->addDays(2), 'end_datetime' => now()->addDays(2)->addHours(2)]);
+        $live = $mk(['title' => 'Live now', 'start_datetime' => now()->subHour(), 'end_datetime' => now()->addHour()]);
+        $mk(['title' => 'Ended', 'start_datetime' => now()->subDays(2), 'end_datetime' => now()->subDay()]);
+        $mk(['title' => 'Future draft', 'status' => 'draft', 'start_datetime' => now()->addDays(3), 'end_datetime' => now()->addDays(3)->addHour()]);
+        Event::factory()->create(['organizer_id' => $this->otherOrganizer->id, 'status' => 'published',
+            'title' => 'Other future', 'start_datetime' => now()->addDay(), 'end_datetime' => now()->addDay()->addHour()]);
+
+        $response = $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->getJson('/api/organizer/events?status=upcoming');
+        $response->assertStatus(200);
+        // Soonest first: live (started an hour ago) before future.
+        $this->assertEquals([$live->id, $future->id], array_column($response->json('data'), 'id'));
+    }
+
+    public function test_list_past_includes_ended_archived_cancelled_excludes_upcoming(): void
+    {
+        $mk = fn (array $attrs) => Event::factory()->create(array_merge(
+            ['organizer_id' => $this->organizer->id, 'status' => 'published'], $attrs));
+        $ended = $mk(['title' => 'Ended', 'start_datetime' => now()->subDays(2), 'end_datetime' => now()->subDay()]);
+        $archived = $mk(['title' => 'Archived', 'status' => 'archived', 'start_datetime' => now()->addDay(), 'end_datetime' => now()->addDay()->addHour()]);
+        $cancelled = $mk(['title' => 'Cancelled', 'status' => 'cancelled', 'start_datetime' => now()->addDays(2), 'end_datetime' => now()->addDays(2)->addHour()]);
+        $mk(['title' => 'Future', 'start_datetime' => now()->addDays(3), 'end_datetime' => now()->addDays(3)->addHour()]);
+        $mk(['title' => 'Old draft', 'status' => 'draft', 'start_datetime' => now()->subDays(5), 'end_datetime' => now()->subDays(5)->addHour()]);
+
+        $response = $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->getJson('/api/organizer/events?status=past');
+        $response->assertStatus(200);
+        $ids = array_column($response->json('data'), 'id');
+        sort($ids);
+        $expected = [$ended->id, $archived->id, $cancelled->id];
+        sort($expected);
+        $this->assertEquals($expected, $ids);
+    }
+
+    public function test_list_search_matches_title_case_insensitively_and_stays_organizer_scoped(): void
+    {
+        Event::factory()->create(['organizer_id' => $this->organizer->id, 'title' => 'Lagos Jazz Night']);
+        Event::factory()->create(['organizer_id' => $this->organizer->id, 'title' => 'Tech Summit']);
+        Event::factory()->create(['organizer_id' => $this->otherOrganizer->id, 'title' => 'Jazz Other Organizer']);
+
+        $response = $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->getJson('/api/organizer/events?search=jazz');
+        $response->assertStatus(200)->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.title', 'Lagos Jazz Night');
+
+        // LIKE wildcards in the query match literally, not as patterns.
+        $wildcard = $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->getJson('/api/organizer/events?search=' . urlencode('%'));
+        $wildcard->assertStatus(200)->assertJsonPath('meta.total', 0);
+    }
+
+    public function test_list_pagination_meta_and_tickets_sold_aggregate(): void
+    {
+        $events = Event::factory()->count(4)->create(['organizer_id' => $this->organizer->id]);
+        TicketTier::factory()->create(['event_id' => $events[0]->id, 'sold_count' => 7, 'quantity' => 50]);
+        TicketTier::factory()->create(['event_id' => $events[0]->id, 'sold_count' => 5, 'quantity' => 50]);
+
+        $page2 = $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->getJson('/api/organizer/events?per_page=3&page=2');
+        $page2->assertStatus(200)
+            ->assertJsonPath('meta.total', 4)
+            ->assertJsonPath('meta.last_page', 2)
+            ->assertJsonPath('meta.current_page', 2);
+        $this->assertCount(1, $page2->json('data'));
+
+        $all = $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->getJson('/api/organizer/events?per_page=100');
+        $byId = collect($all->json('data'))->keyBy('id');
+        $this->assertEquals(12, $byId[$events[0]->id]['tickets_sold']);
+        $this->assertEquals(0, $byId[$events[1]->id]['tickets_sold']);
+    }
+
     public function test_list_events_only_returns_authenticated_organizer_events(): void
     {
         Event::factory()->count(3)->create(['organizer_id' => $this->organizer->id]);

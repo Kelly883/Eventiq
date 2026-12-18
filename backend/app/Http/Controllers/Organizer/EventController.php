@@ -29,7 +29,18 @@ class EventController extends Controller
     public function __construct(private TicketTierService $tierService) {}
     /**
      * GET /api/organizer/events — List organizer's events
-     * Paginated 15 per page, filter ?status=draft|published, includes ticketTiers
+     *
+     * Paginated (15/page default, max 100), includes ticketTiers and a
+     * tickets_sold aggregate (sum of tier sold_count, one subquery — no N+1).
+     *
+     * ?status= accepts the organizer list tabs plus legacy raw statuses:
+     *  - upcoming:  published and not ended yet (includes currently-live
+     *               events: end_datetime >= now, or no end and start >= now)
+     *  - past:      archived/cancelled (terminal, any date), or
+     *               published/flagged whose end (or start, if no end) passed
+     *  - draft:     raw status draft
+     *  - published: raw status published (legacy compat, any date)
+     * ?search= matches title (case-insensitive substring), organizer-scoped.
      */
     public function index(Request $request)
     {
@@ -45,25 +56,55 @@ class EventController extends Controller
 
         Gate::forUser($user)->authorize('viewAny', Event::class);
 
-        $status = $request->query('status');
-        if ($status && !in_array($status, ['draft', 'published'], true)) {
-            return response()->json([
-                'message' => 'The selected status is invalid.',
-                'errors' => ['status' => ['Status must be draft or published.']],
-            ], 422);
-        }
+        $validated = $request->validate([
+            'status' => ['nullable', 'string', 'in:upcoming,past,draft,published'],
+            'search' => ['nullable', 'string', 'max:255'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        $status = $validated['status'] ?? null;
+        $now = now();
 
         $query = Event::without('analyticsEventsMetric')
-            ->with(['ticketTiers:id,event_id,name,price,quantity,sales_start_date,sales_end_date,tier_order,is_active,currency,status', 'organizer:id,displayName,user_id'])
-            ->where('organizer_id', $organizer->id)
-            ->orderByDesc('created_at');
+            ->with(['ticketTiers:id,event_id,name,price,quantity,sold_count,sales_start_date,sales_end_date,tier_order,is_active,currency,status', 'organizer:id,displayName,user_id'])
+            ->withSum('ticketTiers as tickets_sold', 'sold_count')
+            ->where('organizer_id', $organizer->id);
 
-        if ($status) {
-            $query->where('status', $status);
+        match ($status) {
+            'upcoming' => $query->where('status', 'published')
+                ->where(function ($q) use ($now) {
+                    $q->where('end_datetime', '>=', $now)
+                        ->orWhere(function ($q2) use ($now) {
+                            $q2->whereNull('end_datetime')->where('start_datetime', '>=', $now);
+                        });
+                })
+                ->orderBy('start_datetime'),
+            'past' => $query->where(function ($q) use ($now) {
+                    $q->whereIn('status', ['archived', 'cancelled'])
+                        ->orWhere(function ($q2) use ($now) {
+                            $q2->whereIn('status', ['published', 'flagged'])
+                                ->where(function ($q3) use ($now) {
+                                    $q3->where('end_datetime', '<', $now)
+                                        ->orWhere(function ($q4) use ($now) {
+                                            $q4->whereNull('end_datetime')->where('start_datetime', '<', $now);
+                                        });
+                                });
+                        });
+                })
+                ->orderByDesc('start_datetime'),
+            'draft', 'published' => $query->where('status', $status)->orderByDesc('created_at'),
+            default => $query->orderByDesc('created_at'),
+        };
+
+        $search = trim((string) ($validated['search'] ?? ''));
+        if ($search !== '') {
+            // Escape LIKE wildcards so %/_ in the query match literally.
+            $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search);
+            $query->whereRaw("LOWER(title) LIKE LOWER(?) ESCAPE '\\'", ['%' . $escaped . '%']);
         }
 
-        $perPage = (int) $request->query('per_page', 15);
-        $perPage = max(1, min(100, $perPage));
+        $perPage = max(1, min(100, (int) ($validated['per_page'] ?? 15)));
 
         $paginator = $query->paginate($perPage);
 
