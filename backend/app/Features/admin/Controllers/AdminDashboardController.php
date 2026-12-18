@@ -2,6 +2,7 @@
 
 namespace App\Features\admin\Controllers;
 
+use App\Features\Analytics\Services\SalesAnalyticsService;
 use App\Features\Checkout\Models\Payment;
 use App\Features\Checkout\Models\Ticket;
 use App\Features\Compliance\Services\AuditLogService;
@@ -81,8 +82,15 @@ class AdminDashboardController extends Controller
     {
         $now = now();
 
+        $analytics = app(SalesAnalyticsService::class);
         $metrics = [
+            // Legacy scalar kept for existing clients; it sums across
+            // currencies. revenue_by_currency is the orders-based,
+            // currency-separated figure (gross/refunds/net).
             'total_revenue' => (float) Payment::where('status', 'success')->whereNotNull('paid_at')->sum('amount'),
+            'revenue_by_currency' => $analytics->totalsAcrossEvents(
+                $analytics->aggregate(null, $analytics->allTimeRange())
+            ),
             'total_events' => Event::count(),
             'total_users' => User::count(),
             'total_tickets_sold' => Ticket::count(),
@@ -157,9 +165,18 @@ class AdminDashboardController extends Controller
 
         $direction = fn (float $current, float $previous) => $current > $previous ? 'up' : ($current < $previous ? 'down' : 'flat');
 
+        $analytics = app(SalesAnalyticsService::class);
+        $periodRange = $analytics->rangeBetween(
+            $startDate->copy()->setTimezone('UTC'),
+            $endDate->copy()->addSecond()->setTimezone('UTC')
+        );
+
         return response()->json(['data' => [
             'period' => $period,
             'totalRevenue' => number_format($revenue($startDate, $endDate), 2, '.', ''),
+            'revenue_by_currency' => $analytics->totalsAcrossEvents(
+                $analytics->aggregate(null, $periodRange)
+            ),
             'activeEvents' => (int) Event::where('status', 'published')
                 ->where('end_datetime', '>=', now())->count(),
             'pendingApprovals' => (int) Event::where('status', 'draft')->count()
@@ -342,8 +359,17 @@ class AdminDashboardController extends Controller
             ->whereBetween('created_at', [$start, $end])
             ->count();
 
+        $analytics = app(SalesAnalyticsService::class);
+
         return [
             'revenue' => $revenue,
+            'revenue_by_currency' => $analytics->totalsAcrossEvents($analytics->aggregate(
+                null,
+                $analytics->rangeBetween(
+                    $start->copy()->setTimezone('UTC'),
+                    $end->copy()->addSecond()->setTimezone('UTC')
+                )
+            )),
             'eventsCreated' => (int) $eventsCreated,
             'usersRegistered' => (int) $usersRegistered,
             'ticketsSold' => (int) $ticketsSold,

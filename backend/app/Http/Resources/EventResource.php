@@ -36,9 +36,10 @@ class EventResource extends JsonResource
         $data['organizer'] = $this->whenLoaded('organizer', function () {
             return new OrganizerPrivateResource($this->organizer);
         });
-        $data['analyticsMetrics'] = $this->whenLoaded('analyticsEventsMetric', function () {
-            return new AnalyticsEventsMetricResource($this->analyticsEventsMetric);
-        });
+        // analyticsEventsMetric is not exposed: revenue/page-view/
+        // conversion columns have no writer and reported fake zeros.
+        // Sales figures come from the analytics endpoints (orders-based).
+        unset($data['analytics_events_metric']);
 
         return $data;
     }

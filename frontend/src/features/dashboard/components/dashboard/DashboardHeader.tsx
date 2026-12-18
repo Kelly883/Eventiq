@@ -27,6 +27,8 @@ interface DashboardHeaderProps {
   onCreateEvent?: () => void;
   /** Categories present in the organizer's events; falls back to a static list. */
   filterOptions?: { value: string; label: string }[];
+  /** Controlled category value (e.g. persisted filter); uncontrolled if omitted. */
+  filterValue?: string;
 }
 
 const DEFAULT_EVENT_FILTERS = [
@@ -66,6 +68,7 @@ export const DashboardHeader = ({
   onDateRangeChange,
   onCreateEvent,
   filterOptions,
+  filterValue,
 }: DashboardHeaderProps) => {
   const navigate = useNavigate();
   const { isOnline } = useOnlineStatus();
@@ -76,6 +79,14 @@ export const DashboardHeader = ({
   const [selectedRange, setSelectedRange] = useState('');
 
   const eventFilters = filterOptions?.length ? filterOptions : DEFAULT_EVENT_FILTERS;
+  // Controlled when the parent owns the category (persisted filters);
+  // guard against a value with no matching option yet.
+  const effectiveFilter =
+    filterValue !== undefined
+      ? eventFilters.some((option) => option.value === filterValue)
+        ? filterValue
+        : 'all'
+      : selectedFilter;
 
   const handleCreateEvent = useCallback(() => {
     if (onCreateEvent) {
@@ -166,7 +177,7 @@ export const DashboardHeader = ({
                 <select
                 aria-label="Filter by category"
                   id="header-filter"
-                  value={selectedFilter}
+                  value={effectiveFilter}
                   onChange={handleFilterChange}
                   className="w-full appearance-none px-3 py-2 pr-10 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                 >

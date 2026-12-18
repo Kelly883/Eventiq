@@ -113,6 +113,24 @@ export const SalesActivityFeed = ({
   currency = '₦',
 }: { currency?: string }) => {
   const displayCurrency = currency === 'NGN' ? '₦' : currency;
+  // Each sale carries its own currency; only fall back to the feed-level
+  // symbol for legacy rows without one.
+  const formatAmount = (activity: SalesActivityItem): string => {
+    const amount = Number(activity.price || 0);
+    if (activity.currency) {
+      try {
+        return new Intl.NumberFormat('en-NG', {
+          style: 'currency',
+          currency: activity.currency,
+          minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+          maximumFractionDigits: 2,
+        }).format(amount);
+      } catch {
+        return `${activity.currency} ${amount.toLocaleString()}`;
+      }
+    }
+    return `${displayCurrency}${amount.toLocaleString()}`;
+  };
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [isExporting, setIsExporting] = useState(false);
@@ -397,7 +415,7 @@ export const SalesActivityFeed = ({
               )}
               {visibleColumns.price && (
                 <p className="hidden sm:block text-sm font-semibold text-slate-800 text-right whitespace-nowrap">
-                  {displayCurrency}{Number(activity.price || 0).toLocaleString()}
+                  {formatAmount(activity)}
                 </p>
               )}
               {visibleColumns.time && (
@@ -406,7 +424,7 @@ export const SalesActivityFeed = ({
                 </p>
               )}
               <p className="col-span-2 sm:hidden text-xs text-slate-500 flex flex-wrap gap-x-3">
-                {visibleColumns.price && <span className="font-semibold text-slate-700">{displayCurrency}{Number(activity.price || 0).toLocaleString()}</span>}
+                {visibleColumns.price && <span className="font-semibold text-slate-700">{formatAmount(activity)}</span>}
                 {visibleColumns.quantity && <span>{activity.quantity > 0 ? `${activity.quantity} tickets` : 'No tickets'}</span>}
                 {visibleColumns.time && (
                   <span className="text-slate-400">
@@ -455,7 +473,7 @@ export const SalesActivityFeed = ({
           )}
           {visibleColumns.price && (
             <p className="hidden sm:block text-sm font-semibold text-slate-800 text-right whitespace-nowrap">
-              {displayCurrency}{Number(activity.price || 0).toLocaleString()}
+              {formatAmount(activity)}
             </p>
           )}
           {visibleColumns.time && (
@@ -464,7 +482,7 @@ export const SalesActivityFeed = ({
             </p>
           )}
           <p className="col-span-2 sm:hidden text-xs text-slate-500 flex flex-wrap gap-x-3">
-            {visibleColumns.price && <span className="font-semibold text-slate-700">{displayCurrency}{Number(activity.price || 0).toLocaleString()}</span>}
+            {visibleColumns.price && <span className="font-semibold text-slate-700">{formatAmount(activity)}</span>}
             {visibleColumns.quantity && <span>{activity.quantity > 0 ? `${activity.quantity} tickets` : 'No tickets'}</span>}
             {visibleColumns.time && (
               <span className="text-slate-400">

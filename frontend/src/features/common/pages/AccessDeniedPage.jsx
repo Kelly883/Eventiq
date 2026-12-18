@@ -1,7 +1,7 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { showToast } from '../../../lib/api';
-import { getUserRoles } from '../../../lib/authRoles';
+import { getUserRoles, getDashboardTarget } from '../../../lib/authRoles';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 
 const AccessDeniedPage = ({ title = 'Access Denied', message = 'You do not have permission to access this page.' }) => {
@@ -11,10 +11,8 @@ const AccessDeniedPage = ({ title = 'Access Denied', message = 'You do not have 
   const roles = getUserRoles(user);
 
   const getRoleBasedFallback = () => {
-    if (roles.includes('admin')) return '/admin';
-    if (roles.includes('organizer')) return '/dashboard/organizer';
-    if (user) return '/dashboard';
-    return '/login';
+    if (!user) return '/login';
+    return getDashboardTarget(roles);
   };
 
   const handleGoBack = () => {

@@ -1,0 +1,310 @@
+import { api } from '../../../lib/api';
+import type { AnalyticsRangeParams } from '../utils/analyticsParams';
+
+/**
+ * Organizer analytics API client.
+ *
+ * Contract (backend implements exactly this):
+ *   GET /organizer/events/{id}/analytics/summary
+ *   GET /organizer/events/{id}/analytics/detailed   (summary + breakdowns)
+ *   GET /organizer/events/{id}/analytics/export     (CSV download)
+ *   GET /organizer/analytics/comparison?event_ids=1,2
+ * All take startDate, endDate, timezone, interval=day|week|month.
+ * Money is always grouped per currency; currencies are never summed.
+ */
+
+export interface CurrencyTotals {
+  currency: string;
+  gross: number;
+  refunds: number;
+  net: number;
+  orders: number;
+  tickets_sold: number;
+  tickets_refunded: number;
+  net_tickets: number;
+}
+
+export interface TimelineBucket {
+  bucket: string;
+  currency: string;
+  gross: number;
+  refunds: number;
+  net: number;
+  tickets_sold: number;
+  net_tickets: number;
+}
+
+export interface TierTotals {
+  tier_id: number | string;
+  name: string;
+  currency: string;
+  gross: number;
+  refunds: number;
+  net: number;
+  tickets_sold: number;
+  tickets_refunded: number;
+  net_tickets: number;
+}
+
+export interface AnalyticsRange {
+  start_date: string;
+  end_date: string;
+  timezone: string;
+  interval: string;
+}
+
+export interface AnalyticsSummary {
+  event: { id: number | string; title: string };
+  range: AnalyticsRange;
+  totals_by_currency: CurrencyTotals[];
+  timeline: TimelineBucket[];
+  tiers: TierTotals[];
+}
+
+export interface BreakdownRow {
+  orders: number;
+  gross: number;
+  currency: string;
+}
+
+export interface DetailedAnalytics extends AnalyticsSummary {
+  breakdowns: {
+    by_status: Array<BreakdownRow & { status: string }>;
+    by_payment_method: Array<BreakdownRow & { method: string }>;
+  };
+}
+
+export interface ComparisonEvent {
+  event_id: number | string;
+  title: string;
+  totals_by_currency: CurrencyTotals[];
+}
+
+export interface AnalyticsComparison {
+  range: AnalyticsRange;
+  events: ComparisonEvent[];
+}
+
+export interface OrganizerEventOption {
+  id: number;
+  title: string;
+}
+
+type Raw = Record<string, unknown>;
+
+// Laravel decimal columns can serialize as strings; coerce defensively so
+// rendering/formatting always sees numbers.
+const num = (value: unknown): number => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const str = (value: unknown, fallback = ''): string =>
+  value === null || value === undefined ? fallback : String(value);
+
+function normalizeTotals(raw: unknown): CurrencyTotals[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((row: Raw) => ({
+    currency: str(row.currency, 'NGN').toUpperCase(),
+    gross: num(row.gross),
+    refunds: num(row.refunds),
+    net: num(row.net),
+    orders: num(row.orders),
+    tickets_sold: num(row.tickets_sold),
+    tickets_refunded: num(row.tickets_refunded),
+    net_tickets: num(row.net_tickets),
+  }));
+}
+
+function normalizeRange(raw: Raw | undefined, params: AnalyticsRangeParams): AnalyticsRange {
+  return {
+    start_date: str(raw?.start_date, params.startDate),
+    end_date: str(raw?.end_date, params.endDate),
+    timezone: str(raw?.timezone, params.timezone),
+    interval: str(raw?.interval, params.interval),
+  };
+}
+
+function normalizeSummary(raw: Raw, params: AnalyticsRangeParams): AnalyticsSummary {
+  const event = (raw.event ?? {}) as Raw;
+  return {
+    event: { id: (event.id as number | string) ?? '', title: str(event.title, 'Event') },
+    range: normalizeRange(raw.range as Raw | undefined, params),
+    totals_by_currency: normalizeTotals(raw.totals_by_currency),
+    timeline: Array.isArray(raw.timeline)
+      ? raw.timeline.map((row: Raw) => ({
+          bucket: str(row.bucket),
+          currency: str(row.currency, 'NGN').toUpperCase(),
+          gross: num(row.gross),
+          refunds: num(row.refunds),
+          net: num(row.net),
+          tickets_sold: num(row.tickets_sold),
+          net_tickets: num(row.net_tickets),
+        }))
+      : [],
+    tiers: Array.isArray(raw.tiers)
+      ? raw.tiers.map((row: Raw) => ({
+          tier_id: (row.tier_id as number | string) ?? '',
+          name: str(row.name, 'Ticket tier'),
+          currency: str(row.currency, 'NGN').toUpperCase(),
+          gross: num(row.gross),
+          refunds: num(row.refunds),
+          net: num(row.net),
+          tickets_sold: num(row.tickets_sold),
+          tickets_refunded: num(row.tickets_refunded),
+          net_tickets: num(row.net_tickets),
+        }))
+      : [],
+  };
+}
+
+function unwrap(response: { data: unknown }): Raw {
+  const data = (response.data ?? {}) as Raw;
+  return ((data.data as Raw) ?? data) as Raw;
+}
+
+function rangeQuery(params: AnalyticsRangeParams) {
+  return {
+    startDate: params.startDate,
+    endDate: params.endDate,
+    timezone: params.timezone,
+    interval: params.interval,
+  };
+}
+
+export function filenameFromContentDisposition(
+  header: string | undefined,
+  fallback: string,
+): string {
+  if (!header) return fallback;
+  const utf8 = header.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8) {
+    try {
+      return decodeURIComponent(utf8[1].trim());
+    } catch {
+      return utf8[1].trim();
+    }
+  }
+  const plain = header.match(/filename="?([^";]+)"?/i);
+  return plain ? plain[1].trim() : fallback;
+}
+
+export const analyticsService = {
+  async getSummary(
+    eventId: string | number,
+    params: AnalyticsRangeParams,
+  ): Promise<AnalyticsSummary> {
+    const response = await api.get(`/organizer/events/${eventId}/analytics/summary`, {
+      params: rangeQuery(params),
+    });
+    return normalizeSummary(unwrap(response), params);
+  },
+
+  async getDetailed(
+    eventId: string | number,
+    params: AnalyticsRangeParams,
+  ): Promise<DetailedAnalytics> {
+    const response = await api.get(`/organizer/events/${eventId}/analytics/detailed`, {
+      params: rangeQuery(params),
+    });
+    const raw = unwrap(response);
+    const breakdowns = (raw.breakdowns ?? {}) as Raw;
+    const rows = (value: unknown) => (Array.isArray(value) ? value : []);
+    return {
+      ...normalizeSummary(raw, params),
+      breakdowns: {
+        by_status: rows(breakdowns.by_status).map((row: Raw) => ({
+          status: str(row.status, 'unknown'),
+          orders: num(row.orders),
+          gross: num(row.gross),
+          currency: str(row.currency, 'NGN').toUpperCase(),
+        })),
+        by_payment_method: rows(breakdowns.by_payment_method).map((row: Raw) => ({
+          method: str(row.method, 'unknown'),
+          orders: num(row.orders),
+          gross: num(row.gross),
+          currency: str(row.currency, 'NGN').toUpperCase(),
+        })),
+      },
+    };
+  },
+
+  async getComparison(
+    eventIds: number[],
+    params: AnalyticsRangeParams,
+  ): Promise<AnalyticsComparison> {
+    const response = await api.get('/organizer/analytics/comparison', {
+      params: { event_ids: eventIds.join(','), ...rangeQuery(params) },
+    });
+    const raw = unwrap(response);
+    return {
+      range: normalizeRange(raw.range as Raw | undefined, params),
+      events: Array.isArray(raw.events)
+        ? raw.events.map((row: Raw) => ({
+            event_id: (row.event_id as number | string) ?? '',
+            title: str(row.title, 'Event'),
+            totals_by_currency: normalizeTotals(row.totals_by_currency),
+          }))
+        : [],
+    };
+  },
+
+  /**
+   * CSV export needs the auth header, so it is fetched as a blob through
+   * the api client rather than linked directly.
+   */
+  async exportCsv(
+    eventId: string | number,
+    params: AnalyticsRangeParams,
+  ): Promise<{ blob: Blob; filename: string }> {
+    try {
+      const response = await api.get(`/organizer/events/${eventId}/analytics/export`, {
+        params: rangeQuery(params),
+        responseType: 'blob',
+      });
+      const headers = (response.headers ?? {}) as Record<string, string | undefined>;
+      return {
+        blob: response.data as Blob,
+        filename: filenameFromContentDisposition(
+          headers['content-disposition'],
+          `event-${eventId}-analytics.csv`,
+        ),
+      };
+    } catch (error) {
+      // With responseType blob, an error body arrives as a Blob too;
+      // surface the server's message instead of a bare failure.
+      const data = (error as { response?: { data?: unknown } })?.response?.data;
+      if (data instanceof Blob) {
+        try {
+          const parsed = JSON.parse(await data.text()) as { message?: string };
+          if (parsed.message) throw new Error(parsed.message);
+        } catch (parseError) {
+          if (parseError instanceof Error && parseError.message) throw parseError;
+        }
+      }
+      throw error;
+    }
+  },
+
+  /** Organizer's own events, for the comparison selector. */
+  async getOrganizerEvents(): Promise<OrganizerEventOption[]> {
+    const response = await api.get('/organizer/events', { params: { per_page: 100 } });
+    const raw = unwrap(response);
+    const rows = Array.isArray(raw) ? raw : [];
+    return rows
+      .map((row: Raw) => ({ id: num(row.id), title: str(row.title, `Event ${str(row.id)}`) }))
+      .filter((event) => Number.isInteger(event.id) && event.id > 0);
+  },
+};
+
+/** Trigger a browser download for an already-fetched CSV blob. */
+export function downloadCsvFile(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}

@@ -3,6 +3,7 @@
 namespace App\Features\admin\Controllers;
 
 use App\Features\admin\Enums\EventStatus;
+use App\Features\Analytics\Services\SalesAnalyticsService;
 use App\Features\admin\Resources\AdminEventResource;
 use App\Features\admin\Support\AdminPagination;
 use App\Features\Compliance\Services\AuditLogService;
@@ -40,6 +41,8 @@ class AdminEventController extends Controller
             ->orderByDesc('events.created_at')
             ->paginate(AdminPagination::perPage($validated['perPage'] ?? $validated['per_page'] ?? null));
 
+        $this->attachRevenueByCurrency($events->getCollection()->all());
+
         return AdminPagination::response(
             $events,
             fn (Event $event) => (new AdminEventResource($event))->toArray($request)
@@ -50,6 +53,7 @@ class AdminEventController extends Controller
     public function show(Request $request, int $id): JsonResponse
     {
         $event = $this->moderationQuery()->findOrFail($id);
+        $this->attachRevenueByCurrency([$event]);
 
         return response()->json(['data' => (new AdminEventResource($event))->toArray($request)]);
     }
@@ -128,6 +132,28 @@ class AdminEventController extends Controller
         ], $request->user()->id);
 
         return $this->show($request, $id);
+    }
+
+    /**
+     * Orders-based, currency-separated gross/refunds/net per event.
+     * The legacy scalar `revenue` (successful payments summed across
+     * currencies) is kept for existing clients.
+     *
+     * @param  Event[]  $events
+     */
+    private function attachRevenueByCurrency(array $events): void
+    {
+        if ($events === []) {
+            return;
+        }
+        $analytics = app(SalesAnalyticsService::class);
+        $aggregate = $analytics->aggregate(
+            array_map(fn (Event $e) => (int) $e->id, $events),
+            $analytics->allTimeRange()
+        );
+        foreach ($events as $event) {
+            $event->setAttribute('revenue_by_currency', $analytics->totalsFor($aggregate, (int) $event->id));
+        }
     }
 
     /**

@@ -30,6 +30,7 @@ class AdminEventResource extends JsonResource
             'attendeeCount' => (int) ($event->attendee_count ?? 0),
             'ticketsSold' => (int) ($event->tickets_sold ?? 0),
             'revenue' => number_format((float) ($event->revenue ?? 0), 2, '.', ''),
+            'revenueByCurrency' => $event->revenue_by_currency ?? [],
             'startDatetime' => $event->start_datetime?->toIso8601String(),
             'endDatetime' => $event->end_datetime?->toIso8601String(),
             'venueName' => $event->venue_name,

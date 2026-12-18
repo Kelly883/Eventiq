@@ -1,14 +1,32 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useDashboardPreferences } from '../hooks/useDashboardPreferences';
-import { useEvents, EventData } from '../hooks/useEvents';
+import { useEvents, useEventDetail, EventData } from '../hooks/useEvents';
 import { DashboardEventCard, DashboardEventCardSkeleton } from '../components/DashboardEventCard';
 import { MetricCardRow } from '../components/MetricCard';
 import { DashboardHeader } from '../components/dashboard/DashboardHeader';
 import { SalesActivityFeed } from '../components/SalesActivityFeed';
 import { toEventStatusFilter, toMetricDateRange } from '../utils/dashboardFilters';
 import { useAuthContext } from '../../auth/context/AuthContext';
-import { getUserRoles } from '../../../lib/authRoles';
+
+/** Event ids are numeric (bigint primary keys). */
+const isValidEventId = (value: unknown): boolean =>
+  value != null && /^[1-9]\d*$/.test(String(value));
+
+const STATUS_OPTIONS = [
+  { value: 'all', label: 'All Statuses' },
+  { value: 'active', label: 'Published' },
+  { value: 'draft', label: 'Draft' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'cancelled', label: 'Cancelled' },
+] as const;
+
+/** Pause after the last keystroke before firing a server-side search. */
+export const SEARCH_DEBOUNCE_MS = 300;
+
+// Persisted vocabulary; 'today'/'this-week' both mean last 7 days in
+// toMetricDateRange, 'this-month' last 30, '90d' last 90.
+const DATE_RANGE_VALUES = ['all', 'today', 'this-week', 'this-month', '90d'];
 
 const OrganizerDashboardPage = () => {
   const {
@@ -18,42 +36,166 @@ const OrganizerDashboardPage = () => {
     setExpandedEventId,
     setFilters,
     toggleActivityFeed,
-    setActivityFeedVisible,
   } = useDashboardPreferences();
 
   const location = useLocation();
   const navigate = useNavigate();
   const { user } = useAuthContext();
-  const roles = getUserRoles(user);
+  const [deepLinkNotice, setDeepLinkNotice] = useState<string | null>(null);
+  const handledDeepLinkRef = useRef<string | null>(null);
+  const handledDetailErrorRef = useRef<string | null>(null);
 
-  // Deep linking: expand event from query param ?eventId=xyz
+  // Persisted filters from older builds may hold values the UI no longer
+  // offers; fall back to 'all' rather than sending an unknown status.
+  const effectiveStatus = STATUS_OPTIONS.some((o) => o.value === filters.status)
+    ? filters.status
+    : 'all';
+  const effectiveDateRange = DATE_RANGE_VALUES.includes(filters.dateRange)
+    ? filters.dateRange
+    : 'all';
+
+  const deepEventId = useMemo(
+    () => new URLSearchParams(location.search).get('eventId'),
+    [location.search],
+  );
+
+  const stripDeepLinkParam = () => {
+    const params = new URLSearchParams(location.search);
+    if (!params.has('eventId')) return;
+    params.delete('eventId');
+    const search = params.toString();
+    navigate(
+      { pathname: location.pathname, search: search ? `?${search}` : '' },
+      { replace: true },
+    );
+  };
+
+  // Deep linking: ?eventId=xyz expands that event, even when the current
+  // filters / loaded page would not include it (fetched separately below).
   useEffect(() => {
-    const urlParams = new URLSearchParams(location.search);
-    const deepEventId = urlParams.get('eventId');
-    if (deepEventId && String(expandedEventId) !== deepEventId) {
+    if (!deepEventId || handledDeepLinkRef.current === deepEventId) return;
+    handledDeepLinkRef.current = deepEventId;
+    if (!isValidEventId(deepEventId)) {
+      setDeepLinkNotice(
+        'That event link is invalid — the event could not be found. Showing your events instead.',
+      );
+      setExpandedEventId(null);
+      stripDeepLinkParam();
+      return;
+    }
+    setDeepLinkNotice(null);
+    if (String(expandedEventId) !== deepEventId) {
       setExpandedEventId(deepEventId);
     }
-  }, [location.search, expandedEventId, setExpandedEventId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deepEventId]);
 
-  const { data: events = [], isLoading: eventsLoading, error: eventsError, refetch: refetchEvents } = useEvents({
-    status: toEventStatusFilter(filters.status),
+  // A persisted expanded id that is not even a valid id can never resolve.
+  useEffect(() => {
+    if (expandedEventId != null && !isValidEventId(expandedEventId) && !deepEventId) {
+      setExpandedEventId(null);
+    }
+  }, [expandedEventId, deepEventId, setExpandedEventId]);
+
+  // Server-side title search, debounced so each keystroke is not a
+  // request. A new term changes the infinite-query key, restarting
+  // pagination at page 1. Clearing the box applies immediately.
+  const rawSearch = filters.search ?? '';
+  const [debouncedSearch, setDebouncedSearch] = useState(rawSearch);
+  useEffect(() => {
+    if (rawSearch.trim() === '') {
+      setDebouncedSearch('');
+      return;
+    }
+    const timer = setTimeout(() => setDebouncedSearch(rawSearch), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [rawSearch]);
+  const searchPending = rawSearch.trim() !== debouncedSearch.trim();
+
+  const {
+    events,
+    pagination,
+    isLoading: eventsLoading,
+    isFetching: eventsFetching,
+    error: eventsError,
+    refetch: refetchEvents,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useEvents({
+    status: toEventStatusFilter(effectiveStatus),
     category: filters.category,
+    search: debouncedSearch,
   });
 
-  const metricDateRange = toMetricDateRange(filters.dateRange);
+  const metricDateRange = toMetricDateRange(effectiveDateRange);
+
+  const selectedId = isValidEventId(expandedEventId) ? String(expandedEventId) : null;
+  const selectedInList = selectedId
+    ? events.find((ev) => String(ev.id) === selectedId)
+    : undefined;
+
+  // Selected event outside the loaded list (deep link, filters, later
+  // page): fetch it directly so it can still expand. A 404/403 means the
+  // id is bogus, deleted, or not owned — clear it instead of persisting
+  // a dead id forever.
+  const detail = useEventDetail(
+    selectedId,
+    Boolean(selectedId && !selectedInList && !eventsLoading),
+  );
+  const detailEvent = !selectedInList && detail.data ? detail.data : undefined;
+  const selectedEvent = selectedInList ?? detailEvent;
+
+  useEffect(() => {
+    if (!selectedId || selectedInList || !detail.isError) return;
+    if (handledDetailErrorRef.current === selectedId) return;
+    const status = (detail.error as { response?: { status?: number } } | null)?.response
+      ?.status;
+    if (status === 404 || status === 403) {
+      handledDetailErrorRef.current = selectedId;
+      setDeepLinkNotice(
+        'That event could not be found, or you do not have access to it. Showing your events instead.',
+      );
+      setExpandedEventId(null);
+      stripDeepLinkParam();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, selectedInList, detail.isError, detail.error]);
+
+  // Category options come from the `category` on list rows. Accumulate
+  // every category seen this session: deriving options only from the
+  // currently filtered page would collapse the dropdown to the selected
+  // category (and shrink it under search/status filters), leaving no way
+  // to switch straight to another category.
+  const [seenCategories, setSeenCategories] = useState<string[]>([]);
+  useEffect(() => {
+    const fresh = events
+      .map((event) => event.category)
+      .filter((category): category is string => Boolean(category));
+    if (!fresh.length) return;
+    setSeenCategories((prev) => {
+      const merged = Array.from(new Set([...prev, ...fresh]));
+      return merged.length === prev.length ? prev : merged;
+    });
+  }, [events]);
 
   const categoryOptions = useMemo(() => {
-    const seen = new Set<string>();
-    const options: { value: string; label: string }[] = [];
-    for (const event of events) {
-      const category = (event as { category?: string }).category;
-      if (category && !seen.has(category)) {
-        seen.add(category);
-        options.push({ value: category, label: category });
-      }
+    const categories = new Set(seenCategories);
+    // A persisted/selected category must stay selectable even before any
+    // row carrying it has loaded.
+    if (filters.category && filters.category !== 'all') {
+      categories.add(filters.category);
     }
+    const options = Array.from(categories)
+      .sort((a, b) => a.localeCompare(b))
+      .map((category) => ({ value: category, label: category }));
     return [{ value: 'all', label: 'All Events' }, ...options];
-  }, [events]);
+  }, [seenCategories, filters.category]);
+
+  // Search runs server-side over all pages; `events` is already the
+  // matching set for the debounced term.
+  const searchQuery = rawSearch.trim();
+  const visibleEvents = events;
 
   const handleFilterChange = (filter: string) => {
     setFilters({ ...filters, category: filter });
@@ -63,8 +205,8 @@ const OrganizerDashboardPage = () => {
     const days = Math.ceil((range.to.getTime() - range.from.getTime()) / (1000 * 60 * 60 * 24));
     let dateRange = 'all';
     if (days <= 7) dateRange = 'today';
-    else if (days <= 30) dateRange = 'this-week';
-    else if (days <= 90) dateRange = 'this-month';
+    else if (days <= 30) dateRange = 'this-month';
+    else if (days <= 90) dateRange = '90d';
     setFilters({ ...filters, dateRange });
   };
 
@@ -72,33 +214,137 @@ const OrganizerDashboardPage = () => {
     navigate('/organizer/events/create');
   };
 
-  const eventMap = events.reduce<Record<string, EventData>>((map, ev) => {
-    map[String(ev.id)] = ev;
-    return map;
-  }, {});
+  const renderEventCard = (event: EventData) => {
+    const isExpanded = selectedId === String(event.id);
+    return (
+      <DashboardEventCard
+        key={event.id}
+        event={event}
+        isExpanded={isExpanded}
+        onToggle={() => setExpandedEventId(isExpanded ? null : event.id)}
+        onViewAnalytics={() => navigate(`/organizer/events/${event.id}/analytics`)}
+        onManageInventory={() => navigate(`/organizer/events/${event.id}/inventory`)}
+        onEditEvent={() => navigate(`/organizer/events/${event.id}/edit`)}
+      />
+    );
+  };
+
+  const showEmptyState =
+    !eventsLoading &&
+    !eventsFetching &&
+    !searchPending &&
+    !eventsError &&
+    visibleEvents.length === 0 &&
+    !detailEvent;
+  const hasActiveFilters =
+    searchQuery !== '' || effectiveStatus !== 'all' || filters.category !== 'all';
 
   return (
     <div className="min-h-screen bg-slate-50 p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
-        {/* Header */}
         <DashboardHeader
           user={user}
           onFilterChange={handleFilterChange}
           onDateRangeChange={handleDateRangeChange}
           onCreateEvent={handleCreateEvent}
           filterOptions={categoryOptions}
+          filterValue={filters.category}
         />
 
-        {/* Metrics Row */}
-        <MetricCardRow dateRange={metricDateRange} category={filters.category} />
+        <div className="mt-6">
+          <MetricCardRow dateRange={metricDateRange} category={filters.category} />
+        </div>
+
+        {deepLinkNotice && (
+          <div
+            role="alert"
+            className="mt-6 flex items-start justify-between gap-4 p-4 bg-amber-50 border border-amber-200 rounded-lg"
+          >
+            <p className="text-sm text-amber-800">{deepLinkNotice}</p>
+            <button
+              type="button"
+              onClick={() => setDeepLinkNotice(null)}
+              className="text-sm font-semibold text-amber-700 underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 mt-8">
-          {/* Main Panel: Events List with Expanded Accordions */}
           <div className="lg:col-span-2 space-y-6">
             <div className="bg-white p-6 rounded-xl border border-slate-100 shadow-sm">
               <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-bold text-slate-800">Your Active Events</h2>
-                <span className="text-xs text-slate-400">Click an event to expand details</span>
+                <h2 className="text-lg font-bold text-slate-800">Your Events</h2>
+                {pagination && (
+                  <span className="text-xs text-slate-400">
+                    Showing {events.length} of {pagination.total} events
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+                <div className="sm:col-span-1">
+                  <label
+                    htmlFor="dashboard-event-search"
+                    className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1"
+                  >
+                    Search Events
+                  </label>
+                  <input
+                    id="dashboard-event-search"
+                    type="search"
+                    placeholder="Search events by title…"
+                    maxLength={255}
+                    value={rawSearch}
+                    onChange={(e) => setFilters({ search: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-sm p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  {(searchPending || (eventsFetching && !eventsLoading && !isFetchingNextPage)) && (
+                    <p role="status" className="mt-1 text-xs text-slate-400">
+                      Searching…
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label
+                    htmlFor="dashboard-event-status"
+                    className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1"
+                  >
+                    Event Status
+                  </label>
+                  <select
+                    id="dashboard-event-status"
+                    value={effectiveStatus}
+                    onChange={(e) => setFilters({ status: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-sm p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    {STATUS_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="dashboard-date-range"
+                    className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1"
+                  >
+                    Metrics Date Range
+                  </label>
+                  <select
+                    id="dashboard-date-range"
+                    value={effectiveDateRange === 'this-week' ? 'today' : effectiveDateRange}
+                    onChange={(e) => setFilters({ dateRange: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-sm p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="all">All Dates</option>
+                    <option value="today">Last 7 Days</option>
+                    <option value="this-month">Last 30 Days</option>
+                    <option value="90d">Last 90 Days</option>
+                  </select>
+                </div>
               </div>
 
               <div className="space-y-3">
@@ -111,178 +357,116 @@ const OrganizerDashboardPage = () => {
                   </svg>
                   Create New Event
                 </Link>
+                <Link
+                  to="/organizer/analytics/compare"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-slate-700 text-sm font-medium shadow-sm hover:text-indigo-700 transition-colors"
+                >
+                  Compare Event Analytics
+                </Link>
+
+                {detailEvent && renderEventCard(detailEvent)}
+
                 {eventsLoading ? (
                   Array.from({ length: 3 }).map((_, i) => (
                     <DashboardEventCardSkeleton key={`skeleton-${i}`} />
                   ))
-                ) : Object.values(eventMap).map((event: EventData) => {
-                  const isExpanded = String(expandedEventId) === String(event.id);
-                  return (
-                    <DashboardEventCard
-                      key={event.id}
-                      event={event}
-                      isExpanded={isExpanded}
-                      onToggle={() => setExpandedEventId(isExpanded ? null : event.id)}
-                      onViewAnalytics={() => navigate(`/organizer/events/${event.id}/analytics`)}
-                      onManageInventory={() => navigate(`/organizer/events/${event.id}/inventory`)}
-                      onEditEvent={() => navigate(`/organizer/events/${event.id}/edit`)}
-                    />
-                  );
-                })}
+                ) : (
+                  visibleEvents.map(renderEventCard)
+                )}
               </div>
 
               {eventsError && (
-                <div className="mt-4 p-4 bg-rose-50 border border-rose-200 rounded-lg">
-                  <p className="text-sm text-rose-600">Failed to load events. <button onClick={() => refetchEvents()} className="text-rose-700 underline ml-1">Retry</button></p>
-                </div>
-              )}
-
-              {events.length === 0 && !eventsLoading && (
-                <div className="bg-white p-6 rounded-xl border border-slate-200 mt-6">
-                  <h2 className="text-center text-sm text-slate-500 mb-4">No Events</h2>
-                  <p className="text-center text-slate-400">
-                    You don&apos;t have any events yet.{' '}
-                    <Link to="/organizer/events/create" className="font-medium text-indigo-600 hover:text-indigo-800">
-                      Create your first event
-                    </Link>{' '}
-                    to get started.
+                <div role="alert" className="mt-4 p-4 bg-rose-50 border border-rose-200 rounded-lg">
+                  <p className="text-sm text-rose-600">
+                    Failed to load events.{' '}
+                    <button
+                      type="button"
+                      onClick={() => refetchEvents()}
+                      className="text-rose-700 underline ml-1"
+                    >
+                      Retry
+                    </button>
                   </p>
                 </div>
               )}
 
-              {/* Event Actions hint */}
-              <div className="bg-white p-4 rounded-xl border border-indigo-200 mt-6">
-                <h3 className="text-sm font-medium text-indigo-600 mb-2">Event Actions</h3>
-                <p className="text-xs text-slate-500">
-                  Click any event accordion to expand and reveal:
-                </p>
-                <ul className="text-[10px] text-slate-500 space-y-1">
-                  <li>📊 <strong>View Full Analytics</strong> — sales velocity, conversion rates, performance metrics</li>
-                  <li>📦 <strong>Manage Inventory</strong> — ticket allocations and stock levels</li>
-                  <li>✎ <strong>Edit Event</strong> — update title, description, venue, capacity and visibility</li>
-                </ul>
-                <p className="mt-2 text-[10px] text-slate-400">
-                  <strong>Tip:</strong> Expand any event card to see these actions above.
-                </p>
-              </div>
+              {showEmptyState && (
+                <div className="bg-white p-6 rounded-xl border border-slate-200 mt-6">
+                  <h2 className="text-center text-sm text-slate-500 mb-4">No Events</h2>
+                  {hasActiveFilters ? (
+                    <p className="text-center text-slate-400">
+                      No events match your current search or filters.{' '}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFilters({ search: '', status: 'all', category: 'all' })
+                        }
+                        className="font-medium text-indigo-600 hover:text-indigo-800 underline"
+                      >
+                        Clear filters
+                      </button>
+                    </p>
+                  ) : (
+                    <p className="text-center text-slate-400">
+                      You don&apos;t have any events yet.{' '}
+                      <Link
+                        to="/organizer/events/create"
+                        className="font-medium text-indigo-600 hover:text-indigo-800"
+                      >
+                        Create your first event
+                      </Link>{' '}
+                      to get started.
+                    </p>
+                  )}
+                </div>
+              )}
 
-              {/* Filter controls demonstration */}
-              <div className="bg-white p-6 rounded-xl border border-slate-100 shadow-sm mt-6">
-                <h2 className="text-lg font-bold text-slate-800 mb-4">Interactive Filter Store</h2>
-                <p className="text-xs text-slate-500 mb-2">
-                  Modify these filter preferences. Because they use Zustand&apos;s
-                  <code>persist</code> middleware, they will survive page refreshes.
-                  <span className="text-[10px] bg-indigo-100 px-2 py-1 rounded text-indigo-600">
-                    ✨ Saved across sessions
-                  </span>
-                </p>
+              {hasNextPage && !eventsLoading && (
                 <button
-                  onClick={() => setFilters({ dateRange: 'all', status: 'all', search: '' })}
-                  className="mt-2 w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-medium shadow-sm hover:bg-indigo-700 transition-colors"
+                  type="button"
+                  onClick={() => fetchNextPage()}
+                  disabled={isFetchingNextPage}
+                  className="mt-6 w-full inline-flex items-center justify-center px-4 py-2.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-sm font-medium shadow-sm hover:text-indigo-700 disabled:opacity-60 transition-colors"
                 >
-                  🔄 Reset Filters
+                  {isFetchingNextPage
+                    ? 'Loading more events…'
+                    : `Load more events${pagination ? ` (${events.length} of ${pagination.total} shown)` : ''}`}
                 </button>
-                <p className="mt-2 text-xs text-slate-500">
-                  Tip: Changes persist even after closing the browser.
-                </p>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Date Range</label>
-                    <select
-                      value={filters.dateRange}
-                      onChange={(e) => setFilters({ dateRange: e.target.value })}
-                      className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    >
-                      <option value="all">All Dates</option>
-                      <option value="today">Today</option>
-                      <option value="this-week">This Week</option>
-                      <option value="this-month">This Month</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Event Status</label>
-                    <select
-                      value={filters.status}
-                      onChange={(e) => setFilters({ status: e.target.value })}
-                      className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    >
-                      <option value="all">All Statuses</option>
-                      <option value="active">Active Only</option>
-                      <option value="completed">Completed Only</option>
-                      <option value="cancelled">Cancelled Only</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="mt-4">
-                  <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Global Search Query</label>
-                  <input
-                    type="text"
-                    placeholder="Type to search events..."
-                    value={filters.search}
-                    onChange={(e) => setFilters({ search: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
-                </div>
-              </div>
+              )}
             </div>
-
           </div>
 
-          {/* Right Sidebar */}
           <div className="space-y-6">
-            {/* Inventory Link */}
             <div className="bg-white p-6 rounded-xl border border-slate-100 shadow-sm">
               <h2 className="text-lg font-bold text-slate-800 mb-2">Ticket Inventory</h2>
-              <p className="text-xs text-slate-500 mb-4">Manage ticket allocations and stock levels.</p>
+              <p className="text-xs text-slate-500 mb-4">
+                {selectedEvent
+                  ? `Manage ticket allocations and stock levels for ${selectedEvent.title}.`
+                  : 'Select an event to manage its ticket allocations and stock levels.'}
+              </p>
               <Link
-                to="/organizer/events/1/inventory"
+                to={
+                  selectedEvent
+                    ? `/organizer/events/${selectedEvent.id}/inventory`
+                    : '/organizer/events'
+                }
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 text-white text-xs font-bold shadow-sm hover:bg-indigo-700 transition-colors"
               >
-                📦 Manage Inventory
+                Manage Inventory
               </Link>
             </div>
 
-            {/* Activity Feed Toggle Card */}
-            <div className="bg-white p-6 rounded-xl border border-slate-100 shadow-sm">
-              <h2 className="text-lg font-bold text-slate-800 mb-2">Feed Controller</h2>
-              <p className="text-xs text-slate-500 mb-4">Toggle visibility of the real-time activity feed.</p>
-
+            <div>
               <button
+                type="button"
                 onClick={toggleActivityFeed}
-                className={`w-full py-2.5 px-4 rounded-lg font-bold text-xs transition-all ${
-                  isActivityFeedVisible
-                    ? 'bg-rose-50 text-rose-600 border border-rose-100'
-                    : 'bg-indigo-600 text-white shadow-sm'
-                }`}
+                aria-expanded={isActivityFeedVisible}
+                className="mb-3 text-xs font-semibold text-indigo-600 hover:text-indigo-800 underline"
               >
-                {isActivityFeedVisible ? 'Hide Activity Feed' : 'Show Activity Feed'}
+                {isActivityFeedVisible ? 'Hide sales activity' : 'Show sales activity'}
               </button>
+              {isActivityFeedVisible && <SalesActivityFeed />}
             </div>
-
-            {/* Live Store Inspector */}
-            <div className="bg-slate-900 text-slate-200 p-6 rounded-xl shadow-xl font-mono text-xs">
-              <div className="flex items-center justify-between mb-4 border-b border-slate-800 pb-3">
-                <span className="font-bold text-indigo-400">Live Zustand Inspect</span>
-                <span className="text-[10px] bg-slate-800 px-2 py-0.5 rounded text-slate-400 font-bold">STATE</span>
-              </div>
-              <pre className="overflow-x-auto whitespace-pre-wrap leading-relaxed">
-{JSON.stringify({
-  expandedEventId,
-  filters,
-  isActivityFeedVisible
-}, null, 2)}
-              </pre>
-            </div>
-
-            {/* Sales Activity Feed */}
-            {isActivityFeedVisible && (
-              <div className="h-full">
-                <SalesActivityFeed />
-              </div>
-            )}
           </div>
         </div>
       </div>

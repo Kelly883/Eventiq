@@ -15,8 +15,6 @@ class EventResource extends JsonResource
             ? max(0, $this->resource->capacity - $totalSold)
             : null;
 
-        $popularityScore = optional($this->resource->analyticsEventsMetric)->total_page_views ?? 0;
-
         return [
             'id' => $this->resource->id,
             'title' => $this->resource->title,
@@ -42,7 +40,11 @@ class EventResource extends JsonResource
                 'status' => $tier->status,
             ]),
             'ticket_availability' => $ticketAvailability,
-            'popularity_score' => $popularityScore,
+            'is_sold_out' => $ticketAvailability !== null && $ticketAvailability <= 0,
+            // Page views are not tracked anywhere; report unavailable
+            // instead of a fake zero popularity score.
+            'popularity_score' => null,
+            'popularity_available' => false,
         ];
     }
 }

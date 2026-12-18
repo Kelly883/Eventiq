@@ -15,30 +15,35 @@ export function normalizeFromPath(from) {
   return null;
 }
 
-import { getUserRoles } from '../../../lib/authRoles';
+import { getUserRoles, getDashboardTarget } from '../../../lib/authRoles';
 
 // Given the requested path and the current user's roles, return the safest
 // landing path (user can never be tracked into a route they lack permission for).
 export function safeRedirectPath(from, user, fallback = '/dashboard') {
   const target = normalizeFromPath(from) || fallback;
+  const pathname = target.split(/[?#]/)[0];
   const roles = getUserRoles(user);
 
-  if (target === '/dashboard/organizer' && !roles.includes('organizer')) {
+  if (pathname === '/dashboard/organizer' && !roles.includes('organizer')) {
     return '/dashboard';
   }
-  if ((target === '/admin' || target.startsWith('/admin/')) && !roles.includes('admin')) {
+  if ((pathname === '/admin' || pathname.startsWith('/admin/')) && !roles.includes('admin')) {
     return '/access-denied';
   }
-  if (target.startsWith('/organizer/') && !roles.includes('organizer')) {
+  if (pathname.startsWith('/organizer/') && !roles.includes('organizer')) {
     return '/access-denied';
+  }
+  if (
+    pathname.startsWith('/venue/') &&
+    !roles.includes('venue_staff') &&
+    !roles.includes('organizer')
+  ) {
+    return '/dashboard';
   }
   return target;
 }
 
 // Role-aware default landing page (used when there's no saved `from`).
 export function defaultRedirect(user) {
-  const roles = getUserRoles(user);
-  if (roles.includes('admin')) return '/admin';
-  if (roles.includes('organizer')) return '/dashboard/organizer';
-  return '/dashboard';
+  return getDashboardTarget(user);
 }

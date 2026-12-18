@@ -1,1 +1,1 @@
-export { calculateTrend, formatChartData } from './analyticsUtils';
+export * from './analyticsParams';

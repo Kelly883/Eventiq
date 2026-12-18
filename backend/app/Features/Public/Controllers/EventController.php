@@ -35,7 +35,7 @@ class EventController extends Controller
     public function index(Request $request): AnonymousResourceCollection|JsonResponse
     {
         $query = Event::published()
-            ->with(['organizer', 'ticketTiers', 'analyticsEventsMetric']);
+            ->with(['organizer', 'ticketTiers']);
 
         // Search
         $search = $request->query('search') ?: $request->query('q');
@@ -167,7 +167,7 @@ class EventController extends Controller
             return response()->json(['message' => 'Event not found'], 404);
         }
 
-        $event->load(['organizer', 'ticketTiers', 'analyticsEventsMetric']);
+        $event->load(['organizer', 'ticketTiers']);
 
         return new EventResource($event);
     }
@@ -299,7 +299,7 @@ class EventController extends Controller
 
         $events = Event::published()
             ->byCategory($categoryId)
-            ->with(['organizer', 'ticketTiers', 'analyticsEventsMetric'])
+            ->with(['organizer', 'ticketTiers'])
             ->paginate(20);
 
         return EventResource::collection($events);
@@ -377,6 +377,12 @@ class EventController extends Controller
 
     /**
      * GET /api/public/events/{event}/analytics (legacy)
+     *
+     * Unauthenticated, so this must never expose financials (it
+     * previously leaked total_revenue / tickets sold / page views
+     * from the never-written metrics table). Only availability data
+     * that is already public on the event resource and the
+     * /availability endpoint is returned.
      */
     public function analytics(Event $event): JsonResponse
     {
@@ -384,14 +390,18 @@ class EventController extends Controller
             return response()->json(['message' => 'Event not found'], 404);
         }
 
-        $metric = $event->analyticsEventsMetric;
+        $tiers = $event->ticketTiers()->where('status', 'published')->get();
+        $totalSold = $tiers->sum('sold_count');
+        $totalCapacity = $event->capacity ?? $tiers->sum('quantity');
+        $availability = $totalCapacity !== null ? max(0, $totalCapacity - $totalSold) : null;
 
         return response()->json([
             'data' => [
                 'event_id' => $event->id,
-                'popularity_score' => $metric?->total_page_views ?? 0,
-                'total_tickets_sold' => $metric?->total_tickets_sold ?? 0,
-                'total_revenue' => $metric?->total_revenue ?? 0,
+                'capacity' => $totalCapacity,
+                'availability' => $availability,
+                'is_sold_out' => $availability !== null && $availability <= 0,
+                'is_available' => $availability === null || $availability > 0,
             ],
         ]);
     }
@@ -482,8 +492,12 @@ class EventController extends Controller
                 ])->orderBy('min_price', $direction);
                 break;
             case 'popularity':
-                $query->leftJoin('analytics_events_metrics', 'events.id', '=', 'analytics_events_metrics.event_id')
-                    ->orderByDesc('analytics_events_metrics.total_page_views');
+                // Page views are not tracked; rank by real tickets sold.
+                $query->orderByDesc(
+                    DB::table('ticket_tiers')
+                        ->selectRaw('COALESCE(SUM(sold_count), 0)')
+                        ->whereColumn('ticket_tiers.event_id', 'events.id')
+                );
                 break;
             case 'date':
             default:

@@ -220,6 +220,9 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('analytics-comparison', function ($request) {
             return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
         });
+        RateLimiter::for('analytics-export', function ($request) {
+            return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
+        });
 
         // Delivery endpoints — status 20/min, resend 20/min per user
         RateLimiter::for('delivery-status', function ($request) {

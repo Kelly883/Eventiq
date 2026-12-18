@@ -337,6 +337,8 @@ class TicketCheckInController extends Controller
 
     /**
      * GET /api/organizer/events/:eventId/check-in-analytics
+     * SQL aggregates via CheckInAnalyticsController (previously loaded
+     * every checked-in ticket row into PHP). Owner or admin only.
      */
     public function checkInAnalytics(Request $request, string $eventId)
     {
@@ -345,99 +347,22 @@ class TicketCheckInController extends Controller
             abort(401, 'Unauthenticated');
         }
 
-        $validated = $request->validate([
-            'start_date' => ['nullable', 'date'],
-            'end_date' => ['nullable', 'date'],
-        ]);
-
         $event = \App\Models\Event::withTrashed()->find($eventId);
         if (!$event) {
             return response()->json(['message' => 'Event not found.'], 404);
         }
 
-        // Authorization: only event owner or admin
         if (!$user->hasRole('admin')) {
             if (!$event->organizer || (string) $event->organizer->user_id !== (string) $user->id) {
                 return response()->json(['message' => 'You are not authorized to view analytics for this event.'], 403);
             }
         }
 
-        $startDate = $validated['start_date'] ?? null;
-        $endDate = $validated['end_date'] ?? null;
+        [$startUtc, $endExclusiveUtc, $timezone] = CheckInAnalyticsController::parseRange($request);
+        $data = CheckInAnalyticsController::aggregate($event, $startUtc, $endExclusiveUtc, $timezone);
+        $data['event_id'] = $eventId;
 
-        $rowsQuery = Ticket::where('event_id', $eventId)
-            ->where('status', 'checked_in')
-            ->select(['checked_in_at', 'tier']);
-
-        if ($startDate) {
-            $rowsQuery->where('checked_in_at', '>=', \Carbon\Carbon::parse($startDate));
-        }
-        if ($endDate) {
-            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string) $endDate))) {
-                $rowsQuery->where('checked_in_at', '<', \Carbon\Carbon::parse($endDate)->addDay());
-            } else {
-                $rowsQuery->where('checked_in_at', '<=', \Carbon\Carbon::parse($endDate));
-            }
-        }
-
-        $rows = $rowsQuery->get();
-        $totalCheckedIn = $rows->count();
-        $totalTickets = Ticket::where('event_id', $eventId)
-            ->where(function ($q) {
-                $q->whereNull('status')->orWhereNotIn('status', ['void', 'purged', 'refunded']);
-            })
-            ->count();
-        $checkInRate = $totalTickets > 0 ? round(($totalCheckedIn / $totalTickets) * 100, 1) : 0;
-
-        $byHourCounts = [];
-        foreach ($rows as $row) {
-            if ($row->checked_in_at) {
-                $hour = $row->checked_in_at->format('H');
-                $byHourCounts[$hour] = ($byHourCounts[$hour] ?? 0) + 1;
-            }
-        }
-        ksort($byHourCounts);
-        $byHour = collect($byHourCounts);
-
-        $peakCheckInHour = 0;
-        $peakCount = 0;
-        foreach ($byHourCounts as $hour => $cnt) {
-            if ($cnt > $peakCount) {
-                $peakCount = $cnt;
-                $peakCheckInHour = (int) $hour;
-            }
-        }
-
-        $byTier = $rows
-            ->groupBy(fn ($row) => (string) ($row->tier ?? ''))
-            ->map(fn ($group) => [
-                'count' => $group->count(),
-                'percentage' => $totalCheckedIn > 0 ? round(($group->count() / $totalCheckedIn) * 100, 1) : 0,
-            ]);
-
-        $eventStart = $event->start_datetime;
-        $averageCheckInTime = 0;
-        if ($totalCheckedIn > 0 && $eventStart) {
-            $diffs = $rows
-                ->filter(fn ($row) => $row->checked_in_at !== null)
-                ->map(fn ($row) => (float) $eventStart->diffInMinutes($row->checked_in_at, false));
-            $averageCheckInTime = $diffs->isNotEmpty() ? round($diffs->avg(), 1) : 0;
-        }
-
-        return response()->json([
-            'data' => [
-                'event_id' => $eventId,
-                'event_title' => $event->title,
-                'total_checked_in' => $totalCheckedIn,
-                'total_tickets' => $totalTickets,
-                'check_in_rate' => $checkInRate,
-                'peak_check_in_hour' => $peakCheckInHour,
-                'average_check_in_time_minutes' => $averageCheckInTime,
-                'check_ins_by_hour' => $byHour,
-                'check_ins_by_tier' => $byTier,
-                'generated_at' => now()->toDateTimeString(),
-            ],
-        ]);
+        return response()->json(['data' => $data]);
     }
 
         /**

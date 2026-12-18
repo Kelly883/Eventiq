@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import BrandLogo from '../common/components/BrandLogo';
 import { useAuthContext } from '../auth/context/AuthContext';
-import { getUserRoles } from '../../lib/authRoles';
+import { getUserRoles, getDashboardTarget, getDashboardLabel } from '../../lib/authRoles';
 
 const Header = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -13,12 +13,10 @@ const Header = () => {
 
   // Mirrors PublicRoute's logged-in routing so the marketing header never
   // advertises "Sign in / Create account" to users who already have a session
-  // (PublicRoute would just bounce them to a dashboard).
-  const dashboardTarget = roles.some((r) => ['venue_staff', 'organizer'].includes(r))
-    ? '/venue/dashboard'
-    : roles.includes('admin')
-      ? '/admin'
-      : '/dashboard';
+  // (PublicRoute would just bounce them to a dashboard). Precedence:
+  // admin -> organizer -> venue-only -> attendee.
+  const dashboardTarget = getDashboardTarget(roles);
+  const dashboardLabel = getDashboardLabel(roles);
 
   // Two visual states: transparent white text over the hero, then a solid
   // white surface once scrolled. A 6px threshold keeps the swap from firing
@@ -49,7 +47,7 @@ const Header = () => {
 
         <div className="nav-actions">
           {isLoggedIn ? (
-            <Link to={dashboardTarget} className="btn-primary">Dashboard</Link>
+            <Link to={dashboardTarget} className="btn-primary">{dashboardLabel}</Link>
           ) : (
             <>
               <Link to="/login" className="btn-text">Sign in</Link>
@@ -89,7 +87,7 @@ const Header = () => {
           <Link to="/trust" className="mobile-nav-link" onClick={handleNavClick}>Trust &amp; Safety</Link>
           <div className="mobile-nav-actions">
             {isLoggedIn ? (
-              <Link to={dashboardTarget} className="btn-primary" onClick={handleNavClick}>Dashboard</Link>
+              <Link to={dashboardTarget} className="btn-primary" onClick={handleNavClick}>{dashboardLabel}</Link>
             ) : (
               <>
                 <Link to="/login" className="btn-text" onClick={handleNavClick}>Sign in</Link>

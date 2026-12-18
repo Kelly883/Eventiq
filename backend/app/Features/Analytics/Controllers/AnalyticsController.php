@@ -2,25 +2,35 @@
 
 namespace App\Features\Analytics\Controllers;
 
+use App\Features\Analytics\Services\SalesAnalyticsService;
+use App\Features\Compliance\Services\AuditLogService;
 use App\Http\Controllers\Controller;
-use Illuminate\Http\Request;
-use App\Models\AnalyticsEventsMetric;
-use App\Models\AnalyticsSalesTimeline;
 use App\Models\Event;
-use Illuminate\Support\Facades\DB;
+use App\Models\Organizer;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Cache;
-use Carbon\Carbon;
+use Illuminate\Validation\ValidationException;
 
+/**
+ * Organizer sales analytics, aggregated from orders/order_items/
+ * payments/refund_requests (see SalesAnalyticsService for semantics).
+ *
+ * No response caching: aggregates are bounded (<= 366 days, <= 20
+ * comparison events) and a stale cache previously served wrong totals
+ * (and refresh=false was treated as truthy). The refresh parameter is
+ * accepted and ignored.
+ *
+ * Page views / conversion rate / peak sales hour have no writer
+ * anywhere in the system, so they are omitted rather than reported
+ * as fake zeros.
+ */
 class AnalyticsController extends Controller
 {
-    /**
-     * Maximum allowed date range in days.
-     * Prevents unbounded queries over years of data.
-     */
-    private const MAX_DATE_RANGE_DAYS = 365;
+    public function __construct(private SalesAnalyticsService $analytics)
+    {
+    }
 
-    private function authorizeEventAccess(Request $request, $eventId): void
+    private function authorizeEventAccess(Request $request, $eventId): Event
     {
         $user = $request->user();
         if (!$user) {
@@ -37,271 +47,111 @@ class AnalyticsController extends Controller
         } catch (\Illuminate\Auth\Access\AuthorizationException $e) {
             abort(403, 'You are not authorized to view this event\'s analytics.');
         }
+
+        return $event;
+    }
+
+    private function organizerTimezone(Request $request): ?string
+    {
+        $user = $request->user();
+        $organizer = $user?->organizer ?? Organizer::where('user_id', $user?->id)->first();
+        $timezone = $organizer?->timezone;
+
+        return is_string($timezone) && in_array($timezone, \DateTimeZone::listIdentifiers(), true)
+            ? $timezone
+            : null;
     }
 
     /**
      * GET /api/organizer/events/{event}/analytics/summary
-     * Returns totalRevenue, ticketsSold, conversionRate, averageTicketPrice,
-     * totalPageViews, capacity, plus trend indicators vs previous period.
-     *
-     * Optional query:
-     *   - startDate, endDate (ISO 8601) — custom date range
-     *   - refresh=true — bypass cache
+     * ?startDate&endDate (YYYY-MM-DD or ISO) &timezone (IANA) &interval=day|week|month
      */
     public function getSummary(Request $request, $eventId)
     {
-        $this->authorizeEventAccess($request, $eventId);
+        $event = $this->authorizeEventAccess($request, $eventId);
+        $range = $this->analytics->parseRange($request, $this->organizerTimezone($request));
+        $aggregate = $this->analytics->aggregate([(int) $event->id], $range);
 
-        $user = $request->user();
-        $refresh = $request->query('refresh', false);
-
-        // Get organizer's timezone (default to UTC)
-        $organizer = $user->organizer ?? \App\Models\Organizer::where('user_id', $user->id)->first();
-        $timezone = $organizer?->timezone ?? 'UTC';
-        $requestedTimezone = $request->query('timezone', $timezone);
-
-        // Validate timezone
-        if (!in_array($requestedTimezone, \DateTimeZone::listIdentifiers(), true)) {
-            $requestedTimezone = 'UTC';
-        }
-
-        // Parse date range in the requested timezone, then convert to UTC for DB queries
-        $endDate = $request->query('endDate')
-            ? Carbon::parse($this->normalizeDateInput($request->query('endDate')), $requestedTimezone)->setTimezone('UTC')
-            : Carbon::now($requestedTimezone)->setTimezone('UTC');
-        $startDate = $request->query('startDate')
-            ? Carbon::parse($this->normalizeDateInput($request->query('startDate')), $requestedTimezone)->setTimezone('UTC')
-            : (clone $endDate)->subDays(30);
-
-        // Validate range
-        if ($startDate->gte($endDate)) {
-            return response()->json(['message' => 'startDate must be before endDate'], 400);
-        }
-
-        // Cap date range to MAX_DATE_RANGE_DAYS
-        $maxStartDate = (clone $endDate)->subDays(self::MAX_DATE_RANGE_DAYS);
-        if ($startDate->lt($maxStartDate)) {
-            $startDate = $maxStartDate;
-        }
-
-        // Cache key includes event, user, and date range so different ranges aren't mixed
-        // TTL-based expiration only — no version invalidation
-        // This means new sales may not appear for up to TTL seconds, but avoids stale cache issues
-        $cacheKey = "analytics:summary:{$eventId}:{$user->id}:" . $startDate->format('Ymd') . ':' . $endDate->format('Ymd');
-
-        if (!$refresh) {
-            $cached = Cache::get($cacheKey);
-            if ($cached) {
-                return response()->json($cached);
-            }
-        }
-
-        // Current period metrics
-        $current = $this->computeMetrics($eventId, $startDate, $endDate);
-
-        // Previous period of equal length for trend comparison
-        $periodLength = $startDate->diffInSeconds($endDate);
-        $prevStart = (clone $startDate)->subSeconds($periodLength);
-        $prevEnd = (clone $endDate)->subSeconds($periodLength);
-        $previous = $this->computeMetrics($eventId, $prevStart, $prevEnd);
-
-        // Get additional metric data
-        $metric = AnalyticsEventsMetric::where('event_id', $eventId)->first();
-
-        $response = [
-            'success' => true,
-            'eventId' => (int) $eventId,
-            'timezone' => $requestedTimezone,
-            'dateRange' => [
-                'startDate' => $startDate->setTimezone($requestedTimezone)->toIso8601String(),
-                'endDate' => $endDate->setTimezone($requestedTimezone)->toIso8601String(),
-            ],
-            'metrics' => [
-                'totalRevenue' => $current['revenue'],
-                'ticketsSold' => $current['ticketsSold'],
-                'ticketCapacity' => $current['capacity'],
-                'conversionRate' => $current['conversionRate'],
-                'averageTicketPrice' => $current['averageTicketPrice'],
-                'pageViews' => $current['pageViews'],
-                'refundedTickets' => $current['refundedTickets'],
-                'netRevenue' => $current['revenue'] - $current['refundedAmount'],
-                'peakSalesHour' => $metric ? $metric->peak_sales_hour : null,
-                'topTicketTierId' => $metric ? $metric->top_ticket_tier_id : null,
-            ],
-            'trends' => [
-                'revenue' => $this->calculateTrend($current['revenue'], $previous['revenue']),
-                'ticketsSold' => $this->calculateTrend($current['ticketsSold'], $previous['ticketsSold']),
-                'conversionRate' => $this->calculateTrend($current['conversionRate'], $previous['conversionRate']),
-                'pageViews' => $this->calculateTrend($current['pageViews'], $previous['pageViews']),
-            ],
-        ];
-
-        Cache::put($cacheKey, $response, 30);
-
-        return response()->json($response);
+        return response()->json(['data' => $this->summaryPayload($event, $range, $aggregate)]);
     }
 
     /**
-     * Normalize date input to a format Carbon can parse consistently.
-     * Handles ISO 8601 with timezone offset that some browsers/clients send.
+     * GET /api/organizer/events/{event}/analytics/detailed
+     * Summary payload plus breakdowns by order status / payment method.
      */
-    private function normalizeDateInput(string $date): string
+    public function getDetailed(Request $request, $eventId)
     {
-        if (preg_match('/^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})/', $date, $matches)) {
-            return $matches[1];
-        }
-        return $date;
+        $event = $this->authorizeEventAccess($request, $eventId);
+        $range = $this->analytics->parseRange($request, $this->organizerTimezone($request));
+        $aggregate = $this->analytics->aggregate([(int) $event->id], $range);
+
+        $data = $this->summaryPayload($event, $range, $aggregate);
+        $data['breakdowns'] = $this->analytics->breakdowns((int) $event->id, $range);
+
+        return response()->json(['data' => $data]);
+    }
+
+    private function summaryPayload(Event $event, array $range, array $aggregate): array
+    {
+        return [
+            'event' => ['id' => (int) $event->id, 'title' => $event->title],
+            'range' => $this->analytics->rangePayload($range),
+            'totals_by_currency' => $this->analytics->totalsFor($aggregate, (int) $event->id),
+            'timeline' => $this->analytics->timelineFor($aggregate, (int) $event->id),
+            'tiers' => $this->analytics->tiersFor($aggregate, (int) $event->id),
+        ];
     }
 
     /**
      * GET /api/organizer/events/{event}/analytics/sales-velocity
-     * Time-series sales data grouped by interval (hourly, daily, weekly).
+     * Orders-based time series. interval=hourly|daily|weekly
+     * (day|week also accepted); hourly is bounded to 31 days.
      */
     public function getSalesVelocity(Request $request, $eventId)
     {
-        $this->authorizeEventAccess($request, $eventId);
+        $event = $this->authorizeEventAccess($request, $eventId);
 
-        $interval = $request->query('interval', 'daily');
-
-        if (!in_array($interval, ['hourly', 'daily', 'weekly'], true)) {
-            return response()->json(['message' => 'Invalid interval. Use hourly, daily, or weekly.'], 400);
+        $rawInterval = $request->query('interval', 'daily');
+        $interval = is_string($rawInterval)
+            ? (['hourly' => 'hour', 'daily' => 'day', 'weekly' => 'week', 'day' => 'day', 'week' => 'week', 'hour' => 'hour'][$rawInterval] ?? null)
+            : null;
+        if ($interval === null) {
+            throw ValidationException::withMessages(['interval' => 'The interval must be hourly, daily, or weekly.']);
         }
 
-        $hasData = AnalyticsSalesTimeline::where('event_id', $eventId)->exists();
-
-        if (!$hasData) {
-            return response()->json([
-                'success' => true,
-                'interval' => $interval,
-                'data' => [],
-                'hasData' => false,
-                'aggregated_on_server' => true,
-            ]);
+        $range = $this->analytics->parseRange($request, $this->organizerTimezone($request), withInterval: false);
+        if ($interval === 'hour'
+            && $range['end_exclusive_utc']->getTimestamp() - $range['start_utc']->getTimestamp() > 31 * 86400) {
+            throw ValidationException::withMessages(['endDate' => 'Hourly sales velocity is limited to a 31-day range.']);
         }
 
-        $driver = DB::connection()->getDriverName();
-        $query = AnalyticsSalesTimeline::where('event_id', $eventId);
-
-        $format = match ($interval) {
-            'hourly' => match ($driver) {
-                'sqlite' => "%Y-%m-%d %H:00:00",
-                'mysql' => "%Y-%m-%d %H:00:00",
-                'pgsql' => null,
-                default => "%Y-%m-%d %H:00:00",
-            },
-            'daily' => match ($driver) {
-                'sqlite' => "%Y-%m-%d",
-                'mysql' => "%Y-%m-%d",
-                'pgsql' => null,
-                default => "%Y-%m-%d",
-            },
-            'weekly' => match ($driver) {
-                'sqlite' => "%Y-%W",
-                'mysql' => "%Y-%u",
-                'pgsql' => null,
-                default => "%Y-%W",
-            },
-        };
-
-        if ($driver === 'pgsql') {
-            $truncUnit = match ($interval) {
-                'hourly' => 'hour',
-                'daily' => 'day',
-                'weekly' => 'week',
-            };
-            $query->select(
-                DB::raw("date_trunc('{$truncUnit}', sale_timestamp) as time_bucket"),
-                DB::raw("SUM(quantity) as ticketsSold"),
-                DB::raw("SUM(total_amount) as revenue")
-            );
-        } elseif ($driver === 'sqlite') {
-            $query->select(
-                DB::raw("strftime('{$format}', sale_timestamp) as time_bucket"),
-                DB::raw("SUM(quantity) as ticketsSold"),
-                DB::raw("SUM(total_amount) as revenue")
-            );
-        } else {
-            $query->select(
-                DB::raw("DATE_FORMAT(sale_timestamp, '{$format}') as time_bucket"),
-                DB::raw("SUM(quantity) as ticketsSold"),
-                DB::raw("SUM(total_amount) as revenue")
-            );
-        }
-
-        $aggregatedData = $query->groupBy('time_bucket')
-            ->orderBy('time_bucket', 'asc')
-            ->get()
-            ->map(function ($row) {
-                return [
-                    'date' => $row->time_bucket,
-                    'ticketsSold' => (int) $row->ticketsSold,
-                    'revenue' => (float) $row->revenue,
-                ];
-            });
+        $aggregate = $this->analytics->aggregate([(int) $event->id], $range, $interval);
+        $rows = collect($this->analytics->timelineFor($aggregate, (int) $event->id))
+            ->map(fn ($row) => [
+                'date' => $row['bucket'],
+                'currency' => $row['currency'],
+                'ticketsSold' => $row['tickets_sold'],
+                'revenue' => $row['gross'],
+                'refunds' => $row['refunds'],
+                'net' => $row['net'],
+                'netTickets' => $row['net_tickets'],
+            ])->values();
 
         return response()->json([
             'success' => true,
-            'interval' => $interval,
-            'data' => $aggregatedData,
-            'hasData' => true,
+            'interval' => $rawInterval,
+            'range' => $this->analytics->rangePayload(array_merge($range, ['interval' => $interval])),
+            'data' => $rows,
+            'hasData' => $rows->isNotEmpty(),
             'aggregated_on_server' => true,
         ]);
     }
 
     /**
-     * GET /api/organizer/events/{event}/analytics/detailed
-     * Tier breakdown + source breakdown.
-     */
-    public function getDetailed(Request $request, $eventId)
-    {
-        $this->authorizeEventAccess($request, $eventId);
-
-        $tierBreakdown = AnalyticsSalesTimeline::where('analytics_sales_timeline.event_id', $eventId)
-            ->join('ticket_tiers', 'analytics_sales_timeline.ticket_tier_id', '=', 'ticket_tiers.id')
-            ->selectRaw('ticket_tiers.id as tier_id')
-            ->selectRaw('ticket_tiers.name as tier_name')
-            ->selectRaw('COALESCE(SUM(analytics_sales_timeline.quantity), 0) as tickets_sold')
-            ->selectRaw('COALESCE(SUM(analytics_sales_timeline.total_amount), 0) as revenue')
-            ->groupBy('ticket_tiers.id', 'ticket_tiers.name')
-            ->get();
-
-        $totalTicketsSold = $tierBreakdown->sum('tickets_sold');
-
-        $tierBreakdown = $tierBreakdown->map(function ($tier) use ($totalTicketsSold) {
-            return [
-                'tierId' => (string) $tier->tier_id,
-                'tierName' => $tier->tier_name,
-                'ticketsSold' => (int) $tier->tickets_sold,
-                'revenue' => (float) $tier->revenue,
-                'percentageOfTotal' => $totalTicketsSold > 0 ? round(($tier->tickets_sold / $totalTicketsSold) * 100, 2) : 0,
-            ];
-        })->values();
-
-        $sourceBreakdown = AnalyticsSalesTimeline::where('event_id', $eventId)
-            ->selectRaw('COALESCE(source, \'unknown\') as source')
-            ->selectRaw('COALESCE(SUM(quantity), 0) as tickets_sold')
-            ->selectRaw('COALESCE(SUM(total_amount), 0) as revenue')
-            ->groupBy('source')
-            ->get()
-            ->map(function ($source) {
-                return [
-                    'source' => $source->source,
-                    'ticketsSold' => (int) $source->tickets_sold,
-                    'revenue' => (float) $source->revenue,
-                ];
-            })->values();
-
-        return response()->json([
-            'success' => true,
-            'eventId' => (int) $eventId,
-            'tierBreakdown' => $tierBreakdown,
-            'sourceBreakdown' => $sourceBreakdown,
-        ]);
-    }
-
-    /**
      * GET /api/organizer/analytics/comparison
-     * Cross-event comparison for the authenticated organizer.
+     * ?event_ids=1,2 (optional; default the organizer's 20 most recent
+     * events) plus the usual range params. Events outside the
+     * organizer's scope are excluded, never leaked.
      */
     public function getComparison(Request $request)
     {
@@ -310,103 +160,127 @@ class AnalyticsController extends Controller
             abort(401, 'Unauthenticated');
         }
 
-        $query = Event::query();
+        $range = $this->analytics->parseRange($request, $this->organizerTimezone($request), withInterval: false);
 
+        $query = Event::query();
         if (!$user->hasRole('admin')) {
-            $organizer = $user->organizer;
-            if (!$organizer) {
-                $organizer = \App\Models\Organizer::where('user_id', $user->id)->first();
-            }
-            if ($organizer) {
-                $query->where('organizer_id', $organizer->id);
-            } else {
-                $query->whereRaw('1 = 0');
-            }
+            $organizer = $user->organizer ?? Organizer::where('user_id', $user->id)->first();
+            $organizer
+                ? $query->where('organizer_id', $organizer->id)
+                : $query->whereRaw('1 = 0');
         }
 
-        $events = $query->with('analyticsEventsMetric')->get();
+        $requestedIds = $this->parseEventIds($request);
+        if ($requestedIds !== null) {
+            $query->whereIn('id', $requestedIds);
+        }
+        $events = $query->orderByDesc('created_at')->orderByDesc('id')
+            ->limit(SalesAnalyticsService::MAX_COMPARISON_EVENTS)
+            ->get(['id', 'title']);
 
-        $comparison = $events->map(function ($event) {
-            $metric = $event->analyticsEventsMetric;
-            return [
-                'eventId' => (string) $event->id,
-                'eventName' => $event->title,
-                'ticketsSold' => $metric ? (int) $metric->total_tickets_sold : 0,
-                'revenue' => $metric ? (float) $metric->total_revenue : 0,
-            ];
-        })->values();
+        $aggregate = $this->analytics->aggregate(
+            $events->pluck('id')->map(fn ($id) => (int) $id)->all() ?: [0],
+            $range
+        );
 
-        return response()->json([
-            'success' => true,
-            'comparison' => $comparison,
+        return response()->json(['data' => [
+            'range' => $this->analytics->rangePayload($range, withInterval: false),
+            'events' => $events->map(fn ($event) => [
+                'event_id' => (int) $event->id,
+                'title' => $event->title,
+                'totals_by_currency' => $this->analytics->totalsFor($aggregate, (int) $event->id),
+            ])->values(),
+        ]]);
+    }
+
+    /** @return int[]|null */
+    private function parseEventIds(Request $request): ?array
+    {
+        $raw = $request->query('event_ids', $request->query('eventIds'));
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+        $parts = is_array($raw) ? $raw : explode(',', (string) $raw);
+        $ids = [];
+        foreach ($parts as $part) {
+            $part = trim((string) $part);
+            if ($part === '') {
+                continue;
+            }
+            if (!ctype_digit($part)) {
+                throw ValidationException::withMessages(['event_ids' => 'The event_ids must be a comma-separated list of event ids.']);
+            }
+            $ids[] = (int) $part;
+        }
+        $ids = array_values(array_unique($ids));
+        if (count($ids) > SalesAnalyticsService::MAX_COMPARISON_EVENTS) {
+            throw ValidationException::withMessages([
+                'event_ids' => 'At most ' . SalesAnalyticsService::MAX_COMPARISON_EVENTS . ' events can be compared.',
+            ]);
+        }
+
+        return $ids;
+    }
+
+    /**
+     * GET /api/organizer/events/{event}/analytics/export
+     * CSV of timeline + tier rows. Ownership-checked, audit-logged,
+     * range-bounded, formula-injection escaped.
+     */
+    public function export(Request $request, $eventId)
+    {
+        $event = $this->authorizeEventAccess($request, $eventId);
+        $range = $this->analytics->parseRange($request, $this->organizerTimezone($request));
+        $aggregate = $this->analytics->aggregate([(int) $event->id], $range);
+
+        $rows = [['section', 'bucket', 'tier_id', 'tier_name', 'currency', 'gross', 'refunds', 'net', 'tickets_sold', 'tickets_refunded', 'net_tickets']];
+        foreach ($this->analytics->timelineFor($aggregate, (int) $event->id) as $row) {
+            $rows[] = ['timeline', $row['bucket'], '', '', $row['currency'],
+                $this->csvMoney($row['gross']), $this->csvMoney($row['refunds']), $this->csvMoney($row['net']),
+                $row['tickets_sold'], $row['tickets_refunded'], $row['net_tickets']];
+        }
+        foreach ($this->analytics->tiersFor($aggregate, (int) $event->id) as $row) {
+            $rows[] = ['tier', '', $row['tier_id'], $row['name'], $row['currency'],
+                $this->csvMoney($row['gross']), $this->csvMoney($row['refunds']), $this->csvMoney($row['net']),
+                $row['tickets_sold'], $row['tickets_refunded'], $row['net_tickets']];
+        }
+
+        $handle = fopen('php://temp', 'r+');
+        foreach ($rows as $row) {
+            fputcsv($handle, array_map(fn ($cell) => $this->escapeCsvCell($cell), $row));
+        }
+        rewind($handle);
+        $csv = stream_get_contents($handle);
+        fclose($handle);
+
+        app(AuditLogService::class)->log('data_export_requested', 'event', $event->id, [
+            'export' => 'event_analytics',
+            'start_date' => $range['start_date'],
+            'end_date' => $range['end_date'],
+            'timezone' => $range['timezone'],
+            'interval' => $range['interval'],
+        ], $request->user()?->id);
+
+        $filename = "analytics-event-{$event->id}-{$range['start_date']}-{$range['end_date']}.csv";
+
+        return response($csv, 200, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
         ]);
     }
 
-    /**
-     * Compute metrics for a given date range from the sales timeline.
-     */
-    private function computeMetrics(int $eventId, Carbon $startDate, Carbon $endDate): array
+    private function csvMoney(float $value): string
     {
-        $aggregates = DB::table('analytics_sales_timeline')
-            ->where('event_id', $eventId)
-            ->whereBetween('sale_timestamp', [$startDate, $endDate])
-            ->selectRaw('COALESCE(SUM(total_amount), 0) as total_revenue')
-            ->selectRaw('COALESCE(SUM(quantity), 0) as tickets_sold')
-            ->first();
-
-        $revenue = (float) ($aggregates->total_revenue ?? 0);
-        $ticketsSold = (int) ($aggregates->tickets_sold ?? 0);
-        $averageTicketPrice = $ticketsSold > 0 ? round($revenue / $ticketsSold, 2) : 0;
-
-        $metric = AnalyticsEventsMetric::where('event_id', $eventId)->first();
-        $pageViews = $metric && $metric->total_page_views !== null ? (int) $metric->total_page_views : 0;
-        $conversionRate = $pageViews > 0 ? round(($ticketsSold / $pageViews) * 100, 2) : 0;
-
-        // Count refunded tickets
-        // Note: Tickets don't store refund amounts directly — that's in refund_requests.
-        // For net revenue, we'd need a join, but that's expensive. We just count here.
-        $refundedTickets = \App\Features\Checkout\Models\Ticket::where('event_id', $eventId)
-            ->where('refund_status', 'refunded')
-            ->count();
-
-        $refundedAmount = 0; // Would require join with refund_requests for exact amount
-
-        $event = Event::find($eventId);
-        $capacity = $event && $event->capacity !== null ? (int) $event->capacity : 0;
-
-        return [
-            'revenue' => $revenue,
-            'ticketsSold' => $ticketsSold,
-            'capacity' => $capacity,
-            'conversionRate' => $conversionRate,
-            'averageTicketPrice' => $averageTicketPrice,
-            'pageViews' => $pageViews,
-            'refundedTickets' => $refundedTickets,
-            'refundedAmount' => $refundedAmount,
-        ];
+        return number_format($value, 2, '.', '');
     }
 
-    /**
-     * Calculate trend between current and previous period.
-     * Returns array with direction, percentage change, and absolute delta.
-     */
-    private function calculateTrend(float $current, float $previous): array
+    /** Neutralise spreadsheet formula injection in text cells. */
+    private function escapeCsvCell(mixed $cell): mixed
     {
-        $delta = $current - $previous;
-        $percentageChange = $previous > 0
-            ? round(($delta / $previous) * 100, 2)
-            : ($current > 0 ? 100.0 : 0.0);
+        if (is_string($cell) && $cell !== '' && !is_numeric($cell) && preg_match('/^[=+\-@\t\r]/', $cell)) {
+            return "'" . $cell;
+        }
 
-        $direction = match (true) {
-            $percentageChange > 0.01 => 'up',
-            $percentageChange < -0.01 => 'down',
-            default => 'flat',
-        };
-
-        return [
-            'direction' => $direction,
-            'percentageChange' => $percentageChange,
-            'delta' => round($delta, 2),
-        ];
+        return $cell;
     }
 }

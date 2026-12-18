@@ -1,0 +1,339 @@
+import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { formatCurrency } from '../../../lib/currencyUtils';
+import {
+  analyticsService,
+  downloadCsvFile,
+  type CurrencyTotals,
+  type TierTotals,
+  type TimelineBucket,
+} from '../services/analyticsService';
+import {
+  ANALYTICS_INTERVALS,
+  type AnalyticsInterval,
+  type AnalyticsRangeParams,
+} from '../utils/analyticsParams';
+
+export function money(amount: number, currency: string): string {
+  return formatCurrency(amount, currency);
+}
+
+const inputClass =
+  'rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
+const buttonClass =
+  'inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm transition-colors hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-60';
+
+/** Date-range + interval controls; every change is written to the URL. */
+export function AnalyticsRangeControls({
+  params,
+  invalid,
+  onChange,
+}: {
+  params: AnalyticsRangeParams;
+  invalid: string[];
+  onChange: (patch: Partial<AnalyticsRangeParams>) => void;
+}) {
+  return (
+    <div className="mb-6">
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="flex flex-col gap-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
+          Start date
+          <input
+            type="date"
+            aria-label="Start date"
+            className={inputClass}
+            value={params.startDate}
+            max={params.endDate}
+            onChange={(event) => event.target.value && onChange({ startDate: event.target.value })}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
+          End date
+          <input
+            type="date"
+            aria-label="End date"
+            className={inputClass}
+            value={params.endDate}
+            min={params.startDate}
+            onChange={(event) => event.target.value && onChange({ endDate: event.target.value })}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
+          Interval
+          <select
+            aria-label="Interval"
+            className={inputClass}
+            value={params.interval}
+            onChange={(event) => onChange({ interval: event.target.value as AnalyticsInterval })}
+          >
+            {ANALYTICS_INTERVALS.map((interval) => (
+              <option key={interval} value={interval}>
+                {interval[0].toUpperCase() + interval.slice(1)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="pb-2 text-xs text-slate-400">Timezone: {params.timezone}</span>
+      </div>
+      {invalid.length > 0 && (
+        <p role="alert" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          Some link parameters were ignored ({invalid.join('; ')}). Showing{' '}
+          {params.startDate} to {params.endDate} by {params.interval} instead.
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function AnalyticsLoading() {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 shadow-sm" role="status">
+      Loading analytics…
+    </div>
+  );
+}
+
+export function analyticsErrorMessage(error: unknown): string {
+  const err = error as {
+    response?: { status?: number; data?: { message?: string } };
+    message?: string;
+  };
+  const status = err?.response?.status;
+  if (status === 403) return err.response?.data?.message || 'You do not own this event.';
+  if (status === 404) return 'Event not found.';
+  return err?.response?.data?.message || err?.message || 'Failed to load analytics. Please try again.';
+}
+
+export function AnalyticsError({
+  error,
+  onRetry,
+}: {
+  error: unknown;
+  onRetry: () => void;
+}) {
+  const status = (error as { response?: { status?: number } })?.response?.status;
+  return (
+    <div className="rounded-xl border border-rose-200 bg-rose-50 p-10 text-center shadow-sm">
+      <h2 className="text-xl font-bold text-slate-900">
+        {status === 403 ? 'Access denied' : 'Unable to load analytics'}
+      </h2>
+      <p className="mt-2 text-sm text-slate-600">{analyticsErrorMessage(error)}</p>
+      <div className="mt-6 flex justify-center gap-3">
+        <Link to="/organizer/events" className={buttonClass}>
+          Back to events
+        </Link>
+        <button type="button" onClick={onRetry} className={buttonClass}>
+          Retry
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function AnalyticsEmpty({ message = 'No sales yet in this date range.' }: { message?: string }) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-10 text-center shadow-sm">
+      <p className="text-sm text-slate-500">{message}</p>
+    </div>
+  );
+}
+
+/** One card per currency. Currencies are never summed together. */
+export function CurrencyTotalsCards({ totals }: { totals: CurrencyTotals[] }) {
+  if (totals.length === 0) return <AnalyticsEmpty />;
+  return (
+    <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+      {totals.map((total) => (
+        <section
+          key={total.currency}
+          aria-label={`Totals in ${total.currency}`}
+          className="rounded-xl border border-slate-100 bg-white p-6 shadow-sm"
+        >
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            {total.currency}
+          </h3>
+          <dl className="mt-4 space-y-2 text-sm">
+            <div className="flex justify-between">
+              <dt className="text-slate-500">Gross</dt>
+              <dd className="font-semibold text-slate-800">{money(total.gross, total.currency)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-500">Refunds</dt>
+              <dd className="font-semibold text-slate-800">{money(total.refunds, total.currency)}</dd>
+            </div>
+            <div className="flex justify-between border-t border-slate-100 pt-2">
+              <dt className="text-slate-500">Net</dt>
+              <dd className="font-bold text-slate-900">{money(total.net, total.currency)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-500">Orders</dt>
+              <dd className="font-semibold text-slate-800">{total.orders}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-500">Tickets sold</dt>
+              <dd className="font-semibold text-slate-800">{total.tickets_sold}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-500">Tickets refunded</dt>
+              <dd className="font-semibold text-slate-800">{total.tickets_refunded}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-500">Net tickets</dt>
+              <dd className="font-semibold text-slate-800">{total.net_tickets}</dd>
+            </div>
+          </dl>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function groupByCurrency<T extends { currency: string }>(rows: T[]): Array<[string, T[]]> {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const group = groups.get(row.currency) ?? [];
+    group.push(row);
+    groups.set(row.currency, group);
+  }
+  return [...groups.entries()];
+}
+
+/** Timeline as per-currency bars over an exact table (correctness first). */
+export function TimelineSection({ timeline }: { timeline: TimelineBucket[] }) {
+  if (timeline.length === 0) {
+    return (
+      <section className="mt-8">
+        <h2 className="mb-3 text-lg font-bold text-slate-800">Sales over time</h2>
+        <AnalyticsEmpty message="No sales recorded in this date range." />
+      </section>
+    );
+  }
+  return (
+    <section className="mt-8">
+      <h2 className="mb-3 text-lg font-bold text-slate-800">Sales over time</h2>
+      {groupByCurrency(timeline).map(([currency, rows]) => {
+        const maxNet = Math.max(...rows.map((row) => Math.abs(row.net)), 0);
+        return (
+          <div key={currency} className="mb-6 overflow-x-auto rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
+            <h3 className="mb-4 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Net revenue ({currency})
+            </h3>
+            <div className="mb-5 flex h-28 items-end gap-1" aria-hidden="true">
+              {rows.map((row, index) => (
+                <div
+                  key={`${row.bucket}-${index}`}
+                  title={`${row.bucket}: ${money(row.net, currency)}`}
+                  className={`min-w-[4px] flex-1 rounded-t ${row.net < 0 ? 'bg-rose-400' : 'bg-indigo-500'}`}
+                  style={{ height: `${maxNet === 0 ? 2 : Math.max(2, (Math.abs(row.net) / maxNet) * 100)}%` }}
+                />
+              ))}
+            </div>
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-100 text-xs uppercase tracking-wider text-slate-400">
+                  <th className="py-2 pr-4 font-semibold">Period</th>
+                  <th className="py-2 pr-4 font-semibold">Gross</th>
+                  <th className="py-2 pr-4 font-semibold">Refunds</th>
+                  <th className="py-2 pr-4 font-semibold">Net</th>
+                  <th className="py-2 pr-4 font-semibold">Tickets sold</th>
+                  <th className="py-2 font-semibold">Net tickets</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row, index) => (
+                  <tr key={`${row.bucket}-${index}`} className="border-b border-slate-50 text-slate-700">
+                    <td className="py-2 pr-4">{row.bucket}</td>
+                    <td className="py-2 pr-4">{money(row.gross, currency)}</td>
+                    <td className="py-2 pr-4">{money(row.refunds, currency)}</td>
+                    <td className="py-2 pr-4 font-semibold">{money(row.net, currency)}</td>
+                    <td className="py-2 pr-4">{row.tickets_sold}</td>
+                    <td className="py-2">{row.net_tickets}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+export function TiersSection({ tiers }: { tiers: TierTotals[] }) {
+  if (tiers.length === 0) return null;
+  return (
+    <section className="mt-8">
+      <h2 className="mb-3 text-lg font-bold text-slate-800">Ticket tiers</h2>
+      <div className="overflow-x-auto rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
+        <table className="w-full text-left text-sm">
+          <thead>
+            <tr className="border-b border-slate-100 text-xs uppercase tracking-wider text-slate-400">
+              <th className="py-2 pr-4 font-semibold">Tier</th>
+              <th className="py-2 pr-4 font-semibold">Currency</th>
+              <th className="py-2 pr-4 font-semibold">Gross</th>
+              <th className="py-2 pr-4 font-semibold">Refunds</th>
+              <th className="py-2 pr-4 font-semibold">Net</th>
+              <th className="py-2 pr-4 font-semibold">Sold</th>
+              <th className="py-2 pr-4 font-semibold">Refunded</th>
+              <th className="py-2 font-semibold">Net tickets</th>
+            </tr>
+          </thead>
+          <tbody>
+            {tiers.map((tier, index) => (
+              <tr key={`${tier.tier_id}-${tier.currency}-${index}`} className="border-b border-slate-50 text-slate-700">
+                <td className="py-2 pr-4 font-medium">{tier.name}</td>
+                <td className="py-2 pr-4">{tier.currency}</td>
+                <td className="py-2 pr-4">{money(tier.gross, tier.currency)}</td>
+                <td className="py-2 pr-4">{money(tier.refunds, tier.currency)}</td>
+                <td className="py-2 pr-4 font-semibold">{money(tier.net, tier.currency)}</td>
+                <td className="py-2 pr-4">{tier.tickets_sold}</td>
+                <td className="py-2 pr-4">{tier.tickets_refunded}</td>
+                <td className="py-2">{tier.net_tickets}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/** CSV export via the authenticated api client (blob download). */
+export function ExportCsvButton({
+  eventId,
+  params,
+}: {
+  eventId: string;
+  params: AnalyticsRangeParams;
+}) {
+  const [exporting, setExporting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleExport = async () => {
+    setExporting(true);
+    setError(null);
+    try {
+      const { blob, filename } = await analyticsService.exportCsv(eventId, params);
+      downloadCsvFile(blob, filename);
+    } catch (err) {
+      setError(analyticsErrorMessage(err));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <span className="inline-flex flex-col items-start gap-1">
+      <button type="button" onClick={handleExport} disabled={exporting} className={buttonClass}>
+        {exporting ? 'Exporting…' : 'Export CSV'}
+      </button>
+      {error && (
+        <span role="alert" className="text-xs text-rose-600">
+          Export failed: {error}
+        </span>
+      )}
+    </span>
+  );
+}
+
+export { buttonClass as analyticsButtonClass };

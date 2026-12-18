@@ -11,6 +11,8 @@ Route::middleware('bearer')->prefix('organizer')->group(function () {
         ->middleware('throttle:analytics-sales-velocity');
     Route::get('/events/{event}/analytics/detailed', [AnalyticsController::class, 'getDetailed'])
         ->middleware('throttle:analytics-detailed');
+    Route::get('/events/{event}/analytics/export', [AnalyticsController::class, 'export'])
+        ->middleware('throttle:analytics-export');
     Route::get('/analytics/comparison', [AnalyticsController::class, 'getComparison'])
         ->middleware('throttle:analytics-comparison');
 });

@@ -18,3 +18,33 @@ export function getUserRoles(user: any): string[] {
 
   return Array.from(roles);
 }
+
+/**
+ * Single precedence for "which dashboard is this user's home":
+ * admin -> organizer -> venue-only -> attendee. Multi-role users land on
+ * the broadest dashboard they own (an organizer who also does venue
+ * check-in still gets the organizer dashboard, with venue reachable from
+ * its sidebar).
+ */
+export function getDashboardTarget(userOrRoles: any): string {
+  const roles: string[] = Array.isArray(userOrRoles)
+    ? userOrRoles.map((r) => String(r).toLowerCase())
+    : getUserRoles(userOrRoles);
+  if (roles.includes('admin')) return '/admin';
+  if (roles.includes('organizer')) return '/dashboard/organizer';
+  if (roles.includes('venue_staff')) return '/venue/dashboard';
+  return '/dashboard';
+}
+
+export function getDashboardLabel(userOrRoles: any): string {
+  switch (getDashboardTarget(userOrRoles)) {
+    case '/admin':
+      return 'Admin Dashboard';
+    case '/dashboard/organizer':
+      return 'Organizer Dashboard';
+    case '/venue/dashboard':
+      return 'Venue Dashboard';
+    default:
+      return 'Dashboard';
+  }
+}

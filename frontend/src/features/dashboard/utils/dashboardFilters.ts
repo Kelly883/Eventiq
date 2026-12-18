@@ -37,10 +37,10 @@ export const toEventStatusFilter = (status?: string | null): string | undefined 
       return 'cancelled';
     case 'draft':
       return 'draft';
-    // 'completed' maps to no filter: the list endpoint only accepts
-    // published/draft/cancelled/flagged, and "everything else" is what the
-    // UI means by completed.
+    // Backend 'completed' = archived, or published/flagged whose end
+    // (or start, if no end) has passed.
     case 'completed':
+      return 'completed';
     case 'all':
     case '':
     case null:

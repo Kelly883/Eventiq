@@ -120,19 +120,22 @@ class PublicEventsTest extends TestCase
         $this->assertArrayHasKey('popularity_score', $data);
     }
 
-    public function test_show_includes_popularity_score_from_analytics(): void
+    public function test_show_reports_popularity_unavailable_not_fake_page_views(): void
     {
         $organizer = Organizer::factory()->create(['displayName' => 'Test Org']);
         $event = Event::factory()->create(['status' => 'published', 'organizer_id' => $organizer->id]);
 
-        // EventObserver creates an AnalyticsMetrics record on event creation
+        // Page views have no writer; the never-written metric must not
+        // surface as a popularity score.
         $metric = $event->analyticsEventsMetric;
-        $metric->update(['total_page_views' => 4200]);
+        $metric?->update(['total_page_views' => 4200]);
 
         $response = $this->getJson("/api/public/events/{$event->id}");
 
         $response->assertOk();
-        $response->assertJsonPath('data.popularity_score', 4200);
+        $response->assertJsonPath('data.popularity_score', null);
+        $response->assertJsonPath('data.popularity_available', false);
+        $this->assertStringNotContainsString('4200', $response->getContent());
     }
 
     public function test_categories_endpoint_is_public(): void
@@ -200,13 +203,12 @@ class PublicEventsTest extends TestCase
         $this->assertEquals('Early Bird', $data[0]['window_name']);
     }
 
-    public function test_analytics_endpoint_is_public(): void
+    public function test_analytics_endpoint_is_public_without_leaking_financials(): void
     {
-        $event = Event::factory()->create(['status' => 'published']);
+        $event = Event::factory()->create(['status' => 'published', 'capacity' => 200]);
 
-        // EventObserver creates an AnalyticsEventsMetric on event creation
         $metric = $event->analyticsEventsMetric;
-        $metric->update([
+        $metric?->update([
             'total_page_views' => 1500,
             'total_tickets_sold' => 320,
             'total_revenue' => 15000,
@@ -216,9 +218,15 @@ class PublicEventsTest extends TestCase
 
         $response->assertOk();
         $data = $response->json('data');
-        $this->assertEquals(1500, $data['popularity_score']);
-        $this->assertEquals(320, $data['total_tickets_sold']);
-        $this->assertEquals(15000, $data['total_revenue']);
+        // Unauthenticated: no revenue, tickets-sold, or page-view data.
+        $this->assertArrayNotHasKey('total_revenue', $data);
+        $this->assertArrayNotHasKey('total_tickets_sold', $data);
+        $this->assertArrayNotHasKey('popularity_score', $data);
+        $this->assertStringNotContainsString('15000', $response->getContent());
+        // Only already-public availability data.
+        $this->assertEquals(200, $data['capacity']);
+        $this->assertArrayHasKey('is_sold_out', $data);
+        $this->assertTrue($data['is_available']);
     }
 
     public function test_availability_endpoint_is_public(): void

@@ -7,9 +7,8 @@ use Illuminate\Http\Request;
 use App\Features\Dashboard\Models\OrganizerDashboardPreferences;
 use App\Models\Event;
 use App\Models\Organizer;
-use App\Models\AnalyticsEventsMetric;
-use App\Models\AnalyticsSalesTimeline;
-use Illuminate\Support\Facades\Cache;
+use App\Features\Analytics\Services\SalesAnalyticsService;
+use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
 
 class DashboardController extends Controller
@@ -76,63 +75,74 @@ class DashboardController extends Controller
         $dateRange = $validated['dateRange'] ?? 'last_30_days';
         $eventFilter = $validated['eventFilter'] ?? null;
 
-        $cacheKey = 'dashboard.overview.' . $user->id . '.' . $dateRange . '.' . ($eventFilter ?? 'all') . '.' . ($validated['category'] ?? 'all');
+        // No response cache: the old key omitted custom start/end
+        // dates (collisions) and served fake metric-table totals.
+        [$startDate, $endDate] = $this->resolveDateRange($dateRange, $validated);
 
-        return Cache::remember($cacheKey, 180, function () use ($request, $dateRange, $validated, $eventFilter) {
-            [$startDate, $endDate] = $this->resolveDateRange($dateRange, $validated);
+        $eventQuery = $this->getEventQueryForOrganizer($request);
+        if ($eventFilter && $eventFilter !== 'all') {
+            $eventQuery->where('id', $eventFilter);
+        }
+        if (!empty($validated['category'])) {
+            $eventQuery->where('category', $validated['category']);
+        }
+        $eventIds = $eventQuery->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $totalEvents = count($eventIds);
 
-            // Get event IDs — single pluck query
-            $eventQuery = $this->getEventQueryForOrganizer($request);
-            if ($eventFilter && $eventFilter !== 'all') {
-                $eventQuery->where('id', $eventFilter);
-            }
-            if (!empty($validated['category'])) {
-                $eventQuery->where('category', $validated['category']);
-            }
-            $eventIds = $eventQuery->pluck('id')->toArray();
-            $totalEvents = count($eventIds);
+        // All-time has no previous period to compare against; its
+        // trends are null (like pageViews) instead of a fabricated
+        // +100% against the empty pre-epoch period.
+        $isAllTime = $dateRange === 'all_time'
+            && empty($validated['startDate']) && empty($validated['endDate']);
 
-            if ($totalEvents === 0) {
-                return response()->json([
-                    'success' => true,
-                    'metrics' => $this->emptyMetrics(),
-                    'trends' => $this->emptyTrends(),
-                ]);
-            }
-
-            // Single aggregated query for current period
-            $current = AnalyticsEventsMetric::whereIn('event_id', $eventIds)
-                ->selectRaw('COALESCE(SUM(total_tickets_sold), 0) as tickets_sold, COALESCE(SUM(total_revenue), 0) as revenue, COALESCE(SUM(total_page_views), 0) as page_views')
-                ->first();
-
-            // Previous period for trends
-            $periodLength = $startDate->diffInSeconds($endDate);
-            $prevStart = (clone $startDate)->subSeconds($periodLength);
-            $prevEnd = (clone $endDate)->subSeconds($periodLength);
-
-            $previous = AnalyticsEventsMetric::whereIn('event_id', $eventIds)
-                ->whereBetween('last_updated_at', [$prevStart, $prevEnd])
-                ->selectRaw('COALESCE(SUM(total_tickets_sold), 0) as tickets_sold, COALESCE(SUM(total_revenue), 0) as revenue, COALESCE(SUM(total_page_views), 0) as page_views')
-                ->first();
-
-            $eventsPublished = Event::whereIn('id', $eventIds)->where('status', 'published')->count();
-
+        if ($totalEvents === 0) {
             return response()->json([
                 'success' => true,
-                'metrics' => [
-                    'totalEvents' => $totalEvents,
-                    'eventsPublished' => $eventsPublished,
-                    'totalTicketsSold' => (int) ($current->tickets_sold ?? 0),
-                    'totalRevenue' => (float) ($current->revenue ?? 0),
-                    'totalPageViews' => (int) ($current->page_views ?? 0),
-                ],
-                'trends' => [
-                    'ticketsSold' => $this->calculateTrend((float) ($current->tickets_sold ?? 0), (float) ($previous->tickets_sold ?? 0)),
-                    'revenue' => $this->calculateTrend((float) ($current->revenue ?? 0), (float) ($previous->revenue ?? 0)),
-                    'pageViews' => $this->calculateTrend((float) ($current->page_views ?? 0), (float) ($previous->page_views ?? 0)),
-                ],
+                'metrics' => $this->emptyMetrics(),
+                'trends' => $isAllTime
+                    ? ['ticketsSold' => null, 'revenue' => null, 'pageViews' => null]
+                    : $this->emptyTrends(),
             ]);
-        });
+        }
+
+        $analytics = app(SalesAnalyticsService::class);
+        $current = $analytics->totalsAcrossEvents($analytics->aggregate(
+            $eventIds,
+            $analytics->rangeBetween($startDate->copy()->setTimezone('UTC'), $endDate->copy()->addSecond()->setTimezone('UTC'))
+        ));
+
+        $periodLength = max(1, $startDate->diffInSeconds($endDate));
+        $prevEnd = $startDate->copy()->subSecond();
+        $prevStart = $prevEnd->copy()->subSeconds($periodLength);
+        $previous = $analytics->totalsAcrossEvents($analytics->aggregate(
+            $eventIds,
+            $analytics->rangeBetween($prevStart->copy()->setTimezone('UTC'), $startDate->copy()->setTimezone('UTC'))
+        ));
+
+        $sum = fn (array $rows, string $field) => array_sum(array_column($rows, $field));
+        $eventsPublished = Event::whereIn('id', $eventIds)->where('status', 'published')->count();
+
+        return response()->json([
+            'success' => true,
+            'metrics' => [
+                'totalEvents' => $totalEvents,
+                'eventsPublished' => $eventsPublished,
+                'totalTicketsSold' => (int) $sum($current, 'net_tickets'),
+                'ticketsRefunded' => (int) $sum($current, 'tickets_refunded'),
+                // Legacy scalar summed across currencies; use
+                // revenueByCurrency for the separated figures.
+                'totalRevenue' => round((float) $sum($current, 'net'), 2),
+                'revenueByCurrency' => $current,
+                // Page views are not tracked anywhere.
+                'totalPageViews' => null,
+                'pageViewsAvailable' => false,
+            ],
+            'trends' => [
+                'ticketsSold' => $isAllTime ? null : $this->calculateTrend((float) $sum($current, 'net_tickets'), (float) $sum($previous, 'net_tickets')),
+                'revenue' => $isAllTime ? null : $this->calculateTrend((float) $sum($current, 'net'), (float) $sum($previous, 'net')),
+                'pageViews' => null,
+            ],
+        ]);
     }
 
     /**
@@ -154,10 +164,14 @@ class DashboardController extends Controller
         $validated = $request->validate([
             'page' => 'nullable|integer|min:1',
             'perPage' => 'nullable|integer|min:1|max:50',
-            'sortBy' => 'nullable|in:date,revenue,tickets,title,status',
+            // revenue/tickets sorting is not implemented (net totals
+            // come from the orders aggregate, not a column); reject
+            // it instead of silently sorting by created_at.
+            'sortBy' => 'nullable|in:date,title,status',
             'sortOrder' => 'nullable|in:asc,desc',
-            'status' => 'nullable|in:published,draft,cancelled,flagged,all',
+            'status' => 'nullable|in:published,draft,cancelled,flagged,completed,all',
             'category' => 'nullable|string|max:80',
+            'search' => 'nullable|string|max:255',
         ]);
 
         $perPage = $validated['perPage'] ?? 10;
@@ -166,14 +180,39 @@ class DashboardController extends Controller
         $status = $validated['status'] ?? 'all';
 
         $query = $this->getEventQueryForOrganizer($request)
-            ->with(['analyticsEventsMetric', 'organizer:id,displayName']);
+            ->with(['organizer:id,displayName']);
 
-        if ($status !== 'all') {
+        if ($status === 'completed') {
+            // Mirrors the organizer list's "past" definition minus
+            // cancelled (which has its own filter): archived, or
+            // published/flagged whose end (or start, if no end) passed.
+            $now = Carbon::now();
+            $query->where(function ($q) use ($now) {
+                $q->where('status', 'archived')
+                    ->orWhere(function ($q2) use ($now) {
+                        $q2->whereIn('status', ['published', 'flagged'])
+                            ->where(function ($q3) use ($now) {
+                                $q3->where('end_datetime', '<', $now)
+                                    ->orWhere(function ($q4) use ($now) {
+                                        $q4->whereNull('end_datetime')->where('start_datetime', '<', $now);
+                                    });
+                            });
+                    });
+            });
+        } elseif ($status !== 'all') {
             $query->where('status', $status);
         }
 
         if (!empty($validated['category'])) {
             $query->where('category', $validated['category']);
+        }
+
+        $search = trim((string) ($validated['search'] ?? ''));
+        if ($search !== '') {
+            // Case-insensitive title substring; escape LIKE wildcards
+            // so %/_ in the query match literally.
+            $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search);
+            $query->whereRaw("LOWER(title) LIKE LOWER(?) ESCAPE '\\'", ['%' . $escaped . '%']);
         }
 
         $sortColumn = match ($sortBy) {
@@ -187,6 +226,16 @@ class DashboardController extends Controller
 
         $events = $query->paginate($perPage);
 
+        $analytics = app(SalesAnalyticsService::class);
+        $aggregate = $analytics->aggregate(
+            $events->getCollection()->pluck('id')->map(fn ($id) => (int) $id)->all() ?: [0],
+            $analytics->allTimeRange()
+        );
+        $totalsByEvent = [];
+        foreach ($events->getCollection() as $event) {
+            $totalsByEvent[$event->id] = $analytics->totalsFor($aggregate, (int) $event->id);
+        }
+
         return response()->json([
             'success' => true,
             'events' => $events->map(fn ($event) => [
@@ -194,14 +243,16 @@ class DashboardController extends Controller
                 'title' => $event->title,
                 'description' => $event->description,
                 'status' => $event->status,
+                'category' => $event->category,
                 'startDatetime' => $event->start_datetime?->toIso8601String(),
                 'endDatetime' => $event->end_datetime?->toIso8601String(),
                 'venueName' => $event->venue_name,
                 'bannerUrl' => $event->banner_image_url,
                 'organizerName' => $event->organizer?->displayName,
                 'capacity' => $event->capacity,
-                'ticketsSold' => $event->analyticsEventsMetric ? (int) $event->analyticsEventsMetric->total_tickets_sold : 0,
-                'revenue' => $event->analyticsEventsMetric ? (float) $event->analyticsEventsMetric->total_revenue : 0.0,
+                'ticketsSold' => (int) array_sum(array_column($totalsByEvent[$event->id] ?? [], 'net_tickets')),
+                'revenue' => round((float) array_sum(array_column($totalsByEvent[$event->id] ?? [], 'net')), 2),
+                'revenueByCurrency' => $totalsByEvent[$event->id] ?? [],
             ]),
             'pagination' => [
                 'currentPage' => $events->currentPage(),
@@ -221,7 +272,6 @@ class DashboardController extends Controller
         $this->authorizeDashboardAccess($request);
 
         $event = $this->getEventQueryForOrganizer($request)->with([
-            'analyticsEventsMetric',
             'ticketTiers' => fn ($q) => $q->withTrashed(),
             'pricingWindows' => fn ($q) => $q->where('is_active', true)->orderBy('start_date_time'),
         ])->find($eventId);
@@ -230,7 +280,13 @@ class DashboardController extends Controller
             return response()->json(['message' => 'Event not found'], 404);
         }
 
-        $metric = $event->analyticsEventsMetric;
+        $analytics = app(SalesAnalyticsService::class);
+        $totals = $analytics->totalsFor(
+            $analytics->aggregate([(int) $event->id], $analytics->allTimeRange()),
+            (int) $event->id
+        );
+        $netTickets = (int) array_sum(array_column($totals, 'net_tickets'));
+        $gross = (float) array_sum(array_column($totals, 'gross'));
 
         return response()->json([
             'success' => true,
@@ -239,6 +295,7 @@ class DashboardController extends Controller
                 'title' => $event->title,
                 'description' => $event->description,
                 'status' => $event->status,
+                'category' => $event->category,
                 'startDatetime' => $event->start_datetime?->toIso8601String(),
                 'endDatetime' => $event->end_datetime?->toIso8601String(),
                 'venueName' => $event->venue_name,
@@ -260,11 +317,18 @@ class DashboardController extends Controller
                     'endDate' => $window->end_date_time?->toIso8601String(),
                 ])->values(),
                 'metrics' => [
-                    'totalRevenue' => $metric ? (float) $metric->total_revenue : 0,
-                    'totalTicketsSold' => $metric ? (int) $metric->total_tickets_sold : 0,
-                    'pageViews' => $metric ? (int) $metric->total_page_views : 0,
-                    'conversionRate' => $metric ? (float) $metric->conversion_rate : 0,
-                    'averageTicketPrice' => $metric ? (float) $metric->average_ticket_price : 0,
+                    'totalRevenue' => round((float) array_sum(array_column($totals, 'net')), 2),
+                    'revenueByCurrency' => $totals,
+                    'totalTicketsSold' => $netTickets,
+                    'ticketsRefunded' => (int) array_sum(array_column($totals, 'tickets_refunded')),
+                    // Not tracked anywhere; null instead of fake zeros.
+                    'pageViews' => null,
+                    'pageViewsAvailable' => false,
+                    'conversionRate' => null,
+                    'conversionRateAvailable' => false,
+                    'averageTicketPrice' => $netTickets > 0 && count($totals) === 1
+                        ? round($gross / $netTickets, 2)
+                        : null,
                 ],
             ],
         ]);
@@ -279,21 +343,20 @@ class DashboardController extends Controller
         $this->authorizeDashboardAccess($request);
         $user = $request->user();
 
-        if ($user->hasRole('admin')) {
-            return response()->json(['success' => true, 'enabled' => true, 'activities' => []]);
-        }
-
-        $organizer = $this->getOrganizerForUser($user);
-        if (!$organizer) {
+        $isAdmin = $user->hasRole('admin');
+        $organizer = $isAdmin ? null : $this->getOrganizerForUser($user);
+        if (!$isAdmin && !$organizer) {
             abort(403, 'No organizer profile found.');
         }
 
-        $prefs = OrganizerDashboardPreferences::where('organizer_id', $organizer->id)->first();
-        // No preferences row means the organizer has never touched the toggle —
-        // the documented default is an enabled feed, so only an explicit
-        // opt-out hides it.
-        if ($prefs && !$prefs->show_activity_feed) {
-            return response()->json(['success' => true, 'enabled' => false, 'activities' => []]);
+        if (!$isAdmin) {
+            $prefs = OrganizerDashboardPreferences::where('organizer_id', $organizer->id)->first();
+            // No preferences row means the organizer has never touched the toggle —
+            // the documented default is an enabled feed, so only an explicit
+            // opt-out hides it.
+            if ($prefs && !$prefs->show_activity_feed) {
+                return response()->json(['success' => true, 'enabled' => false, 'activities' => []]);
+            }
         }
 
         $validated = $request->validate([
@@ -306,49 +369,63 @@ class DashboardController extends Controller
 
         $limit = $validated['limit'] ?? 20;
 
-        // JOIN instead of subquery for performance. The tier join is a LEFT JOIN
-        // and intentionally ignores soft deletes: a historical sale must keep
-        // showing the tier it was sold under even after the tier is archived.
-        $query = AnalyticsSalesTimeline::query()
-            ->join('events', 'analytics_sales_timeline.event_id', '=', 'events.id')
-            ->leftJoin('ticket_tiers', 'ticket_tiers.id', '=', 'analytics_sales_timeline.ticket_tier_id')
-            ->where('events.organizer_id', $organizer->id)
-            ->whereNull('events.deleted_at');
+        // Real sales activity from paid orders/order_items (the sales
+        // timeline table is never written by checkout). One row per
+        // order line, newest first, bounded by limit.
+        $query = DB::table('order_items')
+            ->join('orders', 'orders.id', '=', 'order_items.order_id')
+            ->join('events', 'events.id', '=', 'orders.event_id')
+            ->leftJoin('ticket_tiers', 'ticket_tiers.id', '=', 'order_items.ticket_tier_id')
+            ->when(!$isAdmin, fn ($q) => $q->where('events.organizer_id', $organizer->id))
+            ->whereNull('events.deleted_at')
+            ->whereIn('orders.status', SalesAnalyticsService::PAID_STATUSES);
 
         if (!empty($validated['eventId'])) {
-            $query->where('analytics_sales_timeline.event_id', $validated['eventId']);
+            $query->where('orders.event_id', $validated['eventId']);
         }
         if (!empty($validated['tierId'])) {
-            $query->where('analytics_sales_timeline.ticket_tier_id', $validated['tierId']);
+            $query->where('order_items.ticket_tier_id', $validated['tierId']);
         }
         if (!empty($validated['startDate'])) {
-            $query->where('analytics_sales_timeline.sale_timestamp', '>=', $validated['startDate']);
+            $query->where('orders.created_at', '>=', Carbon::parse($validated['startDate'])->startOfDay());
         }
         if (!empty($validated['endDate'])) {
-            $query->where('analytics_sales_timeline.sale_timestamp', '<=', $validated['endDate']);
+            $query->where('orders.created_at', '<', Carbon::parse($validated['endDate'])->startOfDay()->addDay());
         }
 
-        $activities = $query->orderBy('analytics_sales_timeline.sale_timestamp', 'desc')
+        $activities = $query->orderByDesc('orders.created_at')
             ->limit($limit)
             ->get([
-                'analytics_sales_timeline.*',
+                'order_items.id as id',
+                'orders.created_at as sale_timestamp',
+                'orders.event_id as event_id',
+                'orders.currency as currency',
                 'events.title as event_title',
+                'order_items.ticket_tier_id as tier_id',
                 'ticket_tiers.name as tier_name',
+                'order_items.quantity as quantity',
+                'order_items.unit_price as unit_price',
             ])
-            ->map(fn ($sale) => [
-                'id' => $sale->id,
-                'type' => 'ticket_sale',
-                'message' => "Ticket sale: {$sale->quantity} ticket(s) for \${$sale->total_amount}",
-                'timestamp' => $sale->sale_timestamp?->toIso8601String(),
-                'eventId' => (string) $sale->event_id,
-                'eventName' => $sale->event_title,
-                'eventInitials' => $this->initialsFor($sale->event_title),
-                'tierId' => $sale->ticket_tier_id,
-                'tier' => $sale->tier_name,
-                'quantity' => (int) $sale->quantity,
-                'price' => (float) $sale->unit_price,
-                'totalAmount' => (float) $sale->total_amount,
-            ]);
+            ->map(function ($sale) {
+                $total = round((float) $sale->quantity * (float) $sale->unit_price, 2);
+                $currency = strtoupper($sale->currency ?: config('payment.currency', 'NGN'));
+
+                return [
+                    'id' => $sale->id,
+                    'type' => 'ticket_sale',
+                    'message' => "Ticket sale: {$sale->quantity} ticket(s) for {$currency} " . number_format($total, 2),
+                    'timestamp' => Carbon::parse($sale->sale_timestamp)->toIso8601String(),
+                    'eventId' => (string) $sale->event_id,
+                    'eventName' => $sale->event_title,
+                    'eventInitials' => $this->initialsFor($sale->event_title),
+                    'tierId' => $sale->tier_id,
+                    'tier' => $sale->tier_name,
+                    'quantity' => (int) $sale->quantity,
+                    'price' => (float) $sale->unit_price,
+                    'totalAmount' => $total,
+                    'currency' => $currency,
+                ];
+            });
 
         return response()->json(['success' => true, 'enabled' => true, 'activities' => $activities]);
     }
@@ -437,7 +514,7 @@ class DashboardController extends Controller
     private function calculateTrend(float $current, float $previous): array
     {
         $delta = $current - $previous;
-        $pct = $previous > 0 ? round(($delta / $previous) * 100, 2) : ($current > 0 ? 100.0 : 0.0);
+        $pct = $previous != 0.0 ? round(($delta / abs($previous)) * 100, 2) : ($current > 0 ? 100.0 : 0.0);
         return [
             'direction' => $pct > 0.01 ? 'up' : ($pct < -0.01 ? 'down' : 'flat'),
             'percentageChange' => $pct,
@@ -462,7 +539,7 @@ class DashboardController extends Controller
 
     private function emptyMetrics(): array
     {
-        return ['totalEvents' => 0, 'eventsPublished' => 0, 'totalTicketsSold' => 0, 'totalRevenue' => 0.0, 'totalPageViews' => 0];
+        return ['totalEvents' => 0, 'eventsPublished' => 0, 'totalTicketsSold' => 0, 'ticketsRefunded' => 0, 'totalRevenue' => 0.0, 'revenueByCurrency' => [], 'totalPageViews' => null, 'pageViewsAvailable' => false];
     }
 
     private function emptyTrends(): array
@@ -470,7 +547,7 @@ class DashboardController extends Controller
         return [
             'ticketsSold' => ['direction' => 'flat', 'percentageChange' => 0, 'delta' => 0],
             'revenue'     => ['direction' => 'flat', 'percentageChange' => 0, 'delta' => 0],
-            'pageViews'   => ['direction' => 'flat', 'percentageChange' => 0, 'delta' => 0],
+            'pageViews'   => null,
         ];
     }
 

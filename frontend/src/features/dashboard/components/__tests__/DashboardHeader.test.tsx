@@ -55,6 +55,11 @@ describe('DashboardHeader', () => {
     expect(days).toBeLessThan(31)
   })
 
+  it('reflects a controlled filterValue (persisted category)', () => {
+    renderHeader({ filterValue: 'summit' })
+    expect(screen.getByRole('combobox', { name: /filter by category/i })).toHaveValue('summit')
+  })
+
   it('Create New Event button fires onCreateEvent when provided', () => {
     const onCreateEvent = vi.fn()
     renderHeader({ onCreateEvent })

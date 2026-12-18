@@ -15,6 +15,7 @@ export interface DashboardEventCardEventData {
   endDate?: string;
   venueName?: string;
   revenue?: number;
+  revenueByCurrency?: { currency: string; net: number }[];
   attendeeCount?: number;
   ticketsSold?: number;
   ticketsTotal?: number;
@@ -57,16 +58,21 @@ const STATUS_COLORS: Record<string, string> = {
   completed: 'bg-blue-100 text-blue-700 border-blue-200',
   cancelled: 'bg-rose-100 text-rose-700 border-rose-200',
   draft: 'bg-slate-100 text-slate-700 border-slate-200',
+  flagged: 'bg-amber-100 text-amber-700 border-amber-200',
   pending: 'bg-amber-100 text-amber-700 border-amber-200',
 };
 
-const formatCurrency = (value: number): string => {
-  return new Intl.NumberFormat('en-NG', {
-    style: 'currency',
-    currency: 'NGN',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  }).format(value);
+const formatCurrency = (value: number, currency = 'NGN'): string => {
+  try {
+    return new Intl.NumberFormat('en-NG', {
+      style: 'currency',
+      currency,
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0,
+    }).format(value);
+  } catch {
+    return `${currency} ${value.toLocaleString('en-US')}`;
+  }
 };
 
 const formatNumber = (value: number): string => formatLocaleNumber(value, {});
@@ -278,9 +284,23 @@ export const DashboardEventCard = React.memo(function DashboardEventCard({
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
           <div className="bg-slate-50 rounded-lg p-3 border border-slate-100 min-w-0">
             <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Revenue</p>
-            <p className="text-lg font-bold text-slate-800 truncate" title={formatCurrency(revenue)}>
-              {formatCurrency(revenue)}
-            </p>
+            {event.revenueByCurrency && event.revenueByCurrency.length > 0 ? (
+              <div className="space-y-0.5">
+                {event.revenueByCurrency.map((row) => (
+                  <p
+                    key={row.currency}
+                    className="text-lg font-bold text-slate-800 truncate"
+                    title={formatCurrency(row.net, row.currency)}
+                  >
+                    {formatCurrency(row.net, row.currency)}
+                  </p>
+                ))}
+              </div>
+            ) : (
+              <p className="text-lg font-bold text-slate-800 truncate" title={formatCurrency(revenue)}>
+                {formatCurrency(revenue)}
+              </p>
+            )}
           </div>
           <div className="bg-slate-50 rounded-lg p-3 border border-slate-100 min-w-0">
             <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Attendees</p>

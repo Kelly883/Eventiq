@@ -4,7 +4,7 @@ import { useAuthContext } from '../context/AuthContext';
 import { showToast } from '../../../lib/api';
 import { LoadingSpinner } from '../../common';
 import { normalizeFromPath, safeRedirectPath } from '../utils';
-import { getUserRoles } from '../../../lib/authRoles';
+import { getUserRoles, getDashboardTarget } from '../../../lib/authRoles';
 
 const getUserRole = (user) => {
   const roles = getUserRoles(user);
@@ -144,17 +144,9 @@ export const PublicRoute = ({ children }) => {
       return <Navigate to={safeRedirectPath(returnPath, user)} replace />;
     }
 
-    const roles = getUserRoles(user);
-    if (roles.includes('admin')) {
-      return <Navigate to="/admin" replace />;
-    }
-    if (roles.includes('venue_staff')) {
-      return <Navigate to="/venue/dashboard" replace />;
-    }
-    if (roles.includes('organizer')) {
-      return <Navigate to="/dashboard/organizer" replace />;
-    }
-    return <Navigate to="/dashboard" replace />;
+    // Same precedence as the header/default redirect:
+    // admin -> organizer -> venue-only -> attendee.
+    return <Navigate to={getDashboardTarget(user)} replace />;
   }
 
   return children;

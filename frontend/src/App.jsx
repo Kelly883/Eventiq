@@ -19,6 +19,7 @@ const SalesAnalyticsDashboardPage = lazy(() => import('./features/analytics/page
 const NotFoundPage = lazy(() => import('./features/common/pages/NotFoundPage'));
 const DetailedAnalyticsPage = lazy(() => import('./features/analytics/pages/DetailedAnalyticsPage'));
 const AnalyticsComparisonPage = lazy(() => import('./features/analytics/pages/AnalyticsComparisonPage'));
+const AnalyticsRedirectPage = lazy(() => import('./features/analytics/pages/AnalyticsRedirectPage'));
 const OrganizerDashboardPage = lazy(() => import('./features/dashboard/pages').then(m => ({ default: m.OrganizerDashboardPage })));
 const CheckInDashboardPage = lazy(() => import('./features/check-in').then(m => ({ default: m.CheckInDashboardPage })));
 const CheckInSearchPage = lazy(() => import('./features/check-in/pages/CheckInSearchPage'));
@@ -444,11 +445,11 @@ function App() {
              </Route>
             <Route path="/events/category/:categoryId" element={<AttendeeLayout><CategoryBrowsePage /></AttendeeLayout>} />
             <Route path="/events/:eventId" element={<AttendeeLayout><EventDetailPage /></AttendeeLayout>} />
-            <Route path="/analytics" element={<ProtectedRoute requiredRoles={['organizer', 'admin']}><SalesAnalyticsDashboardPage /></ProtectedRoute>} />
-            <Route path="/analytics/:eventId" element={<ProtectedRoute requiredRoles={['organizer', 'admin']}><SalesAnalyticsDashboardPage /></ProtectedRoute>} />
+            <Route path="/analytics" element={<ProtectedRoute requiredRoles={['organizer', 'admin']}><AnalyticsRedirectPage /></ProtectedRoute>} />
+            <Route path="/analytics/:eventId" element={<ProtectedRoute requiredRoles={['organizer', 'admin']}><AnalyticsRedirectPage /></ProtectedRoute>} />
             <Route path="/organizer/analytics/compare" element={<ProtectedRoute requiredRole="organizer"><AnalyticsComparisonPage /></ProtectedRoute>} />
             <Route path="/dashboard" element={<ProtectedRoute><AttendeeLayout><UserDashboardPage /></AttendeeLayout></ProtectedRoute>} />
-            <Route path="/dashboard/organizer" element={<ProtectedRoute requiredRole="organizer"><DashboardLayout /></ProtectedRoute>}>
+            <Route path="/dashboard/organizer" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access the organizer dashboard." />}><DashboardLayout /></ProtectedRoute>}>
               <Route index element={<OrganizerDashboardPage />} />
             </Route>
             <Route path="/organizer/payouts" element={<ProtectedRoute requiredRole="organizer"><OrganizerPayoutDashboardPage /></ProtectedRoute>} />

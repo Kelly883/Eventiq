@@ -22,15 +22,34 @@ export interface Trend {
   percentage: string;
 }
 
+export interface RevenueByCurrency {
+  currency: string;
+  gross: number;
+  refunds: number;
+  net: number;
+  orders: number;
+  tickets_sold: number;
+  tickets_refunded: number;
+  net_tickets: number;
+}
+
 export interface DashboardMetrics {
-  totalRevenue: number;
+  /** Per-currency net revenue. The legacy scalar totalRevenue sums across
+   * currencies and must not be displayed as a single-currency total. */
+  revenueByCurrency: RevenueByCurrency[];
   totalEvents: number;
+  eventsPublished: number;
   totalTicketsSold: number;
-  totalPageViews: number;
-  revenueTrend: Trend;
-  eventsTrend: Trend;
-  ticketsTrend: Trend;
-  pageViewsTrend: Trend;
+  ticketsRefunded: number;
+  /** null when page views are not tracked (backend reports null). */
+  totalPageViews: number | null;
+  pageViewsAvailable: boolean;
+  /** null when the backend has no comparison period (all_time) or does
+   * not track the trend; the UI hides the badge instead of showing 0%. */
+  revenueTrend: Trend | null;
+  eventsTrend: Trend | null;
+  ticketsTrend: Trend | null;
+  pageViewsTrend: Trend | null;
 }
 
 /** UI date ranges -> the values the backend `overview` endpoint understands. */
@@ -43,17 +62,18 @@ export const METRIC_DATE_RANGES = [
 
 export type MetricDateRange = (typeof METRIC_DATE_RANGES)[number];
 
-const NEUTRAL_TREND: Trend = { direction: 'neutral', percentage: '0%' };
-
 /**
  * The backend reports a trend as `{ direction: 'up' | 'down' | 'flat',
- * percentageChange: number }`. The card expects `neutral` and a pre-formatted
- * percentage string, so translate once here instead of in every consumer.
+ * percentageChange: number }`, or `null` when there is no comparison
+ * period (all_time) / the metric is untracked. The card expects `neutral`
+ * and a pre-formatted percentage string, so translate once here instead
+ * of in every consumer. A null/missing trend stays null — never a
+ * fabricated neutral 0%.
  */
-export const normalizeTrend = (raw?: {
-  direction?: string;
-  percentageChange?: number;
-}): Trend => {
+export const normalizeTrend = (
+  raw?: { direction?: string; percentageChange?: number } | null,
+): Trend | null => {
+  if (raw == null) return null;
   const direction: TrendDirection =
     raw?.direction === 'up' ? 'up' : raw?.direction === 'down' ? 'down' : 'neutral';
 
@@ -73,29 +93,68 @@ interface RawMetricsPayload {
     totalEvents?: number;
     eventsPublished?: number;
     totalTicketsSold?: number;
+    ticketsRefunded?: number;
     totalRevenue?: number;
-    totalPageViews?: number;
+    revenueByCurrency?: Array<Partial<RevenueByCurrency> & { currency?: string }>;
+    totalPageViews?: number | null;
+    pageViewsAvailable?: boolean;
   };
   trends?: {
-    ticketsSold?: { direction?: string; percentageChange?: number };
-    revenue?: { direction?: string; percentageChange?: number };
-    pageViews?: { direction?: string; percentageChange?: number };
+    ticketsSold?: { direction?: string; percentageChange?: number } | null;
+    revenue?: { direction?: string; percentageChange?: number } | null;
+    pageViews?: { direction?: string; percentageChange?: number } | null;
   };
 }
+
+const num = (value: unknown): number => {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+};
+
+export const normalizeRevenueByCurrency = (
+  raw: Array<Partial<RevenueByCurrency> & { currency?: string }> | undefined,
+): RevenueByCurrency[] => {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((row) => row && row.currency)
+    .map((row) => ({
+      currency: String(row.currency).toUpperCase(),
+      gross: num(row.gross),
+      refunds: num(row.refunds),
+      net: num(row.net),
+      orders: num(row.orders),
+      tickets_sold: num(row.tickets_sold),
+      tickets_refunded: num(row.tickets_refunded),
+      net_tickets: num(row.net_tickets),
+    }));
+};
 
 /** Maps the API payload onto the shape the metric cards render. */
 export const normalizeMetrics = (payload: RawMetricsPayload | undefined): DashboardMetrics => {
   const metrics = payload?.metrics ?? {};
   const trends = payload?.trends ?? {};
 
+  const revenueByCurrency = normalizeRevenueByCurrency(metrics.revenueByCurrency);
+  // Older payloads without the per-currency breakdown: only trust the
+  // scalar when it is zero (no sales); a nonzero mixed-currency scalar
+  // cannot be labelled honestly, so leave the breakdown empty.
+  const pageViewsAvailable =
+    metrics.pageViewsAvailable ?? metrics.totalPageViews != null;
+
   return {
-    totalRevenue: Number(metrics.totalRevenue ?? 0),
-    totalEvents: Number(metrics.totalEvents ?? 0),
-    totalTicketsSold: Number(metrics.totalTicketsSold ?? 0),
-    totalPageViews: Number(metrics.totalPageViews ?? 0),
+    revenueByCurrency,
+    totalEvents: num(metrics.totalEvents),
+    eventsPublished: num(metrics.eventsPublished ?? metrics.totalEvents),
+    totalTicketsSold: num(metrics.totalTicketsSold),
+    ticketsRefunded: num(metrics.ticketsRefunded),
+    totalPageViews:
+      pageViewsAvailable && metrics.totalPageViews != null
+        ? num(metrics.totalPageViews)
+        : null,
+    pageViewsAvailable: Boolean(pageViewsAvailable && metrics.totalPageViews != null),
     revenueTrend: normalizeTrend(trends.revenue),
-    // The backend does not track an event-count trend yet.
-    eventsTrend: NEUTRAL_TREND,
+    // The backend does not track an event-count trend.
+    eventsTrend: null,
     ticketsTrend: normalizeTrend(trends.ticketsSold),
     pageViewsTrend: normalizeTrend(trends.pageViews),
   };
@@ -128,6 +187,8 @@ export interface SalesActivityItem {
   tierId?: string;
   quantity: number;
   price: number;
+  totalAmount?: number;
+  currency?: string;
 }
 
 export interface SalesActivityResponse {
@@ -186,7 +247,10 @@ export const normalizeActivity = (raw: any): SalesActivityItem => ({
   tier: raw?.tier ?? raw?.tierName ?? '',
   tierId: raw?.tierId ?? raw?.tier_id ?? undefined,
   quantity: Number(raw?.quantity ?? 0),
-  price: Number(raw?.price ?? raw?.unitPrice ?? 0),
+  price: Number(raw?.price ?? raw?.unitPrice ?? raw?.unit_price ?? 0),
+  totalAmount:
+    raw?.totalAmount != null ? Number(raw.totalAmount) : undefined,
+  currency: raw?.currency ? String(raw.currency).toUpperCase() : undefined,
 });
 
 export function useSalesActivity(filters: ActivityFilterInput) {
