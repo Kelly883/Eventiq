@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter } from 'react-router-dom'
+import { createBrowserRouter, RouterProvider } from 'react-router-dom'
 import './index.css'
 import './features/events/components/EventsComponents.css'
 import './env'
@@ -27,6 +27,10 @@ async function bootstrap() {
     }
   }
 
+  // Data router (single splat route; App owns the declarative <Routes> tree)
+  // so useBlocker can intercept back/forward/link transitions reliably.
+  const router = createBrowserRouter([{ path: '*', element: <App /> }])
+
   // Create the root first so the UI appears immediately.
   const root = createRoot(document.getElementById('root'))
 
@@ -34,15 +38,13 @@ async function bootstrap() {
   root.render(
     <GlobalErrorBoundary>
       <StrictMode>
-        <BrowserRouter>
-          <QueryClientProvider client={queryClient}>
-            <AuthProvider>
-              <CartProvider>
-                <App />
-              </CartProvider>
-            </AuthProvider>
-          </QueryClientProvider>
-        </BrowserRouter>
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <CartProvider>
+              <RouterProvider router={router} />
+            </CartProvider>
+          </AuthProvider>
+        </QueryClientProvider>
       </StrictMode>
     </GlobalErrorBoundary>,
   )

@@ -68,9 +68,9 @@ class EventTicketingController extends Controller
         }
 
         try {
-            $updatedTiers = DB::transaction(function () use ($event, $tiers, $user, $request) {
+            $updatedTiers = DB::transaction(function () use ($event, $tiers, $user, $request, $validated) {
                 // Use service to sync (passes user/request for per-tier audit logging)
-                return $this->tierService->syncTiers($event->id, $tiers, $user, $request);
+                return $this->tierService->syncTiers($event->id, $tiers, $user, $request, (bool) ($validated['confirm_delete_sold_tiers'] ?? false));
             });
 
             $event->load(['ticketTiers', 'organizer']);

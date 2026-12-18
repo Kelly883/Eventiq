@@ -36,9 +36,9 @@ class TicketTierService
         }
     }
 
-    public function syncTiers($eventId, array $tiers, ?\App\Models\User $user = null, ?\Illuminate\Http\Request $request = null)
+    public function syncTiers($eventId, array $tiers, ?\App\Models\User $user = null, ?\Illuminate\Http\Request $request = null, bool $confirmDeleteSoldTiers = false)
     {
-        return DB::transaction(function () use ($eventId, $tiers, $user, $request) {
+        return DB::transaction(function () use ($eventId, $tiers, $user, $request, $confirmDeleteSoldTiers) {
             $this->assertCanDeleteAllTiers($eventId, $tiers, 'ticketTiers');
 
             // Include soft-deleted for reactivation
@@ -61,6 +61,12 @@ class TicketTierService
                         );
                     }
 
+                    if (isset($tierData['quantity']) && $tierData['quantity'] !== null
+                        && (int) $tierData['quantity'] < ($tier->sold_count ?? 0)) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            "ticketTiers.{$index}.quantity" => ["Quantity cannot be less than {$tier->sold_count} already sold for '{$tier->name}'."],
+                        ]);
+                    }
                     $oldValues = $tier->toArray();
                     $payload = $this->mapTierDataForUpdate($tierData, $eventId, $index, $tier);
                     if ($tier->trashed()) {
@@ -85,6 +91,22 @@ class TicketTierService
                     if ($user) {
                         $this->logTierAudit('ticket_tier.created', $user, $eventId, $newTier, null, $newTier->toArray(), $request);
                     }
+                }
+            }
+
+            // Deleting a tier with sales needs explicit confirmation;
+            // sold tickets keep referencing the soft-deleted tier.
+            $toDeleteIds = $existing->keys()->diff($keepIds);
+            if (!$confirmDeleteSoldTiers) {
+                $soldNames = $toDeleteIds
+                    ->map(fn ($id) => $existing->get($id))
+                    ->filter(fn ($t) => $t && !$t->trashed() && ($t->sold_count ?? 0) > 0)
+                    ->map(fn ($t) => "'{$t->name}' ({$t->sold_count} sold)")
+                    ->values();
+                if ($soldNames->isNotEmpty()) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'ticketTiers' => ['Deleting tier(s) with sales requires confirmation: ' . $soldNames->implode(', ') . '. Resend with confirm_delete_sold_tiers=true.'],
+                    ]);
                 }
             }
 
@@ -149,6 +171,12 @@ class TicketTierService
         if (isset($data['benefitsDescription']) && !isset($data['benefits_description'])) {
             $data['benefits_description'] = $data['benefitsDescription'];
         }
+        if (isset($data['minPurchase']) && !isset($data['min_purchase'])) {
+            $data['min_purchase'] = $data['minPurchase'];
+        }
+        if (isset($data['maxPurchase']) && !isset($data['max_purchase'])) {
+            $data['max_purchase'] = $data['maxPurchase'];
+        }
         if (isset($data['tierOrder']) && !isset($data['tier_order'])) {
             $data['tier_order'] = $data['tierOrder'];
         }
@@ -164,7 +192,9 @@ class TicketTierService
             'quantity' => isset($tierData['quantity']) ? (int) $tierData['quantity'] : null,
             'sales_start_date' => $tierData['sales_start_date'] ?? null,
             'sales_end_date' => $tierData['sales_end_date'] ?? null,
-            'benefits_description' => $tierData['benefits_description'] ?? null,
+            'benefits_description' => $tierData['benefits_description'] ?? $tierData['description'] ?? null,
+            'min_purchase' => isset($tierData['min_purchase']) && $tierData['min_purchase'] !== null ? (int) $tierData['min_purchase'] : 1,
+            'max_purchase' => isset($tierData['max_purchase']) && $tierData['max_purchase'] !== null ? (int) $tierData['max_purchase'] : null,
             'tier_image_url' => $tierData['tier_image_url'] ?? null,
             'early_bird_price' => isset($tierData['early_bird_price']) ? (float) $tierData['early_bird_price'] : null,
             'early_bird_end_date' => $tierData['early_bird_end_date'] ?? null,
@@ -184,15 +214,20 @@ class TicketTierService
         $payload = [];
         if (array_key_exists('name', $tierData)) $payload['name'] = $tierData['name'];
         if (array_key_exists('price', $tierData)) $payload['price'] = (float) $tierData['price'];
-        if (array_key_exists('quantity', $tierData)) $payload['quantity'] = (int) $tierData['quantity'];
+        if (array_key_exists('quantity', $tierData) && $tierData['quantity'] !== null) $payload['quantity'] = (int) $tierData['quantity'];
         if (array_key_exists('sales_start_date', $tierData)) $payload['sales_start_date'] = $tierData['sales_start_date'];
         if (array_key_exists('sales_end_date', $tierData)) $payload['sales_end_date'] = $tierData['sales_end_date'];
         if (array_key_exists('benefits_description', $tierData)) {
             $payload['benefits_description'] = $tierData['benefits_description'];
             $payload['description'] = $tierData['benefits_description'];
         } elseif (array_key_exists('description', $tierData)) {
+            // description and benefits_description are the same organizer-facing
+            // text in two columns; keep them in sync so neither read path reverts.
             $payload['description'] = $tierData['description'];
+            $payload['benefits_description'] = $tierData['description'];
         }
+        if (array_key_exists('min_purchase', $tierData)) $payload['min_purchase'] = $tierData['min_purchase'] !== null ? (int) $tierData['min_purchase'] : 1;
+        if (array_key_exists('max_purchase', $tierData)) $payload['max_purchase'] = $tierData['max_purchase'] !== null ? (int) $tierData['max_purchase'] : null;
         if (array_key_exists('tier_image_url', $tierData)) $payload['tier_image_url'] = $tierData['tier_image_url'];
         if (array_key_exists('early_bird_price', $tierData)) $payload['early_bird_price'] = $tierData['early_bird_price'] !== null ? (float) $tierData['early_bird_price'] : null;
         if (array_key_exists('early_bird_end_date', $tierData)) $payload['early_bird_end_date'] = $tierData['early_bird_end_date'];

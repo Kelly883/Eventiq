@@ -864,4 +864,54 @@ class EventTicketingPatchTest extends TestCase
         // data should have event + ticketTiers (no legacy 'tiers' key)
         $this->assertEquals(['event', 'ticketTiers'], array_keys($json['data']));
     }
+
+    // ── 9. CONTRACT ROUND-TRIP / SOLD-TIER GUARDS ─────
+
+    public function test_description_and_purchase_limits_round_trip(): void
+    {
+        $this->existingTier1->update(['max_per_customer' => 4, 'min_purchase' => 2, 'max_purchase' => 6]);
+        $response = $this->patchWithAuthToken("/api/organizer/events/{$this->event->id}/ticketing", [
+            'tiers' => [[
+                'id' => $this->existingTier1->id, 'name' => 'VIP', 'price' => 5000, 'quantity' => 50,
+                'description' => 'Front row + lounge', 'max_per_customer' => 4,
+                'min_purchase' => 2, 'max_purchase' => 6,
+            ]],
+        ]);
+        $response->assertStatus(200)
+            ->assertJsonPath('data.ticketTiers.0.description', 'Front row + lounge')
+            ->assertJsonPath('data.ticketTiers.0.benefits_description', 'Front row + lounge')
+            ->assertJsonPath('data.ticketTiers.0.max_per_customer', 4)
+            ->assertJsonPath('data.ticketTiers.0.min_purchase', 2)
+            ->assertJsonPath('data.ticketTiers.0.max_purchase', 6);
+        $this->assertDatabaseHas('ticket_tiers', [
+            'id' => $this->existingTier1->id, 'description' => 'Front row + lounge',
+            'benefits_description' => 'Front row + lounge', 'max_per_customer' => 4,
+            'min_purchase' => 2, 'max_purchase' => 6,
+        ]);
+    }
+
+    public function test_quantity_below_sold_count_is_friendly_422(): void
+    {
+        $this->existingTier1->forceFill(['sold_count' => 20])->saveQuietly();
+        $response = $this->patchWithAuthToken("/api/organizer/events/{$this->event->id}/ticketing", [
+            'ticketTiers' => [['id' => $this->existingTier1->id, 'name' => 'VIP', 'price' => 5000, 'quantity' => 10]],
+        ]);
+        $response->assertStatus(422);
+        $this->assertStringContainsString('20 already sold', $response->json('errors.ticketTiers.0.quantity.0'));
+        $this->assertDatabaseHas('ticket_tiers', ['id' => $this->existingTier1->id, 'quantity' => 50]);
+    }
+
+    public function test_deleting_tier_with_sales_requires_confirmation(): void
+    {
+        $this->existingTier1->forceFill(['sold_count' => 3])->saveQuietly();
+        $payload = ['ticketTiers' => [['id' => $this->existingTier2->id, 'name' => 'Regular', 'price' => 1000, 'quantity' => 200]]];
+        $this->patchWithAuthToken("/api/organizer/events/{$this->event->id}/ticketing", $payload)
+            ->assertStatus(422);
+        $this->assertNotSoftDeleted('ticket_tiers', ['id' => $this->existingTier1->id]);
+
+        $payload['confirm_delete_sold_tiers'] = true;
+        $this->patchWithAuthToken("/api/organizer/events/{$this->event->id}/ticketing", $payload)
+            ->assertStatus(200);
+        $this->assertSoftDeleted('ticket_tiers', ['id' => $this->existingTier1->id]);
+    }
 }

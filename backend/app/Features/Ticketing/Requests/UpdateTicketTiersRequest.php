@@ -37,10 +37,14 @@ class UpdateTicketTiersRequest extends FormRequest
             })],
             'ticketTiers.*.name' => ['sometimes', 'string', 'min:1', 'max:255'],
             'ticketTiers.*.price' => ['sometimes', 'numeric', 'gt:0'],
-            'ticketTiers.*.quantity' => ['sometimes', 'integer', 'gt:0'],
+            'ticketTiers.*.quantity' => ['sometimes', 'nullable', 'integer', 'gt:0'],
             'ticketTiers.*.sales_start_date' => ['nullable', 'date'],
             'ticketTiers.*.sales_end_date' => ['nullable', 'date'],
             'ticketTiers.*.benefits_description' => ['nullable', 'string', 'max:2000'],
+            'ticketTiers.*.description' => ['nullable', 'string', 'max:2000'],
+            'ticketTiers.*.min_purchase' => ['nullable', 'integer', 'min:1'],
+            'ticketTiers.*.max_purchase' => ['nullable', 'integer', 'min:1'],
+            'confirm_delete_sold_tiers' => ['sometimes', 'boolean'],
             'ticketTiers.*.tier_image_url' => ['nullable', 'string', 'max:2048'],
             'ticketTiers.*.early_bird_price' => ['nullable', 'numeric', 'gt:0'],
             'ticketTiers.*.early_bird_end_date' => ['nullable', 'date'],
@@ -132,6 +136,12 @@ class UpdateTicketTiersRequest extends FormRequest
                             $v->errors()->add("ticketTiers.{$index}.early_bird_end_date", 'Early bird end date must be before sales end date.');
                         }
                     } catch (\Throwable $e) {}
+                }
+
+                $minPurchase = $tier['min_purchase'] ?? null;
+                $maxPurchase = $tier['max_purchase'] ?? null;
+                if ($minPurchase !== null && $maxPurchase !== null && (int) $maxPurchase < (int) $minPurchase) {
+                    $v->errors()->add("ticketTiers.{$index}.max_purchase", 'Max purchase must be at least min purchase.');
                 }
 
                 $tierImageUrl = $tier['tier_image_url'] ?? $tier['tierImageUrl'] ?? null;

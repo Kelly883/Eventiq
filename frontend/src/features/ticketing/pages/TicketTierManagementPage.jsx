@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router-dom';
 import { api, showToast } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
 import { ticketingService } from '../services/ticketingService';
+import { useUnsavedChangesBlocker } from '../hooks/useUnsavedChangesBlocker';
+import { mapTicketingErrors, MAX_TICKET_TIERS } from '../utils/ticketingErrors';
 
 /**
  * Ticket Tier Management — /organizer/events/:eventId/ticketing
@@ -21,6 +23,7 @@ const TicketTierManagementPage = () => {
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
   const [savedAt, setSavedAt] = useState(null);
+  const [deletedSoldTier, setDeletedSoldTier] = useState(false);
 
   const fetchData = useCallback(async () => {
     if (!eventId) {
@@ -43,7 +46,14 @@ const TicketTierManagementPage = () => {
       const normalized = t.length ? t.map((tier) => ({
         id: tier.id,
         name: tier.name || '',
-        description: tier.description || '',
+        description: tier.description || tier.benefits_description || '',
+        max_per_customer: tier.max_per_customer ?? null,
+        min_purchase: tier.min_purchase ?? 1,
+        max_purchase: tier.max_purchase ?? null,
+        early_bird_price: tier.early_bird_price ?? null,
+        early_bird_end_date: tier.early_bird_end_date || '',
+        tier_image_url: tier.tier_image_url || '',
+        sold_count: tier.sold_count ?? 0,
         price: tier.price != null ? String(tier.price) : '',
         quantity: tier.quantity != null ? String(tier.quantity) : tier.available_count != null ? String(tier.available_count) : '',
         is_active: tier.is_active ?? true,
@@ -72,44 +82,10 @@ const TicketTierManagementPage = () => {
   // Dirty detection: compare JSON stringified tiers
   const isDirty = JSON.stringify(tiers) !== JSON.stringify(initialTiers);
 
-  // beforeunload for browser tab close/refresh
-  useEffect(() => {
-    if (!isDirty) return;
-    const handler = (e) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', handler);
-    return () => window.removeEventListener('beforeunload', handler);
-  }, [isDirty]);
-
-  // Manual navigation interceptor — covers all BrowserRouter and data-router cases:
-  // link clicks, browser back/forward, and address bar navigation.
-  useEffect(() => {
-    if (!isDirty || saving) return;
-    const handleClick = (e) => {
-      const a = e.target.closest('a');
-      if (!a) return;
-      const href = a.getAttribute('href');
-      if (!href || href.startsWith('#') || a.target === '_blank' || href.startsWith('http')) return;
-      if (!href.startsWith('/')) return;
-      if (!window.confirm('You have unsaved changes. Leave without saving?')) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    };
-    const handlePopState = () => {
-      if (isDirty && !window.confirm('You have unsaved changes. Leave without saving?')) {
-        window.history.pushState(null, '', window.location.href);
-      }
-    };
-    document.addEventListener('click', handleClick, true);
-    window.addEventListener('popstate', handlePopState);
-    return () => {
-      document.removeEventListener('click', handleClick, true);
-      window.removeEventListener('popstate', handlePopState);
-    };
-  }, [isDirty, saving]);
+  // Reliable guard: data-router useBlocker covers link clicks, navigate(),
+  // and browser back/forward before the transition commits; the hook also
+  // registers beforeunload for refresh/tab-close.
+  useUnsavedChangesBlocker(isDirty && !saving);
 
   const updateTier = useCallback((idx, field, value) => {
     setTiers((prev) => prev.map((t, i) => (i === idx ? { ...t, [field]: value } : t)));
@@ -124,8 +100,8 @@ const TicketTierManagementPage = () => {
   }, []);
 
   const addTier = useCallback(() => {
-    if (tiers.length >= 20) {
-      showToast('Limit reached', 'Maximum 20 tiers per event.', 'warning');
+    if (tiers.length >= MAX_TICKET_TIERS) {
+      showToast('Limit reached', `Maximum ${MAX_TICKET_TIERS} tiers per event.`, 'warning');
       return;
     }
     setSavedAt(null);
@@ -142,10 +118,16 @@ const TicketTierManagementPage = () => {
   }, [tiers.length]);
 
   const removeTier = useCallback((idx) => {
-    if (!window.confirm('Delete this tier? This cannot be undone.')) return;
+    const tier = tiers[idx];
+    const sold = tier?.sold_count ?? 0;
+    const message = sold > 0
+      ? `'${tier.name || 'This tier'}' has ${sold} ticket(s) already sold. Deleting it stops future sales; sold tickets stay valid. Delete anyway?`
+      : 'Delete this tier? This cannot be undone.';
+    if (!window.confirm(message)) return;
+    if (sold > 0) setDeletedSoldTier(true);
     setSavedAt(null);
     setTiers((prev) => prev.filter((_, i) => i !== idx));
-  }, []);
+  }, [tiers]);
 
   const moveTier = useCallback((idx, direction) => {
     setSavedAt(null);
@@ -166,7 +148,8 @@ const TicketTierManagementPage = () => {
       if (!t.name.trim()) nextErrors[`name-${i}`] = 'Name is required';
       if (!t.description.trim()) nextErrors[`description-${i}`] = 'Description is required (max 2000 chars)';
       if (t.description && t.description.length > 2000) nextErrors[`description-${i}`] = 'Max 2000 characters';
-      if (t.price === '' || Number(t.price) < 0.01) nextErrors[`price-${i}`] = 'Price ≥ 0.01 required';
+      if (t.price === '' || Number(t.price) < 0.01) nextErrors[`price-${i}`] = 'Price ≥ 0.01 required (free tiers are not supported)';
+      if (!t.id && (t.quantity === '' || Number(t.quantity) < 1)) nextErrors[`quantity-${i}`] = 'Quantity ≥ 1 required for a new tier';
     });
     setFieldErrors(nextErrors);
     if (Object.keys(nextErrors).length) {
@@ -176,23 +159,23 @@ const TicketTierManagementPage = () => {
     }
     setSaving(true);
     try {
-      await ticketingService.updateTicketTiers(eventId, tiers);
+      await ticketingService.updateTicketTiers(eventId, tiers, { confirmDeleteSoldTiers: deletedSoldTier });
       showToast('Ticket tiers saved', 'Ticket tiers updated successfully!', 'success');
       setSavedAt(new Date());
       // Refresh list from backend to get IDs/normalized data
       await fetchData();
     } catch (err) {
-      const msg = err?.response?.data?.message || err.message || 'Failed to save tiers';
-      // Show validation errors inline if 422
-      if (err?.response?.status === 422 && err?.response?.data?.errors) {
-        showToast('Validation error', JSON.stringify(err.response.data.errors), 'error');
+      if (err?.response?.status === 422) {
+        const { fieldErrors: mapped, message } = mapTicketingErrors(err);
+        if (Object.keys(mapped).length) setFieldErrors(mapped);
+        showToast('Validation error', message || 'Please fix the highlighted fields.', 'error');
       } else {
-        showToast('Save failed', msg, 'error');
+        showToast('Save failed', err?.response?.data?.message || err.message || 'Failed to save tiers', 'error');
       }
     } finally {
       setSaving(false);
     }
-  }, [tiers, eventId, fetchData]);
+  }, [tiers, eventId, fetchData, deletedSoldTier]);
 
   if (loading) {
     return (
@@ -344,6 +327,7 @@ const TicketTierManagementPage = () => {
                         Tier {idx + 1}
                         {isFocused && <span className="text-xs font-normal text-[#FF6B6B] bg-white border border-[#FF6B6B]/20 px-2 py-0.5 rounded-full">editing</span>}
                         {!tier.is_active && <span className="text-xs text-[#999999]">(inactive)</span>}
+                        {(tier.sold_count ?? 0) > 0 && <span className="text-xs text-[#999999]">({tier.sold_count} sold)</span>}
                       </h3>
                       <div className="flex gap-2">
                         <button type="button" onClick={() => removeTier(idx)} className="text-xs font-medium text-[#FF6B6B] hover:bg-white border border-transparent hover:border-[#FF6B6B]/20 px-2 py-1 rounded">
@@ -404,9 +388,13 @@ const TicketTierManagementPage = () => {
                           placeholder={tier.id ? '—' : '100'}
                           className={`w-full rounded-lg border bg-white py-2 px-3 text-sm ${tier.id ? 'border-[#E3E4E6] text-[#999999] cursor-not-allowed' : 'border-[#D1D2D4] focus:outline-none focus:border-[#FF6B6B]'}`}
                         />
-                        <p className="mt-1 text-xs text-[#999999]">
-                          {tier.id ? 'Use the Inventory tab to adjust stock for existing tiers' : 'Set initial available tickets for this new tier'}
-                        </p>
+                        {fieldErrors[`quantity-${idx}`] ? (
+                          <p className="mt-1 text-xs text-[#FF6B6B]">{fieldErrors[`quantity-${idx}`]}</p>
+                        ) : (
+                          <p className="mt-1 text-xs text-[#999999]">
+                            {tier.id ? 'Use the Inventory tab to adjust stock for existing tiers' : 'Set initial available tickets for this new tier'}
+                          </p>
+                        )}
                       </div>
                       <div className="flex items-end gap-3">
                         <label className="flex items-center gap-2 text-sm text-[#333333]">

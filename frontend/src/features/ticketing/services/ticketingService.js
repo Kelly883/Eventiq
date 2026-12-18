@@ -1,5 +1,7 @@
 import { api } from '../../../lib/api';
 
+const numOrNull = (v) => (v === '' || v == null ? null : Number(v));
+
 export const ticketingService = {
   getTicketTiers: async (eventId) => {
     const res = await api.get(`/organizer/events/${eventId}`);
@@ -7,29 +9,36 @@ export const ticketingService = {
     const tiers = data?.ticket_tiers || data?.ticketTiers || data?.tiers || [];
     return { event: data, tiers };
   },
-  updateTicketTiers: async (eventId, tiers) => {
-    // Backend expects PUT /organizer/events/{event}/ticketing with { tiers: [...] }
-    // Each tier must contain event_id, name, description, price, quantity etc. per UpdateTicketTiersRequest
+  /**
+   * PUT /organizer/events/{event}/ticketing — full tier sync.
+   * Every loaded field round-trips: dropping max_per_customer /
+   * min_purchase / max_purchase here used to wipe them on an unrelated save.
+   * Existing tiers omit quantity (Inventory tab owns stock; backend keeps
+   * the stored value when the key is absent).
+   */
+  updateTicketTiers: async (eventId, tiers, { confirmDeleteSoldTiers = false } = {}) => {
     const payload = {
+      confirm_delete_sold_tiers: confirmDeleteSoldTiers,
       tiers: tiers.map((t, idx) => ({
         id: t.id || null,
         event_id: Number(eventId),
         name: t.name,
-        description: t.description, // required — surfaced explicitly in UI (UpdateTicketTiersRequest.php:21), no silent fallback
+        description: t.description,
+        benefits_description: t.description,
         price: Number(t.price) || 0,
-        quantity: t.quantity ? Number(t.quantity) : null,
+        ...(t.id ? {} : { quantity: numOrNull(t.quantity) }),
         sales_start_date: t.sales_start_date || null,
         sales_end_date: t.sales_end_date || null,
         is_active: t.is_active ?? true,
         tier_order: idx,
         status: t.status || 'published',
         currency: t.currency || 'NGN',
-        max_per_customer: t.max_per_customer || null,
-        min_purchase: t.min_purchase || 1,
-        max_purchase: t.max_purchase || null,
-        // preserve other fields if present
+        max_per_customer: numOrNull(t.max_per_customer),
+        min_purchase: numOrNull(t.min_purchase) ?? 1,
+        max_purchase: numOrNull(t.max_purchase),
         ...(t.early_bird_price ? { early_bird_price: Number(t.early_bird_price) } : {}),
         ...(t.early_bird_end_date ? { early_bird_end_date: t.early_bird_end_date } : {}),
+        ...(t.tier_image_url ? { tier_image_url: t.tier_image_url } : {}),
       })),
     };
     const res = await api.put(`/organizer/events/${eventId}/ticketing`, payload);
