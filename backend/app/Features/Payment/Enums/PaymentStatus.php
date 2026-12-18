@@ -16,4 +16,8 @@ enum PaymentStatus: string
     case REFUND_PENDING = 'refund_pending';
     case REFUND_FAILED = 'refund_failed';
     case CANCELLED = 'cancelled';
+    // Written by webhook/callback failure + chargeback handling; without
+    // these cases reading such a payment back through the enum cast throws.
+    case ABANDONED = 'abandoned';
+    case CHARGED_BACK = 'charged_back';
 }

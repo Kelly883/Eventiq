@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ticketKeys } from '../../../lib/queryKeys';
 import { api } from '../../../lib/api';
+import { normalizeTicket, formatEventDate } from '../../checkout/utils/checkoutFlow';
 
 const UserTicketsDashboardPage = () => {
   const { data, isLoading, isError, error } = useQuery({
@@ -15,7 +16,8 @@ const UserTicketsDashboardPage = () => {
     gcTime: 10 * 60 * 1000,
   });
 
-  const tickets = data?.data || data || [];
+  const rawTickets = data?.data || data || [];
+  const tickets = (Array.isArray(rawTickets) ? rawTickets : []).map((t) => normalizeTicket(t));
   const hasTickets = Array.isArray(tickets) && tickets.length > 0;
 
   if (isLoading) {
@@ -112,25 +114,27 @@ const UserTicketsDashboardPage = () => {
             <div className="flex-1 min-w-0">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="font-semibold text-slate-900 group-hover:text-indigo-700 transition-colors truncate">
-                  Ticket #{ticket.id}
+                  {ticket.eventTitle || 'Event'}
                 </h3>
                 <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                  ticket.status === 'active' ? 'bg-green-100 text-green-800' :
+                  ticket.checkedIn ? 'bg-slate-100 text-slate-800' :
+                  ticket.status === 'active' || ticket.status === 'valid' || ticket.status === 'confirmed' ? 'bg-green-100 text-green-800' :
                   ticket.status === 'used' ? 'bg-slate-100 text-slate-800' :
-                  ticket.status === 'cancelled' ? 'bg-red-100 text-red-800' :
+                  ticket.status === 'cancelled' || ticket.status === 'refunded' || ticket.status === 'void' ? 'bg-red-100 text-red-800' :
                   'bg-blue-100 text-blue-800'
                 }`}>
-                  {ticket.status || 'Unknown'}
+                  {ticket.checkedIn ? 'Checked in' : ticket.status || 'Unknown'}
                 </span>
               </div>
               <p className="text-sm text-slate-500 mt-1 truncate">
-                {ticket.event?.name || ticket.event_name || 'Event'}
+                {[ticket.tierName, formatEventDate(ticket.eventStart), ticket.eventVenue]
+                  .filter(Boolean)
+                  .join(' · ') || 'Ticket details'}
               </p>
               <div className="flex items-center gap-4 mt-2 text-xs text-slate-400">
                 {ticket.code && <span>Code: {ticket.code}</span>}
-                {ticket.created_at && (
-                  <span>{new Date(ticket.created_at).toLocaleDateString()}</span>
-                )}
+                {ticket.attendeeName && <span>{ticket.attendeeName}</span>}
+                {ticket.refundEligible && <span>Refund available</span>}
               </div>
             </div>
             <div className="text-slate-300 group-hover:text-indigo-500 transition-colors">

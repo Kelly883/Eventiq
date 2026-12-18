@@ -1,9 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { api } from '../../../lib/api';
 import { useCartContext } from '../context/CartContext';
+import { checkoutService } from '../services/checkoutService';
+import { normalizeOrder } from '../utils/checkoutFlow';
 
 const POLL_INTERVAL_MS = 3000;
+const POLL_TIMEOUT_MS = 120000;
 
 const CheckoutCallbackPage = () => {
   const [searchParams] = useSearchParams();
@@ -12,62 +14,125 @@ const CheckoutCallbackPage = () => {
   const orderId = searchParams.get('orderId');
   const [order, setOrder] = useState(null);
   const [error, setError] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [pollTimedOut, setPollTimedOut] = useState(false);
+  const pollStartedRef = useRef(Date.now());
 
   const fetchOrderStatus = useCallback(async () => {
     if (!orderId) {
       setError('We could not identify the order that was paid for.');
       return;
     }
-
     try {
-      const response = await api.get(`/orders/${encodeURIComponent(orderId)}`);
-      setOrder(response.data.data);
+      const body = await checkoutService.getOrder(orderId);
+      const normalized = normalizeOrder(body);
+      if (!normalized) {
+        setError('This order was not found or is not available to your account.');
+        return;
+      }
+      setOrder(normalized);
       setError('');
     } catch (requestError) {
       const status = requestError.response?.status;
-      setError(status === 404 ? 'This order was not found or is not available to your account.' : 'We could not check this payment yet.');
+      setError(
+        status === 404
+          ? 'This order was not found or is not available to your account.'
+          : status === 401
+            ? 'Your session expired. Sign in to check this payment — do not pay again.'
+            : 'We could not check this payment yet.',
+      );
     }
   }, [orderId]);
 
   useEffect(() => {
-    fetchOrderStatus();
+    pollStartedRef.current = Date.now();
+    void fetchOrderStatus();
   }, [fetchOrderStatus]);
 
   useEffect(() => {
-    if (!order || order.status !== 'pending') return undefined;
-
-    const interval = window.setInterval(fetchOrderStatus, POLL_INTERVAL_MS);
+    if (!order || order.normalizedStatus !== 'pending' || pollTimedOut) return undefined;
+    const interval = window.setInterval(() => {
+      if (Date.now() - pollStartedRef.current > POLL_TIMEOUT_MS) {
+        setPollTimedOut(true);
+        window.clearInterval(interval);
+        return;
+      }
+      void fetchOrderStatus();
+    }, POLL_INTERVAL_MS);
     return () => window.clearInterval(interval);
-  }, [fetchOrderStatus, order]);
+  }, [fetchOrderStatus, order, pollTimedOut]);
 
   useEffect(() => {
-    if (order?.status !== 'completed') return;
-    clearCart();
+    if (order?.normalizedStatus !== 'success') return;
+    void clearCart();
     navigate(`/order/${encodeURIComponent(order.id)}/confirmation`, { replace: true });
   }, [clearCart, navigate, order]);
+
+  const handleManualCheck = async () => {
+    setChecking(true);
+    setPollTimedOut(false);
+    pollStartedRef.current = Date.now();
+    try {
+      await fetchOrderStatus();
+    } finally {
+      setChecking(false);
+    }
+  };
 
   if (error) {
     return (
       <div className="min-h-screen bg-slate-50 p-6 md:p-10">
         <div className="mx-auto max-w-2xl bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
           <h1 className="text-2xl font-bold text-slate-900 mb-2">Unable to Confirm Payment</h1>
-          <p className="text-slate-500 mb-4">{error}</p>
-          <Link to="/cart" className="inline-flex px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium">
-            Return to Cart
-          </Link>
+          <p className="text-slate-500 mb-4">{error} Please do not pay again until this order's status is known.</p>
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => void handleManualCheck()}
+              disabled={checking}
+              className="inline-flex px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium disabled:opacity-60"
+            >
+              {checking ? 'Checking…' : 'Check payment status'}
+            </button>
+            <Link to="/my-tickets" className="inline-flex px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700">
+              View my tickets
+            </Link>
+          </div>
         </div>
       </div>
     );
   }
 
-  if (!order || order.status === 'pending') {
+  if (!order || order.normalizedStatus === 'pending') {
     return (
       <div className="min-h-screen bg-slate-50 p-6 md:p-10">
         <div className="mx-auto max-w-2xl bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
           <h1 className="text-2xl font-bold text-slate-900 mb-2">Confirming Your Payment</h1>
-          <p className="text-slate-500">
-            We are verifying the payment with the provider. This page will update automatically when confirmation arrives.
+          <p className="text-slate-500 mb-4" role="status">
+            {pollTimedOut
+              ? 'Automatic checking timed out, but your payment may still complete. Check manually below — do not pay again.'
+              : 'We are verifying the payment with the provider. This page will update automatically when confirmation arrives. Do not pay again while it is pending.'}
           </p>
+          {pollTimedOut && (
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={() => void handleManualCheck()}
+                disabled={checking}
+                className="inline-flex px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium disabled:opacity-60"
+              >
+                {checking ? 'Checking…' : 'Check payment status'}
+              </button>
+              {orderId && (
+                <Link
+                  to={`/order/${encodeURIComponent(orderId)}/confirmation`}
+                  className="inline-flex px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700"
+                >
+                  View order status
+                </Link>
+              )}
+            </div>
+          )}
         </div>
       </div>
     );

@@ -3,10 +3,11 @@
 namespace App\Features\Checkout\Observers;
 
 use App\Features\Checkout\Models\Order;
+use App\Features\Checkout\Services\TierInventoryReservationService;
 use App\Features\Pricing\Services\EffectivePricingService;
 
 /**
- * Releases pricing-window quantity reservations when an order reaches a
+ * Releases pricing-window and tier-inventory reservations when an order reaches a
  * terminal non-paid state or is fully refunded/charged back. Centralised
  * here so every transition path (webhook failure/refund, checkout gateway
  * failure, saved-method failure, expiry job, payment/refund
@@ -32,6 +33,9 @@ class OrderPricingWindowObserver
 
         if (in_array($order->status, self::RELEASE_STATUSES, true)) {
             app(EffectivePricingService::class)->releaseOrder($order);
+            // Tier inventory was reserved at order creation; freeing it
+            // here covers every terminal path exactly once (flag claim).
+            app(TierInventoryReservationService::class)->releaseOrder($order);
         }
     }
 }

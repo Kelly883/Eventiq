@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { api, refreshCsrf, showToast } from '../../../lib/api';
 import { getUserRoles } from '../../../lib/authRoles';
 import { clearStoredDeviceToken } from '../../offline/services/deviceToken';
@@ -32,6 +32,24 @@ function emitRedirectToLogin({ source }) {
   );
 }
 
+/**
+ * Explicit logout must not leak the cart to the next user on this
+ * browser. Session EXPIRY deliberately does not clear it (mid-checkout
+ * expiry preserves the cart for the login return). CartProvider listens
+ * for 'eventiq:cart-cleared' to drop its in-memory copy too.
+ */
+export function clearCartStorage() {
+  try {
+    localStorage.removeItem('cart');
+    sessionStorage.removeItem('eventiq-checkout-idempotency');
+  } catch {
+    // storage unavailable — nothing to clear
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('eventiq:cart-cleared'));
+  }
+}
+
 function broadcastAuthEvent(type) {
   const payload = JSON.stringify({ type, tabId: TAB_ID, ts: Date.now() });
 
@@ -60,6 +78,11 @@ export const AuthProvider = ({ children }) => {
   const [loading, setLoading] = useState(true);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [organizerId, setOrganizerId] = useState(null);
+  // Latest user for event handlers registered once (session-expired).
+  const userRef = useRef(null);
+  userRef.current = user;
+  // Re-entrancy guard: handling an expiry must never trigger another.
+  const handlingExpiryRef = useRef(false);
 
   // The organizer row id (bigint) is NOT the user id (UUID) — resolving it
   // via GET /organizers/{userId} 404s / finds the wrong row, which left
@@ -176,6 +199,8 @@ export const AuthProvider = ({ children }) => {
     } finally {
       localStorage.removeItem(REMEMBER_ME_KEY);
       clearAuthToken();
+      // Next user on this browser must not inherit this cart.
+      clearCartStorage();
       setUser(null);
       setSessionExpired(false);
       setOrganizerId(null);
@@ -303,6 +328,7 @@ export const AuthProvider = ({ children }) => {
         // must not trigger a redirect (prevents an infinite reload loop).
         if (!fromOtherTab) return;
         clearAuthToken();
+        clearCartStorage();
         setUser(null);
         setOrganizerId(null);
         showToast('Session ended', 'Your session was terminated in another tab.', 'info');
@@ -326,6 +352,7 @@ export const AuthProvider = ({ children }) => {
             });
           } else if (eventData.type === 'session-ended') {
             clearAuthToken();
+            clearCartStorage();
             setUser(null);
             setOrganizerId(null);
             showToast('Session ended', 'Your session was terminated in another tab.', 'info');
@@ -361,12 +388,30 @@ export const AuthProvider = ({ children }) => {
     };
 
     const handleSessionExpired = () => {
-      // Fired by api.ts when a 401 refresh fails — shows modal.
-      clearAuthToken();
-      setUser(null);
-      setOrganizerId(null);
-      window.dispatchEvent(new CustomEvent('session-expired'));
-      emitRedirectToLogin({ source: 'session-expired' });
+      // Fired by api.ts when an authenticated 401 survives the CSRF
+      // refresh. NEVER re-dispatch 'session-expired' from here: this
+      // handler is itself a listener for that event, so re-dispatching
+      // recursed synchronously until the tab crashed (the guest-cart
+      // verify crash). App.jsx listens for the original event to show
+      // the modal; here we only clear auth state and route to login.
+      // Guests (never signed in, no token) have no session to expire —
+      // ignore the event entirely so guest cart/checkout browsing is
+      // never interrupted. The cart is deliberately preserved so a
+      // mid-checkout expiry returns to /checkout after login.
+      if (handlingExpiryRef.current) return;
+      if (!userRef.current && !hasAuthToken()) return;
+      handlingExpiryRef.current = true;
+      try {
+        clearAuthToken();
+        setUser(null);
+        setOrganizerId(null);
+        setSessionExpired(true);
+        emitRedirectToLogin({ source: 'session-expired' });
+      } finally {
+        // Release on the next tick so a burst of concurrent 401s is
+        // handled once, but a later genuine expiry still works.
+        setTimeout(() => { handlingExpiryRef.current = false; }, 0);
+      }
     };
 
     window.addEventListener('role-change', handleRoleChange);

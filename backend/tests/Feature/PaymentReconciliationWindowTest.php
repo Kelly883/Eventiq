@@ -51,7 +51,7 @@ class PaymentReconciliationWindowTest extends TestCase
     {
         Http::fake(['api.paystack.co/transaction/verify/*' => Http::response([
             'status' => true, 'message' => 'ok',
-            'data' => ['id' => 777, 'status' => 'success', 'amount' => 500000, 'currency' => 'NGN'],
+            'data' => ['id' => 777, 'status' => 'success', 'amount' => 500000, 'currency' => 'NGN', 'reference' => 'ref_stranded'],
         ])]);
     }
 

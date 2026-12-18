@@ -9,7 +9,9 @@ export type PaymentStatus =
   | 'refunded'
   | 'partially_refunded'
   | 'expired'
-  | 'reversed';
+  | 'reversed'
+  | 'abandoned'
+  | 'charged_back';
 
 export type PaymentTransactionState =
   | 'initiated'

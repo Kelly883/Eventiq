@@ -84,7 +84,7 @@ class PaymentCallbackTest extends TestCase
         $this->assertSame(PaymentStatus::SUCCESS->value, $payment->status->value);
     }
 
-    public function test_paystack_callback_marks_failed_when_amount_does_not_match(): void
+    public function test_paystack_callback_does_not_complete_when_amount_does_not_match(): void
     {
         $user = $this->makeUserWithRole('attendee');
         $order = \App\Features\Checkout\Models\Order::create([
@@ -120,7 +120,7 @@ class PaymentCallbackTest extends TestCase
             ->assertRedirect();
 
         $payment->refresh();
-        $this->assertSame(PaymentStatus::FAILED->value, $payment->status->value);
+        $this->assertSame(PaymentStatus::PENDING->value, $payment->status->value);
     }
 
     // ------------------------------------------------------------------
@@ -173,7 +173,7 @@ class PaymentCallbackTest extends TestCase
         $this->assertSame(PaymentStatus::SUCCESS->value, $payment->status->value);
     }
 
-    public function test_flutterwave_callback_marks_failed_when_tx_ref_does_not_match(): void
+    public function test_flutterwave_callback_does_not_complete_when_tx_ref_does_not_match(): void
     {
         $user = $this->makeUserWithRole('attendee');
         $order = \App\Features\Checkout\Models\Order::create([
@@ -210,7 +210,7 @@ class PaymentCallbackTest extends TestCase
             ->assertRedirect();
 
         $payment->refresh();
-        $this->assertSame(PaymentStatus::FAILED->value, $payment->status->value);
+        $this->assertSame(PaymentStatus::PENDING->value, $payment->status->value);
     }
 
     // ------------------------------------------------------------------
@@ -241,7 +241,7 @@ class PaymentCallbackTest extends TestCase
         $service->initialize('stripe', []);
     }
 
-    public function test_payment_service_confirm_payment_fails_on_amount_mismatch(): void
+    public function test_payment_service_confirm_payment_does_not_complete_on_amount_mismatch(): void
     {
         $user = $this->makeUserWithRole('attendee');
         $order = \App\Features\Checkout\Models\Order::create([
@@ -275,7 +275,7 @@ class PaymentCallbackTest extends TestCase
         $service = new PaymentService(['paystack' => $mock]);
         $result = $service->confirmPayment('paystack', 'ref_svc_mismatch', $order, $payment);
 
-        $this->assertSame(PaymentStatus::FAILED->value, $result->status->value);
-        $this->assertSame('failed', $order->refresh()->status);
+        $this->assertSame(PaymentStatus::PENDING->value, $result->status->value);
+        $this->assertSame('pending', $order->refresh()->status);
     }
 }

@@ -39,63 +39,95 @@ class FlutterwaveCallbackController
 
         try {
             $verification = $this->flutterwave->verifyTransaction($transactionId);
+            $verification = is_array($verification) ? $verification : [];
         } catch (\Throwable $e) {
-            Log::error('Flutterwave callback verification failed: ' . $e->getMessage(), ['tx_ref' => $txRef]);
+            Log::error('Flutterwave callback verification failed: ' . $e->getMessage(), ['reference' => $txRef]);
             return redirect()->away('/?payment=error&reason=verification_failed');
         }
 
-        $rawStatus = (string) data_get($verification, 'data.status', data_get($verification, 'status', ''));
-        $verifiedAmount = (float) data_get($verification, 'data.amount', $payment->amount);
-        $verifiedCurrency = (string) data_get($verification, 'data.currency', $payment->currency);
-        $verifiedTxRef = (string) data_get($verification, 'data.tx_ref', $txRef);
+        $status = \App\Features\Checkout\Services\GatewayVerification::status('flutterwave', $verification);
+        $order = $payment->order_id ? Order::find($payment->order_id) : null;
 
-        if ($payment->status !== 'success') {
-            $status = match ($rawStatus) {
-                'successful', 'completed' => 'success',
-                'failed' => 'failed',
-                'pending' => 'pending',
-                default => 'failed',
-            };
-
-            $isSuccess = $status === 'success'
-                && $verifiedTxRef === $txRef
-                && $verifiedAmount >= $payment->amount
-                && strtoupper($verifiedCurrency) === strtoupper($payment->currency)
-                && $verifiedAmount <= ($payment->amount * 1.05); // allow small gateway fee variance
-
-            if (! $isSuccess) {
-                Log::warning('Flutterwave callback validation failed', [
-                    'tx_ref' => $txRef,
+        // Exact money match for a claimed success; unknown statuses stay
+        // pending; terminal orders are never resurrected or downgraded.
+        if ($status === 'success') {
+            $mismatch = \App\Features\Checkout\Services\GatewayVerification::mismatchReason(
+                'flutterwave', $verification, $txRef,
+                (float) $payment->amount, (string) ($payment->currency ?? 'NGN'), 'flutterwave',
+            );
+            if ($mismatch !== null) {
+                Log::warning('Flutterwave callback verification mismatch', [
+                    'reference' => $txRef, 'reason' => $mismatch,
                     'expected_amount' => $payment->amount,
-                    'verified_amount' => $verifiedAmount,
-                    'expected_currency' => $payment->currency,
-                    'verified_currency' => $verifiedCurrency,
-                    'raw_status' => $rawStatus,
                 ]);
-                $status = 'failed';
+                $status = 'pending'; // not proven paid; reconciliation resolves
             }
+        }
 
-            DB::transaction(function () use ($payment, $status, $verification, $rawStatus) {
-                $payment->update([
-                    'status' => $status,
-                    'gateway_response' => $verification,
-                    'last_error' => $status === 'failed' ? $rawStatus : null,
-                ]);
+        $paymentStatus = $payment->status?->value ?? (string) $payment->status;
+        if (! in_array($paymentStatus, ['success', 'refunded', 'partially_refunded', 'charged_back'], true)
+            && ! ($order && in_array($order->status, ['refunded', 'chargeback', 'partially_refunded'], true))) {
+            DB::transaction(function () use ($payment, $order, $status, $verification) {
+                $lockedOrder = $order
+                    ? Order::whereKey($order->id)->lockForUpdate()->first()
+                    : null;
+                if ($lockedOrder && in_array($lockedOrder->status, ['refunded', 'chargeback', 'partially_refunded'], true)) {
+                    return;
+                }
 
                 if ($status === 'success') {
-                    Order::query()->whereKey($payment->order_id)->update(['status' => 'completed']);
-                    SendPaymentConfirmationJob::dispatch($payment->order_id);
+                    // Late success after expiry/failure must re-reserve.
+                    if ($lockedOrder && in_array($lockedOrder->status, ['expired', 'failed', 'abandoned', 'cancelled'], true)) {
+                        $inventory = app(\App\Features\Checkout\Services\TierInventoryReservationService::class);
+                        $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
+                        if (! $inventory->reReserveOrder($lockedOrder) || ! $pricing->reReserveOrder($lockedOrder)) {
+                            Log::error('Flutterwave callback: late payment inventory exhausted, manual refund required', [
+                                'order_id' => $lockedOrder->id,
+                            ]);
+                            return;
+                        }
+                    }
+                    $payment->update([
+                        'status' => 'success',
+                        'gateway_response' => $verification,
+                        'gateway_transaction_id' => \App\Features\Checkout\Services\GatewayVerification::transactionId($verification)
+                            ?? $payment->gateway_transaction_id,
+                        'paid_at' => $payment->paid_at ?? now(),
+                        'last_error' => null,
+                    ]);
+                    if ($lockedOrder && $lockedOrder->status !== 'completed') {
+                        $lockedOrder->update(['status' => 'completed']);
+                    }
+                    if ($lockedOrder) {
+                        app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->fulfil($lockedOrder->fresh());
+                    }
+                } elseif ($status === 'pending') {
+                    $payment->update(['gateway_response' => $verification]);
                 } else {
-                    Order::query()->whereKey($payment->order_id)->update(['status' => 'failed']);
+                    $payment->update([
+                        'status' => $status,
+                        'gateway_response' => $verification,
+                        'last_error' => $status,
+                    ]);
+                    if ($lockedOrder && $lockedOrder->status === 'pending') {
+                        $lockedOrder->update(['status' => $status === 'abandoned' ? 'abandoned' : 'failed']);
+                    }
                 }
             });
+
+            // Confirmation email only on proven success.
+            if ($status === 'success' && $order && $order->fresh()->status === 'completed') {
+                SendPaymentConfirmationJob::dispatch($payment->order_id);
+            }
+        } elseif ($order && $order->status === 'completed') {
+            app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->healIfNeeded($order);
         }
 
         $frontendBase = rtrim(config('app.frontend_url', '/'), '/');
         $successUrl = $frontendBase . '/payment/success?tx_ref=' . $txRef;
         $failureUrl = $frontendBase . '/payment/failed?tx_ref=' . $txRef;
 
-        $finalStatus = $payment->status;
+        $finalStatus = $payment->fresh()->status?->value ?? (string) $payment->status;
 
         return redirect()->away($finalStatus === 'success' ? $successUrl : $failureUrl);
     }

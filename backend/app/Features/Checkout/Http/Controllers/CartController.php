@@ -41,80 +41,43 @@ class CartController extends Controller
     }
 
     /**
-     * POST /api/cart/verify - re-checks prices and availability against
-     * the database before checkout, so a stale cart (price changed,
-     * tier sold out since the user loaded the page) doesn't get charged
-     * incorrectly.
+     * POST /api/cart/verify - guest-safe re-check of prices, eligibility,
+     * limits and availability against the database before checkout, so a
+     * stale cart (price changed, tier sold out, sale ended) is caught
+     * before payment. Public + throttled (route), returns no sensitive
+     * data: only the caller's own cart lines priced server-side. When a
+     * bearer token is present, max_per_customer also counts tickets the
+     * user already holds; guests are checked against the cart alone.
+     * One order = one event: mixed-event carts are rejected (422).
      */
-    public function verify(Request $request)
+    public function verify(Request $request, \App\Features\Checkout\Services\CartValidationService $validator)
     {
         $validated = $request->validate([
-            'items' => ['required', 'array', 'min:1'],
+            'items' => ['required', 'array', 'min:1', 'max:50'],
             'items.*.ticket_tier_id' => ['required', 'integer'],
-            'items.*.quantity' => ['required', 'integer', 'min:1'],
+            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:1000'],
+            'event_id' => ['nullable', 'integer'],
         ]);
 
-        $results = [];
-        $valid = true;
-        $total = 0;
-
-        foreach ($validated['items'] as $item) {
-            $tier = TicketTier::find($item['ticket_tier_id']);
-
-            if (! $tier || ! $tier->is_active) {
-                $results[] = [
-                    'ticket_tier_id' => $item['ticket_tier_id'],
-                    'valid' => false,
-                    'reason' => 'Ticket tier not found or no longer available.',
-                ];
-                $valid = false;
-                continue;
-            }
-
-            $inventory = TicketInventory::where('ticket_tier_id', $tier->id)->first();
-
-            // Real-time availability mirrors CheckoutController: prefer the
-            // tier's own quantity/sold_count (DB-level source of truth),
-            // falling back to TicketInventory.remaining, then capacity.
-            $availableCount = $tier->quantity !== null
-                ? (int) $tier->quantity - (int) $tier->sold_count
-                : null;
-            $remaining = $availableCount ?? $inventory?->remaining ?? $tier->quantity;
-
-            if ($remaining < $item['quantity']) {
-                $results[] = [
-                    'ticket_tier_id' => $tier->id,
-                    'valid' => false,
-                    'reason' => "Only {$remaining} left, requested {$item['quantity']}.",
-                ];
-                $valid = false;
-                continue;
-            }
-
-            // Same precedence checkout charges (active pricing window >
-            // early-bird > base), quoted for the full line quantity.
-            $quote = app(\App\Features\Pricing\Services\EffectivePricingService::class)
-                ->resolve($tier, (int) $item['quantity']);
-            $unitPrice = $quote['price'];
-
-            $lineTotal = $unitPrice * $item['quantity'];
-            $total += $lineTotal;
-
-            $results[] = [
-                'ticket_tier_id' => $tier->id,
-                'valid' => true,
-                'quantity' => $item['quantity'],
-                'unit_price' => (float) $unitPrice,
-                'line_total' => (float) $lineTotal,
-                'pricing_source' => $quote['source'],
-                'pricing_window_id' => $quote['window']?->id,
-            ];
-        }
+        $result = $validator->validate(
+            $validated['items'],
+            $request->user(),
+            isset($validated['event_id']) ? (int) $validated['event_id'] : null,
+        );
 
         return response()->json([
-            'valid' => $valid,
-            'items' => $results,
-            'total' => (float) $total,
-        ], $valid ? 200 : 422);
+            'valid' => $result['valid'],
+            'items' => $result['lines'],
+            'total' => $result['total'],
+            'currency' => $result['currency'],
+            'event_id' => $result['event_id'],
+            'price_breakdown' => [
+                'subtotal' => $result['total'],
+                'tax' => 0.0,
+                'discount' => 0.0,
+                'total' => $result['total'],
+                'currency' => $result['currency'],
+            ],
+        ], $result['valid'] ? 200 : 422);
     }
 }

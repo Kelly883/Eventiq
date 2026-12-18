@@ -34,37 +34,55 @@ class PaymentService
 
         $verification = $service->verifyTransaction($reference);
 
-        $rawStatus = (string) data_get($verification, 'data.status', data_get($verification, 'status', ''));
-        $verifiedAmount = (float) data_get($verification, 'data.amount', data_get($verification, 'amount', 0));
+        $verification = is_array($verification) ? $verification : [];
+        $mapped = \App\Features\Checkout\Services\GatewayVerification::status($gateway, $verification);
 
-        // For Paystack, amount is in kobo, need to convert
-        if ($gateway === PaymentGateway::PAYSTACK->value) {
-            $verifiedAmount = $verifiedAmount / 100;
-        }
-
-        $status = match ($rawStatus) {
-            'success', 'successful' => PaymentStatus::SUCCESS,
+        $status = match ($mapped) {
+            'success' => PaymentStatus::SUCCESS,
             'failed' => PaymentStatus::FAILED,
             'abandoned' => PaymentStatus::CANCELLED,
-            default => PaymentStatus::FAILED,
+            default => PaymentStatus::PENDING, // unknown stays pending
         };
 
-        $amountMatches = abs($verifiedAmount - $payment->amount) < 0.01;
-        $currencyMatches = strtoupper((string) data_get($verification, 'data.currency', data_get($verification, 'currency', ''))) === strtoupper($payment->currency);
+        if ($status === PaymentStatus::SUCCESS) {
+            $mismatch = \App\Features\Checkout\Services\GatewayVerification::mismatchReason(
+                $gateway, $verification, $reference,
+                (float) $payment->amount, (string) ($payment->currency ?? 'NGN'), $gateway,
+            );
+            if ($mismatch !== null) {
+                $status = PaymentStatus::PENDING;
+            }
+        }
 
-        if (! $amountMatches || ! $currencyMatches) {
-            $status = PaymentStatus::FAILED;
+        if (in_array($order->status, ['refunded', 'chargeback', 'partially_refunded'], true)) {
+            return $payment->fresh();
         }
 
         $payment->update([
             'status' => $status->value,
             'gateway_response' => $verification,
-            'paid_at' => $status === PaymentStatus::SUCCESS ? now() : null,
+            'gateway_transaction_id' => \App\Features\Checkout\Services\GatewayVerification::transactionId($verification)
+                ?? $payment->gateway_transaction_id,
+            'paid_at' => $status === PaymentStatus::SUCCESS ? now() : $payment->paid_at,
         ]);
 
-        $order->update([
-            'status' => $status === PaymentStatus::SUCCESS ? 'completed' : ($status === PaymentStatus::CANCELLED ? 'abandoned' : 'failed'),
-        ]);
+        if ($status === PaymentStatus::SUCCESS) {
+            if (in_array($order->status, ['expired', 'failed', 'abandoned', 'cancelled'], true)) {
+                $inventory = app(\App\Features\Checkout\Services\TierInventoryReservationService::class);
+                $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
+                if (! $inventory->reReserveOrder($order) || ! $pricing->reReserveOrder($order)) {
+                    return $payment->fresh();
+                }
+            }
+            if ($order->status !== 'completed') {
+                $order->update(['status' => 'completed']);
+            }
+            app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->fulfil($order->fresh());
+        } elseif ($status !== PaymentStatus::PENDING && $order->status === 'pending') {
+            $order->update([
+                'status' => $status === PaymentStatus::CANCELLED ? 'abandoned' : 'failed',
+            ]);
+        }
 
         return $payment->fresh();
     }

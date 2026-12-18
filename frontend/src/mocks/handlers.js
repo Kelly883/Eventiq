@@ -220,7 +220,25 @@ export const handlers = [
   }),
 
   /* --------------------------- cart / checkout -------------------------- */
-  http.post('*/cart/verify', async () => json({ data: { valid: true } })),
+  // Mirrors CartController::verify: {valid, items:[{ticket_tier_id,
+  // quantity, unit_price, line_total}], total, currency}.
+  http.post('*/cart/verify', async ({ request }) => {
+    const body = await request.json().catch(() => ({}))
+    const items = (body?.items || []).map((item) => ({
+      ticket_tier_id: item.ticket_tier_id,
+      event_id: item.event_id ?? null,
+      valid: true,
+      quantity: item.quantity || 1,
+      unit_price: 5000,
+      line_total: 5000 * (item.quantity || 1),
+    }))
+    return json({
+      valid: true,
+      items,
+      total: items.reduce((sum, i) => sum + i.line_total, 0),
+      currency: 'NGN',
+    })
+  }),
   http.post('*/checkout/create-payment-intent', async () => {
     await delay(300)
     const order = db.order.getAll()[0]

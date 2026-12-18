@@ -17,7 +17,7 @@ export interface CartContextValue {
   cart: CartItem[];
   loading: boolean;
   addToCart: (item: CartItem) => Promise<void>;
-  removeFromCart: (id: string | number) => Promise<void>;
+  removeFromCart: (idOrItem: string | number | CartItem) => Promise<void>;
   clearCart: () => Promise<void>;
   syncCart: () => Promise<void>;
   loadCartFromServer: () => Promise<void>;

@@ -34,6 +34,42 @@ class Order extends Model
                 $order->{$order->getKeyName()} = (string) Str::uuid();
             }
         });
+
+        // State-machine backstop: terminal money states cannot be
+        // resurrected by any path (webhook redelivery, expiry job,
+        // saved-method finalize, reconciliation, callback). Refunded /
+        // chargeback orders never leave that state; completed orders may
+        // only move to a refund state; partially-refunded only to full
+        // refund/chargeback. The illegal status change is reverted (other
+        // attributes in the same save still apply) and logged, rather
+        // than throwing into a webhook handler that must ack.
+        static::updating(function (Order $order) {
+            if (! $order->isDirty('status')) {
+                return;
+            }
+            $from = (string) $order->getOriginal('status');
+            $to = (string) $order->status;
+            $allowed = match ($from) {
+                'refunded', 'chargeback' => [],
+                'completed' => ['refunded', 'partially_refunded', 'chargeback'],
+                'partially_refunded' => ['refunded', 'chargeback'],
+                default => null, // unrestricted (incl. late-payment revival)
+            };
+            if ($allowed !== null && ! in_array($to, $allowed, true)) {
+                \Illuminate\Support\Facades\Log::warning('Order: blocked illegal status transition', [
+                    'order_id' => $order->id, 'from' => $from, 'to' => $to,
+                ]);
+                $order->status = $from;
+            }
+        });
+    }
+
+    /** Statuses from which no payment event may revive the order. */
+    public const TERMINAL_STATUSES = ['refunded', 'chargeback'];
+
+    public function isTerminal(): bool
+    {
+        return in_array($this->status, self::TERMINAL_STATUSES, true);
     }
 
     protected $fillable = [

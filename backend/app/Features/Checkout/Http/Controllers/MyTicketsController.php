@@ -45,6 +45,12 @@ class MyTicketsController extends Controller
                 'tickets.event_id',
                 'tickets.ticket_tier_id',
                 'tickets.checked_in',
+                'tickets.checked_in_at',
+                'tickets.order_id',
+                'tickets.qr_code_data',
+                'tickets.refund_status',
+                'tickets.attendee_name',
+                'tickets.attendee_email',
                 'tickets.created_at',
             ])
             ->with([
@@ -86,12 +92,27 @@ class MyTicketsController extends Controller
             'data' => $tickets->map(fn (Ticket $t) => [
                 'id' => $t->id,
                 'ticket_id' => $t->ticket_id,
+                'code' => $t->ticket_id,
+                'order_id' => $t->order_id,
                 'status' => $t->status,
                 'tier_name' => $t->ticketTier->name ?? null,
+                'ticket_tier_id' => $t->ticket_tier_id,
+                'event_id' => $t->event_id,
                 'event_name' => $t->event->title ?? null,
                 'event_start' => $t->event->start_datetime?->toDateTimeString(),
+                'event_end' => $t->event->end_datetime?->toDateTimeString(),
                 'event_venue' => $t->event->venue_name ?? null,
+                'attendee_name' => $t->attendee_name,
+                'attendee_email' => $t->attendee_email,
+                'qr_code_data' => $t->qr_code_data,
+                'qr_code' => $t->qr_code_data,
+                'qr_verify_url' => $t->qrVerifyUrl(),
+                'qr_verification_url' => $t->qrVerifyUrl(),
+                'refund_status' => $t->refund_status,
+                'refund_eligible' => $t->refundEligibility()['eligible'],
+                'refund_eligibility' => $t->refundEligibility(),
                 'checked_in' => (bool) $t->checked_in,
+                'checked_in_at' => $t->checked_in_at?->toDateTimeString(),
                 'created_at' => $t->created_at?->toDateTimeString(),
             ]),
             'meta' => [
@@ -236,7 +257,8 @@ class MyTicketsController extends Controller
     public function ticketDetails(Request $request, string $ticketId)
     {
         $isUuid = Str::isUuid($ticketId);
-        $isTicketCode = (bool) preg_match('/^TKT-[A-Za-z0-9]+$/i', $ticketId);
+        // Issued codes are TCK-<uuid>; legacy TKT- codes still resolve.
+        $isTicketCode = (bool) preg_match('/^(TCK|TKT)-[A-Za-z0-9-]+$/i', $ticketId);
 
         if (!$isUuid && !$isTicketCode) {
             return response()->json([
@@ -256,6 +278,7 @@ class MyTicketsController extends Controller
                 'attendee_name',
                 'attendee_email',
                 'qr_code_data',
+                'refund_status',
                 'checked_in',
                 'checked_in_at',
                 'created_at',
@@ -264,8 +287,13 @@ class MyTicketsController extends Controller
                 'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'venue_address', 'deleted_at']),
                 'ticketTier' => fn ($q) => $q->select(['id', 'name']),
             ])
-            ->where(function ($q) use ($ticketId) {
-                $q->where('id', $ticketId)->orWhere('ticket_id', $ticketId);
+            // Never compare a TCK- code against the uuid PK (Postgres 500).
+            ->where(function ($q) use ($ticketId, $isUuid) {
+                if ($isUuid) {
+                    $q->where('id', $ticketId)->orWhere('ticket_id', $ticketId);
+                } else {
+                    $q->where('ticket_id', $ticketId);
+                }
             })
             ->first();
 
@@ -319,6 +347,13 @@ class MyTicketsController extends Controller
                 'attendee_name' => $ticket->attendee_name,
                 'attendee_email' => $ticket->attendee_email,
                 'qr_code_data' => $ticket->qr_code_data,
+                'qr_code' => $ticket->qr_code_data,
+                'qr_verify_url' => $ticket->qrVerifyUrl(),
+                'qr_verification_url' => $ticket->qrVerifyUrl(),
+                'code' => $ticket->ticket_id,
+                'refund_status' => $ticket->refund_status ?? null,
+                'refund_eligible' => $ticket->refundEligibility()['eligible'],
+                'refund_eligibility' => $ticket->refundEligibility(),
                 'checked_in' => (bool) $ticket->checked_in,
                 'checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
                 'created_at' => $ticket->created_at?->toDateTimeString(),

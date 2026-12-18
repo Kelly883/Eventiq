@@ -49,6 +49,26 @@ function isAuthenticationRequest(url?: string): boolean {
   return Boolean(url?.includes('/auth/'));
 }
 
+/**
+ * Whether a 401 should be treated as a session expiry (modal + redirect
+ * to login). It must NOT when:
+ *  - the request opted out (`skipSessionExpired`), e.g. guest cart verify;
+ *  - it is an auth endpoint (expected 401 for guests/bad credentials);
+ *  - there is no auth token: a guest was never signed in, so nothing
+ *    expired. This was the guest-cart crash path — a guest's
+ *    POST /cart/verify 401 dispatched 'session-expired', whose handler
+ *    re-dispatched it, recursing until the tab died.
+ */
+export function shouldDispatchSessionExpired(
+  config: { url?: string; skipSessionExpired?: boolean } | undefined | null,
+  hasToken: boolean,
+): boolean {
+  if (!hasToken) return false;
+  if (config?.skipSessionExpired) return false;
+  if (isAuthenticationRequest(config?.url)) return false;
+  return true;
+}
+
 const rawBaseURL = (
   ((import.meta as unknown) as { env: Env }).env.VITE_API_BASE_URL ?? 'http://localhost:8000/api'
 ).replace(/\/+$/, '');
@@ -143,12 +163,18 @@ api.interceptors.response.use(
   async (error: AxiosError) => {
     const originalConfig = error.config as InternalAxiosRequestConfig & {
       _retry?: boolean;
+      skipSessionExpired?: boolean;
     };
 
     // Authentication endpoints deliberately return 401 for guests and invalid
     // credentials. Treating those expected responses as a session expiry makes
-    // the login page flash a misleading toast on every fresh visit.
-    if (error.response?.status === 401 && isAuthenticationRequest(originalConfig?.url)) {
+    // the login page flash a misleading toast on every fresh visit. The same
+    // applies to any guest request (no token — nothing to expire, e.g. guest
+    // cart verify) and to requests that explicitly opt out.
+    if (
+      error.response?.status === 401 &&
+      !shouldDispatchSessionExpired(originalConfig, Boolean(getAuthToken()))
+    ) {
       return Promise.reject(error);
     }
 
@@ -211,7 +237,10 @@ api.interceptors.response.use(
 
     // CSRF refresh failed - session is truly expired
     // Clear the dead token from both stores and notify AuthContext/router.
-    if (typeof window !== 'undefined') {
+    if (
+      typeof window !== 'undefined' &&
+      shouldDispatchSessionExpired(originalConfig, Boolean(getAuthToken()))
+    ) {
       clearAuthToken();
       window.dispatchEvent(new CustomEvent('session-expired', {
         detail: { reason: 'csrf-refresh-failed' }

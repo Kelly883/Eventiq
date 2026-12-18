@@ -41,12 +41,17 @@ class OrderItem extends Model
         // early-bird/base) and whether it currently holds a quantity
         // reservation against that window.
         'pricing_window_id', 'pricing_window_reserved',
+        // Tier-inventory reservation: sold_count was atomically
+        // incremented at order creation and is released exactly once
+        // on terminal non-paid / full-refund transitions.
+        'inventory_reserved',
     ];
 
     protected $casts = [
         'unit_price' => 'decimal:2',
         'quantity' => 'integer',
         'pricing_window_reserved' => 'boolean',
+        'inventory_reserved' => 'boolean',
     ];
 
     public function order(): BelongsTo

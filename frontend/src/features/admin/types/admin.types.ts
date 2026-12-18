@@ -22,6 +22,8 @@ export type PaymentStatus =
   | 'partially_refunded'
   | 'expired'
   | 'reversed'
+  | 'abandoned'
+  | 'charged_back'
   | 'refund_pending'
   | 'refund_failed'
   | 'cancelled';

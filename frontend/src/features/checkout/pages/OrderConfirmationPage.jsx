@@ -1,44 +1,95 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
-import { api } from '../../../lib/api';
-import { useAuthContext } from '../../../features/auth/context/AuthContext';
+import { useCartContext } from '../context/CartContext';
+import { checkoutService } from '../services/checkoutService';
+import { normalizeOrder } from '../utils/checkoutFlow';
 import { OrderConfirmationSkeleton } from '../components/Skeletons';
 import OrderConfirmation from '../components/OrderConfirmation';
+
+const POLL_INTERVAL_MS = 3000;
+const POLL_TIMEOUT_MS = 120000;
 
 const OrderConfirmationPage = () => {
   const { orderId } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuthContext();
+  const { clearCart } = useCartContext();
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState(null);
+  const [pollTimedOut, setPollTimedOut] = useState(false);
+  const pollStartedRef = useRef(null);
+  const clearedForRef = useRef(null);
 
-  // Fetch order details on mount
-  useEffect(() => {
-    async function fetchOrder() {
-      if (!orderId) {
-        setError('Order ID not specified');
-        setLoading(false);
-        return;
+  const fetchOrder = useCallback(async () => {
+    if (!orderId) {
+      setError('Order ID not specified');
+      setLoading(false);
+      return null;
+    }
+    try {
+      const body = await checkoutService.getOrder(orderId);
+      const normalized = normalizeOrder(body);
+      if (!normalized) {
+        // An empty/fake order body must never render as a success.
+        setError('Order not found');
+        return null;
       }
-
-      setLoading(true);
+      setOrder(normalized);
       setError(null);
-
-      try {
-        const res = await api.get(`/orders/${orderId}`);
-        setOrder(res.data.data || null);
-      } catch (err) {
-        const status = err?.response?.status;
-        setError(
-          status === 404 ? 'Order not found' : status === 403 ? 'Permission denied' : 'Failed to load order'
-        );
+      if (normalized.normalizedStatus === 'success' && clearedForRef.current !== normalized.id) {
+        clearedForRef.current = normalized.id;
+        void clearCart();
       }
+      return normalized;
+    } catch (err) {
+      const status = err?.response?.status;
+      setError(
+        status === 404
+          ? 'Order not found'
+          : status === 403
+            ? 'Permission denied'
+            : status === 401
+              ? 'Your session expired. Sign in to view this order.'
+              : 'Failed to load order',
+      );
+      return null;
+    } finally {
       setLoading(false);
     }
+  }, [orderId, clearCart]);
 
-    fetchOrder();
-  }, [orderId, user]);
+  useEffect(() => {
+    pollStartedRef.current = Date.now();
+    void fetchOrder();
+  }, [fetchOrder]);
+
+  // Poll while pending until a terminal status or the timeout, after
+  // which a manual "Check payment status" remains available.
+  useEffect(() => {
+    if (!order || order.normalizedStatus !== 'pending' || pollTimedOut) return undefined;
+    if (!pollStartedRef.current) pollStartedRef.current = Date.now();
+    const interval = window.setInterval(() => {
+      if (Date.now() - pollStartedRef.current > POLL_TIMEOUT_MS) {
+        setPollTimedOut(true);
+        window.clearInterval(interval);
+        return;
+      }
+      void fetchOrder();
+    }, POLL_INTERVAL_MS);
+    return () => window.clearInterval(interval);
+  }, [order, pollTimedOut, fetchOrder]);
+
+  const handleCheckStatus = useCallback(async () => {
+    setChecking(true);
+    setPollTimedOut(false);
+    pollStartedRef.current = Date.now();
+    try {
+      await fetchOrder();
+    } finally {
+      setChecking(false);
+    }
+  }, [fetchOrder]);
 
   const handleContinueShopping = useCallback(() => navigate('/events'), [navigate]);
   const handleViewTickets = useCallback(() => navigate('/my-tickets'), [navigate]);
@@ -47,52 +98,54 @@ const OrderConfirmationPage = () => {
     return <OrderConfirmationSkeleton />;
   }
 
-  if (error) {
+  if (error || !order) {
     return (
       <div className="min-h-screen bg-slate-50 p-6 md:p-10">
         <div className="mx-auto max-w-3xl bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
           <h2 className="text-xl font-bold text-slate-900 mb-2">Unable to Load Order</h2>
-          <p className="text-slate-500 mb-4">{error}</p>
-          <button
-            onClick={() => navigate('/events')}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium shadow-sm hover:bg-indigo-700 transition-colors"
-          >
-            ← Back to Events
-          </button>
+          <p className="text-slate-500 mb-4">{error || 'We could not find this order.'}</p>
+          <div className="flex flex-wrap gap-3">
+            <button
+              onClick={() => void handleCheckStatus()}
+              disabled={checking}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium shadow-sm hover:bg-indigo-700 transition-colors disabled:opacity-60"
+            >
+              {checking ? 'Checking…' : 'Check again'}
+            </button>
+            <Link
+              to="/my-tickets"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+            >
+              View my tickets
+            </Link>
+            <button
+              onClick={() => navigate('/events')}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+            >
+              ← Back to Events
+            </button>
+          </div>
         </div>
       </div>
     );
   }
-
-  if (!order) {
-    return (
-      <div className="min-h-screen bg-slate-50 p-6 md:p-10">
-        <div className="mx-auto max-w-3xl bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
-          <h2 className="text-xl font-bold text-slate-900 mb-2">Order Not Found</h2>
-          <p className="text-slate-500 mb-4">We could not find this order.</p>
-          <button
-            onClick={() => navigate('/events')}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium shadow-sm hover:bg-indigo-700 transition-colors"
-          >
-            ← Back to Events
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  const status = order.status === 'completed' ? 'success' : order.status === 'failed' ? 'failed' : 'pending';
 
   return (
     <div className="min-h-screen bg-slate-50 p-6 md:p-10">
       <div className="mx-auto max-w-2xl">
         <OrderConfirmation
-          orderId={order.id}
-          total={Number(order.total_amount ?? 0)}
-          currency={order.currency || 'USD'}
-          status={status}
+          orderId={String(order.id)}
+          total={order.total ?? 0}
+          currency={order.currency || 'NGN'}
+          status={order.normalizedStatus}
+          items={order.items}
+          tickets={order.tickets}
+          ticketCount={order.ticketCount}
           onContinueShopping={handleContinueShopping}
           onViewTickets={handleViewTickets}
+          onCheckStatus={handleCheckStatus}
+          checkingStatus={checking}
+          pollTimedOut={pollTimedOut}
         />
       </div>
     </div>

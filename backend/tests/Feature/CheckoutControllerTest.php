@@ -49,15 +49,17 @@ class CheckoutControllerTest extends TestCase
         ]);
     }
 
-    public function test_cart_verify_requires_authentication(): void
+    public function test_cart_verify_is_guest_safe(): void
     {
+        // Guests may price a cart before creating an account; an unknown
+        // tier is a 422 validation result, not a 401.
         $response = $this->postJson('/api/cart/verify', [
             'items' => [
                 ['ticket_tier_id' => 1, 'quantity' => 1],
             ],
         ]);
 
-        $response->assertUnauthorized();
+        $response->assertStatus(422)->assertJsonPath('valid', false);
     }
 
     public function test_create_payment_intent_requires_authentication(): void

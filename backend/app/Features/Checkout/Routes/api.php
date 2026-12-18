@@ -16,10 +16,16 @@ use Illuminate\Support\Facades\Route;
 // exhaustion from spoofed requests.
 Route::post('/webhooks/payment-provider', [WebhookController::class, 'handle'])->middleware('throttle:webhooks');
 
+// Cart verification is guest-safe: buyers price a cart before creating
+// an account. It returns only server-priced lines for the caller's own
+// cart (no account data), is throttled, and uses the user when a bearer
+// token happens to be present (max_per_customer held-ticket counting).
+Route::post('/cart/verify', [CartController::class, 'verify'])
+    ->middleware(['bearer.optional', 'throttle:60,1']);
+
 Route::middleware('bearer')->group(function () {
     Route::get('/cart', [CartController::class, 'index']);
     Route::put('/cart', [CartController::class, 'update']);
-    Route::post('/cart/verify', [CartController::class, 'verify']);
     Route::post('/checkout/create-payment-intent', [CheckoutController::class, 'createPaymentIntent']);
         Route::get('/orders/{orderId}', [OrderController::class, 'show']);
     Route::get('/my-tickets', [MyTicketsController::class, 'index']);
@@ -30,9 +36,9 @@ Route::middleware('bearer')->group(function () {
     // route would collide with /tickets/{identifier} above.
     Route::get('/tickets', [TicketController::class, 'index']);
     Route::get('/tickets/{identifier}', [TicketController::class, 'show']);
-    Route::post('/tickets/{identifier}/resend-email', [TicketController::class, 'resend']);
-    Route::post('/tickets/{identifier}/resend-sms', [TicketController::class, 'resend']);
-    Route::post('/tickets/{identifier}/resend-dashboard', [TicketController::class, 'resend']);
+    Route::post('/tickets/{identifier}/resend-email', [TicketController::class, 'resendEmail']);
+    Route::post('/tickets/{identifier}/resend-sms', [TicketController::class, 'resendSms']);
+    Route::post('/tickets/{identifier}/resend-dashboard', [TicketController::class, 'resendDashboard']);
     Route::post('/tickets/{identifier}/wallet-pass', [TicketController::class, 'walletPass']);
     Route::get('/tickets/{identifier}/wallet-pass/download', [TicketController::class, 'downloadWalletPass']);
 });

@@ -388,7 +388,7 @@ class PricingWindowCheckoutTest extends TestCase
         $paystack->shouldReceive('verifyTransaction')->with($reference)->andReturn(
             ['status' => 'failed', 'id' => 'trx_1'],
             ['status' => 'failed', 'id' => 'trx_1'],
-            ['status' => 'success', 'id' => 'trx_1', 'amount' => 1200000], // 2 x 6000 in kobo
+            ['status' => 'success', 'id' => 'trx_1', 'amount' => 1200000, 'reference' => $reference, 'currency' => 'NGN'], // 2 x 6000 in kobo
         );
         $this->app->instance(PaystackService::class, $paystack);
 
@@ -416,7 +416,7 @@ class PricingWindowCheckoutTest extends TestCase
         $paystack = Mockery::mock(PaystackService::class);
         $paystack->shouldReceive('verifyWebhookSignature')->andReturn(true);
         $paystack->shouldReceive('verifyTransaction')->with($reference)
-            ->andReturn(['status' => 'success', 'id' => 'trx_2', 'amount' => 1200000]);
+            ->andReturn(['status' => 'success', 'id' => 'trx_2', 'amount' => 1200000, 'reference' => $reference, 'currency' => 'NGN']);
         $this->app->instance(PaystackService::class, $paystack);
 
         $this->webhook($reference, 'evt_paid');

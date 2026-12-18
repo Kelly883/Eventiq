@@ -1,7 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { checkoutService } from '../services/checkoutService';
-
-const CART_STORAGE_KEY = 'cart';
+import { useAuthContext } from '../../auth/context/AuthContext';
+import { hasAuthToken } from '../../auth/services/authTokenStorage';
+import { CART_STORAGE_KEY, clearIdempotencyKey } from '../utils/checkoutFlow';
 
 const CartContext = createContext({
   cart: [],
@@ -43,10 +44,12 @@ const mergeCartItem = (cart, item) => {
 };
 
 export const CartProvider = ({ children }) => {
+  const { user } = useAuthContext() || {};
   const [cart, setCart] = useState(readCart);
   const [loading, setLoading] = useState(false);
   const cartRef = useRef(cart);
   cartRef.current = cart;
+  const prevUserIdRef = useRef(null);
 
   // Persist cart to localStorage on every change. This is what lets a
   // guest add tickets, sign in (checkout is auth-gated), and land back on
@@ -56,6 +59,10 @@ export const CartProvider = ({ children }) => {
   }, [cart]);
 
   const persistToServer = useCallback(async (nextCart) => {
+    // Server cart is per authenticated user. Guests keep the cart in
+    // localStorage only — syncing as a guest just 401s (and must never
+    // look like a session expiry).
+    if (!hasAuthToken()) return;
     try {
       await checkoutService.saveCart(nextCart);
     } catch {
@@ -75,18 +82,20 @@ export const CartProvider = ({ children }) => {
   );
 
   const loadCartFromServer = useCallback(async () => {
+    if (!hasAuthToken()) return;
     setLoading(true);
     try {
       const serverCart = await checkoutService.getCart();
       const rows = Array.isArray(serverCart) ? serverCart : serverCart?.data;
-      if (Array.isArray(rows) && rows.length > 0) {
+      if (cartRef.current.length > 0) {
+        // A guest cart built before signing in is the buyer's most
+        // recent intent: preserve it and push it up, rather than
+        // letting a stale server cart overwrite (or merge-double) it.
+        await persistToServer(cartRef.current);
+      } else if (Array.isArray(rows) && rows.length > 0) {
         cartRef.current = rows;
         setCart(rows);
         localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(rows));
-      } else if (cartRef.current.length > 0) {
-        // Empty server cart must not wipe tickets a guest added before
-        // signing in; push the local cart up instead.
-        await persistToServer(cartRef.current);
       }
     } catch {
       // Fall back to localStorage cart if the server is unreachable.
@@ -97,6 +106,35 @@ export const CartProvider = ({ children }) => {
       setLoading(false);
     }
   }, [persistToServer]);
+
+  // Guest -> login: preserve the local cart and reconcile with the
+  // server copy. (Logout clears the cart via 'eventiq:cart-cleared'
+  // from AuthContext; session expiry deliberately does not.)
+  useEffect(() => {
+    const userId = user?.id ?? null;
+    const prevUserId = prevUserIdRef.current;
+    prevUserIdRef.current = userId;
+    if (userId && userId !== prevUserId) {
+      void loadCartFromServer();
+    }
+  }, [user?.id, loadCartFromServer]);
+
+  // Explicit logout (this tab or another): drop the in-memory cart so
+  // the next user does not inherit it. Storage is already cleared by
+  // AuthContext; do not re-sync to the server (token is gone).
+  useEffect(() => {
+    const handleCartCleared = () => {
+      cartRef.current = [];
+      setCart([]);
+      try {
+        localStorage.setItem(CART_STORAGE_KEY, '[]');
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('eventiq:cart-cleared', handleCartCleared);
+    return () => window.removeEventListener('eventiq:cart-cleared', handleCartCleared);
+  }, []);
 
   const syncCart = useCallback(async () => {
     setLoading(true);
@@ -115,13 +153,31 @@ export const CartProvider = ({ children }) => {
   );
 
   const removeFromCart = useCallback(
-    async (id) => {
-      applyCart(cartRef.current.filter((item) => item.id !== id));
+    async (idOrItem) => {
+      // Accept a cart line (preferred) or a bare id. Lines restored
+      // from the server may have no id — match those by event+tier so
+      // removing one line never removes every id-less line.
+      const matches = (item) => {
+        if (idOrItem && typeof idOrItem === 'object') {
+          if (idOrItem.id != null && item.id != null) return item.id === idOrItem.id;
+          return (
+            String(item.event_id ?? item.eventId ?? '') ===
+              String(idOrItem.event_id ?? idOrItem.eventId ?? '') &&
+            String(item.ticket_tier_id ?? item.ticketTierId ?? '') ===
+              String(idOrItem.ticket_tier_id ?? idOrItem.ticketTierId ?? '')
+          );
+        }
+        return item.id === idOrItem;
+      };
+      applyCart(cartRef.current.filter((item) => !matches(item)));
     },
     [applyCart],
   );
 
   const clearCart = useCallback(async () => {
+    // A completed purchase ends the checkout attempt: the next cart
+    // must mint a fresh idempotency key.
+    clearIdempotencyKey();
     applyCart([]);
   }, [applyCart]);
 

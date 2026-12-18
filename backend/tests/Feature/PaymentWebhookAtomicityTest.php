@@ -104,7 +104,7 @@ class PaymentWebhookAtomicityTest extends TestCase
 
         $flutterwave = Mockery::mock(FlutterwaveService::class);
         $flutterwave->shouldReceive('verifyTransaction')
-            ->with('ref_txn_flutterwave')
+            ->with('flw_evt_001')
             ->andReturn([
                 'data' => [
                     'id' => 'flw_evt_001',

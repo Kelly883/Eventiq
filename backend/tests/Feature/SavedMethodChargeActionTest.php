@@ -208,7 +208,7 @@ class SavedMethodChargeActionTest extends TestCase
     {
         Http::fake(['api.flutterwave.com/v3/transactions/verify_by_reference*' => Http::response([
             'status' => 'success', 'message' => 'ok',
-            'data' => ['id' => 92, 'status' => 'successful', 'amount' => 5000, 'currency' => 'NGN',
+            'data' => ['id' => 92, 'status' => 'successful', 'amount' => 5000, 'currency' => 'NGN', 'tx_ref' => 'flw_reconcile_1',
                 'card' => ['token' => 'flw_secret_token']],
         ])]);
         $user = User::factory()->create();

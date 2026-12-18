@@ -43,29 +43,51 @@ class ProcessPaystackWebhookJob implements ShouldQueue
             return;
         }
 
-        if (in_array($payment->status, ['success', 'failed', 'cancelled', 'refunded'], true)) {
+        $paymentStatus = $payment->status?->value ?? (string) $payment->status;
+        if (in_array($paymentStatus, ['success', 'refunded', 'partially_refunded', 'charged_back'], true)) {
+            $existingOrder = $payment->order_id ? Order::find($payment->order_id) : null;
+            if ($existingOrder && $existingOrder->status === 'completed') {
+                app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->healIfNeeded($existingOrder);
+            }
+            return;
+        }
+        $order = $payment->order_id ? Order::find($payment->order_id) : null;
+        if ($order && in_array($order->status, ['refunded', 'chargeback', 'partially_refunded'], true)) {
+            return;
+        }
+        if ($order && $order->payment_gateway && strtolower((string) $order->payment_gateway) !== 'paystack') {
+            Log::warning('ProcessPaystackWebhookJob gateway mismatch for order', ['order_id' => $order->id]);
             return;
         }
 
         try {
             $verification = $paystack->verifyTransaction($reference);
+            $verification = is_array($verification) ? $verification : [];
         } catch (\Throwable $e) {
             Log::error('ProcessPaystackWebhookJob verification failed: ' . $e->getMessage(), ['reference' => $reference]);
             return;
         }
 
-        $rawStatus = (string) data_get($verification, 'data.status', data_get($verification, 'status', ''));
+        $rawStatus = (string) data_get(\App\Features\Checkout\Services\GatewayVerification::data($verification), 'status', '');
+        $status = \App\Features\Checkout\Services\GatewayVerification::status('paystack', $verification);
 
-        $status = match ($rawStatus) {
-            'success' => 'success',
-            'failed' => 'failed',
-            'abandoned' => 'abandoned',
-            default => 'failed',
-        };
+        if ($status === 'success') {
+            $mismatch = \App\Features\Checkout\Services\GatewayVerification::mismatchReason(
+                'paystack', $verification, $reference,
+                (float) $payment->amount, (string) ($payment->currency ?? 'NGN'), 'paystack',
+            );
+            if ($mismatch !== null) {
+                Log::error('ProcessPaystackWebhookJob verification mismatch: ' . $mismatch, ['reference' => $reference]);
+                return;
+            }
+        }
 
         $payment->update([
             'status' => $status,
             'gateway_response' => $verification,
+            'gateway_transaction_id' => \App\Features\Checkout\Services\GatewayVerification::transactionId($verification)
+                ?? $payment->gateway_transaction_id,
+            'paid_at' => $status === 'success' ? ($payment->paid_at ?? now()) : $payment->paid_at,
             'webhook_event_id' => $webhookEventId,
         ]);
 
@@ -135,12 +157,36 @@ class ProcessPaystackWebhookJob implements ShouldQueue
             ]);
         }
 
-        Order::query()->whereKey($payment->order_id)->update([
-            'status' => $status === 'success' ? 'completed' : ($status === 'abandoned' ? 'abandoned' : 'failed'),
-        ]);
+        if ($order) {
+            DB::transaction(function () use ($order, $status) {
+                $locked = Order::whereKey($order->id)->lockForUpdate()->first() ?? $order;
+                if (in_array($locked->status, ['refunded', 'chargeback', 'partially_refunded'], true)) {
+                    return;
+                }
+                if ($status === 'success') {
+                    if (in_array($locked->status, ['expired', 'failed', 'abandoned', 'cancelled'], true)) {
+                        $inventory = app(\App\Features\Checkout\Services\TierInventoryReservationService::class);
+                        $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
+                        if (! $inventory->reReserveOrder($locked) || ! $pricing->reReserveOrder($locked)) {
+                            Log::error('Webhook job: late payment inventory exhausted, manual refund required', ['order_id' => $locked->id]);
+                            return;
+                        }
+                    }
+                    if ($locked->status !== 'completed') {
+                        $locked->update(['status' => 'completed']);
+                    }
+                    app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->fulfil($locked->fresh());
+                } elseif ($status !== 'pending' && $locked->status === 'pending') {
+                    $locked->update(['status' => $status === 'abandoned' ? 'abandoned' : 'failed']);
+                }
+            });
+        }
 
         if ($status === 'success') {
             $order = Order::find($payment->order_id);
+            if (! $order || $order->status !== 'completed') {
+                return;
+            }
             if ($order?->save_payment_method && $order->user) {
                 app(\App\Features\Payment\Services\PaymentMethodCaptureService::class)
                     ->capture($order->user, 'paystack', $verification);

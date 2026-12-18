@@ -1,8 +1,10 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { useParams, useNavigate, Navigate, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ticketKeys } from '../../../lib/queryKeys';
 import { api } from '../../../lib/api';
+import QRCodeDisplay from '../components/QRCodeDisplay';
+import { normalizeTicket, formatEventDate } from '../../checkout/utils/checkoutFlow';
 
 const TicketDetailPage = () => {
   const { ticketId } = useParams();
@@ -74,40 +76,49 @@ const TicketDetailPage = () => {
     );
   }
 
-  const { id, code, status, createdAt, events, ...rest } = data;
+  const ticket = normalizeTicket(data);
+  const eventDate = formatEventDate(ticket.eventStart);
 
   return (
     <div className="py-6 px-4 bg-white rounded-xl border border-slate-200">
       <div className="mb-4">
         <p className="text-xl font-bold text-slate-800">
-          Ticket #{id}
+          {ticket.eventTitle || 'Event ticket'}
         </p>
-        <p className="text-sm text-slate-500">
-          Code: {code}
-        </p>
+        {ticket.tierName && <p className="text-sm text-slate-500">{ticket.tierName}</p>}
+        {ticket.code && <p className="text-sm text-slate-500">Code: {ticket.code}</p>}
       </div>
 
+      <div className="mb-6 space-y-1">
+        {eventDate && <p className="text-sm text-slate-500">When: {eventDate}</p>}
+        {ticket.eventVenue && <p className="text-sm text-slate-500">Where: {ticket.eventVenue}</p>}
+        {ticket.attendeeName && <p className="text-sm text-slate-500">Attendee: {ticket.attendeeName}</p>}
+        {ticket.attendeeEmail && <p className="text-sm text-slate-500">Email: {ticket.attendeeEmail}</p>}
+        <p className="text-sm text-slate-500">
+          Status: {ticket.checkedIn ? 'Checked in' : ticket.status || 'Unknown'}
+          {ticket.checkedInAt ? ` (${formatEventDate(ticket.checkedInAt) || ticket.checkedInAt})` : ''}
+        </p>
+        {ticket.createdAt && (
+          <p className="text-sm text-slate-500">
+            Purchased: {new Date(ticket.createdAt).toLocaleDateString()}
+          </p>
+        )}
+      </div>
+
+      {/* QR encodes the backend verify URL when provided, otherwise the
+          exact qr_code_data check-in matches on. Never the raw id. */}
       <div className="mb-6">
-        <p className="text-sm text-slate-500">
-          Status: {status}
-        </p>
-        <p className="text-sm text-slate-500">
-          Created: {createdAt ? new Date(createdAt).toLocaleDateString() : 'N/A'}
-        </p>
+        <QRCodeDisplay value={ticket.qrValue} label={`Ticket ${ticket.code || ticket.id} QR code`} />
+        {!ticket.qrValue && ticket.code && (
+          <p className="text-sm text-slate-500 mt-2">
+            Show code <strong>{ticket.code}</strong> at the door.
+          </p>
+        )}
       </div>
 
-      <div>
-        <p className="text-sm text-slate-500">
-          Events: {events?.length || 0}{' '}
-          {(events?.length || 0) > 1 && (
-            <small>
-              ({events.length} activities)
-            </small>
-          )}
-        </p>
-      </div>
-
-      {data?.refundRequestId ? (
+      {/* Refund only when eligible; transfer has no backend endpoint,
+          so no transfer action is offered. */}
+      {ticket.refundRequestId || ticket.refundStatus ? (
         <div className="mt-6 pt-4 border-t border-slate-100">
           <Link
             to={`/my-tickets/${ticketId}/refund-status`}
@@ -116,7 +127,7 @@ const TicketDetailPage = () => {
             View Refund Status
           </Link>
         </div>
-      ) : (
+      ) : ticket.refundEligible ? (
         <div className="mt-6 pt-4 border-t border-slate-100">
           <button
             onClick={() => navigate(`/my-tickets/${ticketId}/refund-request`)}
@@ -125,7 +136,7 @@ const TicketDetailPage = () => {
             Request Refund
           </button>
         </div>
-      )}
+      ) : null}
     </div>
   );
 };

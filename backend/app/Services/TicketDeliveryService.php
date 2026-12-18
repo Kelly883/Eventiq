@@ -91,7 +91,7 @@ class TicketDeliveryService
      * just id + timestamps in this repo's migration) - logs and reports
      * unchecked rather than silently writing nothing or crashing.
      */
-    public function sendViaDashboard(int $userId, string $ticketReference, array $payload = []): array
+    public function sendViaDashboard(string|int $userId, string $ticketReference, array $payload = []): array
     {
         if (! Schema::hasTable('delivery_events') || ! Schema::hasColumn('delivery_events', 'user_id')) {
             Log::warning('TicketDeliveryService::sendViaDashboard skipped - delivery_events table/columns not available yet.', [
@@ -119,13 +119,15 @@ class TicketDeliveryService
     public function send(string $channel, array $data): array
     {
         return match ($channel) {
-            'email' => ['sent' => $this->sendViaEmail(
+            'email' => ['sent' => ! empty($data['to']) && $this->sendViaEmail(
                 $data['to'],
                 $data['subject'] ?? 'Your ticket',
                 $data['body'] ?? '',
                 $data['attachment_path'] ?? null,
             )],
-            'sms' => $this->sendViaSms($data['to'], $data['message'] ?? ''),
+            'sms' => empty($data['to'])
+                ? ['sent' => false, 'reason' => 'no_phone_number']
+                : $this->sendViaSms($data['to'], $data['message'] ?? ''),
             'dashboard' => $this->sendViaDashboard($data['user_id'], $data['ticket_reference'], $data['payload'] ?? []),
             default => throw new \InvalidArgumentException("Unknown delivery channel: {$channel}"),
         };

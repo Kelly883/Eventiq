@@ -8,7 +8,26 @@ interface OrderConfirmationProps {
   status: 'success' | 'failed' | 'pending';
   onContinueShopping: () => void;
   onViewTickets: () => void;
-  items?: { tierName: string; quantity: number }[];
+  items?: {
+    id?: string | number;
+    tierName?: string | null;
+    eventTitle?: string | null;
+    quantity: number;
+    unitPrice?: number | null;
+    lineTotal?: number | null;
+  }[];
+  tickets?: {
+    id?: string | number | null;
+    code?: string | null;
+    tierName?: string | null;
+    eventTitle?: string | null;
+    status?: string | null;
+  }[];
+  ticketCount?: number | null;
+  /** Manual status re-check while pending (polling timeout path). */
+  onCheckStatus?: () => void;
+  checkingStatus?: boolean;
+  pollTimedOut?: boolean;
 }
 
 export default function OrderConfirmation({
@@ -18,6 +37,12 @@ export default function OrderConfirmation({
   status = 'success',
   onContinueShopping,
   onViewTickets,
+  items,
+  tickets,
+  ticketCount,
+  onCheckStatus,
+  checkingStatus = false,
+  pollTimedOut = false,
 }: OrderConfirmationProps) {
   const formattedTotal = formatCurrency(total, currency);
   const succeeded = status === 'success';
@@ -57,11 +82,60 @@ export default function OrderConfirmation({
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
                 </svg>
               </div>
-              <h2 className="text-2xl font-bold text-slate-900 mb-2">Order received</h2>
+              <h2 className="text-2xl font-bold text-slate-900 mb-2">Payment pending</h2>
               <p className="text-slate-600 mb-6">
-                We're processing your payment. We'll email you once it's confirmed.
+                {pollTimedOut
+                  ? 'Automatic checking timed out, but your payment may still complete. Check the status below — please do not pay again.'
+                  : "We're confirming your payment with the provider. This page updates automatically — please do not pay again while it is pending."}
               </p>
             </>
+          )}
+
+          {items && items.length > 0 && (
+            <div className="text-left bg-slate-50 rounded-xl border border-slate-100 p-4 mb-4">
+              <h3 className="text-sm font-bold text-slate-900 mb-2">Order items</h3>
+              <ul className="space-y-1">
+                {items.map((item, idx) => (
+                  <li key={item.id ?? idx} className="flex justify-between text-sm">
+                    <span className="text-slate-700">
+                      {item.quantity}x {item.tierName || 'Ticket'}
+                      {item.eventTitle ? ` — ${item.eventTitle}` : ''}
+                    </span>
+                    {(item.lineTotal != null || item.unitPrice != null) && (
+                      <span className="text-slate-900 tabular-nums">
+                        {formatCurrency(item.lineTotal ?? (item.unitPrice ?? 0) * item.quantity, currency)}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {((tickets && tickets.length > 0) || (ticketCount != null && ticketCount > 0)) && (
+            <div className="text-left bg-slate-50 rounded-xl border border-slate-100 p-4 mb-4">
+              <h3 className="text-sm font-bold text-slate-900 mb-2">
+                Tickets{ticketCount != null ? ` (${ticketCount})` : ''}
+              </h3>
+              {tickets && tickets.length > 0 ? (
+                <ul className="space-y-1">
+                  {tickets.map((ticket, idx) => (
+                    <li key={ticket.id ?? idx} className="flex justify-between text-sm">
+                      <span className="text-slate-700">
+                        {ticket.tierName || 'Ticket'}
+                        {ticket.eventTitle ? ` — ${ticket.eventTitle}` : ''}
+                        {ticket.code ? ` · ${ticket.code}` : ''}
+                      </span>
+                      {ticket.status && <span className="text-slate-500 capitalize">{ticket.status}</span>}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-slate-600">
+                  {succeeded ? 'Your tickets are ready in My Tickets.' : 'Tickets will appear here once payment is confirmed.'}
+                </p>
+              )}
+            </div>
           )}
 
           <div className="bg-slate-50 rounded-xl border border-slate-100 p-4 mb-8">
@@ -85,13 +159,26 @@ export default function OrderConfirmation({
                 View tickets
               </button>
             )}
-            <button
-              type="button"
-              onClick={onContinueShopping}
-              className="flex-1 px-5 py-3 rounded-xl font-semibold text-indigo-600 bg-white border border-indigo-600 hover:bg-indigo-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-colors"
-            >
-              {succeeded ? 'Continue shopping' : 'Try again'}
-            </button>
+            {status === 'pending' ? (
+              onCheckStatus && (
+                <button
+                  type="button"
+                  onClick={onCheckStatus}
+                  disabled={checkingStatus}
+                  className="flex-1 px-5 py-3 rounded-xl font-semibold text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-colors disabled:opacity-60"
+                >
+                  {checkingStatus ? 'Checking…' : 'Check payment status'}
+                </button>
+              )
+            ) : (
+              <button
+                type="button"
+                onClick={onContinueShopping}
+                className="flex-1 px-5 py-3 rounded-xl font-semibold text-indigo-600 bg-white border border-indigo-600 hover:bg-indigo-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-colors"
+              >
+                {succeeded ? 'Continue shopping' : 'Try again'}
+              </button>
+            )}
           </div>
         </div>
       </div>

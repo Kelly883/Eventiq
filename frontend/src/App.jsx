@@ -259,9 +259,19 @@ function App() {
   // Session modal state — shows a proper modal overlay when session expires
   const [sessionModal, setSessionModal] = useState({ isOpen: false, title: '', message: '', type: 'warning' });
 
-  // Listen for session-expired events from AuthContext/api interceptors
+  // Listen for session-expired events from the api interceptor. Only
+  // show the modal if this tab actually had a signed-in user — a guest
+  // (e.g. verifying a cart) has no session to expire and must not be
+  // interrupted. AuthContext may clear `user` before this listener
+  // runs, so track "was logged in" in a ref.
+  const wasLoggedInRef = useRef(false);
+  useEffect(() => {
+    if (user) wasLoggedInRef.current = true;
+  }, [user]);
   useEffect(() => {
     const handleSessionExpired = () => {
+      if (!wasLoggedInRef.current) return;
+      wasLoggedInRef.current = false;
       setSessionModal({
         isOpen: true,
         title: 'Session Expired',
@@ -288,6 +298,14 @@ function App() {
       window.removeEventListener('session-extended', handleSessionExtended);
     };
   }, []);
+
+  // The expiry redirect lands on /login; don't leave the modal sitting
+  // over the login form (the return path is already in router state).
+  useEffect(() => {
+    if (isAuthPage) {
+      setSessionModal((prev) => (prev.isOpen ? { ...prev, isOpen: false } : prev));
+    }
+  }, [isAuthPage]);
 
   // Show banner when deep-link recovery is active — not on the homepage itself
   const recoveryPath = normalizeFromPath(location.state?.from);
@@ -333,7 +351,7 @@ function App() {
         primaryActionLabel={sessionModal.type === 'warning' ? 'Sign in' : undefined}
         onPrimaryAction={sessionModal.type === 'warning' ? () => {
           setSessionModal((prev) => ({ ...prev, isOpen: false }));
-          navigate('/login', { replace: true });
+          navigate('/login', { replace: true, state: { from: currentLocationRef.current } });
         } : undefined}
         secondaryActionLabel={sessionModal.type === 'warning' ? 'Dismiss' : undefined}
         onSecondaryAction={() => setSessionModal((prev) => ({ ...prev, isOpen: false }))}

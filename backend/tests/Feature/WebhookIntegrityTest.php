@@ -45,7 +45,7 @@ class WebhookIntegrityTest extends TestCase
         // First event reports failed, the recovery event reports success.
         $paystack->shouldReceive('verifyTransaction')->twice()->with($reference)->andReturn(
             ['status' => 'failed', 'id' => 'trx_1'],
-            ['status' => 'success', 'id' => 'trx_1', 'amount' => 3000000] // kobo
+            ['status' => 'success', 'id' => 'trx_1', 'amount' => 3000000, 'reference' => $reference, 'currency' => 'NGN'] // kobo
         );
         $this->app->instance(PaystackService::class, $paystack);
 
@@ -106,6 +106,8 @@ class WebhookIntegrityTest extends TestCase
             'status' => 'success',
             'id' => 'trx_late',
             'amount' => 3000000, // matches order total (kobo)
+            'reference' => $reference,
+            'currency' => 'NGN',
         ]);
         $paystack->shouldReceive('refund')->once()->andReturn([]);
         $this->app->instance(PaystackService::class, $paystack);
@@ -147,6 +149,8 @@ class WebhookIntegrityTest extends TestCase
             'status' => 'success',
             'id' => 'trx_late2',
             'amount' => 1500000, // 1 x 15000 in kobo
+            'reference' => $reference,
+            'currency' => 'NGN',
         ]);
         // No refund expected - inventory is still available.
         $paystack->shouldNotReceive('refund');
@@ -182,6 +186,8 @@ class WebhookIntegrityTest extends TestCase
             'status' => 'success',
             'id' => 'trx_bad',
             'amount' => 5000000,
+            'reference' => $reference,
+            'currency' => 'NGN',
         ]);
         $this->app->instance(PaystackService::class, $paystack);
 
@@ -470,7 +476,7 @@ class WebhookIntegrityTest extends TestCase
             $table->timestamps();
 
             $table->foreign('user_id')->references('id')->on('users')->nullOnDelete();
-            $table->unique('idempotency_key', 'orders_idempotency_key_unique');
+            $table->unique(['user_id', 'idempotency_key'], 'orders_user_idempotency_unique');
         });
 
         Schema::create('order_items', function (Blueprint $table) {
@@ -479,6 +485,9 @@ class WebhookIntegrityTest extends TestCase
             $table->foreignId('ticket_tier_id')->constrained('ticket_tiers');
             $table->integer('quantity')->default(1);
             $table->decimal('unit_price', 10, 2);
+            $table->uuid('pricing_window_id')->nullable();
+            $table->boolean('pricing_window_reserved')->default(false);
+            $table->boolean('inventory_reserved')->default(false);
             $table->timestamps();
 
             $table->foreign('order_id')->references('id')->on('orders')->cascadeOnDelete();
@@ -502,6 +511,7 @@ class WebhookIntegrityTest extends TestCase
             $table->text('refund_reason')->nullable();
             $table->boolean('is_fully_refunded')->default(false);
             $table->text('last_error')->nullable();
+            $table->timestamp('paid_at')->nullable();
             $table->timestamps();
 
             $table->foreign('order_id')->references('id')->on('orders')->cascadeOnDelete();

@@ -52,9 +52,19 @@ class ReconcilePayments extends Command
 
         $cutoff = now()->subHours($hours);
 
-        // Find all payments that are pending, processing, or in ambiguous states
-        $query = Payment::whereIn('status', ['pending', 'processing', 'initiated'])
-            ->where('created_at', '>=', $cutoff);
+        // Pending/ambiguous payments, plus successful payments whose
+        // order completed without tickets (fulfilment crashed/never ran)
+        // so reconciliation heals them instead of skipping forever.
+        $query = Payment::where('created_at', '>=', $cutoff)
+            ->where(function ($q) {
+                $q->whereIn('status', ['pending', 'processing', 'initiated'])
+                    ->orWhere(function ($q2) {
+                        $q2->where('status', 'success')
+                            ->whereHas('order', fn ($o) => $o
+                                ->where('status', 'completed')
+                                ->whereDoesntHave('tickets'));
+                    });
+            });
 
         if ($gateway) {
             $query->where('gateway', $gateway);
@@ -130,55 +140,27 @@ class ReconcilePayments extends Command
             return;
         }
 
-        $rawStatus = match ($gateway) {
-            'paystack' => (string) data_get($verification, 'data.status', data_get($verification, 'status', '')),
-            'flutterwave' => (string) data_get($verification, 'data.status', data_get($verification, 'status', '')),
-        };
-
-        $status = match ($gateway) {
-            'paystack' => match ($rawStatus) {
-                'success' => 'success',
-                'failed' => 'failed',
-                'abandoned' => 'abandoned',
-                default => 'unknown',
-            },
-            'flutterwave' => match ($rawStatus) {
-                'successful', 'completed' => 'success',
-                'failed' => 'failed',
-                'pending' => 'pending',
-                default => 'unknown',
-            },
-        };
-
-        // Verify amount
-        $rawAmount = data_get($verification, 'data.amount');
-        if ($rawAmount !== null) {
-            $verifiedAmount = (float) $rawAmount;
-            if ($gateway === 'paystack') {
-                $verifiedAmount = $verifiedAmount / 100;
-            }
-            $orderAmount = (float) $payment->amount;
-            $allowedDiff = max(0.01, $orderAmount * 0.005);
-
-            if (abs($verifiedAmount - $orderAmount) > $allowedDiff) {
-                $this->error("Payment {$payment->id}: amount mismatch (expected {$orderAmount}, gateway {$verifiedAmount})");
-                $this->results['discrepancies']++;
-                $this->logDiscrepancy($payment, 'amount_mismatch', $verification, $dryRun);
-                return;
-            }
+        $rawStatus = (string) data_get($verification, 'data.status', '');
+        $status = \App\Features\Checkout\Services\GatewayVerification::status($gateway, $verification);
+        if ($status === 'pending' && ! in_array(strtolower($rawStatus), ['pending', 'processing', 'ongoing'], true)) {
+            $status = 'unknown';
         }
 
-        // Verify currency
-        $gatewayCurrency = match ($gateway) {
-            'paystack' => (string) data_get($verification, 'data.currency', ''),
-            'flutterwave' => (string) data_get($verification, 'data.currency', ''),
-        };
-
-        if ($gatewayCurrency && strtoupper($gatewayCurrency) !== strtoupper($payment->currency ?? '')) {
-            $this->error("Payment {$payment->id}: currency mismatch (expected {$payment->currency}, gateway {$gatewayCurrency})");
-            $this->results['discrepancies']++;
-            $this->logDiscrepancy($payment, 'currency_mismatch', $verification, $dryRun);
-            return;
+        // Exact money match before any success is applied locally:
+        // reference/tx_ref, amount to the minor unit, currency, gateway.
+        if ($status === 'success') {
+            $mismatch = \App\Features\Checkout\Services\GatewayVerification::mismatchReason(
+                $gateway, $verification, (string) $reference,
+                (float) $payment->amount, (string) ($payment->currency ?? 'NGN'), $gateway,
+            );
+            if ($mismatch !== null) {
+                $this->error("Payment {$payment->id}: verification {$mismatch} - not completing");
+                $this->results['discrepancies']++;
+                if (! $dryRun) {
+                    $this->logDiscrepancy($payment, $mismatch, $verification, false);
+                }
+                return;
+            }
         }
 
         // Handle based on status
@@ -195,55 +177,94 @@ class ReconcilePayments extends Command
     {
         $order = Order::find($payment->order_id);
 
-        if (!$order) {
+        if (! $order) {
             $this->error("Payment {$payment->id}: order {$payment->order_id} not found");
             $this->results['discrepancies']++;
             return;
         }
 
-        // Already completed - idempotent, no action needed
-        if ($order->status === 'completed') {
-            $this->results['matched']++;
+        // Never resurrect a refunded/charged-back order.
+        if (in_array($order->status, ['refunded', 'chargeback', 'partially_refunded'], true)) {
+            $this->error("Payment {$payment->id}: gateway SUCCESS but order {$order->id} is {$order->status} - not resurrecting");
+            $this->results['discrepancies']++;
+            if (! $dryRun) {
+                $this->logDiscrepancy($payment, 'success_for_terminal_order', $verification, false);
+            }
             return;
         }
 
-        // Amount + currency already verified above, fulfilment is
-        // idempotent (existing tickets are returned untouched), so a
-        // gateway-confirmed success is safe to complete locally. This
-        // is the resolution path for saved-method charges left pending
-        // by a transport error or an unanswered requires-action.
+        $fulfilment = app(\App\Features\Checkout\Services\OrderFulfilmentService::class);
+
+        // Already completed: heal missing tickets, otherwise matched.
+        if ($order->status === 'completed') {
+            $this->results['matched']++;
+            if (! $dryRun && $fulfilment->needsFulfilment($order)) {
+                $fulfilment->fulfil($order);
+                $this->captureSavedMethod($payment, $order, $verification);
+                $this->logDiscrepancy($payment, 'completed_without_tickets_healed', $verification, false);
+            }
+            return;
+        }
+
         $this->info("Payment {$payment->id}: gateway SUCCESS, completing order {$order->id}");
         $this->results['matched']++;
 
-        // A released pricing-window reservation (expired/failed order) must
-        // fit again before completing, or the window quantity oversells.
+        // A released reservation (expired/failed order) must fit again
+        // before completing, or inventory/pricing-window quantity oversells.
+        $isLate = in_array($order->status, ['expired', 'failed', 'abandoned', 'cancelled'], true);
         $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
-        if ($pricing->orderNeedsReReserve($order) && ! $pricing->canReReserveOrder($order)) {
-            $this->error("Payment {$payment->id}: pricing window quantity exhausted for order {$order->id} - manual refund required");
+        $inventory = app(\App\Features\Checkout\Services\TierInventoryReservationService::class);
+        if ($isLate && (! $inventory->canReReserveOrder($order) || ! $pricing->canReReserveOrder($order))) {
+            $this->error("Payment {$payment->id}: inventory exhausted for late order {$order->id} - manual refund required");
             $this->results['discrepancies']++;
-            if (!$dryRun) {
-                $this->logDiscrepancy($payment, 'pricing_window_exhausted', $verification, false);
+            if (! $dryRun) {
+                $this->logDiscrepancy($payment, 'inventory_exhausted_late_payment', $verification, false);
             }
             return;
         }
 
-        if (!$dryRun) {
-            $pricing->reReserveOrder($order);
-            $payment->update([
-                'status' => 'success',
-                'action_type' => null,
-                'paid_at' => $payment->paid_at ?? now(),
-                'gateway_transaction_id' => (string) (data_get($verification, 'data.id') ?? $payment->gateway_transaction_id ?? '') ?: null,
-            ]);
-            if ($order->status !== 'completed') {
-                $order->update(['status' => 'completed']);
+        if (! $dryRun) {
+            $completed = DB::transaction(function () use ($payment, $order, $verification, $isLate, $pricing, $inventory, $fulfilment) {
+                $locked = Order::whereKey($order->id)->lockForUpdate()->first() ?? $order;
+                if (in_array($locked->status, ['refunded', 'chargeback', 'partially_refunded'], true)) {
+                    return false;
+                }
+                if ($isLate && (! $inventory->reReserveOrder($locked) || ! $pricing->reReserveOrder($locked))) {
+                    return false;
+                }
+                $payment->update([
+                    'status' => 'success',
+                    'action_type' => null,
+                    'paid_at' => $payment->paid_at ?? now(),
+                    'gateway_transaction_id' => \App\Features\Checkout\Services\GatewayVerification::transactionId($verification)
+                        ?? $payment->gateway_transaction_id,
+                ]);
+                if ($locked->status !== 'completed') {
+                    $locked->update(['status' => 'completed']);
+                }
+                $fulfilment->fulfil($locked);
+
+                return true;
+            });
+
+            if (! $completed) {
+                $this->results['discrepancies']++;
+                $this->logDiscrepancy($payment, 'inventory_exhausted_late_payment', $verification, false);
+                return;
             }
-            app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->fulfil($order);
-            if ($order->save_payment_method && $order->user) {
-                app(\App\Features\Payment\Services\PaymentMethodCaptureService::class)
-                    ->capture($order->user, (string) $payment->gateway, $verification);
-            }
+
+            $this->captureSavedMethod($payment, $order->fresh(), $verification);
             $this->logDiscrepancy($payment, 'missed_webhook_success_recovered', $verification, false);
+        }
+    }
+
+    private function captureSavedMethod(Payment $payment, Order $order, array $verification): void
+    {
+        if ($order->save_payment_method && $order->user) {
+            // Payment::gateway is enum-cast; pass its string value.
+            $gateway = $payment->gateway?->value ?? (string) $payment->gateway;
+            app(\App\Features\Payment\Services\PaymentMethodCaptureService::class)
+                ->capture($order->user, $gateway, $verification);
         }
     }
 
@@ -251,8 +272,8 @@ class ReconcilePayments extends Command
     {
         $order = Order::find($payment->order_id);
 
-        if (!$order || $order->status === 'completed') {
-            $this->info("Payment {$payment->id}: gateway FAILED but order already completed — ignoring");
+        if (!$order || in_array($order->status, ['completed', 'refunded', 'chargeback', 'partially_refunded'], true)) {
+            $this->info("Payment {$payment->id}: gateway FAILED but order already {$order?->status} — ignoring");
             $this->results['matched']++;
             return;
         }
@@ -266,7 +287,7 @@ class ReconcilePayments extends Command
                 'last_error' => 'Gateway confirms payment failed',
             ]);
 
-            if ($order->status !== 'failed'
+            if ($order->status === 'pending'
                 && ! Payment::where('order_id', $order->id)->where('status', 'success')->exists()) {
                 $order->update(['status' => 'failed']);
             }
@@ -279,7 +300,7 @@ class ReconcilePayments extends Command
     {
         $order = Order::find($payment->order_id);
 
-        if (!$order || $order->status === 'completed') {
+        if (!$order || in_array($order->status, ['completed', 'refunded', 'chargeback', 'partially_refunded'], true)) {
             $this->results['matched']++;
             return;
         }
@@ -318,8 +339,8 @@ class ReconcilePayments extends Command
                 'type' => $type,
                 'payment_id' => $payment->id,
                 'order_id' => $payment->order_id,
-                'local_status' => $payment->status,
-                'gateway' => $payment->gateway,
+                'local_status' => $payment->status?->value ?? (string) $payment->status,
+                'gateway' => $payment->gateway?->value ?? (string) $payment->gateway,
                 'dry_run' => $dryRun,
                 'gateway_data' => $gatewayData,
             ],

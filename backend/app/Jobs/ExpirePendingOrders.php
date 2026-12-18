@@ -36,8 +36,19 @@ class ExpirePendingOrders implements ShouldQueue
         Order::pendingOlderThan($expirationThreshold)
             ->chunkById(100, function ($orders) use (&$expiredCount) {
                 foreach ($orders as $order) {
-                    if ($order->status === 'pending') {
-                        $order->update(['status' => 'expired']);
+                    // Lock + re-check: a payment completing concurrently
+                    // must win over expiry (and vice versa).
+                    $expired = \Illuminate\Support\Facades\DB::transaction(function () use ($order) {
+                        $locked = Order::whereKey($order->id)->lockForUpdate()->first();
+                        if ($locked && $locked->status === 'pending') {
+                            $locked->update(['status' => 'expired']);
+
+                            return true;
+                        }
+
+                        return false;
+                    });
+                    if ($expired) {
                         $expiredCount++;
                     }
                 }

@@ -1,29 +1,16 @@
 /**
  * Checkout service — thin wrapper over the checkout API.
  *
- * In development / sandbox these resolve against localStorage or a mocked
- * endpoint; in production they hit the real Laravel checkout endpoints.
+ * Everything goes through the shared `api` client (baseURL already ends
+ * in /api, and its request interceptor attaches the Bearer token). The
+ * previous raw-fetch implementation built `${VITE_API_BASE_URL}/api/cart`
+ * — a double /api when the env var already ended in /api — and sent no
+ * Authorization header, so server cart sync was silently dead.
  */
 
 import { api } from '../../../lib/api';
-
-const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
-
-async function request(path, { method = 'GET', body, headers = {} } = {}) {
-  const response = await fetch(`${API_BASE}${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json', ...headers },
-    body: body ? JSON.stringify(body) : null,
-    credentials: 'include',
-  });
-  if (!response.ok) {
-    const err = new Error(`Checkout API ${method} ${path} failed (${response.status})`);
-    err.status = response.status;
-    throw err;
-  }
-  if (response.status === 204) return null;
-  return response.json();
-}
+import { hasAuthToken } from '../../auth/services/authTokenStorage';
+import { normalizeVerifyResponse, verifyResponseFromError } from '../utils/checkoutFlow';
 
 /**
  * Payload for POST /checkout/create-payment-intent (CheckoutController).
@@ -47,6 +34,16 @@ export function buildCreatePaymentIntentPayload({
   return payload;
 }
 
+/** Minimal item shape the backend validates (extra cart fields are display-only). */
+export const toVerifyItems = (cart) =>
+  (Array.isArray(cart) ? cart : []).map((item) => ({
+    ticket_tier_id: item.ticket_tier_id ?? item.ticketTierId,
+    quantity: Number(item.quantity) || 1,
+    ...(item.event_id ?? item.eventId
+      ? { event_id: item.event_id ?? item.eventId }
+      : {}),
+  }));
+
 export const checkoutService = {
   /** Create a payment intent via the authenticated api client (baseURL ends in /api). */
   async createPaymentIntent(options) {
@@ -54,27 +51,44 @@ export const checkoutService = {
     return res.data;
   },
 
-  /** Fetch the current cart from the server. */
+  /**
+   * POST /cart/verify — server prices/availability/total/currency.
+   * Guest-safe: a guest verifying a cart must never trigger the
+   * session-expired flow, so unauthenticated calls opt out explicitly
+   * (the api interceptor also ignores guest 401s). A 422 carries the
+   * same verify body with valid:false — return it instead of throwing
+   * so the UI can show per-item reasons. Other errors throw.
+   */
+  async verifyCart(cart) {
+    try {
+      const res = await api.post(
+        '/cart/verify',
+        { items: toVerifyItems(cart) },
+        { skipSessionExpired: !hasAuthToken() },
+      );
+      return normalizeVerifyResponse(res.data);
+    } catch (err) {
+      const verify = verifyResponseFromError(err);
+      if (verify) return verify;
+      throw err;
+    }
+  },
+
+  /** Fetch the current user's persisted cart from the server. */
   async getCart() {
-    return request('/api/cart');
+    const res = await api.get('/cart');
+    return res.data;
   },
 
-  /** Persist the cart to the server. */
+  /** Persist the cart to the server (authenticated users only). */
   async saveCart(cart) {
-    return request('/api/cart', { method: 'PUT', body: { cart } });
+    const res = await api.put('/cart', { cart });
+    return res.data;
   },
 
-  /** Create a checkout session / payment intent. */
-  async createCheckoutSession({ items, total, currency, email, gateway }) {
-    return request('/api/checkout/session', {
-      method: 'POST',
-      body: { items, total, currency, email, gateway },
-    });
-  },
-
-  /** Verify a payment after the gateway redirect/callback. */
-  async verifyPayment({ reference, gateway }) {
-    return request(`/api/payment/verify?reference=${encodeURIComponent(reference)}&gateway=${encodeURIComponent(gateway)}`);
+  /** GET /orders/:id — confirmation + pending-status polling. */
+  async getOrder(orderId) {
+    const res = await api.get(`/orders/${encodeURIComponent(orderId)}`);
+    return res.data;
   },
 };
-

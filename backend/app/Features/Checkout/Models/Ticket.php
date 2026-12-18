@@ -122,6 +122,39 @@ class Ticket extends Model
         return $this->isValid() && !$this->isQrExpired() && !$this->isCheckedIn();
     }
 
+    /**
+     * The staff QR check-in verification endpoint this ticket's QR code
+     * is verified against (POST /api/check-in/qr). Exposed on ticket
+     * payloads so clients never hard-code a divergent verify URL.
+     */
+    public function qrVerifyUrl(): string
+    {
+        return rtrim((string) config('app.url'), '/') . '/api/check-in/qr';
+    }
+
+    /**
+     * Refund eligibility as enforced by RefundService's status gate:
+     * only a valid, not-checked-in ticket may start a refund request
+     * (event refund policy then decides amount/approval).
+     *
+     * @return array{eligible: bool, reason: ?string, status: ?string, refund_status: ?string}
+     */
+    public function refundEligibility(): array
+    {
+        $reason = match (true) {
+            $this->status !== 'valid' => 'Ticket is not valid (status: ' . $this->status . ').',
+            (bool) $this->checked_in => 'Ticket has already been checked in.',
+            default => null,
+        };
+
+        return [
+            'eligible' => $reason === null,
+            'reason' => $reason,
+            'status' => $this->status,
+            'refund_status' => $this->refund_status ?? null,
+        ];
+    }
+
     public function scopeForUser($query, string $userId)
     {
         return $query->where('user_id', $userId);

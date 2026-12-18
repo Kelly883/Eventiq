@@ -53,6 +53,23 @@ class TicketController extends Controller
      * PRD: delivery_endpoint_resend_ticket. Records a DeliveryEvent audit row
      * and dispatches through TicketDeliveryService (single provider path).
      */
+    // Route-bound channel variants: the routes carry no {channel}
+    // parameter, so each endpoint binds its channel explicitly.
+    public function resendEmail(Request $request, string $identifier)
+    {
+        return $this->resend($request, $identifier, 'email');
+    }
+
+    public function resendSms(Request $request, string $identifier)
+    {
+        return $this->resend($request, $identifier, 'sms');
+    }
+
+    public function resendDashboard(Request $request, string $identifier)
+    {
+        return $this->resend($request, $identifier, 'dashboard');
+    }
+
     public function resend(Request $request, string $identifier, string $channel)
     {
         if (! in_array($channel, ['email', 'sms', 'dashboard'])) {
@@ -67,7 +84,21 @@ class TicketController extends Controller
 
         $this->authorizeTicketAccess($ticket, $request->user());
 
-        $result = app(TicketDeliveryService::class)->send($channel, $this->deliveryPayload($ticket, $channel));
+        $payload = $this->deliveryPayload($ticket, $channel);
+        if ($channel === 'sms' && empty($payload['to'])) {
+            return response()->json([
+                'message' => 'No phone number on file for SMS delivery.',
+                'reason' => 'no_phone_number',
+            ], 422);
+        }
+        if ($channel === 'email' && empty($payload['to'])) {
+            return response()->json([
+                'message' => 'No email address on file for email delivery.',
+                'reason' => 'no_email_address',
+            ], 422);
+        }
+
+        $result = app(TicketDeliveryService::class)->send($channel, $payload);
 
         $this->recordDeliveryEvent($ticket, $channel, $result);
 
@@ -280,14 +311,18 @@ class TicketController extends Controller
     /** Resolve a ticket by UUID id or by human reference code (ticket_id). */
     private function resolveTicket(string $identifier): ?Ticket
     {
-        $ticket = Ticket::with(['event', 'ticketTier', 'user'])->whereKey($identifier)->first();
-        if (! $ticket) {
-            $ticket = Ticket::with(['event', 'ticketTier', 'user'])
-                ->where('ticket_id', $identifier)
-                ->first();
+        // Only query the UUID primary key with a UUID: on Postgres a
+        // TCK- code compared against a uuid column is a 500, not a miss.
+        if (\Illuminate\Support\Str::isUuid($identifier)) {
+            $ticket = Ticket::with(['event', 'ticketTier', 'user'])->whereKey($identifier)->first();
+            if ($ticket) {
+                return $ticket;
+            }
         }
 
-        return $ticket;
+        return Ticket::with(['event', 'ticketTier', 'user'])
+            ->where('ticket_id', $identifier)
+            ->first();
     }
 
     private function authorizeTicketAccess(Ticket $ticket, $user): void
@@ -314,7 +349,7 @@ class TicketController extends Controller
             $payload['subject'] = $tierName ? "Your ticket - {$tierName}" : 'Your ticket';
             $payload['body'] = "Ticket reference: " . ($ticket->ticket_id ?? $ticket->id);
         } elseif ($channel === 'sms') {
-            $payload['to'] = null;
+            $payload['to'] = $ticket->attendee_phone ?? optional($user)->phone ?? null;
             $payload['message'] = "Your ticket: " . ($ticket->ticket_id ?? $ticket->id);
         }
 
@@ -391,6 +426,11 @@ class TicketController extends Controller
             'checked_in' => (bool) $ticket->checked_in,
             'checked_in_at' => $ticket->checked_in_at,
             'refund_status' => $ticket->refund_status,
+            'refund_eligible' => $ticket->refundEligibility()['eligible'],
+            'refund_eligibility' => $ticket->refundEligibility(),
+            'qr_verify_url' => $ticket->qrVerifyUrl(),
+            'qr_verification_url' => $ticket->qrVerifyUrl(),
+            'order_id' => $ticket->order_id,
             'deliveryStatus' => $deliveryStatus,
             'event' => $event ? [
                 'id' => $event->id,

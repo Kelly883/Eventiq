@@ -9,12 +9,22 @@ use App\Features\QRCodeTicketing\Services\QRCodeService;
 use App\Models\AnalyticsEventsMetric;
 use App\Models\TicketTier;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
- * Issues tickets for a paid order. Idempotent: an order that already
- * has tickets is returned untouched, so webhook redelivery and the
- * synchronous saved-method charge path cannot double-issue.
+ * Issues tickets for a paid order. Idempotent and self-healing: lines
+ * already fully issued are untouched, missing tickets (completed order
+ * whose fulfilment crashed or never ran) are issued on the next call,
+ * so webhook redelivery, reconciliation and the confirmation fetch can
+ * all safely heal a completed-without-tickets order. Only completed /
+ * partially-refunded orders may be fulfilled — a refunded or
+ * charged-back order must never (re-)issue tickets.
+ *
+ * Inventory: tier sold_count was reserved at order creation
+ * (inventory_reserved flag), so fulfilment does not increment it again.
+ * Legacy lines without the flag were never counted; fulfilment counts
+ * them here and sets the flag so a later refund frees the inventory.
  */
 class OrderFulfilmentService
 {
@@ -22,22 +32,55 @@ class OrderFulfilmentService
     {
     }
 
+    /** Whether the order is paid but missing some/all of its tickets. */
+    public function needsFulfilment(Order $order): bool
+    {
+        if (! in_array($order->status, ['completed', 'partially_refunded'], true)) {
+            return false;
+        }
+        $expected = (int) $order->items()->sum('quantity');
+
+        return $expected > 0
+            && Ticket::where('order_id', $order->id)->count() < $expected;
+    }
+
+    /** Heal a paid order missing tickets; no-op otherwise. */
+    public function healIfNeeded(Order $order): int
+    {
+        return $this->needsFulfilment($order) ? $this->fulfil($order) : 0;
+    }
+
     public function fulfil(Order $order): int
     {
         return DB::transaction(function () use ($order) {
             $locked = Order::whereKey($order->id)->lockForUpdate()->first() ?? $order;
 
-            $existing = Ticket::where('order_id', $locked->id)->count();
-            if ($existing > 0) {
-                return $existing;
+            if (! in_array($locked->status, ['completed', 'partially_refunded'], true)) {
+                Log::warning('OrderFulfilmentService: refusing to fulfil non-paid order', [
+                    'order_id' => $locked->id, 'status' => $locked->status,
+                ]);
+
+                return 0;
             }
 
+            // Existing tickets per tier: issue only the shortfall.
+            $existingByTier = Ticket::where('order_id', $locked->id)
+                ->selectRaw('ticket_tier_id, COUNT(*) as c')
+                ->groupBy('ticket_tier_id')
+                ->pluck('c', 'ticket_tier_id');
+
             $issued = 0;
-            foreach ($locked->items as $item) {
+            foreach ($locked->items()->orderBy('ticket_tier_id')->get() as $item) {
+                $already = (int) ($existingByTier[$item->ticket_tier_id] ?? 0);
+                $missing = max(0, (int) $item->quantity - $already);
+                // Consume this tier's existing count so duplicate lines
+                // for one tier cannot double-count the same tickets.
+                $existingByTier[$item->ticket_tier_id] = max(0, $already - (int) $item->quantity);
+
                 $tier = TicketTier::where('id', $item->ticket_tier_id)->lockForUpdate()->first();
                 $inventory = TicketInventory::where('ticket_tier_id', $item->ticket_tier_id)->lockForUpdate()->first();
 
-                for ($i = 0; $i < $item->quantity; $i++) {
+                for ($i = 0; $i < $missing; $i++) {
                     $ticket = Ticket::create([
                         'order_id' => $locked->id,
                         'event_id' => $locked->event_id,
@@ -60,9 +103,34 @@ class OrderFulfilmentService
                     $issued++;
                 }
 
-                if ($tier) {
-                    $tier->increment('sold_count', $item->quantity);
+                if ($missing > 0) {
+                    if ($inventory) {
+                        $inventory->increment('total_sold', $missing);
+                    }
+                    if ($locked->event_id) {
+                        $metric = AnalyticsEventsMetric::where('event_id', $locked->event_id)->first();
+                        if ($metric) {
+                            $metric->update([
+                                'total_tickets_sold' => $metric->total_tickets_sold + $missing,
+                                'last_updated_at' => now(),
+                            ]);
+                        }
+                    }
                 }
+
+                // Tier inventory: reserved lines were counted at order
+                // creation. Unreserved (legacy) lines are counted now —
+                // the full line quantity, since any tickets issued by an
+                // earlier crashed fulfilment were never counted either —
+                // and flagged so refund/release stays exactly-once.
+                if (empty($item->inventory_reserved)
+                    && \Illuminate\Support\Facades\Schema::hasColumn('order_items', 'inventory_reserved')) {
+                    if ($tier) {
+                        $tier->increment('sold_count', (int) $item->quantity);
+                    }
+                    $item->update(['inventory_reserved' => true]);
+                }
+
                 // Pricing-window quantity was reserved at order creation
                 // (price lock point), so fulfilment must NOT increment it
                 // again. Only a line whose reservation was released and
@@ -70,28 +138,21 @@ class OrderFulfilmentService
                 // reconciliation re-reserve guard is claimed here; if the
                 // window is exhausted the paid tickets still issue and the
                 // shortfall is logged rather than overselling the count.
+                if ($missing > 0 && $tier
+                    && ! \Illuminate\Support\Facades\Schema::hasColumn('order_items', 'inventory_reserved')) {
+                    $tier->increment('sold_count', $missing);
+                }
+
                 if (! empty($item->pricing_window_id) && ! $item->pricing_window_reserved) {
                     $window = \App\Features\Pricing\Models\PricingWindow::withTrashed()
                         ->find($item->pricing_window_id);
                     if ($window && $window->incrementSold((int) $item->quantity)) {
                         $item->update(['pricing_window_reserved' => true]);
                     } else {
-                        \Illuminate\Support\Facades\Log::warning(
+                        Log::warning(
                             'OrderFulfilmentService: pricing window quantity exhausted for paid order item',
                             ['order_id' => $locked->id, 'order_item_id' => $item->id, 'pricing_window_id' => $item->pricing_window_id]
                         );
-                    }
-                }
-                if ($inventory) {
-                    $inventory->increment('total_sold', $item->quantity);
-                }
-                if ($locked->event_id) {
-                    $metric = AnalyticsEventsMetric::where('event_id', $locked->event_id)->first();
-                    if ($metric) {
-                        $metric->update([
-                            'total_tickets_sold' => $metric->total_tickets_sold + $item->quantity,
-                            'last_updated_at' => now(),
-                        ]);
                     }
                 }
             }

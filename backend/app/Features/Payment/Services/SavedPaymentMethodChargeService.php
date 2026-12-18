@@ -80,6 +80,9 @@ class SavedPaymentMethodChargeService
             }
             // Already-paid guard: a second reference must not double-charge
             // a completed order (double-click, retry with a fresh key).
+            if (in_array($order->status, ['refunded', 'chargeback', 'partially_refunded'], true)) {
+                throw ValidationException::withMessages(['order_id' => 'This order can no longer be charged.']);
+            }
             $paid = Payment::where('order_id', $order->id)->where('status', 'success')->first();
             if ($paid || $order->status === 'completed') {
                 return $this->result($paid ?? Payment::where('order_id', $order->id)->latest()->firstOrFail(), idempotent: true);
@@ -230,6 +233,32 @@ class SavedPaymentMethodChargeService
             return $this->result($payment->fresh(), idempotent: true);
         }
 
+        // Exact money match for a claimed success: amount/currency (and
+        // reference when the gateway echoes one) must match the payment
+        // we created. A mismatch is ambiguous, not a failure: stay
+        // pending for reconciliation rather than completing or failing.
+        if ($status === 'success') {
+            $data = \App\Features\Checkout\Services\GatewayVerification::data($response);
+            $amountMajor = isset($data['amount']) && is_numeric($data['amount'])
+                ? ($gateway === PaymentGateway::PAYSTACK ? ((float) $data['amount']) / 100 : (float) $data['amount'])
+                : null;
+            $reference = $data['reference'] ?? $data['tx_ref'] ?? null;
+            $expectedReference = $payment->gateway_reference ?? $payment->payment_intent_id;
+            $mismatch = ($amountMajor !== null
+                    && (int) round($amountMajor * 100) !== (int) round(((float) $payment->amount) * 100))
+                || (isset($data['currency'])
+                    && strtoupper((string) $data['currency']) !== strtoupper((string) $payment->currency))
+                || ($reference !== null && (string) $reference !== (string) $expectedReference);
+            if ($mismatch) {
+                Log::error('Saved method charge verification mismatch', [
+                    'payment_id' => $payment->id, 'gateway' => $gateway->value,
+                ]);
+                $payment->update(['status' => 'pending', 'last_error' => 'verification_mismatch']);
+
+                return $this->result($payment->fresh(), message: 'Payment is being confirmed. Please do not retry yet.');
+            }
+        }
+
         $payment->update([
             'status' => match ($status) {
                 'success' => 'success',
@@ -253,9 +282,23 @@ class SavedPaymentMethodChargeService
         }
 
         $order = $payment->order_id ? Order::find($payment->order_id) : null;
-        if ($order && $status === 'success' && $order->status !== 'completed') {
+        if ($order && $status === 'success'
+            && ! in_array($order->status, ['completed', 'refunded', 'chargeback', 'partially_refunded'], true)) {
+            if (in_array($order->status, ['expired', 'failed', 'abandoned', 'cancelled'], true)) {
+                $inventory = app(\App\Features\Checkout\Services\TierInventoryReservationService::class);
+                $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
+                if (! $inventory->reReserveOrder($order) || ! $pricing->reReserveOrder($order)) {
+                    Log::error('Saved method charge: late payment inventory exhausted, manual refund required', [
+                        'order_id' => $order->id,
+                    ]);
+
+                    return $this->result($payment->fresh(), message: 'Payment received but tickets sold out; a refund will be processed.');
+                }
+            }
             $order->update(['status' => 'completed']);
-            app(OrderFulfilmentService::class)->fulfil($order);
+            app(OrderFulfilmentService::class)->fulfil($order->fresh());
+        } elseif ($order && $status === 'success' && $order->status === 'completed') {
+            app(OrderFulfilmentService::class)->healIfNeeded($order);
         } elseif ($order && $status === 'failed' && $order->status === 'pending'
             && ! Payment::where('order_id', $order->id)->where('status', 'success')->exists()) {
             $order->update(['status' => 'failed']);
@@ -289,7 +332,10 @@ class SavedPaymentMethodChargeService
                     $message,
                 ],
                 $raw === 'pending' => ['pending', null, $message],
-                default => ['failed', null, $message ?? 'Charge failed'],
+                in_array($raw, ['failed', 'declined', 'abandoned'], true) => ['failed', null, $message ?? 'Charge failed'],
+                // Unknown/intermediate status: stay pending for
+                // reconciliation, never fail a possibly-paid charge.
+                default => ['pending', null, $message],
             };
         }
 
@@ -301,7 +347,8 @@ class SavedPaymentMethodChargeService
                 ['type' => 'pending', 'processor_response' => data_get($response, 'data.processor_response')],
                 $message,
             ],
-            default => ['failed', null, $message ?? data_get($response, 'data.processor_response') ?? 'Charge failed'],
+            in_array($raw, ['failed', 'declined', 'cancelled', 'canceled'], true) => ['failed', null, $message ?? data_get($response, 'data.processor_response') ?? 'Charge failed'],
+            default => ['pending', null, $message],
         };
     }
 

@@ -68,9 +68,10 @@ describe('OrderConfirmation', () => {
       />
     );
     
-    expect(screen.getByText('Order received')).toBeInTheDocument();
-    expect(screen.getByText("We're processing your payment. We'll email you once it's confirmed.")).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Try again/i })).toBeInTheDocument();
+    expect(screen.getByText('Payment pending')).toBeInTheDocument();
+    expect(screen.getByText(/do not pay again while it is pending/i)).toBeInTheDocument();
+    // While pending there is no re-buy path — only status checking.
+    expect(screen.queryByRole('button', { name: /Try again/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /View tickets/i })).not.toBeInTheDocument();
   });
 
@@ -187,5 +188,35 @@ describe('OrderConfirmation', () => {
     );
     const results = await axe(container);
     expect(results).toHaveNoViolations();
+  });
+});
+describe('OrderConfirmation items/tickets + pending check', () => {
+  it('renders order items and tickets with server amounts', () => {
+    render(
+      <OrderConfirmation
+        orderId="ord-1" total={11000} currency="NGN" status="success"
+        onContinueShopping={vi.fn()} onViewTickets={vi.fn()}
+        items={[{ id: 1, tierName: 'GA', eventTitle: 'Lagos Live', quantity: 2, unitPrice: 5500, lineTotal: 11000 }]}
+        tickets={[{ id: 't1', code: 'TKT-1', tierName: 'GA', status: 'active' }]}
+        ticketCount={2}
+      />
+    );
+    expect(screen.getByText(/2x GA — Lagos Live/)).toBeInTheDocument();
+    expect(screen.getByText(/TKT-1/)).toBeInTheDocument();
+    expect(screen.getByText(/Tickets \(2\)/)).toBeInTheDocument();
+  });
+
+  it('pending offers a manual status check instead of try-again', () => {
+    const onCheckStatus = vi.fn();
+    render(
+      <OrderConfirmation
+        orderId="ord-1" total={11000} currency="NGN" status="pending"
+        onContinueShopping={vi.fn()} onViewTickets={vi.fn()}
+        onCheckStatus={onCheckStatus} pollTimedOut
+      />
+    );
+    expect(screen.getByText(/Automatic checking timed out/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Check payment status/i }));
+    expect(onCheckStatus).toHaveBeenCalledTimes(1);
   });
 });

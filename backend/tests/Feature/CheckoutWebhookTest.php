@@ -38,6 +38,9 @@ class CheckoutWebhookTest extends TestCase
         $paystack->shouldReceive('verifyTransaction')->once()->with($reference)->andReturn([
             'status' => 'success',
             'id' => 'trx_success_123',
+            'reference' => $reference,
+            'amount' => 3000000, // kobo = 2 x 15000 NGN
+            'currency' => 'NGN',
         ]);
         $this->app->instance(PaystackService::class, $paystack);
 
@@ -168,6 +171,9 @@ class CheckoutWebhookTest extends TestCase
         $paystack->shouldReceive('verifyTransaction')->once()->with($reference)->andReturn([
             'status' => 'success',
             'id' => 'trx_refunded_1',
+            'reference' => $reference,
+            'amount' => 3000000,
+            'currency' => 'NGN',
         ]);
         $this->app->instance(PaystackService::class, $paystack);
 
@@ -216,6 +222,9 @@ class CheckoutWebhookTest extends TestCase
         $flutterwave->shouldReceive('verifyTransaction')->once()->with($transactionId)->andReturn([
             'status' => 'successful',
             'id' => $transactionId,
+            'tx_ref' => $reference,
+            'amount' => 30000, // major units = 2 x 15000 NGN
+            'currency' => 'NGN',
         ]);
         $this->app->instance(FlutterwaveService::class, $flutterwave);
 
@@ -258,6 +267,8 @@ class CheckoutWebhookTest extends TestCase
             'status' => 'success',
             'id' => 'trx_expired_123',
             'amount' => 1500000, // kobo = 15000.00 NGN
+            'reference' => $reference,
+            'currency' => 'NGN',
         ]);
         // Mock a successful refund (since inventory is sold out)
         $paystack->shouldReceive('refund')->once()->andReturn([
@@ -298,6 +309,8 @@ class CheckoutWebhookTest extends TestCase
             'status' => 'success',
             'id' => 'trx_amount_123',
             'amount' => 9999900, // kobo = 99999.00 NGN — way more than 15000
+            'reference' => $reference,
+            'currency' => 'NGN',
         ]);
         $this->app->instance(PaystackService::class, $paystack);
 
@@ -399,7 +412,7 @@ class CheckoutWebhookTest extends TestCase
             'status' => 'pending',
             'total_amount' => $unitPrice * $quantity,
             'currency' => 'NGN',
-            'payment_gateway' => 'paystack',
+            'payment_gateway' => $gateway,
             'payment_intent_id' => $paymentIntentId,
             'created_at' => $now,
             'updated_at' => $now,
@@ -558,7 +571,7 @@ class CheckoutWebhookTest extends TestCase
             $table->timestamps();
 
             $table->foreign('user_id')->references('id')->on('users')->nullOnDelete();
-            $table->unique('idempotency_key', 'orders_idempotency_key_unique');
+            $table->unique(['user_id', 'idempotency_key'], 'orders_user_idempotency_unique');
         });
 
         Schema::create('order_items', function (Blueprint $table) {
@@ -567,6 +580,9 @@ class CheckoutWebhookTest extends TestCase
             $table->foreignId('ticket_tier_id')->constrained('ticket_tiers');
             $table->integer('quantity')->default(1);
             $table->decimal('unit_price', 10, 2);
+            $table->uuid('pricing_window_id')->nullable();
+            $table->boolean('pricing_window_reserved')->default(false);
+            $table->boolean('inventory_reserved')->default(false);
             $table->timestamps();
 
             $table->foreign('order_id')->references('id')->on('orders')->cascadeOnDelete();
@@ -590,6 +606,7 @@ class CheckoutWebhookTest extends TestCase
             $table->text('refund_reason')->nullable();
             $table->boolean('is_fully_refunded')->default(false);
             $table->text('last_error')->nullable();
+            $table->timestamp('paid_at')->nullable();
             $table->timestamps();
 
             $table->foreign('order_id')->references('id')->on('orders')->cascadeOnDelete();

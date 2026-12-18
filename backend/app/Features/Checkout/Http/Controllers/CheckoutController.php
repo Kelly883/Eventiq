@@ -5,11 +5,13 @@ namespace App\Features\Checkout\Http\Controllers;
 use App\Features\Checkout\Models\Order;
 use App\Features\Checkout\Models\OrderItem;
 use App\Features\Checkout\Models\Payment;
+use App\Features\Checkout\Services\CartValidationService;
+use App\Features\Checkout\Services\TierInventoryReservationService;
 use App\Features\Payment\Services\FlutterwaveService;
 use App\Features\Payment\Services\PaystackService;
 use App\Http\Controllers\Controller;
 use App\Models\TicketTier;
-use App\Features\Inventory\Models\TicketInventory;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -22,37 +24,46 @@ class CheckoutController extends Controller
         private PaystackService $paystack,
         private FlutterwaveService $flutterwave,
         private \App\Services\FraudScorer $fraudScorer,
+        private CartValidationService $cartValidator,
+        private TierInventoryReservationService $inventory,
     ) {
     }
 
     /**
      * POST /api/checkout/create-payment-intent
      *
-     * Creates a pending order, then initializes the transaction with the
-     * chosen gateway (paystack|flutterwave). Returns whatever the gateway
-     * needs the frontend to redirect to / initialize its popup with -
-     * there's no Stripe-style client_secret here, since Paystack returns
-     * an authorization_url + access_code and Flutterwave returns a link.
+     * Creates a pending order (reserving tier inventory + any pricing
+     * window quantity atomically), then initializes the transaction with
+     * the chosen gateway (paystack|flutterwave) or charges a saved
+     * payment method. One order = one event: every tier must belong to
+     * event_id. Idempotency keys are scoped per user and replay in ANY
+     * order state (pending/completed/failed/...) returning the existing
+     * order/payment without a new charge; a concurrent same-key request
+     * loses the unique-constraint race and replays the winner.
      */
     public function createPaymentIntent(Request $request)
     {
         $validated = $request->validate([
             'event_id' => ['required', 'integer', 'exists:events,id'],
             'gateway' => ['required_without:payment_method_id', 'nullable', 'in:paystack,flutterwave'],
-            // Saved method: amount is derived from the order total
-            // server-side; ownership + chargeability enforced below.
             'payment_method_id' => ['nullable', 'uuid'],
             'save_payment_method' => ['nullable', 'boolean'],
-            'items' => ['required', 'array', 'min:1'],
+            'items' => ['required', 'array', 'min:1', 'max:50'],
             'items.*.ticket_tier_id' => ['required', 'integer'],
-            'items.*.quantity' => ['required', 'integer', 'min:1'],
-            // Optional idempotency key to prevent duplicate payment intent creation
-            // on network retry or double-click. If provided and an order with this
-            // key already exists for this user, return the existing order.
+            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:1000'],
             'idempotency_key' => ['nullable', 'string', 'max:255'],
         ]);
 
         $user = $request->user();
+        $idempotencyKey = $validated['idempotency_key'] ?? null;
+
+        // Idempotent replay first: any state, no fraud re-score, no charge.
+        if ($idempotencyKey) {
+            $existing = $this->findByIdempotencyKey($user->id, $idempotencyKey);
+            if ($existing) {
+                return $this->replayResponse($existing, $user);
+            }
+        }
 
         $savedMethod = null;
         if (! empty($validated['payment_method_id'])) {
@@ -71,42 +82,22 @@ class CheckoutController extends Controller
             $validated['gateway'] = $savedMethod->gateway->value;
         }
 
-        // Idempotency: check if this key was already used by this user
-        if (!empty($validated['idempotency_key'])) {
-            $existingOrder = Order::where('user_id', $user->id)
-                ->where('idempotency_key', $validated['idempotency_key'])
-                ->where('status', 'pending')
-                ->first();
-
-            if ($existingOrder) {
-                return response()->json([
-                    'order_id' => $existingOrder->id,
-                    'reference' => $existingOrder->payment_intent_id,
-                    'gateway' => $existingOrder->payment_gateway,
-                    'gateway_data' => null,
-                    'idempotent' => true,
-                ]);
-            }
+        // Eligibility / limits / server pricing (same check cart verify ran).
+        $check = $this->cartValidator->validate($validated['items'], $user, (int) $validated['event_id']);
+        if (! $check['valid']) {
+            throw ValidationException::withMessages([
+                'items' => array_values($check['errors']),
+            ]);
         }
 
         $reference = 'ord_' . Str::uuid();
-
-        // Fraud scoring: simple rules-based check before creating order.
-        // Amount is estimated from cart items (recomputed server-side below).
-        $estimatedAmount = 0;
-        foreach ($validated['items'] as $item) {
-            $tier = TicketTier::find($item['ticket_tier_id']);
-            if ($tier) {
-                $estimatedAmount += $tier->getEffectivePrice() * ($item['quantity'] ?? 1);
-            }
-        }
 
         $fraudScore = $this->fraudScorer->score([
             'user_id' => $user->id,
             'email' => $user->email,
             'ip_address' => $request->ip(),
             'event_id' => $validated['event_id'],
-            'amount' => $estimatedAmount,
+            'amount' => $check['total'],
         ]);
 
         Log::info('CheckoutController: Fraud score result', [
@@ -117,7 +108,6 @@ class CheckoutController extends Controller
             'score' => $fraudScore['score'],
         ]);
 
-        // HIGH RISK: Block the transaction entirely
         if ($fraudScore['action'] === 'review') {
             Log::warning('CheckoutController: High-risk transaction blocked', [
                 'user_id' => $user->id,
@@ -134,124 +124,107 @@ class CheckoutController extends Controller
             ], 403);
         }
 
-        // MEDIUM RISK: Allow but flag for additional verification
         $requiresVerification = $fraudScore['action'] === 'monitor';
 
-        if ($requiresVerification) {
-            Log::info('CheckoutController: Medium-risk transaction requires verification', [
-                'user_id' => $user->id,
-                'order_reference' => $reference,
-                'fraud_score' => $fraudScore,
-            ]);
+        try {
+            [$order, $total] = DB::transaction(function () use ($user, $validated, $reference, $idempotencyKey) {
+                // Lock tiers in id order, then re-validate under lock so
+                // limits/availability cannot race a concurrent checkout.
+                $tierIds = collect($validated['items'])
+                    ->pluck('ticket_tier_id')->map(fn ($id) => (int) $id)
+                    ->unique()->sort()->values()->all();
+                TicketTier::whereIn('id', $tierIds)->orderBy('id')->lockForUpdate()->get();
+
+                $check = $this->cartValidator->validate(
+                    $validated['items'], $user, (int) $validated['event_id']
+                );
+                if (! $check['valid']) {
+                    throw ValidationException::withMessages([
+                        'items' => array_values($check['errors']),
+                    ]);
+                }
+
+                $lineItems = [];
+                foreach ($check['lines'] as $line) {
+                    $tier = TicketTier::findOrFail($line['ticket_tier_id']);
+
+                    // Atomic inventory reservation: conditional UPDATE on
+                    // sold_count, never oversells; unlimited always fits.
+                    if (! $this->inventory->reserve($tier->id, $line['quantity'])) {
+                        throw ValidationException::withMessages([
+                            'items' => "{$tier->name} just sold out. Please review your cart.",
+                        ]);
+                    }
+
+                    // Pricing-window quantity is likewise reserved now
+                    // (price locks at order creation); an exhausted window
+                    // re-prices the line instead of overselling.
+                    $quote = app(\App\Features\Pricing\Services\EffectivePricingService::class)
+                        ->resolveAndReserve($tier, $line['quantity']);
+
+                    $lineItems[] = [
+                        'tier' => $tier,
+                        'quantity' => $line['quantity'],
+                        'unit_price' => $quote['price'],
+                        'pricing_window_id' => $quote['window']?->id,
+                        'pricing_window_reserved' => $quote['reserved'],
+                    ];
+                }
+
+                $total = round(array_sum(array_map(
+                    fn ($l) => $l['unit_price'] * $l['quantity'], $lineItems
+                )), 2);
+
+                $order = Order::create([
+                    'user_id' => $user->id,
+                    'event_id' => $validated['event_id'],
+                    'status' => 'pending',
+                    'total_amount' => $total,
+                    'subtotal' => $total,
+                    'tax_amount' => 0,
+                    'discount_amount' => 0,
+                    'currency' => $check['currency'],
+                    'payment_gateway' => $validated['gateway'],
+                    'payment_intent_id' => $reference,
+                    'ip_address' => request()->ip(),
+                    'idempotency_key' => $idempotencyKey,
+                    'save_payment_method' => (bool) ($validated['save_payment_method'] ?? false),
+                ]);
+
+                foreach ($lineItems as $line) {
+                    OrderItem::create([
+                        'order_id' => $order->id,
+                        'ticket_tier_id' => $line['tier']->id,
+                        'quantity' => $line['quantity'],
+                        'unit_price' => $line['unit_price'],
+                        'pricing_window_id' => $line['pricing_window_id'],
+                        'pricing_window_reserved' => $line['pricing_window_reserved'],
+                        'inventory_reserved' => true,
+                    ]);
+                }
+
+                return [$order, $total];
+            });
+        } catch (QueryException $e) {
+            // Concurrent same-key checkout won the unique(user_id,
+            // idempotency_key) race: replay its order, never 500/double-charge.
+            if ($idempotencyKey && $this->isUniqueViolation($e)) {
+                for ($attempt = 0; $attempt < 5; $attempt++) {
+                    $winner = $this->findByIdempotencyKey($user->id, $idempotencyKey);
+                    if ($winner) {
+                        return $this->replayResponse($winner, $user);
+                    }
+                    usleep(50_000);
+                }
+            }
+            throw $e;
         }
-
-        [$order, $total] = DB::transaction(function () use ($user, $validated, $reference) {
-            // Re-verify prices/availability server-side - never trust amounts
-            // the client sends, even if CartController::verify was already
-            // called earlier in the flow (data can go stale between calls).
-            // Lock all affected rows in one batch to reduce per-item lock queries.
-            $requestedItems = collect($validated['items'])
-                ->groupBy('ticket_tier_id')
-                ->map(fn ($items) => (int) collect($items)->sum('quantity'));
-
-            $tierIds = $requestedItems->keys()->map(fn ($id) => (int) $id)->values()->all();
-
-            $tiers = TicketTier::whereIn('id', $tierIds)
-                ->lockForUpdate()
-                ->get()
-                ->keyBy('id');
-
-            if ($tiers->count() !== count($tierIds)) {
-                throw ValidationException::withMessages([
-                    'items' => 'One or more selected ticket tiers no longer exist.',
-                ]);
-            }
-
-            $inventories = TicketInventory::whereIn('ticket_tier_id', $tierIds)
-                ->lockForUpdate()
-                ->get()
-                ->keyBy('ticket_tier_id');
-
-            $lineItems = [];
-            $total = 0;
-
-            foreach ($requestedItems as $tierId => $quantity) {
-                $tier = $tiers->get((int) $tierId);
-                $inventory = $inventories->get((int) $tierId);
-
-                // Calculate real-time available count: quantity - sold_count (DB-level enforcement)
-                $availableCount = $tier->quantity !== null
-                    ? (int) $tier->quantity - (int) $tier->sold_count
-                    : null;
-
-                // Fallback to TicketInventory.remaining if no quantity set on the tier itself
-                $remaining = $availableCount ?? $inventory?->remaining ?? $tier->capacity;
-
-                if ($remaining < $quantity) {
-                    throw ValidationException::withMessages([
-                        'items' => "Only {$remaining} left for {$tier->name}, requested {$quantity}.",
-                    ]);
-                }
-
-                // Enforce max_per_customer limit
-                if ($tier->max_per_customer !== null && $quantity > $tier->max_per_customer) {
-                    throw ValidationException::withMessages([
-                        'items' => "You can purchase at most {$tier->max_per_customer} tickets for {$tier->name}.",
-                    ]);
-                }
-
-                // Pricing precedence: active pricing window > early-bird
-                // > base (EffectivePricingService). A winning window's
-                // quantity is reserved atomically here, at order creation,
-                // because the price locks now; if it was exhausted before
-                // the reservation landed the line re-prices to the next
-                // applicable price — window quantity is never oversold.
-                $quote = app(\App\Features\Pricing\Services\EffectivePricingService::class)
-                    ->resolveAndReserve($tier, $quantity);
-                $unitPrice = $quote['price'];
-
-                $lineItems[] = [
-                    'tier' => $tier,
-                    'quantity' => $quantity,
-                    'unit_price' => $unitPrice,
-                    'pricing_window_id' => $quote['window']?->id,
-                    'pricing_window_reserved' => $quote['reserved'],
-                ];
-                $total += $unitPrice * $quantity;
-            }
-
-            $order = Order::create([
-                'user_id' => $user->id,
-                'event_id' => $validated['event_id'],
-                'status' => 'pending',
-                'total_amount' => $total,
-                'currency' => config('payment.currency', 'NGN'),
-                'payment_gateway' => $validated['gateway'],
-                'payment_intent_id' => $reference,
-                'ip_address' => request()->ip(),
-                'idempotency_key' => $validated['idempotency_key'] ?? null,
-                'save_payment_method' => (bool) ($validated['save_payment_method'] ?? false),
-            ]);
-
-            foreach ($lineItems as $line) {
-                OrderItem::create([
-                    'order_id' => $order->id,
-                    'ticket_tier_id' => $line['tier']->id,
-                    'quantity' => $line['quantity'],
-                    'unit_price' => $line['unit_price'],
-                    'pricing_window_id' => $line['pricing_window_id'],
-                    'pricing_window_reserved' => $line['pricing_window_reserved'],
-                ]);
-            }
-
-            return [$order, $total];
-        });
 
         if ($savedMethod) {
             try {
                 $charge = app(\App\Features\Payment\Services\SavedPaymentMethodChargeService::class)->charge(
                     $user, $savedMethod, (int) round($total * 100), $order->currency,
-                    $reference, $order, $validated['idempotency_key'] ?? null
+                    $reference, $order, $idempotencyKey
                 );
             } catch (ValidationException $e) {
                 $order->update(['status' => 'failed']);
@@ -260,36 +233,43 @@ class CheckoutController extends Controller
 
             if ($charge['status'] === 'success') {
                 $order->update(['status' => 'completed']);
-                app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->fulfil($order);
+                app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->fulfil($order->fresh());
                 \App\Features\Delivery\Jobs\SendTicketDeliveryJob::dispatch('email', [
                     'to' => $user->email,
                     'subject' => 'Your tickets for ' . ($order->event->title ?? 'your event'),
-                    'body' => "Thanks for your purchase! Your tickets are ready - view them in your dashboard.",
+                    'body' => 'Thanks for your purchase! Your tickets are ready - view them in your dashboard.',
                 ]);
             } elseif ($charge['status'] === 'failed') {
                 $order->update(['status' => 'failed']);
             }
 
-            return response()->json([
-                'order_id' => $order->id,
+            return response()->json($this->orderPayload($order->fresh(), [
                 'payment_id' => $charge['payment']->id,
                 'reference' => $reference,
                 'gateway' => $validated['gateway'],
+                'gateway_data' => null,
                 'saved_payment_method' => true,
                 'charge_status' => $charge['status'],
                 'requires_action' => $charge['requires_action'],
                 'action' => $charge['action'],
                 'message' => $charge['message'],
                 'requires_additional_verification' => $requiresVerification,
-            ], $charge['status'] === 'failed' ? 402 : 200);
+            ]), $charge['status'] === 'failed' ? 402 : 200);
         }
 
-        $gatewayService = $validated['gateway'] === 'paystack' ? $this->paystack : $this->flutterwave;
+        return $this->initializeGateway($order, $user, $requiresVerification);
+    }
+
+    /** Initialize (or resume) the gateway transaction for a pending order. */
+    private function initializeGateway(Order $order, $user, bool $requiresVerification = false)
+    {
+        $gatewayService = $order->payment_gateway === 'paystack' ? $this->paystack : $this->flutterwave;
+        $reference = $order->payment_intent_id;
 
         try {
             $gatewayData = $gatewayService->initializeTransaction([
                 'email' => $user->email,
-                'amount' => $total,
+                'amount' => (float) $order->total_amount,
                 'reference' => $reference,
                 'callback_url' => rtrim(config('app.frontend_url'), '/') . '/checkout/callback?' . http_build_query([
                     'orderId' => $order->id,
@@ -297,33 +277,110 @@ class CheckoutController extends Controller
                 'metadata' => ['order_id' => $order->id],
             ]);
         } catch (\Throwable $e) {
-            // Gateway call failed - mark the order failed rather than
-            // leaving it stuck 'pending' forever with no way forward.
+            // Gateway call failed - mark failed (releasing reservations via
+            // the order observer) rather than leaving it pending forever.
             $order->update(['status' => 'failed']);
             Log::error('CheckoutController: gateway initialization failed for order ' . $order->id . ': ' . $e->getMessage());
 
             return response()->json(['message' => 'Unable to initialize payment. Please try again.'], 502);
         }
 
-        Payment::create([
-            'order_id' => $order->id,
-            'user_id' => $user->id,
-            'event_id' => $order->event_id,
-            'payment_intent_id' => $reference,
-            'gateway_reference' => $reference,
-            'amount' => $total,
-            'currency' => $order->currency,
-            'status' => 'pending',
-            'gateway' => $validated['gateway'],
-            'gateway_response' => $gatewayData,
-        ]);
+        Payment::firstOrCreate(
+            ['payment_intent_id' => $reference],
+            [
+                'order_id' => $order->id,
+                'user_id' => $user->id,
+                'event_id' => $order->event_id,
+                'gateway_reference' => $reference,
+                'amount' => $order->total_amount,
+                'currency' => $order->currency,
+                'status' => 'pending',
+                'gateway' => $order->payment_gateway,
+                'gateway_response' => $gatewayData,
+            ]
+        );
 
-        return response()->json([
-            'order_id' => $order->id,
+        return response()->json($this->orderPayload($order->fresh(), [
             'reference' => $reference,
-            'gateway' => $validated['gateway'],
+            'gateway' => $order->payment_gateway,
             'gateway_data' => $gatewayData,
             'requires_additional_verification' => $requiresVerification,
-        ]);
+        ]));
+    }
+
+    private function findByIdempotencyKey($userId, string $key): ?Order
+    {
+        return Order::where('user_id', $userId)
+            ->where('idempotency_key', $key)
+            ->first();
+    }
+
+    /**
+     * Replay an existing order for a repeated idempotency key, whatever
+     * state it reached. A pending order with no payment row yet (crash
+     * between order creation and gateway init) is resumed by initializing
+     * the gateway with the same reference; every other state returns the
+     * existing order/payment untouched — never a new charge.
+     */
+    private function replayResponse(Order $order, $user)
+    {
+        $payment = Payment::where('order_id', $order->id)->latest()->first();
+
+        if ($order->status === 'pending' && ! $payment) {
+            return $this->initializeGateway($order, $user);
+        }
+
+        $chargeStatus = $payment
+            ? match ($payment->status?->value ?? (string) $payment->status) {
+                'success' => 'success',
+                'failed', 'cancelled', 'abandoned' => 'failed',
+                default => 'pending',
+            }
+            : null;
+
+        return response()->json($this->orderPayload($order, [
+            'payment_id' => $payment?->id,
+            'reference' => $order->payment_intent_id,
+            'gateway' => $order->payment_gateway,
+            'gateway_data' => $order->status === 'pending' ? $payment?->gateway_response : null,
+            'charge_status' => $chargeStatus,
+            'idempotent' => true,
+        ]));
+    }
+
+    /** Order + items + server total/currency/breakdown for the frontend. */
+    private function orderPayload(Order $order, array $extra = []): array
+    {
+        $order->loadMissing('items.ticketTier');
+        $total = (float) $order->total_amount;
+
+        return array_merge([
+            'order_id' => $order->id,
+            'status' => $order->status,
+            'total_amount' => $total,
+            'currency' => $order->currency,
+            'items' => $order->items->map(fn ($item) => [
+                'ticket_tier_id' => $item->ticket_tier_id,
+                'name' => $item->ticketTier->name ?? null,
+                'quantity' => (int) $item->quantity,
+                'unit_price' => (float) $item->unit_price,
+                'line_total' => round((float) $item->unit_price * (int) $item->quantity, 2),
+            ])->values(),
+            'price_breakdown' => [
+                'subtotal' => (float) ($order->subtotal ?? $total),
+                'tax' => (float) ($order->tax_amount ?? 0),
+                'discount' => (float) ($order->discount_amount ?? 0),
+                'total' => $total,
+                'currency' => $order->currency,
+            ],
+        ], $extra);
+    }
+
+    private function isUniqueViolation(QueryException $e): bool
+    {
+        $sqlState = (string) ($e->errorInfo[0] ?? '');
+
+        return in_array($sqlState, ['23505', '23000'], true)
+            || str_contains(strtolower($e->getMessage()), 'unique');
     }
 }
