@@ -177,12 +177,21 @@ return new class extends Migration
         $driver = DB::getDriverName();
         try {
             if ($driver === 'pgsql') {
+                // Only FK/unique/check/exclusion constraints are dropped.
+                // Never PK ('p') or NOT NULL ('n', catalogued in
+                // pg_constraint since PG17): dropping a NOT NULL
+                // constraint on a PK column fails 42P16 (prod
+                // 2026-12-17, payout_calculation_items_id_not_null),
+                // and neither needs dropping — they stay on the
+                // renamed backup and Postgres auto-renames the
+                // recreated table's PK index on any name collision.
                 return array_map(fn ($r) => (array) $r, DB::select(
                     "SELECT c.relname AS table_name, con.conname AS constraint_name
                      FROM pg_constraint con
                      JOIN pg_class c ON c.oid = con.conrelid
                      JOIN pg_namespace n ON n.oid = c.relnamespace
                      WHERE n.nspname = current_schema()
+                       AND con.contype IN ('f','u','c','x')
                        AND c.relname IN ('payouts','settlement_policies','payout_calculations','payout_calculation_items')"
                 ));
             }
@@ -205,10 +214,17 @@ return new class extends Migration
         $driver = DB::getDriverName();
         try {
             if ($driver === 'pgsql') {
+                // Exclude constraint-backed indexes (PK/unique): DROP
+                // INDEX on those fails 2BP01. Unique constraints are
+                // dropped in step 3 before indexes, freeing theirs;
+                // PK indexes stay with the backup (see ownConstraints).
                 return array_map(fn ($r) => ['table_name' => $r->tablename, 'index_name' => $r->indexname], DB::select(
-                    "SELECT tablename, indexname FROM pg_indexes
-                     WHERE schemaname = current_schema()
-                       AND tablename IN ('payouts','settlement_policies','payout_calculations','payout_calculation_items')"
+                    "SELECT i.tablename, i.indexname FROM pg_indexes i
+                     JOIN pg_class ic ON ic.relname = i.indexname
+                     JOIN pg_namespace n ON n.oid = ic.relnamespace AND n.nspname = i.schemaname
+                     WHERE i.schemaname = current_schema()
+                       AND i.tablename IN ('payouts','settlement_policies','payout_calculations','payout_calculation_items')
+                       AND NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conindid = ic.oid)"
                 ));
             }
             if ($driver === 'sqlite') {
