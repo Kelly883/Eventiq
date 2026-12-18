@@ -70,7 +70,7 @@ describe('EventCard', () => {
     // Venue renders in both the image overlay and the card body
     expect(screen.getAllByText('Eko Convention Centre')).toHaveLength(2)
     expect(screen.getByText('2026-12-01')).toBeInTheDocument()
-    expect(screen.getByText('₦5000.00')).toBeInTheDocument()
+    expect(screen.getByText('₦5,000.00')).toBeInTheDocument()
     // 160/200 available: no low/sold-out indicator
     expect(screen.queryByText(/tickets remaining/i)).not.toBeInTheDocument()
     expect(screen.queryByText('Sold Out')).not.toBeInTheDocument()
@@ -121,7 +121,7 @@ describe('EventCard', () => {
 
     expect(screen.getAllByText('Freedom Park')).toHaveLength(2)
     expect(screen.getByText('2026-12-05')).toBeInTheDocument()
-    expect(screen.getByText('₦7500.00')).toBeInTheDocument()
+    expect(screen.getByText('₦7,500.00')).toBeInTheDocument()
     expect(screen.getByAltText('Public Jazz Night')).toHaveAttribute(
       'src',
       'https://example.com/public.jpg'

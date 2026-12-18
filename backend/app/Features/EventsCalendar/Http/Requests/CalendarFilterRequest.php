@@ -25,7 +25,9 @@ class CalendarFilterRequest extends FormRequest
             'sort_by' => ['sometimes', 'string', 'in:date,price,popularity'],
             'sort' => ['sometimes', 'string', 'in:asc,desc'],
             'page' => ['sometimes', 'integer', 'min:1'],
-            'per_page' => ['sometimes', 'integer', 'min:1', 'max:200'],
+            // No max rule: per_page above the cap is clamped to 200 in
+            // the service rather than rejected.
+            'per_page' => ['sometimes', 'integer', 'min:1'],
             'timezone' => ['sometimes', 'string', 'timezone'],
         ];
     }

@@ -16,11 +16,11 @@ Route::middleware('bearer')->group(function () {
 // Public organizer profile — 20/min per IP, supports optional auth for private owner view
 // Explicitly exclude "me" so /organizers/me is not captured as {id}=me (defense in depth, order already fixes)
 Route::middleware(['bearer.optional', 'throttle:organizer-public'])->group(function () {
-    Route::get('/organizers/{id}', [OrganizerProfileController::class, 'show'])->where('id', '^(?!me$)[^/]+');
+    Route::get('/organizers/{id}', [OrganizerProfileController::class, 'show'])->whereNumber('id');
 });
 
 Route::middleware(['bearer.optional', 'throttle:organizer-public-events'])->group(function () {
-    Route::get('/organizers/{id}/events', [OrganizerProfileController::class, 'events'])->where('id', '^(?!me$)[^/]+');
+    Route::get('/organizers/{id}/events', [OrganizerProfileController::class, 'events'])->whereNumber('id');
 });
 
 // Legacy singular routes for backward compat (frontend still uses /organizer/profile)

@@ -11,7 +11,17 @@ const CartPage = () => {
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState(null);
   const [initialLoading, setInitialLoading] = useState(true);
-  const itemCount = cart.length;
+  const itemCount = cart.reduce((sum, item) => sum + (Number(item.quantity) || 1), 0);
+  const cartTotal = cart.reduce(
+    (sum, item) => sum + (Number(item.unitPrice) || 0) * (Number(item.quantity) || 1),
+    0,
+  );
+  const cartCurrency = cart.find((item) => item.currency)?.currency || null;
+  const formatAmount = (amount) =>
+    `${cartCurrency ? `${cartCurrency} ` : ''}${amount.toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -49,7 +59,7 @@ const CartPage = () => {
           <h1 className="spa-page__title">Your Cart</h1>
         </div>
 
-        {itemCount === 0 ? (
+        {cart.length === 0 ? (
           <div className="spa-card spa-card--padded spa-empty">
             <div className="spa-empty__icon" aria-hidden="true">🛒</div>
             <h2 className="spa-empty__title">Cart is empty</h2>
@@ -78,8 +88,16 @@ const CartPage = () => {
             <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
               {cart.map((item, index) => (
                 <li key={index} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0', borderBottom: '1px solid #E3E4E6' }}>
-                  <span style={{ fontWeight: 500 }}>{item.name || item.title || 'Item'}</span>
+                  <span style={{ fontWeight: 500 }}>
+                    {item.eventTitle || item.name || item.title || 'Item'}
+                    {item.tierName ? ` — ${item.tierName}` : ''}
+                  </span>
                   <span style={{ color: '#999' }}>{item.quantity || 1}x</span>
+                  {item.unitPrice != null && (
+                    <span style={{ color: '#666' }}>
+                      {formatAmount((Number(item.unitPrice) || 0) * (Number(item.quantity) || 1))}
+                    </span>
+                  )}
                   <button onClick={() => removeFromCart(item.id)} className="spa-btn spa-btn--danger" style={{ marginLeft: 'auto', padding: '4px 12px', fontSize: 12 }}>
                     Remove
                   </button>
@@ -88,7 +106,9 @@ const CartPage = () => {
             </ul>
 
             <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid #E3E4E6' }}>
-              <p style={{ fontSize: 14, color: '#666', marginBottom: 16 }}>Total: {itemCount} item(s)</p>
+              <p style={{ fontSize: 14, color: '#666', marginBottom: 16 }}>
+                Total: {itemCount} ticket(s) · {formatAmount(cartTotal)}
+              </p>
               <button
                 onClick={() => navigate('/checkout')}
                 className="spa-btn spa-btn--primary"

@@ -92,16 +92,12 @@ class PublicEventBrowsingTest extends TestCase
         $this->assertStringNotContainsString('paymentDefault', $body);
     }
 
-    public function test_index_returns_organizer_as_a_plain_display_name_string_not_an_object(): void
+    public function test_index_returns_organizer_as_an_object_with_name(): void
     {
-        // TrendingSection.jsx and UpcomingEventsSection.jsx both render
-        // organizer as `event.organizer?.name || event.organizer`. This
-        // resource used to embed the organizer as a nested object keyed
-        // `displayName`, not `name` -- so `.name` was always undefined,
-        // falling through to rendering the raw object itself as a React
-        // child, which crashes ("Objects are not valid as a React child").
-        // A flat string is what both components actually need to render
-        // safely.
+        // Contract: organizer is {id, name, avatar, is_public}. The name
+        // key matters -- components render `event.organizer?.name`, and
+        // an object without `name` (the old displayName-keyed shape)
+        // fell through to rendering the raw object as a React child.
         $organizer = Organizer::factory()->create(['isPublic' => true, 'displayName' => 'Lagos Live Events']);
         Event::factory()->create(['status' => 'published', 'organizer_id' => $organizer->id]);
 
@@ -109,8 +105,10 @@ class PublicEventBrowsingTest extends TestCase
 
         $response->assertOk();
         $data = $response->json('data.0');
-        $this->assertIsString($data['organizer']);
-        $this->assertEquals('Lagos Live Events', $data['organizer']);
+        $this->assertIsArray($data['organizer']);
+        $this->assertEquals($organizer->id, $data['organizer']['id']);
+        $this->assertEquals('Lagos Live Events', $data['organizer']['name']);
+        $this->assertTrue($data['organizer']['is_public']);
     }
 
     public function test_index_computes_ticket_price_as_lowest_available_effective_price(): void

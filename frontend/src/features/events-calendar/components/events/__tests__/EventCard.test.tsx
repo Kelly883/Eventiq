@@ -23,6 +23,8 @@ const mockEvent: CalendarApiEvent = {
   total_sold: 40,
   min_price: 50,
   max_price: 150,
+  currency: 'NGN',
+  is_free: false,
   popularity: 40,
   availability_status: 'available',
   organizer: { id: 7, displayName: 'Amaka Okonkwo', avatarUrl: null },
@@ -76,7 +78,7 @@ describe('EventCard (Calendar)', () => {
     expect(screen.getByText('Tickets unavailable')).toBeInTheDocument()
   })
 
-  it('treats null min_price as Price TBA, not Free; 0 is Free', () => {
+  it('treats null min_price as Price TBA, not Free; only is_free is Free', () => {
     const tba = render(
       <EventCard event={{ ...mockEvent, min_price: null, max_price: null }} onClick={() => {}} />,
     )
@@ -84,8 +86,29 @@ describe('EventCard (Calendar)', () => {
     expect(screen.queryByText('Free')).not.toBeInTheDocument()
     tba.unmount()
 
-    render(<EventCard event={{ ...mockEvent, min_price: 0 }} onClick={() => {}} />)
+    // A 0 min_price without is_free must not be relabelled Free.
+    const zero = render(
+      <EventCard event={{ ...mockEvent, min_price: 0, is_free: false }} onClick={() => {}} />,
+    )
+    expect(screen.queryByText('Free')).not.toBeInTheDocument()
+    expect(screen.getByText('from ₦0.00')).toBeInTheDocument()
+    zero.unmount()
+
+    render(
+      <EventCard event={{ ...mockEvent, min_price: 0, is_free: true }} onClick={() => {}} />,
+    )
     expect(screen.getByText('Free')).toBeInTheDocument()
+  })
+
+  it('formats price with the API currency, not a hardcoded naira sign', () => {
+    const usd = render(
+      <EventCard event={{ ...mockEvent, currency: 'USD' }} onClick={() => {}} />,
+    )
+    expect(screen.getByText('from $50.00')).toBeInTheDocument()
+    usd.unmount()
+
+    render(<EventCard event={{ ...mockEvent, currency: null }} onClick={() => {}} />)
+    expect(screen.getByText('from 50.00')).toBeInTheDocument()
   })
 
   it('handles null organizer and venue from the resource', () => {

@@ -37,6 +37,19 @@ describe('homepage Header dashboard link', () => {
     expect(screen.getByRole('link', { name: label as string })).toHaveAttribute('href', href);
   });
 
+  it('links to the calendar from the desktop nav', () => {
+    render(
+      <MemoryRouter>
+        <Header />
+      </MemoryRouter>,
+    );
+    const calendarLinks = screen.getAllByRole('link', { name: 'Calendar' });
+    expect(calendarLinks.length).toBeGreaterThanOrEqual(1);
+    calendarLinks.forEach((link) =>
+      expect(link).toHaveAttribute('href', '/events/calendar'),
+    );
+  });
+
   it('shows sign in / create account when logged out', () => {
     render(
       <MemoryRouter>

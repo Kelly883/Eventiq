@@ -5,101 +5,181 @@ namespace App\Http\Controllers\Public;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\EventPublicResource;
 use App\Models\Event;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\DB;
 
+/**
+ * Canonical public event discovery API.
+ *
+ *  GET /api/events                 published + public + not-yet-ended by
+ *                                  default; ?include_past=1 (or
+ *                                  ?date_range=past|all) opts into history.
+ *                                  search/q, category (case-insensitive),
+ *                                  sort, filter, limit/per_page (clamped
+ *                                  1..50) + page, pagination meta.
+ *  GET /api/events/{id}            full detail; draft/cancelled/private
+ *                                  404; route is whereNumber so a
+ *                                  non-numeric id is 404, never 500.
+ *  GET /api/events/{id}/related    same category preferred, then same
+ *                                  organizer; published upcoming only.
+ *  GET /api/categories             category counts (case-collapsed).
+ *
+ * Invalid query params are 422 via validation -- array category/search,
+ * non-integer limit, unknown sort/filter -- never a 500.
+ */
 class EventController extends Controller
 {
+    private const SORTS = [
+        'upcoming', 'date', 'date_asc', 'date_desc', 'newest',
+        'trending', 'popular', 'popularity', 'price_asc', 'price_desc',
+    ];
+
     public function index(Request $request): AnonymousResourceCollection
     {
-        $limit = min((int) $request->integer('limit', 20), 50);
+        $validated = $request->validate([
+            'limit' => ['sometimes', 'integer'],
+            'per_page' => ['sometimes', 'integer'],
+            'page' => ['sometimes', 'integer', 'min:1'],
+            'category' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'search' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'q' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'sort' => ['sometimes', 'nullable', 'string', 'in:' . implode(',', self::SORTS)],
+            'filter' => ['sometimes', 'nullable', 'string', 'in:today,week,month,popular'],
+            'date_range' => ['sometimes', 'nullable', 'string', 'in:upcoming,today,week,month,past,all'],
+            'include_past' => ['sometimes', 'boolean'],
+        ]);
 
-        $query = Event::published()
-            ->with(['organizer', 'ticketTiers']);
+        $perPage = $this->clampPageSize($validated['per_page'] ?? $validated['limit'] ?? 20);
 
-        $sort = $request->query('sort');
+        $query = Event::query()
+            ->publiclyVisible()
+            ->with($this->publicEagerLoads());
 
-        if ($sort === 'upcoming') {
-            $query->upcoming()->upcomingFirst();
-        } elseif ($sort === 'trending') {
-            // No dedicated trending signal exists yet (e.g. view counts,
-            // recent sales velocity) -- available()/ticket demand nearest
-            // in time is the closest reasonable proxy today, rather than
-            // inventing a metric this app doesn't actually track.
-            $query->available()->upcomingFirst();
-        } else {
-            $query->upcomingFirst();
+        $includePast = ($validated['include_past'] ?? false)
+            || in_array($validated['date_range'] ?? null, ['past', 'all'], true);
+
+        if (($validated['date_range'] ?? null) === 'past') {
+            $query->where('events.end_datetime', '<', now());
+        } elseif (! $includePast) {
+            $query->notEnded();
         }
 
-        if ($category = $request->query('category')) {
-            $query->byCategory($category);
+        if (! empty($validated['category'])) {
+            $query->byCategory($validated['category']);
         }
 
-        $search = $request->query('search') ?: $request->query('q');
-        if (is_string($search) && trim($search) !== '') {
-            $query->search(trim($search));
+        $search = trim((string) ($validated['search'] ?? $validated['q'] ?? ''));
+        if ($search !== '') {
+            $query->search($search);
         }
 
-        $filter = $request->query('filter');
-        if (is_string($filter) && $filter !== '') {
-            if ($filter === 'popular') {
-                $query->available()->upcomingFirst();
-            } elseif (in_array($filter, ['today', 'week', 'month'], true)) {
-                $query->withinWindow($filter);
-            }
+        $filter = $validated['filter'] ?? null;
+        $dateRange = $validated['date_range'] ?? null;
+        if (in_array($filter, ['today', 'week', 'month'], true)) {
+            $query->withinWindow($filter);
+        } elseif (in_array($dateRange, ['today', 'week', 'month'], true)) {
+            $query->withinWindow($dateRange);
         }
 
-        $events = $query->limit($limit)->get();
+        $sort = $validated['sort'] ?? ($filter === 'popular' ? 'popular' : 'upcoming');
+        $this->applySort($query, $sort);
 
-        return EventPublicResource::collection($events);
+        return EventPublicResource::collection($query->paginate($perPage));
     }
 
-    public function categories(): \Illuminate\Http\JsonResponse
+    public function categories(): JsonResponse
     {
-        // CategorySection.jsx expects {id, slug, name, events_count} per
-        // category -- this used to return a flat array of raw strings.
-        // With the previous fix (this endpoint existing at all) actually
-        // shipped, that mismatch would have gone from "section invisible"
-        // to "section visible but broken": category.id/name/events_count
-        // are all undefined on a string, rendering blank names, a literal
-        // "/events?category=undefined" link, and "0 events" on every card.
-        //
-        // There's no dedicated Category model -- category is a plain
-        // string column on events -- so id/slug both use the raw stored
-        // value (needed for scopeByCategory's exact-match filtering to
-        // keep working via ?category=<slug>); name is a display-only
-        // title-cased version. events_count is a real per-category count,
-        // not decorative.
-        $counts = Event::published()
-            ->whereNotNull('category')
-            ->selectRaw('category, count(*) as events_count')
-            ->groupBy('category')
-            ->orderBy('category')
-            ->get()
-            ->filter(fn ($row) => trim((string) $row->category) !== '')
-            ->map(fn ($row) => [
-                'id' => $row->category,
-                'slug' => $row->category,
-                'name' => ucwords($row->category),
-                'events_count' => $row->events_count,
-            ])
-            ->values();
-
-        return response()->json(['data' => $counts]);
+        return response()->json(['data' => Event::publicCategoryCounts()]);
     }
 
-    /**
-     * GET /api/events/{event}
-     *
-     * PRD: discovery_endpoint_detail -- public event detail page.
-     * A visitor may only ever reach a published event (Event::published()).
-     */
     public function show(Request $request, int $eventId): EventPublicResource
     {
-        $event = Event::published()
-            ->with(['organizer', 'ticketTiers'])
+        $event = Event::query()
+            ->publiclyVisible()
+            ->with($this->publicEagerLoads())
             ->findOrFail($eventId);
 
         return new EventPublicResource($event);
+    }
+
+    public function related(Request $request, int $eventId): AnonymousResourceCollection
+    {
+        $validated = $request->validate([
+            'limit' => ['sometimes', 'integer'],
+            'per_page' => ['sometimes', 'integer'],
+        ]);
+
+        $event = Event::query()->publiclyVisible()->findOrFail($eventId);
+        $limit = max(1, min((int) ($validated['limit'] ?? $validated['per_page'] ?? 6), 24));
+
+        return EventPublicResource::collection($event->relatedPublic($limit));
+    }
+
+    /**
+     * Eager loads for public surfaces: only publicly visible tiers, and
+     * their pricing windows, so effective prices resolve in memory
+     * instead of one window query per tier (list N+1).
+     */
+    private function publicEagerLoads(): array
+    {
+        return [
+            'organizer',
+            'ticketTiers' => fn ($q) => $q->publiclyVisible()->orderBy('tier_order')->orderBy('id'),
+            'ticketTiers.pricingWindows',
+        ];
+    }
+
+    private function clampPageSize($value): int
+    {
+        return max(1, min((int) $value, 50));
+    }
+
+    private function applySort($query, string $sort): void
+    {
+        switch ($sort) {
+            case 'trending':
+            case 'popular':
+                // No view-count signal exists; available + soonest is the
+                // honest proxy rather than an invented metric.
+                $query->available()->orderBy('events.start_datetime')->orderBy('events.id');
+                break;
+            case 'popularity':
+                $query->orderByDesc(
+                    DB::table('ticket_tiers')
+                        ->selectRaw('COALESCE(SUM(sold_count), 0)')
+                        ->whereColumn('ticket_tiers.event_id', 'events.id')
+                        ->where('ticket_tiers.status', 'published')
+                        ->where('ticket_tiers.is_active', true)
+                )->orderBy('events.start_datetime')->orderBy('events.id');
+                break;
+            case 'price_asc':
+            case 'price_desc':
+                $direction = $sort === 'price_asc' ? 'asc' : 'desc';
+                // LEFT JOIN aggregate (not a select alias referenced in
+                // ORDER BY, which Postgres rejects inside expressions).
+                $tierMin = DB::table('ticket_tiers')
+                    ->select(['event_id', DB::raw('MIN(price) as min_price')])
+                    ->where('status', 'published')
+                    ->where('is_active', true)
+                    ->whereNull('deleted_at')
+                    ->groupBy('event_id');
+                $query->leftJoinSub($tierMin, 'tier_min', fn ($join) => $join->on('tier_min.event_id', '=', 'events.id'))
+                    // Events with no visible tier sort last either way.
+                    ->orderByRaw('CASE WHEN tier_min.min_price IS NULL THEN 1 ELSE 0 END')
+                    ->orderBy('tier_min.min_price', $direction)
+                    ->orderBy('events.start_datetime')
+                    ->orderBy('events.id');
+                break;
+            case 'date_desc':
+                $query->orderByDesc('events.start_datetime')->orderByDesc('events.id');
+                break;
+            case 'newest':
+                $query->orderByDesc('events.created_at')->orderByDesc('events.id');
+                break;
+            default: // upcoming / date / date_asc
+                $query->orderBy('events.start_datetime')->orderBy('events.id');
+        }
     }
 }

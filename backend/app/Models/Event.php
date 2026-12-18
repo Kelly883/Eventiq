@@ -187,6 +187,28 @@ class Event extends Model
         return $query->where('status', 'published');
     }
 
+    /**
+     * Events an anonymous visitor may see: published AND not marked
+     * private (is_public). Every public discovery surface (browse,
+     * detail, related, Features public API, calendar) must use this
+     * rather than published() alone.
+     */
+    public function scopePubliclyVisible($query)
+    {
+        return $query->where('events.status', 'published')
+            ->where('events.is_public', true);
+    }
+
+    /**
+     * Not-yet-finished events (ongoing included). Public browsing
+     * defaults to this so past events don't fill the first page
+     * oldest-first; callers opt into history explicitly.
+     */
+    public function scopeNotEnded($query)
+    {
+        return $query->where('events.end_datetime', '>=', now());
+    }
+
     public function scopeUpcoming($query)
     {
         return $query->where('status', 'published')
@@ -200,7 +222,10 @@ class Event extends Model
 
     public function scopeByCategory($query, $category)
     {
-        return $query->where('category', $category);
+        // Case-insensitive on every engine: Postgres `=` is case-sensitive
+        // (footer links send lowercase, organizers store "Music"), SQLite
+        // `=` is too. lower() is portable across both.
+        return $query->whereRaw('LOWER(events.category) = LOWER(?)', [trim((string) $category)]);
     }
 
     public function scopeByOrganizer($query, $organizerId)
@@ -247,6 +272,10 @@ class Event extends Model
     {
         return $query->whereHas('ticketTiers', function ($q) {
             $q->where('is_active', true)
+              ->where('status', 'published')
+              ->where(function ($sub) {
+                  $sub->whereNull('is_visible')->orWhere('is_visible', true);
+              })
               ->where(function ($sub) {
                   $sub->whereNull('quantity')
                       ->orWhereRaw('quantity > sold_count');
@@ -256,12 +285,91 @@ class Event extends Model
 
     public function scopeSearch($query, string $search)
     {
-        return $query->where(function ($q) use ($search) {
-            $q->where('title', 'like', "%{$search}%")
-              ->orWhere('description', 'like', "%{$search}%")
-              ->orWhere('venue_name', 'like', "%{$search}%")
-              ->orWhere('category', 'like', "%{$search}%");
+        // Escape LIKE wildcards so a visitor searching "100%" or "A_B"
+        // matches those characters literally instead of acting as a
+        // pattern. '!' as the escape char, not backslash: a backslash
+        // in ESCAPE '\\' breaks PDO-pgsql placeholder parsing
+        // (HY093) when more bindings follow. LOWER() both sides
+        // because Postgres LIKE is case-sensitive.
+        $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search);
+        $pattern = '%' . $escaped . '%';
+
+        return $query->where(function ($q) use ($pattern) {
+            foreach (['title', 'description', 'venue_name', 'category'] as $column) {
+                $q->orWhereRaw("LOWER(events.{$column}) LIKE LOWER(?) ESCAPE '!'", [$pattern]);
+            }
         });
+    }
+
+    /**
+     * Distinct categories of publicly visible, not-yet-ended events with
+     * real counts, for the category browse surfaces. Case variants of
+     * the same category ("Music" / "music") collapse into one entry
+     * whose slug is the lowercased value -- byCategory() matches
+     * case-insensitively, so the slug always resolves.
+     *
+     * @return \Illuminate\Support\Collection<int, array{id: string, slug: string, name: string, events_count: int}>
+     */
+    public static function publicCategoryCounts(): \Illuminate\Support\Collection
+    {
+        return static::query()
+            ->publiclyVisible()
+            ->notEnded()
+            ->whereNotNull('category')
+            ->selectRaw('LOWER(category) as category_slug, count(*) as events_count')
+            ->groupByRaw('LOWER(category)')
+            ->orderByRaw('LOWER(category)')
+            ->get()
+            ->filter(fn ($row) => trim((string) $row->category_slug) !== '')
+            ->map(fn ($row) => [
+                'id' => $row->category_slug,
+                'slug' => $row->category_slug,
+                'name' => ucwords($row->category_slug),
+                'events_count' => (int) $row->events_count,
+            ])
+            ->values();
+    }
+
+    /**
+     * Related publicly visible, upcoming events for the detail page:
+     * same category first (case-insensitive), then same organizer,
+     * soonest first within each group. Excludes the event itself and
+     * anything draft/cancelled/private/past.
+     *
+     * @return \Illuminate\Database\Eloquent\Collection<int, static>
+     */
+    public function relatedPublic(int $limit = 6): \Illuminate\Database\Eloquent\Collection
+    {
+        $limit = max(1, min($limit, 24));
+
+        $base = fn () => static::query()
+            ->publiclyVisible()
+            ->notEnded()
+            ->where('events.id', '!=', $this->id)
+            ->with([
+                'organizer',
+                'ticketTiers' => fn ($q) => $q->publiclyVisible()->orderBy('tier_order')->orderBy('id'),
+                'ticketTiers.pricingWindows',
+            ])
+            ->orderBy('events.start_datetime')
+            ->orderBy('events.id');
+
+        $related = collect();
+
+        if ($this->category !== null && trim((string) $this->category) !== '') {
+            $related = $base()->byCategory($this->category)->limit($limit)->get();
+        }
+
+        if ($related->count() < $limit && $this->organizer_id) {
+            $more = $base()
+                ->where('events.organizer_id', $this->organizer_id)
+                ->whereNotIn('events.id', $related->pluck('id')->all())
+                ->limit($limit - $related->count())
+                ->get();
+            $related = $related->concat($more);
+        }
+
+        return new \Illuminate\Database\Eloquent\Collection($related->values()->all());
     }
 
     /**

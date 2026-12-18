@@ -137,8 +137,10 @@ Route::middleware('bearer')->group(function () {
     });
 });
 
-// Public event pricing (attendee)
+// Public event pricing (attendee). whereNumber: a non-numeric id is a
+// routing 404, never a 500 from a typed controller parameter.
 Route::get('/events/{event}/pricing', [PricingController::class, 'show'])
+    ->whereNumber('event')
     ->middleware('throttle:discovery');
 
 // Public event discovery (homepage, anonymous browsing) -- was entirely
@@ -150,7 +152,10 @@ Route::get('/events/{event}/pricing', [PricingController::class, 'show'])
 Route::middleware('throttle:discovery')->group(function () {
     Route::get('/events', [PublicEventController::class, 'index']);
     Route::get('/categories', [PublicEventController::class, 'categories']);
-    Route::get('/events/{event}', [PublicEventController::class, 'show']);
+    Route::get('/events/{event}', [PublicEventController::class, 'show'])->whereNumber('event');
+    // Canonical related-events endpoint (Features /api/public/events/{id}/related
+    // remains as a legacy alias with the same published/upcoming rules).
+    Route::get('/events/{event}/related', [PublicEventController::class, 'related'])->whereNumber('event');
     Route::post('/newsletter/subscribe', [NewsletterController::class, 'subscribe']);
 });
 

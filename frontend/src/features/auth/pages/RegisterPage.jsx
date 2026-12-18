@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuthContext } from '../context/AuthContext';
 import { showToast, clearToasts } from '../../../lib/api';
 import BrandLogo from '../../common/components/BrandLogo';
@@ -15,7 +15,11 @@ const RegisterPage = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const navigate = useNavigate();
+  const location = useLocation();
   const { register } = useAuthContext();
+  // Where to land after the post-registration login (e.g. checkout or
+  // /organizer/events/create when registration started from a gated flow).
+  const returnFrom = location.state?.from;
 
   // Clear stale toasts when entering the registration page
   useEffect(() => {
@@ -48,7 +52,9 @@ const RegisterPage = () => {
       // Backend returns generic message to avoid enumeration — same whether
       // email was new or already existed
       const msg = res?.message || 'If this email is not already registered, an account has been created. Please check your email to continue.';
-      navigate('/login', { state: { message: msg, messageType: 'success' } });
+      navigate('/login', {
+        state: { message: msg, messageType: 'success', ...(returnFrom ? { from: returnFrom } : {}) },
+      });
     } catch (err) {
       // Distinct handling for network vs validation vs rate-limit vs CSRF.
       // Axios network errors have no response (e.g., CORS block, backend down,
@@ -226,7 +232,11 @@ const RegisterPage = () => {
 
           <div className="register-page__signin">
             Already have an account?{' '}
-            <Link to="/login" className="register-page__text-link">
+            <Link
+              to="/login"
+              state={returnFrom ? { from: returnFrom } : undefined}
+              className="register-page__text-link"
+            >
               Sign in
             </Link>
           </div>

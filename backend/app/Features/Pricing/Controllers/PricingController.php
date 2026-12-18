@@ -26,20 +26,33 @@ class PricingController extends Controller
             return response()->json(['message' => 'Event not found'], 404);
         }
 
-        // Only expose pricing for published events
-        if ((string) $event->status !== 'live' && (string) $event->status !== 'published') {
+        // Only expose pricing for published, public events
+        if (((string) $event->status !== 'live' && (string) $event->status !== 'published')
+            || ! $event->is_public) {
             return response()->json(['message' => 'Pricing not available for this event'], 404);
         }
 
         // Currently active windows with quantity still available — an
         // exhausted window no longer prices anything (checkout falls back
         // to early-bird/base), so it must not be displayed as current.
+        // Windows pricing a draft/deactivated tier are not public either.
         $windows = PricingWindow::forEvent($eventId)
             ->active()
             ->where('price', '>', 0)
             ->where(function ($q) {
                 $q->whereNull('quantity_limit')
                     ->orWhereRaw('quantity_sold < quantity_limit');
+            })
+            ->where(function ($q) {
+                $q->whereNull('ticket_category_id')
+                    ->orWhereExists(function ($exists) {
+                        $exists->selectRaw('1')
+                            ->from('ticket_tiers')
+                            ->whereColumn('ticket_tiers.id', 'pricing_windows.ticket_category_id')
+                            ->where('ticket_tiers.status', 'published')
+                            ->where('ticket_tiers.is_active', true)
+                            ->whereNull('ticket_tiers.deleted_at');
+                    });
             })
             ->with(['ticketTier'])
             ->prioritized()
@@ -53,7 +66,9 @@ class PricingController extends Controller
         // Effective price per tier (window > early-bird > base) — the same
         // resolver checkout charges with, so display cannot drift.
         $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
-        $effectivePricing = $event->ticketTiers()->get()->mapWithKeys(function ($tier) use ($pricing) {
+        // Publicly visible tiers only -- draft/deactivated tier prices
+        // must not leak through effective_pricing.
+        $effectivePricing = $event->ticketTiers()->publiclyVisible()->with('pricingWindows')->get()->mapWithKeys(function ($tier) use ($pricing) {
             $quote = $pricing->resolve($tier, 1);
 
             return [(string) $tier->id => [

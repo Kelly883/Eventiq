@@ -10,15 +10,22 @@ const CardSkeleton = () => (
   <div className="h-48 rounded bg-slate-100 animate-pulse" aria-hidden="true" />
 );
 
-// Price formatting helper. NGN is the platform default currency; tier
-// currency wins when the API sends one.
-const formatPrice = (price: number, currency: string = 'NGN'): string => {
-  if (price === 0) return 'Free';
+// Price formatting helper. Currency comes from the API (tier/event);
+// when the API sends none we render the bare amount instead of inventing
+// one. "Free" is only for genuinely free events (is_free from the API);
+// a 0 price without it is shown as 0, not relabelled.
+const formatPrice = (price: number, currency?: string | null, isFree?: boolean): string => {
+  if (isFree) return 'Free';
+  const amount = price.toLocaleString(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  if (!currency) return amount;
   const symbol =
     { NGN: '₦', USD: '$', EUR: '€', GBP: '£', GHS: '₵', KES: 'KSh', ZAR: 'R' }[
       currency.toUpperCase()
     ] ?? `${currency.toUpperCase()} `;
-  return `${symbol}${price.toFixed(2)}`;
+  return `${symbol}${amount}`;
 };
 
 export interface EventCardProps {
@@ -101,8 +108,15 @@ const EventCard = ({
   // Price: public aggregate wins when the key is present (null = no
   // available tier); otherwise the cheapest tier's effective price.
   let price: number | null = null;
-  let currency: string | undefined;
-  if (event.ticket_price !== undefined) {
+  let currency: string | undefined =
+    (event as { currency?: string | null }).currency ?? undefined;
+  const isFree = (event as { is_free?: boolean }).is_free === true;
+  const minPrice = (event as { min_price?: number | null }).min_price;
+  if (minPrice !== undefined && minPrice !== null) {
+    price = minPrice;
+    currency =
+      currency ?? tiers.find((tier) => tier.currency)?.currency ?? undefined;
+  } else if (event.ticket_price !== undefined) {
     price = event.ticket_price;
     currency = tiers.find((tier) => tier.currency)?.currency ?? undefined;
   } else if (tiers.length > 0) {
@@ -223,9 +237,9 @@ const EventCard = ({
           </p>
         </div>
         <div className="absolute top-3 left-3">
-          {price !== null && (
+          {(price !== null || isFree) && (
             <span className="text-xs font-medium text-primary-600">
-              {formatPrice(price, currency ?? 'NGN')}
+              {formatPrice(price ?? 0, currency, isFree)}
             </span>
           )}
           {availability !== null && availability !== 'available' && (

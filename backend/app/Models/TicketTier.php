@@ -134,11 +134,26 @@ class TicketTier extends Model
         return $query->where('is_active', true);
     }
 
+    /**
+     * Tiers an anonymous visitor may see: published, active and not
+     * hidden. Draft/deactivated tier names and prices must never reach
+     * public surfaces or influence a public lowest price.
+     */
+    public function scopePubliclyVisible($query)
+    {
+        return $query->where('status', 'published')
+            ->where('is_active', true)
+            ->where(function ($q) {
+                $q->whereNull('is_visible')->orWhere('is_visible', true);
+            });
+    }
+
     public function scopeAvailable($query, ?\Carbon\Carbon $now = null)
     {
         $now = $now ?: now();
 
         return $query->where('is_active', true)
+            ->where('status', 'published')
             ->where(function ($q) use ($now) {
                 $q->whereNull('sales_start_date')
                   ->orWhere('sales_start_date', '<=', $now);
@@ -198,6 +213,13 @@ class TicketTier extends Model
     public function isAvailable(?\Carbon\Carbon $now = null): bool
     {
         $now = $now ?: now();
+
+        // A deactivated or unpublished tier is never available, whatever
+        // its sales window/quantity say -- otherwise it sets the public
+        // lowest price for an event nobody can buy it on.
+        if (! $this->is_active || $this->status !== 'published' || $this->is_visible === false) {
+            return false;
+        }
 
         if ($this->sales_start_date && $now->isBefore($this->sales_start_date)) {
             return false;

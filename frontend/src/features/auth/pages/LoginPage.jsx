@@ -268,7 +268,11 @@ const LoginPage = () => {
 
           <div className="login-page__signup">
             Need an account?{' '}
-            <Link to="/register" className="login-page__text-link">
+            <Link
+              to="/register"
+              state={location.state?.from ? { from: location.state.from } : undefined}
+              className="login-page__text-link"
+            >
               Create an account
             </Link>
           </div>

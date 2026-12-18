@@ -8,40 +8,60 @@ use Illuminate\Http\Resources\Json\JsonResource;
 /**
  * CalendarEventResource — public calendar event representation.
  *
- * Strips all sensitive organizer data. Only exposes:
- *   - organizer.id, displayName, avatarUrl
+ * min_price/max_price/currency/is_free are exact effective-price
+ * figures set by EventCalendarService::applyExactPricing() (valid
+ * windows only; currency from the cheapest visible tier, else the
+ * event; is_free only when the effective price is genuinely 0).
  *
- * Never expose: paystack_subaccount_code, paystack_recipient_code,
- * flutterwave_subaccount_id, commissionRate, email, phone, payoutMethods,
- * transactions, apiKeys, etc.
+ * Organizer is limited to id/name/avatar (+ displayName/avatarUrl
+ * aliases); calendar queries already restrict to public verified
+ * organizers. Never expose paystack/flutterwave codes, commissionRate,
+ * email, phone, etc.
  */
 class CalendarEventResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
         $resource = $this->resource;
+        $minPrice = $resource->min_price !== null ? (float) $resource->min_price : null;
 
         return [
             'id' => $resource->id,
             'organizer_id' => $resource->organizer_id,
             'title' => $resource->title,
+            'slug' => $resource->slug ?? null,
+            'description' => $resource->description ?? null,
             'start_datetime' => $resource->start_datetime,
             'end_datetime' => $resource->end_datetime,
+            'start_date' => $resource->start_datetime,
+            'end_date' => $resource->end_datetime,
+            'timezone' => $resource->timezone ?? null,
             'venue_name' => $resource->venue_name,
             'venue_address' => $resource->venue_address,
+            'venue' => $resource->venue_name,
+            'location' => $resource->venue_address,
+            'banner_image_url' => $resource->banner_image_url ?? null,
+            'image_url' => $resource->banner_image_url ?? null,
             'status' => $resource->status,
+            'is_public' => (bool) ($resource->is_public ?? true),
             'category' => $resource->category,
             'capacity' => $resource->capacity,
             'total_available' => (int) $resource->total_available,
             'total_sold' => (int) $resource->total_sold,
-            'min_price' => $resource->min_price !== null ? (float) $resource->min_price : null,
+            'min_price' => $minPrice,
             'max_price' => $resource->max_price !== null ? (float) $resource->max_price : null,
+            'currency' => $resource->currency ?? null,
+            'is_free' => (bool) ($resource->is_free ?? ($minPrice !== null && $minPrice === 0.0)),
             'popularity' => (int) $resource->popularity,
             'availability_status' => $this->computeAvailabilityStatus($resource),
             'organizer' => $resource->organizer ? [
                 'id' => $resource->organizer->id,
+                'name' => $resource->organizer->displayName,
+                'avatar' => $resource->organizer->avatarUrl,
                 'displayName' => $resource->organizer->displayName,
                 'avatarUrl' => $resource->organizer->avatarUrl,
+                'is_public' => (bool) $resource->organizer->isPublic,
+                'isPublic' => (bool) $resource->organizer->isPublic,
             ] : null,
         ];
     }

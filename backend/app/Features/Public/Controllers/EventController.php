@@ -3,92 +3,102 @@
 namespace App\Features\Public\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Http\Resources\EventPublicResource;
 use App\Models\Event;
 use App\Features\Pricing\Models\PricingWindow;
 use App\Features\Public\Resources\EventResource;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
 
+/**
+ * Features public API (/api/public/events*) -- supported alias of the
+ * canonical /api/events* discovery API with identical visibility rules:
+ * published + is_public events, not-yet-ended by default, only publicly
+ * visible tiers (published/active/not hidden), private organizers
+ * minimized, validated params (422, never 500), clamped per_page.
+ */
 class EventController extends Controller
 {
     /**
-     * GET /api/events/public/list
      * GET /api/public/events
-     * Paginated published events with filtering and sorting.
      *
-     * Query params:
-     *   search|q         — search query (min 2 chars)
-     *   category         — filter by category
-     *   date_range       — upcoming, today, week, month, or custom
-     *   start_date       — custom start date (ISO 8601)
-     *   end_date         — custom end date (ISO 8601)
-     *   min_price        — minimum ticket price
-     *   max_price        — maximum ticket price
-     *   sort             — date, price_asc, price_desc, popularity
-     *   per_page         — results per page (max 50)
-     *   page             — page number
+     * Query params: search|q (min 2 chars), category (case-insensitive),
+     * date_range (upcoming|today|week|month|custom|past|all),
+     * start_date/end_date (custom), min_price/max_price, sort
+     * (date|date_desc|price_asc|price_desc|popularity|trending),
+     * per_page (clamped 1..50), page, include_past.
      */
     public function index(Request $request): AnonymousResourceCollection|JsonResponse
     {
-        $query = Event::published()
-            ->with(['organizer', 'ticketTiers']);
+        $validated = $request->validate([
+            'search' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'q' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'category' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'date_range' => ['sometimes', 'nullable', 'string', 'in:upcoming,today,week,month,custom,past,all'],
+            'start_date' => ['sometimes', 'nullable', 'date'],
+            'end_date' => ['sometimes', 'nullable', 'date'],
+            'min_price' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'max_price' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'sort' => ['sometimes', 'nullable', 'string', 'in:date,date_asc,date_desc,upcoming,price_asc,price_desc,popularity,popular,trending,newest'],
+            'per_page' => ['sometimes', 'integer'],
+            'page' => ['sometimes', 'integer', 'min:1'],
+            'include_past' => ['sometimes', 'boolean'],
+        ]);
 
-        // Search
-        $search = $request->query('search') ?: $request->query('q');
-        if (is_string($search) && trim($search) !== '') {
-            if (strlen(trim($search)) < 2) {
+        $query = Event::query()
+            ->publiclyVisible()
+            ->with($this->publicEagerLoads());
+
+        $search = trim((string) ($validated['search'] ?? $validated['q'] ?? ''));
+        if ($search !== '') {
+            if (strlen($search) < 2) {
                 return response()->json(['message' => 'Search query must be at least 2 characters.'], 400);
             }
-            $query->search(trim($search));
+            $query->search($search);
         }
 
-        // Category filter
-        if ($category = $request->query('category')) {
-            $query->byCategory($category);
+        if (! empty($validated['category'])) {
+            $query->byCategory($validated['category']);
         }
 
-        // Date range filter
-        $dateRange = $request->query('date_range');
+        $dateRange = $validated['date_range'] ?? null;
         if ($dateRange) {
-            $this->applyDateRange($query, $dateRange, $request);
+            $this->applyDateRange($query, $dateRange, $validated);
+        } elseif (! ($validated['include_past'] ?? false)) {
+            $query->notEnded();
         }
 
-        // Price range filter
-        $minPrice = $request->query('min_price');
-        $maxPrice = $request->query('max_price');
-        if ($minPrice !== null || $maxPrice !== null) {
-            $this->applyPriceRange($query, $minPrice, $maxPrice);
+        if (($validated['min_price'] ?? null) !== null || ($validated['max_price'] ?? null) !== null) {
+            $this->applyPriceRange($query, $validated['min_price'] ?? null, $validated['max_price'] ?? null);
         }
 
-        // Sorting
-        $sort = $request->query('sort', 'date');
-        $this->applySorting($query, $sort);
+        $this->applySorting($query, $validated['sort'] ?? 'date');
 
-        $perPage = min((int) $request->integer('per_page', 20), 50);
-        $events = $query->paginate($perPage);
+        $perPage = max(1, min((int) ($validated['per_page'] ?? 20), 50));
 
-        return EventResource::collection($events);
+        return EventResource::collection($query->paginate($perPage));
     }
 
     /**
-     * GET /api/events/public/search
-     * Autocomplete suggestions for queries >= 2 chars.
+     * GET /api/public/events/search -- autocomplete, queries >= 2 chars.
      */
     public function search(Request $request): JsonResponse
     {
         $q = $request->query('q');
 
-        if (!is_string($q) || strlen(trim($q)) < 2) {
+        if (! is_string($q) || strlen(trim($q)) < 2) {
             return response()->json(['message' => 'Search query must be at least 2 characters.'], 400);
         }
 
-        $results = Event::published()
+        $results = Event::query()
+            ->publiclyVisible()
+            ->notEnded()
             ->search(trim($q))
-            ->select('id', 'title', 'slug', 'category', 'start_datetime', 'banner_image_url')
+            ->select('id', 'title', 'slug', 'category', 'start_datetime', 'end_datetime', 'banner_image_url')
+            ->orderBy('start_datetime')
             ->limit(10)
             ->get()
             ->map(fn ($event) => [
@@ -97,94 +107,86 @@ class EventController extends Controller
                 'slug' => $event->slug,
                 'category' => $event->category,
                 'start_datetime' => $event->start_datetime,
+                'start_date' => $event->start_datetime,
                 'banner_image_url' => $event->banner_image_url,
+                'image_url' => $event->banner_image_url,
             ]);
 
         return response()->json(['data' => $results]);
     }
 
     /**
-     * GET /api/events/public/filters
-     * Returns available categories and price range.
+     * GET /api/public/events/filters -- categories + price range from
+     * publicly visible tiers of publicly visible upcoming events only
+     * (draft/deactivated tier prices must not set the range).
      */
     public function filters(): JsonResponse
     {
-        $categories = $this->categoryCounts();
-
         $priceRange = DB::table('ticket_tiers')
             ->join('events', 'ticket_tiers.event_id', '=', 'events.id')
             ->where('events.status', 'published')
+            ->where('events.is_public', true)
+            ->where('events.end_datetime', '>=', now()->toDateTimeString())
             ->whereNull('events.deleted_at')
-            ->selectRaw('MIN(price) as min_price, MAX(price) as max_price')
+            ->where('ticket_tiers.status', 'published')
+            ->where('ticket_tiers.is_active', true)
+            ->where(function ($q) {
+                $q->whereNull('ticket_tiers.is_visible')->orWhere('ticket_tiers.is_visible', true);
+            })
+            ->whereNull('ticket_tiers.deleted_at')
+            ->selectRaw('MIN(ticket_tiers.price) as min_price, MAX(ticket_tiers.price) as max_price')
             ->first();
 
         return response()->json([
             'data' => [
-                'categories' => $categories,
+                'categories' => Event::publicCategoryCounts(),
                 'price_range' => [
-                    'min' => $priceRange ? (float) $priceRange->min_price : 0,
-                    'max' => $priceRange ? (float) $priceRange->max_price : 0,
+                    'min' => $priceRange && $priceRange->min_price !== null ? (float) $priceRange->min_price : 0,
+                    'max' => $priceRange && $priceRange->max_price !== null ? (float) $priceRange->max_price : 0,
                 ],
             ],
         ]);
     }
 
     /**
-     * Distinct published-event categories with real per-category counts,
-     * shared by filters() and the legacy categories() endpoint.
-     *
-     * There is no Category model -- category is a plain string column on
-     * events -- so id/slug are both the raw stored value (needed for
-     * byCategory()'s exact-match filtering via ?category=<slug>); name is a
-     * display-only title-cased version.
-     */
-    private function categoryCounts(): Collection
-    {
-        return Event::published()
-            ->whereNotNull('category')
-            ->selectRaw('category, count(*) as events_count')
-            ->groupBy('category')
-            ->orderBy('category')
-            ->get()
-            ->filter(fn ($row) => trim((string) $row->category) !== '')
-            ->map(fn ($row) => [
-                'id' => $row->category,
-                'slug' => $row->category,
-                'name' => ucwords($row->category),
-                'events_count' => $row->events_count,
-            ])
-            ->values();
-    }
-
-    /**
-     * GET /api/events/public/{event}
-     * GET /api/public/events/{event}
-     * Full event details for published events.
+     * GET /api/public/events/{event} -- published + public only.
      */
     public function show(Event $event): EventResource|JsonResponse
     {
-        if ($event->status !== 'published') {
+        if (! $this->isPubliclyVisible($event)) {
             return response()->json(['message' => 'Event not found'], 404);
         }
 
-        $event->load(['organizer', 'ticketTiers']);
+        $event->load($this->publicEagerLoads());
 
         return new EventResource($event);
     }
 
     /**
-     * GET /api/events/public/{event}/pricing
-     * Current and next pricing info for an event.
+     * GET /api/public/events/{event}/pricing
+     * Current/next pricing windows (only windows pricing a publicly
+     * visible tier, or event-level windows) + visible tiers.
      */
     public function pricing(Event $event): JsonResponse
     {
-        if ($event->status !== 'published') {
+        if (! $this->isPubliclyVisible($event)) {
             return response()->json(['message' => 'Event not found'], 404);
         }
 
         $now = Carbon::now();
 
-        // Find current active pricing window
+        $visibleWindow = fn ($q) => $q->where(function ($sub) {
+            $sub->whereNull('ticket_category_id')
+                ->orWhereExists(function ($exists) {
+                    $exists->selectRaw('1')
+                        ->from('ticket_tiers')
+                        ->whereColumn('ticket_tiers.id', 'pricing_windows.ticket_category_id')
+                        ->where('ticket_tiers.status', 'published')
+                        ->where('ticket_tiers.is_active', true)
+                        ->whereNull('ticket_tiers.deleted_at');
+                });
+        });
+
         $currentWindow = PricingWindow::where('event_id', $event->id)
             ->where('is_active', true)
             ->where('start_date_time', '<=', $now)
@@ -195,35 +197,27 @@ class EventController extends Controller
                 $q->whereNull('quantity_limit')
                     ->orWhereRaw('quantity_sold < quantity_limit');
             })
+            ->tap($visibleWindow)
             ->orderBy('priority', 'desc')
             ->orderBy('start_date_time')
             ->orderBy('created_at')
             ->orderBy('id')
             ->first();
 
-        // Find next upcoming pricing window
         $nextWindow = PricingWindow::where('event_id', $event->id)
             ->where('is_active', true)
             ->where('start_date_time', '>', $now)
             ->whereNull('deleted_at')
+            ->tap($visibleWindow)
             ->orderBy('start_date_time', 'asc')
             ->first();
 
-        // Get all active ticket tiers
         $tiers = $event->ticketTiers()
-            ->where('status', 'published')
+            ->publiclyVisible()
+            ->with('pricingWindows')
+            ->orderBy('tier_order')->orderBy('id')
             ->get()
-            ->map(fn ($tier) => [
-                'id' => $tier->id,
-                'name' => $tier->name,
-                'price' => (float) $tier->price,
-                'effective_price' => $tier->getEffectivePrice(),
-                'currency' => $tier->currency ?? 'USD',
-                'quantity' => $tier->quantity,
-                'sold_count' => $tier->sold_count,
-                'is_active' => $tier->is_active,
-                'available_count' => max(0, $tier->quantity - $tier->sold_count),
-            ]);
+            ->map(fn ($tier) => EventPublicResource::tierArray($tier));
 
         return response()->json([
             'data' => [
@@ -249,117 +243,133 @@ class EventController extends Controller
     }
 
     /**
-     * GET /api/events/public/{event}/related
-     * Up to 5 related events from same organizer.
+     * GET /api/public/events/{event}/related -- legacy alias of the
+     * canonical endpoint: same category preferred, then same organizer,
+     * published upcoming only.
      */
-    public function related(Event $event): JsonResponse
+    public function related(Request $request, Event $event): JsonResponse
     {
-        if ($event->status !== 'published') {
+        if (! $this->isPubliclyVisible($event)) {
             return response()->json(['message' => 'Event not found'], 404);
         }
 
-        $related = Event::published()
-            ->where('organizer_id', $event->organizer_id)
-            ->where('id', '!=', $event->id)
-            ->whereNull('deleted_at')
-            ->limit(5)
-            ->get()
+        $validated = $request->validate([
+            'limit' => ['sometimes', 'integer'],
+            'per_page' => ['sometimes', 'integer'],
+        ]);
+        $limit = max(1, min((int) ($validated['limit'] ?? $validated['per_page'] ?? 6), 24));
+
+        $related = $event->relatedPublic($limit)
             ->map(fn ($e) => [
                 'id' => $e->id,
                 'title' => $e->title,
                 'slug' => $e->slug,
                 'start_datetime' => $e->start_datetime,
+                'start_date' => $e->start_datetime,
+                'end_datetime' => $e->end_datetime,
                 'banner_image_url' => $e->banner_image_url,
+                'image_url' => $e->banner_image_url,
                 'category' => $e->category,
-            ]);
+                'venue_name' => $e->venue_name,
+            ])
+            ->values();
 
         return response()->json(['data' => $related]);
     }
 
     /**
-     * GET /api/events/public/category/{categoryId}
-     * Events filtered by category. Invalid category returns 400.
+     * GET /api/public/events/category/{category} -- case-insensitive.
      */
-    public function byCategory(string $categoryId): JsonResponse|AnonymousResourceCollection
+    public function byCategory(Request $request, string $category): JsonResponse|AnonymousResourceCollection
     {
-        // Validate category exists
-        $categoryId = trim(urldecode($categoryId));
-        if ($categoryId === '') {
+        $category = trim(urldecode($category));
+        if ($category === '') {
             return response()->json(['message' => 'Invalid category.'], 400);
         }
 
-        $exists = Event::published()
-            ->where('category', $categoryId)
-            ->whereNull('deleted_at')
+        $validated = $request->validate([
+            'per_page' => ['sometimes', 'integer'],
+            'page' => ['sometimes', 'integer', 'min:1'],
+        ]);
+
+        $exists = Event::query()
+            ->publiclyVisible()
+            ->notEnded()
+            ->byCategory($category)
             ->exists();
 
-        if (!$exists) {
+        if (! $exists) {
             return response()->json(['message' => 'No events found for this category.'], 404);
         }
 
-        $events = Event::published()
-            ->byCategory($categoryId)
-            ->with(['organizer', 'ticketTiers'])
-            ->paginate(20);
+        $events = Event::query()
+            ->publiclyVisible()
+            ->notEnded()
+            ->byCategory($category)
+            ->with($this->publicEagerLoads())
+            ->orderBy('events.start_datetime')
+            ->paginate(max(1, min((int) ($validated['per_page'] ?? 20), 50)));
 
         return EventResource::collection($events);
     }
 
     /**
-     * GET /api/public/categories (legacy)
-     *
-     * This is a legacy alias but NOT a shape-identical alias of filters():
-     * it predates the discovery endpoints and its contract is a flat
-     * `data` array of {id, slug, name, events_count} category objects
-     * (same as GET /api/categories and what CategorySection.jsx consumes).
-     * Delegating to filters() here regressed it to a nested
-     * `data: {categories, price_range}` object and broke that contract --
-     * keep the flat wrapper. Callers that want the price range use
+     * GET /api/public/categories (legacy) -- flat category list, same
+     * shape as GET /api/categories. Callers wanting the price range use
      * GET /api/public/events/filters.
      */
     public function categories(): JsonResponse
     {
-        return response()->json(['data' => $this->categoryCounts()]);
+        return response()->json(['data' => Event::publicCategoryCounts()]);
     }
 
     /**
-     * GET /api/public/events/{event}/ticket-tiers (legacy)
+     * GET /api/public/events/{event}/ticket-tiers (legacy) -- publicly
+     * visible tiers only.
      */
     public function ticketTiers(Event $event): JsonResponse
     {
-        if ($event->status !== 'published') {
+        if (! $this->isPubliclyVisible($event)) {
             return response()->json(['message' => 'Event not found'], 404);
         }
 
         $tiers = $event->ticketTiers()
-            ->where('status', 'published')
+            ->publiclyVisible()
+            ->with('pricingWindows')
+            ->orderBy('tier_order')->orderBy('id')
             ->get()
-            ->map(fn ($tier) => [
-                'id' => $tier->id,
-                'name' => $tier->name,
-                'price' => $tier->price,
-                'effective_price' => $tier->getEffectivePrice(),
-                'currency' => $tier->currency,
-                'quantity' => $tier->quantity,
-                'sold_count' => $tier->sold_count,
-                'is_active' => $tier->is_active,
-                'available_count' => $tier->available_count,
-            ]);
+            ->map(fn ($tier) => EventPublicResource::tierArray($tier));
 
         return response()->json(['data' => $tiers]);
     }
 
     /**
-     * GET /api/public/events/{event}/pricing-windows (legacy)
+     * GET /api/public/events/{event}/pricing-windows (legacy) -- active,
+     * not-yet-expired windows pricing a publicly visible tier (or
+     * event-level windows). Expired windows and windows for
+     * draft/deactivated tiers are not public information.
      */
     public function pricingWindows(Event $event): JsonResponse
     {
-        if ($event->status !== 'published') {
+        if (! $this->isPubliclyVisible($event)) {
             return response()->json(['message' => 'Event not found'], 404);
         }
 
         $windows = $event->pricingWindows()
             ->where('is_active', true)
+            ->where('end_date_time', '>=', now())
+            ->where(function ($sub) {
+                $sub->whereNull('ticket_category_id')
+                    ->orWhereExists(function ($exists) {
+                        $exists->selectRaw('1')
+                            ->from('ticket_tiers')
+                            ->whereColumn('ticket_tiers.id', 'pricing_windows.ticket_category_id')
+                            ->where('ticket_tiers.status', 'published')
+                            ->where('ticket_tiers.is_active', true)
+                            ->whereNull('ticket_tiers.deleted_at');
+                    });
+            })
+            ->orderBy('start_date_time')
             ->get()
             ->map(fn ($window) => [
                 'id' => $window->id,
@@ -378,22 +388,16 @@ class EventController extends Controller
     /**
      * GET /api/public/events/{event}/analytics (legacy)
      *
-     * Unauthenticated, so this must never expose financials (it
-     * previously leaked total_revenue / tickets sold / page views
-     * from the never-written metrics table). Only availability data
-     * that is already public on the event resource and the
-     * /availability endpoint is returned.
+     * Unauthenticated, so this must never expose financials. Only
+     * availability computed from publicly visible tiers.
      */
     public function analytics(Event $event): JsonResponse
     {
-        if ($event->status !== 'published') {
+        if (! $this->isPubliclyVisible($event)) {
             return response()->json(['message' => 'Event not found'], 404);
         }
 
-        $tiers = $event->ticketTiers()->where('status', 'published')->get();
-        $totalSold = $tiers->sum('sold_count');
-        $totalCapacity = $event->capacity ?? $tiers->sum('quantity');
-        $availability = $totalCapacity !== null ? max(0, $totalCapacity - $totalSold) : null;
+        [$totalCapacity, $availability] = $this->availabilityFigures($event);
 
         return response()->json([
             'data' => [
@@ -411,14 +415,11 @@ class EventController extends Controller
      */
     public function availability(Event $event): JsonResponse
     {
-        if ($event->status !== 'published') {
+        if (! $this->isPubliclyVisible($event)) {
             return response()->json(['message' => 'Event not found'], 404);
         }
 
-        $tiers = $event->ticketTiers()->where('status', 'published')->get();
-        $totalSold = $tiers->sum('sold_count');
-        $totalCapacity = $event->capacity ?? $tiers->sum('quantity');
-        $availability = $totalCapacity !== null ? max(0, $totalCapacity - $totalSold) : null;
+        [$totalCapacity, $availability, $totalSold] = $this->availabilityFigures($event);
 
         return response()->json([
             'data' => [
@@ -433,31 +434,66 @@ class EventController extends Controller
 
     // ── Private helpers ───────────────────────────────────────────────
 
-    private function applyDateRange($query, string $dateRange, Request $request): void
+    private function isPubliclyVisible(Event $event): bool
+    {
+        return $event->status === 'published' && (bool) $event->is_public;
+    }
+
+    private function publicEagerLoads(): array
+    {
+        return [
+            'organizer',
+            'ticketTiers' => fn ($q) => $q->publiclyVisible()->orderBy('tier_order')->orderBy('id'),
+            'ticketTiers.pricingWindows',
+        ];
+    }
+
+    /**
+     * @return array{0: ?int, 1: ?int, 2: int} [capacity, availability, sold]
+     *         from publicly visible tiers only; null capacity when any
+     *         visible tier is unlimited and the event sets no capacity.
+     */
+    private function availabilityFigures(Event $event): array
+    {
+        $tiers = $event->ticketTiers()->publiclyVisible()->get();
+        $totalSold = (int) $tiers->sum('sold_count');
+        $tierCapacity = $tiers->contains(fn ($tier) => $tier->quantity === null)
+            ? null
+            : (int) $tiers->sum('quantity');
+        $totalCapacity = $event->capacity ?? $tierCapacity;
+        $availability = $totalCapacity !== null ? max(0, $totalCapacity - $totalSold) : null;
+
+        return [$totalCapacity, $availability, $totalSold];
+    }
+
+    private function applyDateRange($query, string $dateRange, array $validated): void
     {
         $now = Carbon::now();
 
         switch ($dateRange) {
             case 'upcoming':
-                $query->where('start_datetime', '>', $now);
+                $query->notEnded();
                 break;
             case 'today':
-                $query->whereDate('start_datetime', $now->toDateString());
+                $query->whereDate('events.start_datetime', $now->toDateString());
                 break;
             case 'week':
-                $query->whereBetween('start_datetime', [$now, $now->copy()->addWeek()]);
+                $query->whereBetween('events.start_datetime', [$now, $now->copy()->addWeek()]);
                 break;
             case 'month':
-                $query->whereBetween('start_datetime', [$now, $now->copy()->addMonth()]);
+                $query->whereBetween('events.start_datetime', [$now, $now->copy()->addMonth()]);
+                break;
+            case 'past':
+                $query->where('events.end_datetime', '<', $now);
+                break;
+            case 'all':
                 break;
             case 'custom':
-                $startDate = $request->query('start_date');
-                $endDate = $request->query('end_date');
-                if ($startDate) {
-                    $query->where('start_datetime', '>=', Carbon::parse($startDate));
+                if (! empty($validated['start_date'])) {
+                    $query->where('events.start_datetime', '>=', Carbon::parse($validated['start_date']));
                 }
-                if ($endDate) {
-                    $query->where('start_datetime', '<=', Carbon::parse($endDate));
+                if (! empty($validated['end_date'])) {
+                    $query->where('events.start_datetime', '<=', Carbon::parse($validated['end_date']));
                 }
                 break;
         }
@@ -466,6 +502,7 @@ class EventController extends Controller
     private function applyPriceRange($query, $minPrice, $maxPrice): void
     {
         $query->whereHas('ticketTiers', function ($q) use ($minPrice, $maxPrice) {
+            $q->publiclyVisible();
             if ($minPrice !== null) {
                 $q->where('price', '>=', (float) $minPrice);
             }
@@ -481,27 +518,41 @@ class EventController extends Controller
             case 'price_asc':
             case 'price_desc':
                 $direction = $sort === 'price_asc' ? 'asc' : 'desc';
-                // Use subquery to avoid ambiguous column issues
-                $query->addSelect([
-                    'min_price' => function ($sub) {
-                        $sub->from('ticket_tiers')
-                            ->selectRaw('MIN(ticket_tiers.price)')
-                            ->whereColumn('ticket_tiers.event_id', 'events.id')
-                            ->where('ticket_tiers.status', 'published');
-                    },
-                ])->orderBy('min_price', $direction);
+                $tierMin = DB::table('ticket_tiers')
+                    ->select(['event_id', DB::raw('MIN(price) as min_price')])
+                    ->where('status', 'published')
+                    ->where('is_active', true)
+                    ->whereNull('deleted_at')
+                    ->groupBy('event_id');
+                $query->leftJoinSub($tierMin, 'tier_min', fn ($join) => $join->on('tier_min.event_id', '=', 'events.id'))
+                    ->orderByRaw('CASE WHEN tier_min.min_price IS NULL THEN 1 ELSE 0 END')
+                    ->orderBy('tier_min.min_price', $direction)
+                    ->orderBy('events.start_datetime')
+                    ->orderBy('events.id');
                 break;
             case 'popularity':
-                // Page views are not tracked; rank by real tickets sold.
+            case 'popular':
+                // Page views are not tracked; rank by real tickets sold
+                // on publicly visible tiers.
                 $query->orderByDesc(
                     DB::table('ticket_tiers')
                         ->selectRaw('COALESCE(SUM(sold_count), 0)')
                         ->whereColumn('ticket_tiers.event_id', 'events.id')
-                );
+                        ->where('ticket_tiers.status', 'published')
+                        ->where('ticket_tiers.is_active', true)
+                )->orderBy('events.start_datetime')->orderBy('events.id');
                 break;
-            case 'date':
-            default:
-                $query->orderBy('start_datetime', 'asc');
+            case 'trending':
+                $query->available()->orderBy('events.start_datetime')->orderBy('events.id');
+                break;
+            case 'date_desc':
+                $query->orderByDesc('events.start_datetime')->orderByDesc('events.id');
+                break;
+            case 'newest':
+                $query->orderByDesc('events.created_at')->orderByDesc('events.id');
+                break;
+            default: // date / date_asc / upcoming
+                $query->orderBy('events.start_datetime')->orderBy('events.id');
         }
     }
 }

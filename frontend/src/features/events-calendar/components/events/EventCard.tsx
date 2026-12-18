@@ -5,15 +5,36 @@ import AvailabilityIndicator from './AvailabilityIndicator';
 
 /**
  * Calendar event card, bound to the real CalendarEventResource shape
- * (GET /events/public/calendar). That resource has no banner image, no
- * ticket tiers, and no currency — price is the min/max across active
- * pricing windows, null when none exists (not "Free"). NGN is the
- * platform default currency, as on the events browse card.
+ * (GET /events/public/calendar). That resource has no banner image or
+ * ticket tiers; price is the effective min/max across valid pricing
+ * windows, null when none exists (not "Free"). Currency and the free
+ * flag come from the API (`currency`, `is_free`) — never hardcoded:
+ * a 0 min_price without is_free is not labelled Free.
  */
-const formatPrice = (minPrice: number | null): string => {
-  if (minPrice === null || !Number.isFinite(minPrice)) return 'Price TBA';
-  if (minPrice === 0) return 'Free';
-  return `from ₦${minPrice.toFixed(2)}`;
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  NGN: '₦',
+  USD: '$',
+  EUR: '€',
+  GBP: '£',
+  GHS: '₵',
+  KES: 'KSh',
+  ZAR: 'R',
+};
+
+const formatPrice = (event: CalendarApiEvent): string => {
+  if (event.is_free) return 'Free';
+  const minPrice = event.min_price;
+  if (minPrice === null || minPrice === undefined || !Number.isFinite(minPrice)) {
+    return 'Price TBA';
+  }
+  const amount = minPrice.toLocaleString(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  if (!event.currency) return `from ${amount}`;
+  const code = event.currency.toUpperCase();
+  const symbol = CURRENCY_SYMBOLS[code];
+  return symbol ? `from ${symbol}${amount}` : `from ${code} ${amount}`;
 };
 
 const formatRange = (startIso: string, endIso: string): string => {
@@ -71,7 +92,7 @@ const EventCard = ({ event, onClick }: EventCardProps) => {
         {when && <span>{when}</span>}
         <span>{venue}</span>
         <span className="text-base font-medium text-gray-800">
-          {formatPrice(event.min_price)}
+          {formatPrice(event)}
         </span>
       </div>
 

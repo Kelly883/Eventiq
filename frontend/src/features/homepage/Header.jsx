@@ -42,6 +42,7 @@ const Header = () => {
         <nav className="nav-desktop" aria-label="Primary">
           <Link to="/events" className="nav-link">Discover</Link>
           <Link to="/events" className="nav-link">Categories</Link>
+          <Link to="/events/calendar" className="nav-link">Calendar</Link>
           <Link to="/organizer/events/create" className="nav-link">For Organizers</Link>
         </nav>
 

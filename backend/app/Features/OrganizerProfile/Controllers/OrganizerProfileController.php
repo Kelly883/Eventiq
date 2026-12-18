@@ -74,11 +74,13 @@ class OrganizerProfileController extends Controller
         $offset = (int) ($validated['offset'] ?? 0);
         $status = $validated['status'] ?? null;
 
-        // Public endpoint: published events only — drafts/cancelled/
-        // flagged events must never leak here (owners manage those via
-        // the authenticated /organizer/events routes).
+        // Public endpoint: published + public events only — drafts/
+        // cancelled/flagged/private events must never leak here
+        // (owners manage those via the authenticated routes).
         $query = Event::where('organizer_id', $organizer->id)
-            ->where('status', 'published');
+            ->where('status', 'published')
+            ->where('is_public', true)
+            ->withCount('tickets');
 
         if ($status === 'upcoming') {
             $query->where('start_datetime', '>', now());
@@ -92,16 +94,9 @@ class OrganizerProfileController extends Controller
         // Map to spec shape
         $mapped = $events->map(function (Event $event) {
             // ticketsAvailable/sold from capacity and tickets relation if exists
-            $ticketsAvailable = $event->capacity ?? 0;
-            $ticketsSold = 0;
-            try {
-                if (method_exists($event, 'tickets')) {
-                    $ticketsSold = $event->tickets()->count();
-                    $ticketsAvailable = max(0, ($event->capacity ?? 0) - $ticketsSold);
-                }
-            } catch (\Throwable $e) {
-                // ignore
-            }
+            // withCount('tickets') above -- no per-event count query.
+            $ticketsSold = (int) ($event->tickets_count ?? 0);
+            $ticketsAvailable = max(0, ($event->capacity ?? 0) - $ticketsSold);
             return [
                 'id' => $event->id,
                 'title' => $event->title,

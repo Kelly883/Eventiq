@@ -212,6 +212,29 @@ class EffectivePricingService
 
     private function candidateWindows(TicketTier $tier, int $quantity, Carbon $now, array $excludeWindowIds)
     {
+        // Display lists eager-load ticketTiers.pricingWindows; resolving
+        // from the loaded relation (same rules, same order) keeps a
+        // 50-event browse page from running one window query per tier.
+        // Checkout paths don't eager-load the relation, so they keep
+        // querying fresh rows exactly as before.
+        if ($tier->relationLoaded('pricingWindows')) {
+            return $tier->pricingWindows
+                ->filter(fn (PricingWindow $w) => $w->is_active
+                    && $w->deleted_at === null
+                    && (float) $w->price > 0
+                    && $w->start_date_time !== null && $w->start_date_time->lte($now)
+                    && $w->end_date_time !== null && $w->end_date_time->gte($now)
+                    && ($w->quantity_limit === null || $w->quantity_sold + $quantity <= $w->quantity_limit)
+                    && ! in_array($w->id, $excludeWindowIds, true))
+                ->sortBy([
+                    fn (PricingWindow $a, PricingWindow $b) => $b->priority <=> $a->priority,
+                    fn (PricingWindow $a, PricingWindow $b) => $a->start_date_time <=> $b->start_date_time,
+                    fn (PricingWindow $a, PricingWindow $b) => $a->created_at <=> $b->created_at,
+                    fn (PricingWindow $a, PricingWindow $b) => strcmp((string) $a->id, (string) $b->id),
+                ])
+                ->values();
+        }
+
         return PricingWindow::query()
             ->where('ticket_category_id', $tier->id)
             ->where('is_active', true)

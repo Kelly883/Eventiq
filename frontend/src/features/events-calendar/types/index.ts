@@ -13,9 +13,11 @@
  *     data: { events: <Laravel paginator of CalendarEventResource>,
  *             summary: [...], filters: {...} } }
  *
- * There is no banner image, ticket-tier list, or currency on this
- * resource — do not invent them in the UI. `min_price`/`max_price` are
- * null when no active pricing window exists (that is not "Free").
+ * There is no banner image or ticket-tier list on this resource — do not
+ * invent them in the UI. `min_price`/`max_price` are the effective prices
+ * across valid pricing windows, null when none exists (that is not
+ * "Free"); `currency` is the tiers' currency and `is_free` is true only
+ * for genuinely free events.
  */
 
 export type Category = string;
@@ -52,6 +54,10 @@ export interface CalendarApiEvent {
   readonly total_sold: number;
   readonly min_price: number | null;
   readonly max_price: number | null;
+  /** Tier currency for min/max price; may be absent on older payloads. */
+  readonly currency?: string | null;
+  /** True only when the event is genuinely free. */
+  readonly is_free?: boolean;
   readonly popularity: number;
   readonly availability_status: CalendarAvailabilityStatus;
   readonly organizer: CalendarOrganizer | null;
@@ -75,8 +81,6 @@ export interface CalendarSummaryDay {
   readonly total_events: number;
   readonly published_events: number;
   readonly published_capacity: number;
-  readonly draft_events: number;
-  readonly cancelled_events: number;
   readonly last_refreshed_at: string | null;
 }
 

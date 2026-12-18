@@ -25,8 +25,10 @@ class EventCalendarController extends Controller
 
     public function dayDetail(string $date, CalendarFilterRequest $request)
     {
-        // Validate the date format before passing to the service
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+        // Validate format AND that the date exists: 2026-02-30 must be
+        // a 400, not silently rolled over to March by date parsing.
+        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $date, $m)
+            || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid date format. Expected Y-m-d.',

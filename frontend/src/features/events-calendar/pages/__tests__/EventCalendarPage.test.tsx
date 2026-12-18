@@ -1,13 +1,14 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 vi.mock('../../../../lib/api', () => ({
   api: { get: vi.fn() },
 }));
+const auth = vi.hoisted(() => ({ user: null as unknown }));
 vi.mock('../../../../features/auth/context/AuthContext', () => ({
-  useAuthContext: () => ({ user: null, isAuthenticated: false }),
+  useAuthContext: () => ({ user: auth.user, isAuthenticated: Boolean(auth.user) }),
 }));
 
 const gridProps: { current: Record<string, any> | null } = { current: null };
@@ -59,6 +60,7 @@ describe('EventCalendarPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     gridProps.current = null;
+    auth.user = null;
   });
 
   it('fetches the real /events/public/calendar endpoint and maps rows for the grid', async () => {
@@ -126,11 +128,100 @@ describe('EventCalendarPage', () => {
   it('surfaces a fetch failure with a retry instead of a silent empty calendar', async () => {
     mockedGet.mockRejectedValue(new Error('boom'));
     render(
-      <MemoryRouter initialEntries={['/events/calendar']}>
+      <MemoryRouter initialEntries={['/events/calendar?selectedDate=2026-12-01']}>
         <EventCalendarPage />
       </MemoryRouter>,
     );
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not load events/i);
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
+    // Error and empty/content never co-render.
+    expect(screen.queryByTestId('calendar-grid')).not.toBeInTheDocument();
+    expect(screen.queryByText(/no events scheduled/i)).not.toBeInTheDocument();
+  });
+
+  it('shows Create to guests (via login with return) and organizers, not to admins', async () => {
+    mockedGet.mockResolvedValue(envelope([]));
+    const LocationProbe = () => {
+      const location = useLocation();
+      return (
+        <div data-testid="location">
+          {location.pathname}
+          {JSON.stringify(location.state)}
+        </div>
+      );
+    };
+    const tree = (
+      <MemoryRouter initialEntries={['/events/calendar']}>
+        <Routes>
+          <Route path="/events/calendar" element={<EventCalendarPage />} />
+          <Route path="/login" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    // Guest: button exists and routes through login, returning to create.
+    const guest = render(tree);
+    fireEvent.click(await screen.findByRole('button', { name: /create event/i }));
+    expect(await screen.findByTestId('location')).toHaveTextContent('/login');
+    expect(screen.getByTestId('location')).toHaveTextContent('/organizer/events/create');
+    guest.unmount();
+
+    // Admin: no button (the create route is organizer-only).
+    auth.user = { id: 1, roles: [{ name: 'admin' }] };
+    const admin = render(tree);
+    await screen.findByText(/no events scheduled this month/i);
+    expect(screen.queryByRole('button', { name: /create event/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /create event/i })).not.toBeInTheDocument();
+    admin.unmount();
+
+    // Organizer: direct link to the create page.
+    auth.user = { id: 2, roles: [{ name: 'organizer' }] };
+    render(tree);
+    expect(await screen.findByRole('link', { name: /create event/i })).toHaveAttribute(
+      'href',
+      '/organizer/events/create',
+    );
+  });
+
+  it('keeps month/view/selectedDate in the URL and flags invalid params', async () => {
+    mockedGet.mockResolvedValue(envelope([apiEvent(1, '2026-12-01', 'Lagos Jazz Night')]));
+    const LocationProbe = () => {
+      const location = useLocation();
+      return <div data-testid="location">{`${location.pathname}${location.search}`}</div>;
+    };
+    render(
+      <MemoryRouter
+        initialEntries={['/events/calendar?month=2026-12&view=week&selectedDate=2026-12-01']}
+      >
+        <EventCalendarPage />
+        <LocationProbe />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(gridProps.current?.events).toHaveLength(1));
+    expect(gridProps.current?.view).toBe('week');
+    expect(gridProps.current?.date.getMonth()).toBe(11);
+
+    // Grid navigation/view changes write back to the URL.
+    act(() => gridProps.current?.onNavigate(new Date(2027, 0, 15)));
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent('month=2027-01'),
+    );
+    act(() => gridProps.current?.onViewChange('day'));
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent('view=day'),
+    );
+    expect(screen.getByTestId('location')).toHaveTextContent('selectedDate=2026-12-01');
+  });
+
+  it('notices an invalid selectedDate instead of silently ignoring it', async () => {
+    mockedGet.mockResolvedValue(envelope([]));
+    render(
+      <MemoryRouter initialEntries={['/events/calendar?selectedDate=2026-13-40']}>
+        <EventCalendarPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(/not a valid date/i);
+    expect(screen.getByRole('button', { name: /clear invalid parameters/i })).toBeInTheDocument();
+    expect(screen.queryByText(/events on/i)).not.toBeInTheDocument();
   });
 });

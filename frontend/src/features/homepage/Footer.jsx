@@ -1,8 +1,29 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import BrandLogo from '../common/components/BrandLogo';
+import { api } from '../../lib/api';
 
 const Footer = () => {
+  // Category links come from the API (canonical ?category=<slug>) instead
+  // of hardcoded guesses that may not match any real category slug.
+  const [categories, setCategories] = useState([]);
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get('/categories')
+      .then((res) => {
+        if (cancelled) return;
+        const rows = Array.isArray(res.data?.data) ? res.data.data : [];
+        setCategories(rows.filter((cat) => cat?.slug && cat?.name).slice(0, 5));
+      })
+      .catch(() => {
+        if (!cancelled) setCategories([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   return (
     <footer className="footer">
       <div className="footer-container">
@@ -11,10 +32,11 @@ const Footer = () => {
             <h4 className="footer-heading">Discover</h4>
             <ul className="footer-links">
               <li><Link to="/events">All events</Link></li>
-              <li><Link to="/events?category=concerts">Concerts</Link></li>
-              <li><Link to="/events?category=festivals">Festivals</Link></li>
-              <li><Link to="/events?category=comedy">Comedy</Link></li>
-              <li><Link to="/events?category=sports">Sports</Link></li>
+              {categories.map((cat) => (
+                <li key={cat.id ?? cat.slug}>
+                  <Link to={`/events?category=${encodeURIComponent(cat.slug)}`}>{cat.name}</Link>
+                </li>
+              ))}
               <li><Link to="/events/calendar">Calendar</Link></li>
             </ul>
           </div>
