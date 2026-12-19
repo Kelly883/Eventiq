@@ -136,7 +136,7 @@ class InboxNotificationService
                 if ($pushType !== null) {
                     SendPushNotificationJob::dispatch(
                         $userId, $title, (string) $body,
-                        array_map(fn ($v) => is_scalar($v) ? (string) $v : json_encode($v), $data),
+                        array_map(fn ($v) => is_scalar($v) ? (string) $v : json_encode($v), array_filter($data, fn ($v) => $v !== null)),
                         $pushType,
                     );
                 }

@@ -9,7 +9,7 @@ import { offlineTicketStore } from '../../offline/services/offlineTicketStore';
  * (GET /venue/check-ins/search, same as CheckInSearchPage). Offline, it
  * searches the synced ticket cache instead. No mock attendees.
  */
-export const CheckInSearchBar = ({ eventId = null }) => {
+export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disabled = false }) => {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -73,15 +73,31 @@ export const CheckInSearchBar = ({ eventId = null }) => {
     return () => clearTimeout(timer);
   }, [query, eventId]);
 
+  const [checkingInId, setCheckingInId] = useState(null);
+
   const handleManualCheckIn = async (attendee) => {
     const code = attendee.qrCodeData || attendee.ticketId;
-    if (!code) return;
-    const result = await enqueueScan(code, eventId ?? attendee.eventId ?? null);
-    setNotice(result.message);
-    if (result.status === 'queued') {
-      setResults((prev) => prev.map((r) => (
-        r.id === attendee.id ? { ...r, checkedInAt: r.checkedInAt || new Date().toISOString() } : r
-      )));
+    if (!code || checkingInId) return;
+    setCheckingInId(attendee.id);
+    try {
+      // Online this awaits the server verdict; only 'admitted' marks
+      // the attendee checked in. Queued/failed = not admitted.
+      const result = await enqueueScan(code, eventId ?? attendee.eventId ?? null);
+      setNotice(
+        result.status === 'admitted'
+          ? `Admitted: ${attendee.attendeeName || code} — ${result.message}`
+          : result.status === 'queued'
+            ? `${attendee.attendeeName || code}: ${result.message}`
+            : `Not admitted: ${attendee.attendeeName || code} — ${result.message}`,
+      );
+      if (result.status === 'admitted') {
+        setResults((prev) => prev.map((r) => (
+          r.id === attendee.id ? { ...r, checkedInAt: r.checkedInAt || new Date().toISOString() } : r
+        )));
+      }
+      onScanSettled?.(result);
+    } finally {
+      setCheckingInId(null);
     }
   };
 
@@ -96,6 +112,7 @@ export const CheckInSearchBar = ({ eventId = null }) => {
         <input
           type="text"
           placeholder="Search attendee name or code..."
+          disabled={disabled}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold p-3 pl-10 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder-slate-400 transition-all"
@@ -132,9 +149,10 @@ export const CheckInSearchBar = ({ eventId = null }) => {
                 {!a.checkedInAt && (
                   <button
                     onClick={() => handleManualCheckIn(a)}
-                    className="px-3 py-1 bg-indigo-50 hover:bg-indigo-600 text-indigo-600 hover:text-white font-bold text-xs rounded border border-indigo-100 transition-all cursor-pointer"
+                    disabled={disabled || checkingInId !== null}
+                    className="px-3 py-1 bg-indigo-50 hover:bg-indigo-600 text-indigo-600 hover:text-white font-bold text-xs rounded border border-indigo-100 transition-all cursor-pointer disabled:opacity-50"
                   >
-                    Check In
+                    {checkingInId === a.id ? 'Verifying…' : 'Check In'}
                   </button>
                 )}
               </div>

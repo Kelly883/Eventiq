@@ -16,13 +16,20 @@ class TestEmailMailable extends Mailable
         public string $htmlContent,
         public string $recipientEmail,
         ?string $subject = null,
+        public ?string $fromEmail = null,
+        public ?string $fromName = null,
     ) {
-        $this->emailSubject = $subject ?? 'Test Email';
+        $this->emailSubject = \App\Features\EmailNotifications\Services\HtmlSanitizer::headerLine($subject ?? 'Test Email');
     }
 
     public function build()
     {
-        return $this->subject($this->emailSubject)
-            ->html($this->htmlContent);
+        $mail = $this->subject($this->emailSubject)
+            ->html(\App\Features\EmailNotifications\Services\HtmlSanitizer::clean($this->htmlContent));
+        if ($this->fromEmail) {
+            $mail->from($this->fromEmail, $this->fromName ?: null);
+        }
+
+        return $mail;
     }
 }

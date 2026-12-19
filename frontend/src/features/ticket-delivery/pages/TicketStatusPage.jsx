@@ -2,55 +2,78 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useParams } from 'react-router-dom';
 import { api } from '../../../lib/api';
+import { normalizeTicket, formatEventDate } from '../../checkout/utils/checkoutFlow';
+
+const CHANNELS = [
+  { key: 'email', label: 'Email Delivery', icon: '✉️', endpoint: 'resend-email', action: 'Resend Code', busy: 'Sending...' },
+  { key: 'sms', label: 'SMS Gateway', icon: '📱', endpoint: 'resend-sms', action: 'Resend Code', busy: 'Sending...' },
+  { key: 'dashboard', label: 'App Dashboard', icon: '🖥️', endpoint: 'resend-dashboard', action: 'Force Sync', busy: 'Syncing...' },
+];
+
+/** Delivery channel state exactly as reported by the backend, or null. */
+const channelState = (raw, key) => {
+  const status = raw?.deliveryStatus?.[key] ?? raw?.delivery_status?.[key] ?? null;
+  if (!status || typeof status !== 'object') return null;
+  return {
+    sent: Boolean(status.sent ?? status.delivered),
+    recipient: status.recipient ?? status.to ?? null,
+    timestamp: status.timestamp ?? status.sent_at ?? status.delivered_at ?? null,
+  };
+};
 
 const TicketStatusPage = () => {
   const { ticketId } = useParams();
-  const [ticketCode, setTicketCode] = useState('');
   const [searchCode, setSearchCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [resendingChannel, setResendingChannel] = useState(null);
   const [toast, setToast] = useState(null);
-
-  // No mock data: the page shows an empty state until a real lookup succeeds.
-  const [ticket, setTicket] = useState(null);
+  // Raw backend payload; display fields come from normalizeTicket so the
+  // QR is qr_code_data only and fraud-held tickets expose no usable QR.
+  const [rawTicket, setRawTicket] = useState(null);
 
   const showToast = useCallback((message, type = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 4000);
   }, []);
 
-  const fetchTicket = useCallback(async (code) => {
-    if (!code?.trim()) {
+  const fetchTicket = useCallback(async (code, { silent = false } = {}) => {
+    const lookup = String(code || '').trim();
+    if (!lookup) {
       showToast('Please enter a valid ticket code.', 'error');
-      return;
+      return false;
     }
-
-    setLoading(true);
-    setError(null);
-
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
-      const response = await api.get(`/tickets/${encodeURIComponent(code.trim())}`);
-
-      if (response?.data) {
-        setTicket(response.data);
-        setTicketCode(code.trim().toUpperCase());
-        showToast('Ticket details fetched successfully.');
-      } else {
-        setTicket(null);
-        setError(`No ticket found for code "${code.trim()}". Please check the reference and try again.`);
+      const response = await api.get(`/tickets/${encodeURIComponent(lookup)}`);
+      const payload = response?.data?.data ?? response?.data ?? null;
+      if (payload && (payload.id != null || payload.code || payload.ticket_id)) {
+        setRawTicket(payload);
+        if (!silent) showToast('Ticket details fetched successfully.');
+        return true;
+      }
+      if (!silent) {
+        setRawTicket(null);
+        setError(`No ticket found for code "${lookup}". Please check the reference and try again.`);
         showToast('Ticket not found.', 'error');
       }
+      return false;
     } catch (err) {
-      setTicket(null);
-      const message =
-        err?.response?.status === 404
-          ? `No ticket found for code "${code.trim()}".`
-          : 'Could not retrieve ticket. Please try again.';
-      setError(message);
-      showToast(message, 'error');
+      if (!silent) {
+        setRawTicket(null);
+        const message =
+          err?.response?.status === 404
+            ? `No ticket found for code "${lookup}".`
+            : 'Could not retrieve ticket. Please try again.';
+        setError(message);
+        showToast(message, 'error');
+      }
+      return false;
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [showToast]);
 
@@ -61,44 +84,46 @@ const TicketStatusPage = () => {
     }
   }, [ticketId, fetchTicket]);
 
-
-
   const handleSearch = async (e) => {
     e.preventDefault();
     await fetchTicket(searchCode);
   };
 
+  const ticket = rawTicket ? normalizeTicket(rawTicket) : null;
+  // Resend targets the loaded ticket's own identity, never re-typed input.
+  const ticketRef = ticket?.code ?? ticket?.id ?? null;
+
   const triggerRedelivery = async (channel) => {
+    if (!ticketRef || resendingChannel) return;
+    const { endpoint } = CHANNELS.find((c) => c.key === channel);
     setResendingChannel(channel);
     try {
-      const endpoint = channel === 'email' ? 'resend-email' : channel === 'sms' ? 'resend-sms' : 'resend-dashboard';
-      await api.post(`/tickets/${encodeURIComponent(ticketCode)}/${endpoint}`);
-
-      setTicket(prev => {
-        const updated = { ...prev };
-        if (updated.deliveryStatus[channel]) {
-          updated.deliveryStatus[channel].sent = true;
-          updated.deliveryStatus[channel].timestamp = new Date().toISOString().replace('T', ' ').substring(0, 16);
-        }
-        return updated;
-      });
+      await api.post(`/tickets/${encodeURIComponent(ticketRef)}/${endpoint}`);
+      // Success only on backend success; then refetch so the channel
+      // state shown is the backend's, not a locally fabricated receipt.
       showToast(`Ticket successfully re-delivered via ${channel.toUpperCase()}!`);
-      setResendingChannel(null);
+      await fetchTicket(ticketRef, { silent: true });
     } catch (err) {
-      showToast(`Failed to re-deliver via ${channel.toUpperCase()}. Please try again.`, 'error');
+      showToast(
+        err?.response?.data?.message || `Failed to re-deliver via ${channel.toUpperCase()}. Please try again.`,
+        'error',
+      );
+    } finally {
       setResendingChannel(null);
     }
   };
 
+  const price = rawTicket?.price ?? rawTicket?.total_paid ?? rawTicket?.amount ?? null;
+
   return (
     <div className="py-10 px-4 sm:px-6 lg:px-8 font-sans" id="ticket-status-container">
-      {/* Toast Notification */}
       {toast && (
-        <div 
+        <div
           id="status-toast"
+          role="status"
           className={`fixed top-5 right-5 z-50 flex items-center p-4 rounded-lg shadow-lg border transition-all duration-300 ${
-            toast.type === 'error' 
-              ? 'bg-red-50 border-red-200 text-red-800' 
+            toast.type === 'error'
+              ? 'bg-red-50 border-red-200 text-red-800'
               : 'bg-emerald-50 border-emerald-200 text-emerald-800'
           }`}
         >
@@ -108,17 +133,15 @@ const TicketStatusPage = () => {
       )}
 
       <div className="max-w-4xl mx-auto">
-        {/* Header Section */}
         <div className="text-center mb-10">
           <h1 className="text-4xl font-extrabold text-slate-900 tracking-tight mb-2" id="portal-title">
-            Ticket Delivery & Status Portal
+            Ticket Delivery &amp; Status Portal
           </h1>
           <p className="text-lg text-slate-600 max-w-xl mx-auto">
-            Audit live delivery receipts, verify secure barcodes, and trigger multi-channel ticket delivery instantly.
+            Check delivery status and re-send your ticket by email, SMS, or to your dashboard.
           </p>
         </div>
 
-        {/* Search Panel */}
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 mb-8" id="search-panel">
           <form onSubmit={handleSearch} className="sm:flex gap-4 items-center">
             <div className="relative flex-grow">
@@ -152,7 +175,13 @@ const TicketStatusPage = () => {
           </div>
         )}
 
-        {!ticket && !loading && (
+        {loading && (
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-12 text-center" aria-busy="true">
+            <p className="text-sm text-slate-500">Loading ticket…</p>
+          </div>
+        )}
+
+        {!ticket && !loading && !error && (
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-12 text-center" id="empty-state">
             <div className="text-4xl mb-4">🎟️</div>
             <h3 className="text-lg font-bold text-slate-900 mb-2">No ticket loaded</h3>
@@ -162,192 +191,151 @@ const TicketStatusPage = () => {
           </div>
         )}
 
-        {/* Grid Area */}
-        {ticket && (
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-8">
-          
-          {/* Ticket Display Card (Left Panel) */}
-          <div className="md:col-span-7 flex flex-col" id="ticket-visual-section">
-            <div className="bg-gradient-to-br from-indigo-900 to-slate-900 rounded-3xl text-white shadow-xl overflow-hidden relative flex-grow flex flex-col justify-between">
-              
-              {/* Header details */}
-              <div className="p-8">
-                <div className="flex justify-between items-start mb-6">
-                  <div>
-                    <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500 bg-opacity-20 text-emerald-300 border border-emerald-500 border-opacity-30">
-                      ● {ticket.status}
-                    </span>
-                    <p className="mt-2 text-xs uppercase tracking-widest text-indigo-200 font-semibold">{ticket.type}</p>
+        {ticket && !loading && (
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-8">
+            <div className="md:col-span-7 flex flex-col" id="ticket-visual-section">
+              <div className="bg-gradient-to-br from-indigo-900 to-slate-900 rounded-3xl text-white shadow-xl overflow-hidden relative flex-grow flex flex-col justify-between">
+                <div className="p-8">
+                  <div className="flex justify-between items-start mb-6">
+                    <div>
+                      <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                        ticket.fraudHeld
+                          ? 'bg-amber-500 bg-opacity-20 text-amber-200 border-amber-400 border-opacity-40'
+                          : 'bg-emerald-500 bg-opacity-20 text-emerald-300 border-emerald-500 border-opacity-30'
+                      }`}>
+                        ● {ticket.fraudHeld ? 'Held for review' : ticket.checkedIn ? 'Checked in' : ticket.status || 'Unknown'}
+                      </span>
+                      {ticket.tierName && (
+                        <p className="mt-2 text-xs uppercase tracking-widest text-indigo-200 font-semibold">{ticket.tierName}</p>
+                      )}
+                    </div>
+                    {ticket.code && (
+                      <div className="text-right">
+                        <span className="text-xs text-indigo-300 block font-mono">Reference Code</span>
+                        <span className="font-mono text-sm font-bold bg-white bg-opacity-10 px-2 py-1 rounded block mt-0.5">{ticket.code}</span>
+                      </div>
+                    )}
                   </div>
-                  <div className="text-right">
-                    <span className="text-xs text-indigo-300 block font-mono">Reference Code</span>
-                    <span className="font-mono text-sm font-bold bg-white bg-opacity-10 px-2 py-1 rounded block mt-0.5">{ticket.code}</span>
+
+                  <h3 className="text-2xl font-bold leading-tight tracking-tight mb-4">{ticket.eventTitle || 'Event ticket'}</h3>
+
+                  <div className="space-y-3 text-sm text-indigo-100">
+                    {ticket.attendeeName && (
+                      <div className="flex items-center">
+                        <span className="text-indigo-300 w-5 mr-1 font-semibold">👤</span>
+                        <span>{ticket.attendeeName}</span>
+                      </div>
+                    )}
+                    {ticket.eventStart && (
+                      <div className="flex items-center">
+                        <span className="text-indigo-300 w-5 mr-1">📅</span>
+                        <span>{formatEventDate(ticket.eventStart) || ticket.eventStart}</span>
+                      </div>
+                    )}
+                    {ticket.eventVenue && (
+                      <div className="flex items-start">
+                        <span className="text-indigo-300 w-5 mr-1 mt-0.5">📍</span>
+                        <span className="flex-1">{ticket.eventVenue}</span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                <h3 className="text-2xl font-bold leading-tight tracking-tight mb-4">{ticket.eventName}</h3>
-                
-                <div className="space-y-3 text-sm text-indigo-100">
-                  <div className="flex items-center">
-                    <span className="text-indigo-300 w-5 mr-1 font-semibold">👤</span>
-                    <span>{ticket.holderName}</span>
-                  </div>
-                  <div className="flex items-center">
-                    <span className="text-indigo-300 w-5 mr-1">📅</span>
-                    <span>{ticket.eventDate}</span>
-                  </div>
-                  <div className="flex items-start">
-                    <span className="text-indigo-300 w-5 mr-1 mt-0.5">📍</span>
-                    <span className="flex-1">{ticket.venue}</span>
-                  </div>
+                <div className="relative flex items-center my-2">
+                  <div className="absolute left-0 -ml-4 w-8 h-8 rounded-full bg-slate-50 border-r border-indigo-950 z-10"></div>
+                  <div className="w-full border-t border-dashed border-indigo-200 border-opacity-30 mx-4"></div>
+                  <div className="absolute right-0 -mr-4 w-8 h-8 rounded-full bg-slate-50 border-l border-indigo-950 z-10"></div>
+                </div>
+
+                <div className="p-8 bg-white bg-opacity-5 flex flex-col sm:flex-row items-center justify-between gap-6">
+                  {price != null && (
+                    <div>
+                      <span className="text-xs text-indigo-300 block">Total Paid Value</span>
+                      <span className="text-3xl font-extrabold text-white mt-1 block">{price}</span>
+                    </div>
+                  )}
+                  {ticket.fraudHeld ? (
+                    <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 max-w-xs" role="status">
+                      <p className="text-sm font-semibold text-amber-800">Ticket held for review</p>
+                      <p className="text-xs text-amber-700 mt-1">
+                        The QR code is disabled while a payment review completes and this ticket
+                        cannot be used for entry yet. You will be notified when the hold is lifted.
+                      </p>
+                    </div>
+                  ) : ticket.qrValue ? (
+                    <div
+                      className="bg-white p-3 rounded-2xl shadow-md border border-indigo-950 border-opacity-10 flex items-center justify-center"
+                      role="img"
+                      aria-label={`Ticket ${ticket.code || ticket.id} QR code`}
+                    >
+                      {/* qr_code_data verbatim — the only canonical QR payload. */}
+                      <QRCodeSVG value={ticket.qrValue} size={110} level="M" includeMargin />
+                    </div>
+                  ) : (
+                    <div className="text-sm text-indigo-100">
+                      <p>QR code not yet available.</p>
+                      {ticket.code && <p className="mt-1">Show code <strong>{ticket.code}</strong> at the door.</p>}
+                    </div>
+                  )}
                 </div>
               </div>
+            </div>
 
-              {/* Dotted border line resembling real perforation */}
-              <div className="relative flex items-center my-2">
-                <div className="absolute left-0 -ml-4 w-8 h-8 rounded-full bg-slate-50 border-r border-indigo-950 z-10"></div>
-                <div className="w-full border-t border-dashed border-indigo-200 border-opacity-30 mx-4"></div>
-                <div className="absolute right-0 -mr-4 w-8 h-8 rounded-full bg-slate-50 border-l border-indigo-950 z-10"></div>
-              </div>
+            <div className="md:col-span-5 space-y-6" id="delivery-status-section">
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+                <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
+                  <span>⚡</span> Multi-Channel Delivery Audit
+                </h3>
+                <p className="text-xs text-slate-500 mb-6">
+                  Delivery status as reported by the server. Re-send if a channel has not arrived.
+                </p>
 
-              {/* QR Code and Pricing area */}
-              <div className="p-8 bg-white bg-opacity-5 flex flex-col sm:flex-row items-center justify-between gap-6">
-                <div>
-                  <span className="text-xs text-indigo-300 block">Total Paid Value</span>
-                  <span className="text-3xl font-extrabold text-white mt-1 block">{ticket.price}</span>
+                <div className="space-y-5">
+                  {CHANNELS.map((channel) => {
+                    const state = channelState(rawTicket, channel.key);
+                    return (
+                      <div key={channel.key} className="flex items-start justify-between p-3 rounded-xl hover:bg-slate-50 transition duration-150">
+                        <div className="flex items-start gap-3">
+                          <div className="mt-1 p-2 bg-indigo-50 text-indigo-600 rounded-lg text-sm font-semibold">
+                            {channel.icon}
+                          </div>
+                          <div>
+                            <h4 className="text-sm font-semibold text-slate-800">{channel.label}</h4>
+                            {state?.recipient && (
+                              <p className="text-xs text-slate-500 truncate max-w-[150px]">{state.recipient}</p>
+                            )}
+                            {state?.timestamp && (
+                              <span className="text-[10px] text-slate-400 block mt-0.5">Receipt: {state.timestamp}</span>
+                            )}
+                            {!state && (
+                              <span className="text-[10px] text-slate-400 block mt-0.5">Status not reported</span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex flex-col items-end gap-2">
+                          <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-bold ${
+                            state?.sent
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-amber-50 text-amber-700 border border-amber-200'
+                          }`}>
+                            {state ? (state.sent ? (channel.key === 'dashboard' ? 'Synced' : 'Dispatched') : 'Pending') : 'Unknown'}
+                          </span>
+                          <button
+                            id={`resend-${channel.key}-button`}
+                            disabled={resendingChannel !== null || !ticketRef}
+                            onClick={() => triggerRedelivery(channel.key)}
+                            className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 transition focus:outline-none disabled:opacity-50"
+                          >
+                            {resendingChannel === channel.key ? channel.busy : channel.action}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-                <div className="bg-white p-3 rounded-2xl shadow-md border border-indigo-950 border-opacity-10 flex items-center justify-center">
-                  <QRCodeSVG 
-                    value={`https://eventiq.com/verify-ticket/${ticket.code}`}
-                    size={110}
-                    level="H"
-                    includeMargin={false}
-                  />
-                </div>
               </div>
-
             </div>
           </div>
-
-          {/* Delivery Configuration & Status (Right Panel) */}
-          <div className="md:col-span-5 space-y-6" id="delivery-status-section">
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-              <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
-                <span>⚡</span> Multi-Channel Delivery Audit
-              </h3>
-              <p className="text-xs text-slate-500 mb-6">
-                Real-time delivery status across email, SMS, and dashboard channels.
-              </p>
-
-              <div className="space-y-5">
-                {/* Email Channel */}
-                <div className="flex items-start justify-between p-3 rounded-xl hover:bg-slate-50 transition duration-150">
-                  <div className="flex items-start gap-3">
-                    <div className="mt-1 p-2 bg-indigo-50 text-indigo-600 rounded-lg text-sm font-semibold">
-                      ✉️
-                    </div>
-                    <div>
-                      <h4 className="text-sm font-semibold text-slate-800">Email Delivery</h4>
-                      <p className="text-xs text-slate-500 truncate max-w-[150px]">{ticket.deliveryStatus.email.recipient}</p>
-                      <span className="text-[10px] text-slate-400 block mt-0.5">Receipt: {ticket.deliveryStatus.email.timestamp}</span>
-                    </div>
-                  </div>
-                  <div className="flex flex-col items-end gap-2">
-                    <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-bold ${
-                      ticket.deliveryStatus.email.sent 
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
-                        : 'bg-amber-50 text-amber-700 border border-amber-200'
-                    }`}>
-                      {ticket.deliveryStatus.email.sent ? 'Dispatched' : 'Pending'}
-                    </span>
-                    <button
-                      id="resend-email-button"
-                      disabled={resendingChannel !== null}
-                      onClick={() => triggerRedelivery('email')}
-                      className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 transition focus:outline-none"
-                    >
-                      {resendingChannel === 'email' ? 'Sending...' : 'Resend Code'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* SMS Channel */}
-                <div className="flex items-start justify-between p-3 rounded-xl hover:bg-slate-50 transition duration-150">
-                  <div className="flex items-start gap-3">
-                    <div className="mt-1 p-2 bg-teal-50 text-teal-600 rounded-lg text-sm font-semibold">
-                      📱
-                    </div>
-                    <div>
-                      <h4 className="text-sm font-semibold text-slate-800">SMS Gateway</h4>
-                      <p className="text-xs text-slate-500 truncate max-w-[150px]">{ticket.deliveryStatus.sms.recipient}</p>
-                      <span className="text-[10px] text-slate-400 block mt-0.5">Receipt: {ticket.deliveryStatus.sms.timestamp}</span>
-                    </div>
-                  </div>
-                  <div className="flex flex-col items-end gap-2">
-                    <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-bold ${
-                      ticket.deliveryStatus.sms.sent 
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
-                        : 'bg-amber-50 text-amber-700 border border-amber-200'
-                    }`}>
-                      {ticket.deliveryStatus.sms.sent ? 'Dispatched' : 'Pending'}
-                    </span>
-                    <button
-                      id="resend-sms-button"
-                      disabled={resendingChannel !== null}
-                      onClick={() => triggerRedelivery('sms')}
-                      className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 transition focus:outline-none"
-                    >
-                      {resendingChannel === 'sms' ? 'Sending...' : 'Resend Code'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Dashboard Channel */}
-                <div className="flex items-start justify-between p-3 rounded-xl hover:bg-slate-50 transition duration-150">
-                  <div className="flex items-start gap-3">
-                    <div className="mt-1 p-2 bg-sky-50 text-sky-600 rounded-lg text-sm font-semibold">
-                      🖥️
-                    </div>
-                    <div>
-                      <h4 className="text-sm font-semibold text-slate-800">App Dashboard</h4>
-                      <p className="text-xs text-slate-500 truncate max-w-[150px]">{ticket.deliveryStatus.dashboard.recipient}</p>
-                      <span className="text-[10px] text-slate-400 block mt-0.5">Receipt: {ticket.deliveryStatus.dashboard.timestamp}</span>
-                    </div>
-                  </div>
-                  <div className="flex flex-col items-end gap-2">
-                    <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-bold ${
-                      ticket.deliveryStatus.dashboard.sent 
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
-                        : 'bg-amber-50 text-amber-700 border border-amber-200'
-                    }`}>
-                      {ticket.deliveryStatus.dashboard.sent ? 'Synced' : 'Pending'}
-                    </span>
-                    <button
-                      id="resend-dashboard-button"
-                      disabled={resendingChannel !== null}
-                      onClick={() => triggerRedelivery('dashboard')}
-                      className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 transition focus:outline-none"
-                    >
-                      {resendingChannel === 'dashboard' ? 'Syncing...' : 'Force Sync'}
-                    </button>
-                  </div>
-                </div>
-
-              </div>
-            </div>
-
-            {/* Quick Helper Tips */}
-            <div className="bg-slate-850 bg-slate-900 rounded-2xl p-6 text-slate-100 shadow-sm border border-slate-800">
-              <h4 className="font-bold text-sm text-indigo-300 mb-2 flex items-center gap-1.5">
-                <span>🛡️</span> Security & Verification Info
-              </h4>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                QR codes are refreshed dynamically and signed server-side. Webhook callbacks validate delivery status using a shared secret before synchronizing.
-              </p>
-            </div>
-          </div>
-
-        </div>
         )}
       </div>
     </div>

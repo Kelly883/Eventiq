@@ -31,6 +31,8 @@ class AuthServiceProvider extends ServiceProvider
         Role::class => RolePolicy::class,
         Permission::class => PermissionPolicy::class,
         EmailTemplate::class => EmailTemplatePolicy::class,
+        \App\Features\PushNotifications\Models\PushNotificationTemplate::class => \App\Features\PushNotifications\Policies\PushTemplatePolicy::class,
+        \App\Features\Payouts\Models\Payout::class => \App\Features\Payouts\Policies\PayoutPolicy::class,
         OrganizerProfile::class => OrganizerProfilePolicy::class,
         \App\Models\Organizer::class => \App\Features\OrganizerProfile\Policies\OrganizerProfilePolicy::class,
         \App\Models\Event::class => \App\Policies\EventPolicy::class,

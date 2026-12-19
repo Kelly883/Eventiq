@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { usePayouts } from '../hooks';
-import { SummaryCards, PayoutTable, FilterBar, ExportButton } from '../components';
+import { SummaryCards, PayoutTable, FilterBar } from '../components';
 
 const OrganizerPayoutDashboardPage = () => {
   const [filters, setFilters] = useState({});
@@ -13,7 +13,6 @@ const OrganizerPayoutDashboardPage = () => {
           <h1 className="text-2xl font-bold text-gray-900">My Payouts</h1>
           <p className="text-sm text-gray-500 mt-1">Payments for your events only. For platform-wide settlement data, ask an admin.</p>
         </div>
-        <ExportButton filters={filters} />
       </div>
 
       {error && (

@@ -25,22 +25,71 @@ use Illuminate\Validation\ValidationException;
 
 class AdminSettlementController extends Controller
 {
+    private function audit(string $action, Payout $payout, Request $request, array $changes = []): void
+    {
+        try {
+            app(\App\Features\Compliance\Services\AuditLogService::class)->log(
+                $action, 'payout', $payout->id,
+                $changes + [
+                    'amount' => (string) $payout->payout_amount,
+                    'currency' => $payout->currency,
+                    'bank_account_last4' => $payout->payoutMethod?->last4(),
+                ],
+                $request->user()?->id,
+            );
+        } catch (\Throwable) {
+        }
+    }
+
     private function requireAdmin(Request $request): void
     {
         $user = $request->user();
-        if (!$user || (!$user->hasRole('admin') && !$user->hasRole('super-admin'))) {
+        if (! $user || ! $user->isAdmin()) {
             abort(403, 'Only admins can access settlement management.');
         }
     }
 
     private function filteredQuery(Request $request)
     {
-        $query = Payout::with(['calculation', 'organizer', 'settlementPolicy']);
+        $request->validate([
+            'status' => ['nullable', 'string', 'in:pending,calculated,approved,processing,completed,failed,cancelled'],
+            'organizer_id' => ['nullable', 'integer'],
+            'currency' => ['nullable', 'string', 'size:3'],
+            'event_id' => ['nullable', 'integer', 'min:1'],
+            'search' => ['nullable', 'string', 'max:100'],
+            'start_date' => ['nullable', 'date_format:Y-m-d'],
+            'end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:start_date'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:500'],
+        ]);
+        $query = Payout::with(['calculation', 'organizer', 'settlementPolicy', 'payoutMethod']);
         if ($request->filled('status')) {
             $query->where('status', $request->status);
         }
         if ($request->filled('organizer_id')) {
             $query->where('organizer_id', $request->organizer_id);
+        }
+        if ($request->filled('currency')) {
+            $query->where('currency', strtoupper($request->currency));
+        }
+        if ($request->filled('event_id')) {
+            $eventId = (int) $request->event_id;
+            $query->whereExists(function ($sub) use ($eventId) {
+                $sub->selectRaw('1')->from('payout_calculation_items')
+                    ->join('payout_calculations', 'payout_calculations.id', '=', 'payout_calculation_items.payout_calculation_id')
+                    ->whereColumn('payout_calculations.payout_id', 'payouts.id')
+                    ->where('payout_calculation_items.event_id', $eventId);
+            });
+        }
+        if ($request->filled('search')) {
+            $search = $request->search;
+            $query->where(function ($q) use ($search) {
+                $q->where('payouts.id', 'LIKE', "%{$search}%")
+                    ->orWhere('payouts.gateway_reference', 'LIKE', "%{$search}%")
+                    ->orWhereHas('organizer', fn ($o) => $o
+                        ->where('displayName', 'LIKE', "%{$search}%")
+                        ->orWhere('email', 'LIKE', "%{$search}%"));
+            });
         }
         if ($request->filled('start_date')) {
             $query->where('created_at', '>=', $request->start_date . ' 00:00:00');
@@ -48,6 +97,7 @@ class AdminSettlementController extends Controller
         if ($request->filled('end_date')) {
             $query->where('created_at', '<=', $request->end_date . ' 23:59:59');
         }
+
         return $query->orderByDesc('created_at');
     }
 
@@ -71,30 +121,37 @@ class AdminSettlementController extends Controller
     public function summary(Request $request)
     {
         $this->requireAdmin($request);
-
-        $totals = Payout::totalsByStatus();
-        $platformFee = Payout::where('status', PayoutStatus::Completed->value)
-            ->sum('platform_commission_amount');
-
-        $counts = [];
-        foreach (PayoutStatus::cases() as $status) {
-            $counts[$status->value] = $totals[$status->value]['count'] ?? 0;
+        $request->validate([
+            'currency' => ['nullable', 'string', 'size:3'],
+            'organizer_id' => ['nullable', 'integer'],
+        ]);
+        $query = Payout::query();
+        if ($request->filled('organizer_id')) {
+            $query->where('organizer_id', $request->organizer_id);
+        }
+        if ($request->filled('currency')) {
+            $query->where('currency', strtoupper($request->currency));
         }
 
-        return response()->json([
-            'total_settled' => (float) ($totals['completed']['total'] ?? 0),
-            'total_pending' => (float) ($totals['pending']['total'] ?? 0),
-            'total_calculated' => (float) ($totals['calculated']['total'] ?? 0),
-            'total_approved' => (float) ($totals['approved']['total'] ?? 0),
-            'total_processing' => (float) ($totals['processing']['total'] ?? 0),
-            'total_failed' => (float) ($totals['failed']['total'] ?? 0),
-            'total_platform_fee' => (float) Money::normalize((string) $platformFee),
-            'payout_counts' => $counts,
-        ]);
+        return response()->json(
+            app(\App\Features\Payouts\Services\PayoutSummaryService::class)->summarize(
+                $query,
+                $request->filled('organizer_id') ? (int) $request->organizer_id : null,
+                strtoupper((string) $request->input('currency', 'NGN')),
+            )
+        );
     }
 
-    /** Manual settlement: amounts computed from policy percentages. */
-    public function store(StorePayoutRequest $request)
+    /**
+     * Manual settlement: amounts computed from policy percentages.
+     * Consumes the unsettled paid orders (and completed refunds) it
+     * pays for — explicit order_ids, or all unsettled in the period —
+     * so the engine can never pay the same earnings again. Gross /
+     * refunds must equal the consumed totals when any are consumed;
+     * a pure adjustment with no orders requires notes. Prior clawback
+     * carry balance is applied. Maker-checker: creator cannot approve.
+     */
+    public function store(StorePayoutRequest $request, SettlementService $settlements)
     {
         $this->requireAdmin($request);
         $validated = $request->validated();
@@ -102,42 +159,110 @@ class AdminSettlementController extends Controller
         $policy = isset($validated['settlement_policy_id'])
             ? SettlementPolicy::findOrFail($validated['settlement_policy_id'])
             : SettlementPolicy::resolveFor($organizer);
-        if (!$policy) {
+        if (! $policy) {
             throw ValidationException::withMessages([
                 'settlement_policy_id' => ['No active settlement policy for this organizer.'],
             ]);
         }
 
-        $gross = Money::normalize((string) $validated['gross_revenue']);
-        $refunds = Money::normalize((string) ($validated['refunds_deducted'] ?? 0));
-        $net = Money::sub($gross, $refunds);
-        $commission = Money::percent($net, $policy->platform_commission_percentage ?? 0);
-        $processing = Money::percent($gross, $policy->processing_fee_percentage ?? 0);
-        $tax = Money::percent($net, $policy->tax_withholding_percentage ?? 0);
-        $amount = Money::sub(Money::sub(Money::sub($net, $commission), $processing), $tax);
-        if (!Money::isPositive($amount)) {
+        $periodStart = Carbon::parse($validated['settlement_period_start_date'])->startOfDay();
+        $periodEnd = Carbon::parse($validated['settlement_period_end_date'])->endOfDay();
+        $baseline = $settlements->baselineFor($organizer, $periodStart, $request->user()?->id);
+        $currency = $validated['currency'] ?? $organizer->currency ?? 'NGN';
+
+        $settledOrderIds = $settlements->settledIds('order_id', 'order');
+        $ordersQuery = DB::table('orders')
+            ->join('events', 'events.id', '=', 'orders.event_id')
+            ->where('events.organizer_id', $organizer->id)
+            ->whereIn('orders.status', SettlementService::PAID_ORDER_STATUSES)
+            ->whereNull('orders.deleted_at')
+            ->where('orders.created_at', '>=', $baseline)
+            ->where('orders.created_at', '<=', $periodEnd)
+            ->when($settledOrderIds, fn ($q) => $q->whereNotIn('orders.id', $settledOrderIds));
+        if (! empty($validated['order_ids'])) {
+            $ordersQuery->whereIn('orders.id', $validated['order_ids']);
+        } else {
+            $ordersQuery->where('orders.created_at', '>=', $periodStart);
+        }
+        $orders = $ordersQuery->orderBy('orders.created_at')
+            ->get(['orders.id', 'orders.event_id', 'orders.total_amount', 'orders.currency']);
+        if (! empty($validated['order_ids']) && $orders->count() !== count(array_unique($validated['order_ids']))) {
             throw ValidationException::withMessages([
-                'gross_revenue' => ['Computed payout amount is not positive.'],
+                'order_ids' => ['Some orders are not unsettled paid orders for this organizer (already settled, before baseline, or not theirs).'],
             ]);
         }
 
+        $settledRefundIds = $settlements->settledIds('refund_request_id', 'refund');
+        $refunds = DB::table('refund_requests')
+            ->join('events', 'events.id', '=', 'refund_requests.event_id')
+            ->join('orders', 'orders.id', '=', 'refund_requests.order_id')
+            ->where('events.organizer_id', $organizer->id)
+            ->where('refund_requests.status', 'completed')
+            ->whereNotNull('refund_requests.completed_at')
+            ->where('refund_requests.completed_at', '<=', $periodEnd)
+            ->where('orders.created_at', '>=', $baseline)
+            ->when($settledRefundIds, fn ($q) => $q->whereNotIn('refund_requests.id', $settledRefundIds))
+            ->whereNull('refund_requests.deleted_at')
+            ->get(['refund_requests.id', 'refund_requests.event_id', 'refund_requests.order_id',
+                'refund_requests.approved_amount', 'refund_requests.refund_amount']);
+
+        $gross = Money::normalize((string) $validated['gross_revenue']);
+        $refundsDeducted = Money::normalize((string) ($validated['refunds_deducted'] ?? 0));
+        $ordersTotal = Money::add(...$orders->map(fn ($o) => (string) $o->total_amount)->all() ?: ['0']);
+        $refundsTotal = Money::add(...$refunds->map(
+            fn ($r) => (string) ($r->approved_amount ?? $r->refund_amount))->all() ?: ['0']);
+
+        if ($orders->isNotEmpty() && Money::compare($gross, $ordersTotal) !== 0) {
+            throw ValidationException::withMessages([
+                'gross_revenue' => ["Gross must equal the consumed orders total ({$ordersTotal}) so no earnings are silently dropped or double-paid. Pass order_ids to settle a subset."],
+            ]);
+        }
+        if ($refunds->isNotEmpty() && Money::compare($refundsDeducted, $refundsTotal) !== 0) {
+            throw ValidationException::withMessages([
+                'refunds_deducted' => ["Refunds deducted must equal unsettled completed refunds total ({$refundsTotal})."],
+            ]);
+        }
+        if ($orders->isEmpty() && empty($validated['notes'])) {
+            throw ValidationException::withMessages([
+                'notes' => ['A manual settlement with no orders to consume is an adjustment and requires notes explaining it.'],
+            ]);
+        }
+
+        $net = Money::sub($gross, $refundsDeducted);
+        $commission = Money::percent($net, $policy->platform_commission_percentage ?? 0);
+        $processing = Money::percent($gross, $policy->processing_fee_percentage ?? 0);
+        $tax = Money::percent($net, $policy->tax_withholding_percentage ?? 0);
+        $rawAmount = Money::sub(Money::sub(Money::sub($net, $commission), $processing), $tax);
+
+        $priorBalance = \App\Features\Payouts\Models\OrganizerBalance::balanceFor((int) $organizer->id, $currency);
+        $amount = Money::add($rawAmount, $priorBalance);
+        if (! Money::isPositive($amount)) {
+            throw ValidationException::withMessages([
+                'gross_revenue' => ['Computed payout amount is not positive after applying carry balance (' . $priorBalance . ').'],
+            ]);
+        }
+        $balanceDelta = Money::sub('0', $priorBalance);
+        $carryApplied = Money::compare($priorBalance, '0') < 0 ? Money::sub('0', $priorBalance) : '0.00';
+
         $payout = DB::transaction(function () use (
-            $request, $validated, $organizer, $policy, $gross, $refunds, $net,
-            $commission, $processing, $tax, $amount
+            $request, $validated, $organizer, $policy, $orders, $refunds,
+            $periodStart, $periodEnd, $gross, $refundsDeducted, $net,
+            $commission, $processing, $tax, $rawAmount, $amount,
+            $priorBalance, $balanceDelta, $carryApplied, $currency, $baseline
         ) {
             $payout = new Payout([
                 'organizer_id' => $organizer->id,
                 'settlement_policy_id' => $policy->id,
-                'settlement_period_start_date' => Carbon::parse($validated['settlement_period_start_date'])->startOfDay(),
-                'settlement_period_end_date' => Carbon::parse($validated['settlement_period_end_date'])->endOfDay(),
-                'currency' => $validated['currency'] ?? $organizer->currency ?? 'NGN',
+                'settlement_period_start_date' => $periodStart,
+                'settlement_period_end_date' => $periodEnd,
+                'currency' => $currency,
                 'payout_method' => $validated['payout_method'] ?? 'bank_transfer',
                 'policy_snapshot' => $policy->snapshot(),
                 'initiated_by' => $request->user()?->id,
             ]);
             $payout->forceFill([
                 'gross_revenue' => $gross,
-                'refunds_deducted' => $refunds,
+                'refunds_deducted' => $refundsDeducted,
                 'net_revenue' => $net,
                 'platform_commission_percentage' => $policy->platform_commission_percentage,
                 'platform_commission_amount' => $commission,
@@ -146,29 +271,39 @@ class AdminSettlementController extends Controller
                 'tax_withholding_percentage' => $policy->tax_withholding_percentage,
                 'tax_withholding_amount' => $tax,
                 'payout_amount' => $amount,
+                'balance_carry_applied' => $carryApplied,
+                'carry_forward_amount' => '0.00',
                 'status' => PayoutStatus::Calculated,
                 'calculated_at' => now(),
             ])->save();
 
-            PayoutCalculation::create([
+            $calculation = PayoutCalculation::create([
                 'payout_id' => $payout->id,
                 'organizer_id' => $organizer->id,
-                'settlement_period_start_date' => $payout->settlement_period_start_date,
-                'settlement_period_end_date' => $payout->settlement_period_end_date,
-                'event_ids' => [],
-                'order_ids' => [],
-                'refund_request_ids' => [],
+                'settlement_period_start_date' => $periodStart,
+                'settlement_period_end_date' => $periodEnd,
+                'event_ids' => $orders->pluck('event_id')->merge($refunds->pluck('event_id'))->unique()->values()->all(),
+                'order_ids' => $orders->pluck('id')->all(),
+                'refund_request_ids' => $refunds->pluck('id')->all(),
+                'total_order_count' => $orders->count(),
+                'total_refunds_processed' => $refunds->count(),
                 'calculation_details' => [
                     'manual' => true,
                     'notes' => $validated['notes'] ?? null,
                     'gross_revenue' => $gross,
-                    'refunds_deducted' => $refunds,
+                    'refunds_deducted' => $refundsDeducted,
                     'net_revenue' => $net,
                     'platform_commission_amount' => $commission,
                     'processing_fee_amount' => $processing,
                     'tax_withholding_amount' => $tax,
+                    'raw_payout_amount' => $rawAmount,
                     'payout_amount' => $amount,
-                    'currency' => $payout->currency,
+                    'balance_before' => $priorBalance,
+                    'balance_after' => '0.00',
+                    'balance_delta' => $balanceDelta,
+                    'balance_carry_applied' => $carryApplied,
+                    'baseline_at' => $baseline->toISO8601String(),
+                    'currency' => $currency,
                     'policy_snapshot' => $policy->snapshot(),
                 ],
                 'calculated_at' => now(),
@@ -177,21 +312,76 @@ class AdminSettlementController extends Controller
                 'is_current' => true,
             ]);
 
+            foreach ($orders as $order) {
+                \App\Features\Payouts\Models\PayoutCalculationItem::create([
+                    'payout_calculation_id' => $calculation->id,
+                    'event_id' => $order->event_id,
+                    'order_id' => $order->id,
+                    'gross_amount' => Money::normalize((string) $order->total_amount),
+                    'commission_amount' => '0.00',
+                    'processing_fee_amount' => '0.00',
+                    'tax_withholding_amount' => '0.00',
+                    'net_amount' => Money::normalize((string) $order->total_amount),
+                    'item_details' => ['type' => 'order', 'manual' => true],
+                ]);
+                if (\Illuminate\Support\Facades\Schema::hasTable('settlement_consumptions')) {
+                    \App\Features\Payouts\Models\SettlementConsumption::create([
+                        'payout_id' => $payout->id, 'organizer_id' => $organizer->id,
+                        'kind' => 'order', 'order_id' => $order->id,
+                        'amount' => Money::normalize((string) $order->total_amount),
+                        'currency' => $currency,
+                    ]);
+                }
+            }
+            foreach ($refunds as $refund) {
+                $refundAmount = Money::normalize((string) ($refund->approved_amount ?? $refund->refund_amount));
+                \App\Features\Payouts\Models\PayoutCalculationItem::create([
+                    'payout_calculation_id' => $calculation->id,
+                    'event_id' => $refund->event_id,
+                    'order_id' => $refund->order_id,
+                    'refund_request_id' => $refund->id,
+                    'gross_amount' => Money::sub('0', $refundAmount),
+                    'commission_amount' => '0.00',
+                    'processing_fee_amount' => '0.00',
+                    'tax_withholding_amount' => '0.00',
+                    'net_amount' => Money::sub('0', $refundAmount),
+                    'item_details' => ['type' => 'refund', 'manual' => true],
+                ]);
+                if (\Illuminate\Support\Facades\Schema::hasTable('settlement_consumptions')) {
+                    \App\Features\Payouts\Models\SettlementConsumption::create([
+                        'payout_id' => $payout->id, 'organizer_id' => $organizer->id,
+                        'kind' => 'refund', 'order_id' => $refund->order_id,
+                        'refund_request_id' => $refund->id,
+                        'amount' => $refundAmount, 'currency' => $currency,
+                    ]);
+                }
+            }
+            if (Money::compare($balanceDelta, '0') !== 0) {
+                \App\Features\Payouts\Models\OrganizerBalance::adjust((int) $organizer->id, $currency, $balanceDelta);
+            }
+
             return $payout;
         });
 
-        $payout->load(['calculation', 'organizer', 'settlementPolicy']);
+        $payout->load(['calculation', 'organizer', 'settlementPolicy', 'payoutMethod']);
         return (new PayoutResource($payout))->response()->setStatusCode(201);
     }
 
     public function approve(Request $request, Payout $payout)
     {
         $this->requireAdmin($request);
-        if (!(new PayoutPolicy())->approve($request->user(), $payout)) {
+        $maker = $payout->initiated_by ?? $payout->calculation?->calculated_by_user_id;
+        if ($maker !== null && (string) $maker === (string) $request->user()->id) {
+            throw ValidationException::withMessages([
+                'payout' => ['Maker-checker: the admin who created this settlement cannot approve it. Another admin must approve.'],
+            ]);
+        }
+        if (! (new PayoutPolicy())->approve($request->user(), $payout)) {
             abort(403);
         }
         try {
             $payout->markAsApproved($request->user()?->id);
+            $this->audit('payout.approved', $payout->fresh(), $request);
         } catch (\RuntimeException $e) {
             throw ValidationException::withMessages(['payout' => [$e->getMessage()]]);
         }
@@ -204,6 +394,9 @@ class AdminSettlementController extends Controller
         // Rejection of an unpaid settlement is cancellation.
         try {
             $payout->markAsCancelled($request->input('notes', 'Rejected by admin'));
+            $this->audit('payout.cancelled', $payout->fresh(), $request, [
+                'notes' => $request->input('notes'),
+            ]);
         } catch (\RuntimeException $e) {
             throw ValidationException::withMessages(['payout' => [$e->getMessage()]]);
         }
@@ -225,8 +418,16 @@ class AdminSettlementController extends Controller
         if (!(new PayoutPolicy())->process($request->user(), $payout)) {
             abort(403);
         }
+        $overrideReason = $request->validated()['fraud_override_reason'] ?? null;
+        if ($overrideReason !== null && ! $request->user()->isSuperAdmin()) {
+            abort(403, 'Only a superadmin can override a fraud hold.');
+        }
         try {
-            $payout = $transfers->process($payout, $request->user()?->id, $request->validated()['gateway'] ?? null);
+            $payout = $transfers->process(
+                $payout, $request->user()?->id, $request->validated()['gateway'] ?? null,
+                fraudOverride: $overrideReason !== null,
+                fraudOverrideReason: $overrideReason,
+            );
         } catch (\RuntimeException $e) {
             $fresh = $payout->fresh();
             if ($fresh->status === PayoutStatus::Failed) {
@@ -293,6 +494,7 @@ class AdminSettlementController extends Controller
             return response()->json([
                 'created' => $result['created'],
                 'skipped_reason' => $result['skipped_reason'],
+                'historical_excluded' => $result['historical_excluded'] ?? 0,
                 'data' => $result['payout'] ? new PayoutResource($result['payout']) : null,
             ]);
         }
@@ -332,18 +534,117 @@ class AdminSettlementController extends Controller
     public function export(Request $request)
     {
         $this->requireAdmin($request);
+        $request->validate([
+            'format' => ['nullable', 'in:json,csv'],
+        ]);
         $perPage = min(max((int) $request->input('per_page', 100), 1), 500);
         $payouts = $this->filteredQuery($request)->paginate($perPage);
+        $filename = 'payouts_export_' . now()->format('Y_m_d_H_i_s') . '.csv';
+
+        $rows = collect($payouts->items())->map(function (Payout $p) {
+            return [
+                'id' => $p->id,
+                'organizer_id' => $p->organizer_id,
+                'organizer' => $p->organizer?->displayName,
+                'event_ids' => implode('|', $p->calculation?->event_ids ?? []),
+                'status' => $p->status instanceof PayoutStatus ? $p->status->value : $p->status,
+                'currency' => $p->currency,
+                'gross_revenue' => (string) $p->gross_revenue,
+                'refunds_deducted' => (string) $p->refunds_deducted,
+                'net_revenue' => (string) $p->net_revenue,
+                'platform_commission_amount' => (string) $p->platform_commission_amount,
+                'payout_amount' => (string) $p->payout_amount,
+                'payout_method' => $p->payout_method,
+                'bank_account_last4' => $p->payoutMethod?->last4(),
+                'gateway_reference' => $p->gateway_reference,
+                'period_start' => $p->settlement_period_start_date?->toDateString(),
+                'period_end' => $p->settlement_period_end_date?->toDateString(),
+                'created_at' => $p->created_at?->toISO8601String(),
+                'completed_at' => $p->completed_at?->toISO8601String(),
+            ];
+        });
+
+        $csv = $this->toCsv($rows->all());
+        if (($request->input('format') ?? 'json') === 'csv') {
+            return response($csv, 200, [
+                'Content-Type' => 'text/csv',
+                'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+            ]);
+        }
 
         return response()->json([
-            'filename' => 'payouts_export_' . now()->format('Y_m_d_H_i_s') . '.csv',
+            'filename' => $filename,
             'count' => $payouts->total(),
+            'csv' => $csv,
             'data' => PayoutResource::collection($payouts->items()),
             'meta' => [
                 'current_page' => $payouts->currentPage(),
                 'last_page' => $payouts->lastPage(),
                 'per_page' => $payouts->perPage(),
                 'total' => $payouts->total(),
+            ],
+        ]);
+    }
+
+    private function toCsv(array $rows): string
+    {
+        $header = ['id', 'organizer_id', 'organizer', 'event_ids', 'status', 'currency',
+            'gross_revenue', 'refunds_deducted', 'net_revenue', 'platform_commission_amount',
+            'payout_amount', 'payout_method', 'bank_account_last4', 'gateway_reference',
+            'period_start', 'period_end', 'created_at', 'completed_at'];
+        $escape = function ($value) {
+            $text = $value === null ? '' : (string) $value;
+            // Spreadsheet formula-injection guard.
+            if (preg_match('/^[=+\-@\t\r]/', $text)) {
+                $text = "'" . $text;
+            }
+
+            return '"' . str_replace('"', '""', $text) . '"';
+        };
+        $lines = [implode(',', $header)];
+        foreach ($rows as $row) {
+            $lines[] = implode(',', array_map(fn ($key) => $escape($row[$key] ?? null), $header));
+        }
+
+        return implode("\n", $lines) . "\n";
+    }
+
+    /**
+     * POST /admin/settlements/baseline {organizer_id, baseline_at, reason}
+     * Move an organizer's historical cutoff (audited). Moving it back
+     * makes older unsettled earnings eligible for the next run.
+     */
+    public function setBaseline(Request $request)
+    {
+        $this->requireAdmin($request);
+        $validated = $request->validate([
+            'organizer_id' => ['required', 'integer', 'exists:organizers,id'],
+            'baseline_at' => ['required', 'date'],
+            'reason' => ['required', 'string', 'min:10', 'max:1000'],
+        ]);
+        $baseline = \App\Features\Payouts\Models\SettlementBaseline::updateOrCreate(
+            ['organizer_id' => $validated['organizer_id']],
+            [
+                'baseline_at' => Carbon::parse($validated['baseline_at']),
+                'source' => 'admin',
+                'established_by' => $request->user()?->id,
+                'reason' => $validated['reason'],
+            ]
+        );
+        try {
+            app(\App\Features\Compliance\Services\AuditLogService::class)->log(
+                'payout.baseline_set', 'organizer', $validated['organizer_id'],
+                ['baseline_at' => $baseline->baseline_at->toISO8601String(), 'reason' => $validated['reason']],
+                $request->user()?->id,
+            );
+        } catch (\Throwable) {
+        }
+
+        return response()->json([
+            'data' => [
+                'organizer_id' => (int) $baseline->organizer_id,
+                'baseline_at' => $baseline->baseline_at->toISO8601String(),
+                'source' => $baseline->source,
             ],
         ]);
     }

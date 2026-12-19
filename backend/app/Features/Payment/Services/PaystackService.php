@@ -193,6 +193,24 @@ class PaystackService implements PaymentGatewayContract
         return $transferResponse->json('data');
     }
 
+    public function resolveBankAccount(string $accountNumber, string $bankCode): array
+    {
+        if ($this->secretKey === '') {
+            throw new \RuntimeException('Paystack is not configured.');
+        }
+        $response = Http::withToken($this->secretKey)->acceptJson()
+            ->timeout((int) config('payment.http_timeout', 10))
+            ->get("{$this->baseUrl}/bank/resolve", [
+                'account_number' => $accountNumber,
+                'bank_code' => $bankCode,
+            ]);
+        if ($response->failed() || ! $response->json('data.account_name')) {
+            throw new \RuntimeException('Paystack could not resolve this bank account.');
+        }
+
+        return ['account_name' => $response->json('data.account_name')];
+    }
+
     public function checkTransferStatus(string $transferReference): array
     {
         $response = Http::withToken($this->secretKey)->acceptJson()->get("{$this->baseUrl}/transfer/verify/{$transferReference}");

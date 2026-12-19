@@ -2,34 +2,43 @@ import React, { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api, showToast } from '../../../lib/api';
-import { useEmailTemplates } from '../hooks/useEmailTemplates';
+import { templateBodyPayload, toEditorTemplate, useEmailTemplates } from '../hooks/useEmailTemplates';
 import TemplateEditor from '../components/TemplateEditor';
 import TemplateList from '../components/TemplateList';
 import Skeleton from '../../../components/Skeleton';
 
-const saveEmailTemplate = async ({ id, content }) => {
-  const response = await api.put(`/email-templates/${id}`, { content });
-  return response.data?.data || response.data;
+// Backend: /admin/email-templates (PATCH update, type not key,
+// mjml_body/html_body not content, send-test {template_id, recipient_email}).
+const saveEmailTemplate = async ({ id, content, ...rest }) => {
+  const response = await api.patch(`/admin/email-templates/${encodeURIComponent(id)}`, {
+    ...rest,
+    ...(content != null ? templateBodyPayload(content) : {}),
+  });
+  return toEditorTemplate(response.data?.data || response.data);
 };
 
-const createEmailTemplate = async ({ name, subject, key, content }) => {
-  const response = await api.post('/email-templates', { name, subject, key, content });
-  return response.data?.data || response.data;
+const createEmailTemplate = async ({ name, subject, key, type, content }) => {
+  const response = await api.post('/admin/email-templates', {
+    name, subject, type: type || key, ...templateBodyPayload(content || ''),
+  });
+  return toEditorTemplate(response.data?.data || response.data);
 };
 
 const deleteEmailTemplate = async (id) => {
-  await api.delete(`/email-templates/${id}`);
+  await api.delete(`/admin/email-templates/${encodeURIComponent(id)}`);
 };
 
 const sendTestEmail = async ({ id, email }) => {
-  const response = await api.post(`/email-templates/${id}/send-test`, { email });
+  const response = await api.post('/admin/email-templates/send-test', {
+    template_id: Number.isNaN(Number(id)) ? id : Number(id),
+    recipient_email: email,
+  });
   return response.data;
 };
 
-const duplicateEmailTemplate = async ({ id, name, subject, key, content }) => {
-  const response = await api.post('/email-templates', { name, subject, key, content });
-  return response.data?.data || response.data;
-};
+const duplicateEmailTemplate = async ({ name, subject, key, type, content }) => (
+  createEmailTemplate({ name, subject, key, type, content })
+);
 
 const templateVariables = [
   { variable: '{{user.name}}', description: 'Full name of the recipient' },
@@ -122,8 +131,7 @@ const DEFAULT_TEMPLATES = [
 const seedDefaultTemplates = async () => {
   const results = [];
   for (const t of DEFAULT_TEMPLATES) {
-    const response = await api.post('/email-templates', t);
-    results.push(response.data?.data || response.data);
+    results.push(await createEmailTemplate(t));
   }
   return results;
 };
@@ -452,9 +460,11 @@ const PreviewModal = ({ isOpen, onClose, content, templateName }) => {
         </div>
         <div className="flex-1 overflow-y-auto p-4 bg-slate-100">
           <div className="bg-white rounded-lg shadow-sm overflow-hidden">
-            <div
-              className="prose max-w-none p-6"
-              dangerouslySetInnerHTML={{ __html: content }}
+            <iframe
+              title={`Preview of ${templateName || 'email template'}`}
+              sandbox=""
+              srcDoc={content || ''}
+              className="h-[60vh] w-full border-0"
             />
           </div>
         </div>
@@ -509,7 +519,12 @@ const UndoSnackbar = ({ message, onUndo, onDismiss, duration = UNDO_DURATION }) 
 const AdminEmailTemplateManagementPage = () => {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const { data: templates, isLoading, isError, error } = useEmailTemplates();
+  const [page, setPage] = React.useState(1);
+  const [searchQuery, setSearchQuery] = React.useState('');
+  const { data, isLoading, isError, error, isFetching } = useEmailTemplates({ page, search: searchQuery });
+  const templates = React.useMemo(() => data?.templates ?? [], [data]);
+  const meta = data?.meta ?? {};
+  const lastPage = meta.last_page ?? 1;
 
   const [selectedTemplate, setSelectedTemplate] = React.useState(null);
   const [mjmlContent, setMjmlContent] = React.useState('');
@@ -518,7 +533,6 @@ const AdminEmailTemplateManagementPage = () => {
   const [showDeleteModal, setShowDeleteModal] = React.useState(false);
   const [showPreviewModal, setShowPreviewModal] = React.useState(false);
   const [showSendTestModal, setShowSendTestModal] = React.useState(false);
-  const [searchQuery, setSearchQuery] = React.useState('');
   const [deletedTemplate, setDeletedTemplate] = React.useState(null);
   const [showUndo, setShowUndo] = React.useState(false);
   const [showSeedModal, setShowSeedModal] = React.useState(false);
@@ -635,6 +649,17 @@ const AdminEmailTemplateManagementPage = () => {
     },
   });
 
+  const toggleActiveMutation = useMutation({
+    mutationFn: ({ id, isActive }) => saveEmailTemplate({ id, is_active: isActive, isActive }),
+    onSuccess: (updated) => {
+      queryClient.invalidateQueries({ queryKey: ['email-templates'] });
+      setSelectedTemplate((prev) => (prev && updated ? { ...prev, ...updated, content: prev.content } : prev));
+      showToast('Template updated', updated?.isActive ? 'Template activated.' : 'Template deactivated.', 'success');
+    },
+    onError: (err) => showToast('Update failed', err?.response?.data?.message || err?.message || 'Failed to update template.', 'error'),
+  });
+
+  const sendTestInFlight = React.useRef(false);
   const sendTestMutation = useMutation({
     mutationFn: sendTestEmail,
     onSuccess: () => {
@@ -675,7 +700,7 @@ const AdminEmailTemplateManagementPage = () => {
     },
   });
   React.useEffect(() => {
-    if (templates && templates.length > 0 && !selectedTemplate) {
+    if (templates.length > 0 && !selectedTemplate) {
       setSelectedTemplate(templates[0]);
       setMjmlContent(templates[0]?.content || '');
     }
@@ -783,13 +808,24 @@ const AdminEmailTemplateManagementPage = () => {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+        <div>
         <TemplateList
           templates={templates}
           selectedTemplate={selectedTemplate}
           onSelect={handleTemplateSelect}
           searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
+          onSearchChange={(q) => { setSearchQuery(q); setPage(1); }}
         />
+        {lastPage > 1 && (
+          <div className="mt-3 flex items-center justify-between text-sm text-slate-600">
+            <button type="button" disabled={page <= 1 || isFetching} onClick={() => setPage((v) => Math.max(1, v - 1))}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium disabled:opacity-50">Previous</button>
+            <span>Page {meta.current_page ?? page} of {lastPage}{meta.total != null ? ` · ${meta.total} templates` : ''}</span>
+            <button type="button" disabled={page >= lastPage || isFetching} onClick={() => setPage((v) => Math.min(lastPage, v + 1))}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium disabled:opacity-50">Next</button>
+          </div>
+        )}
+        </div>
 
         {/* Template Editor */}
         <div className="lg:col-span-3">
@@ -799,13 +835,20 @@ const AdminEmailTemplateManagementPage = () => {
                 <div>
                   <div className="flex items-center gap-2">
                     <h2 className="font-semibold text-slate-800">{selectedTemplate.name}</h2>
-                    <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
-                      selectedTemplate.status === 'active'
-                        ? 'bg-emerald-100 text-emerald-700'
-                        : 'bg-slate-100 text-slate-600'
-                    }`}>
-                      {selectedTemplate.status === 'active' ? 'Active' : 'Draft'}
-                    </span>
+                    <button
+                      type="button"
+                      disabled={toggleActiveMutation.isPending}
+                      onClick={() => toggleActiveMutation.mutate({ id: selectedTemplate.id, isActive: !selectedTemplate.isActive })}
+                      title="Toggle active state"
+                      aria-pressed={Boolean(selectedTemplate.isActive)}
+                      className={`text-[10px] font-medium px-2 py-0.5 rounded-full disabled:opacity-50 ${
+                        selectedTemplate.isActive
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {selectedTemplate.isActive ? 'Active' : 'Inactive'}
+                    </button>
                     <span className="text-xs font-mono text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-100">
                       {selectedTemplate.key}
                     </span>
@@ -882,12 +925,12 @@ const AdminEmailTemplateManagementPage = () => {
                 </div>
               </div>
 
-              <TemplateEditor content={mjmlContent} onChange={handleContentChange} />
+              <TemplateEditor key={selectedTemplate.id} content={mjmlContent} onChange={handleContentChange} />
 
               <div className="mt-4 flex items-center justify-end gap-3">
                 <button
                   onClick={() => setShowSendTestModal(true)}
-                  disabled={!selectedTemplate}
+                  disabled={!selectedTemplate || sendTestMutation.isPending}
                   title={!selectedTemplate ? 'Select a template first' : 'Send a test email to verify this template renders correctly'}
                   className="px-4 py-2 border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-sm font-medium rounded-lg transition-colors"
                 >
@@ -970,9 +1013,15 @@ const AdminEmailTemplateManagementPage = () => {
       <SendTestModal
         isOpen={showSendTestModal}
         onClose={() => setShowSendTestModal(false)}
-        onSend={(email) =>
-          sendTestMutation.mutate({ id: selectedTemplate.id, email })
-        }
+        onSend={(email) => {
+          // Ref guard: isPending state lags a synchronous double-submit.
+          if (sendTestInFlight.current || !selectedTemplate) return;
+          sendTestInFlight.current = true;
+          sendTestMutation.mutate(
+            { id: selectedTemplate.id, email },
+            { onSettled: () => { sendTestInFlight.current = false; } },
+          );
+        }}
         templateName={selectedTemplate?.name}
         isLoading={sendTestMutation.isPending}
       />

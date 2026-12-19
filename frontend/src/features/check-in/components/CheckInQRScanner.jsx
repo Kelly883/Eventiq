@@ -1,20 +1,12 @@
 import React, { useCallback, useRef, useState } from 'react';
 import { useOfflineSyncStore } from '../../offline/services/offlineSyncStore';
+import { isValidScanPayload, normalizeManualCode } from '../utils/scanCode';
 import CameraScanner from './CameraScanner';
 
-/*
- * Payload shape check ported from the former VenueCheckInPage: accept the
- * two QR payload families the backend issues (base64/encrypted blobs and
- * dashed ticket codes) and reject everything else before it hits the queue.
- */
-const isValidPayload = (payloadString) =>
-  payloadString.startsWith('ey') ||
-  payloadString.length > 50 ||
-  (payloadString.includes('-') && payloadString.length > 8);
-
-export const CheckInQRScanner = ({ eventId = null }) => {
+export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disabled = false }) => {
   const [inputCode, setInputCode] = useState('');
   const [scanMessage, setScanMessage] = useState(null);
+  const [scanning, setScanning] = useState(false);
   const messageTimerRef = useRef(null);
   const enqueueScan = useOfflineSyncStore((state) => state.enqueueScan);
   const isOnline = useOfflineSyncStore((state) => state.isOnline);
@@ -23,34 +15,45 @@ export const CheckInQRScanner = ({ eventId = null }) => {
   const flashMessage = (type, text) => {
     if (messageTimerRef.current) clearTimeout(messageTimerRef.current);
     setScanMessage({ type, text });
-    messageTimerRef.current = setTimeout(() => setScanMessage(null), 4000);
+    // Verdicts stay up longer than confirmations staff can glance at.
+    messageTimerRef.current = setTimeout(() => setScanMessage(null), type === 'success' ? 4000 : 8000);
   };
 
-  // Single intake path for BOTH camera scans and manual codes.
+  // Single intake path for BOTH camera scans and manual codes. Manual
+  // codes are case-normalized (tck-1234 -> TCK-1234); QR payloads pass
+  // through verbatim. Online, enqueueScan awaits the server verdict:
+  // only 'admitted' is success — queued means NOT admitted yet.
   const handleScan = useCallback(async (rawCode) => {
-    const code = String(rawCode || '').trim();
-    if (!code) return;
+    if (disabled) return false; // desk not validated/open yet
+    const code = normalizeManualCode(rawCode);
+    if (!code) return false;
 
-    if (!isValidPayload(code)) {
-      flashMessage('error', `Rejected: “${code}” is not a valid ticket QR payload.`);
-      return;
+    if (!isValidScanPayload(code)) {
+      flashMessage('error', `Rejected: “${code}” is not a valid ticket code or QR payload.`);
+      return false;
     }
 
-    const result = await enqueueScan(code, eventId);
-    if (result.status !== 'queued') {
-      flashMessage('error', result.message);
-      return;
+    setScanning(true);
+    try {
+      const result = await enqueueScan(code, eventId);
+      if (result.status === 'admitted') {
+        flashMessage('success', `Admitted: ${code} — ${result.message}`);
+      } else if (result.status === 'queued') {
+        flashMessage('warning', `${code}: ${result.message}`);
+      } else {
+        flashMessage('error', `Not admitted: ${code} — ${result.message}`);
+      }
+      onScanSettled?.(result);
+      return result.status === 'admitted' || result.status === 'queued';
+    } finally {
+      setScanning(false);
     }
-    flashMessage(
-      'success',
-      `Scanned: ${code} — buffered ${isOnline ? 'online' : 'offline (will sync)'}`
-    );
-  }, [enqueueScan, eventId, isOnline]);
+  }, [enqueueScan, eventId, onScanSettled, disabled]);
 
-  const onSubmitForm = (e) => {
+  const onSubmitForm = async (e) => {
     e.preventDefault();
-    handleScan(inputCode);
-    setInputCode('');
+    // Keep the typed code on failure so staff can correct/retry it.
+    if (await handleScan(inputCode)) setInputCode('');
   };
 
   return (
@@ -68,7 +71,7 @@ export const CheckInQRScanner = ({ eventId = null }) => {
         <div>
           <h3 className="text-base font-bold text-slate-800 mb-1">Manual ticket entry</h3>
           <p className="text-xs text-slate-500 leading-relaxed mb-4">
-            Type a ticket code when a QR code won&rsquo;t scan — it follows the exact same validation and offline queue as the camera.
+            Type a ticket code (e.g. TCK-1234, case doesn&rsquo;t matter) when a QR code won&rsquo;t scan — it follows the exact same validation and offline queue as the camera.
           </p>
 
           <form onSubmit={onSubmitForm} className="flex gap-2 mb-5">
@@ -77,14 +80,16 @@ export const CheckInQRScanner = ({ eventId = null }) => {
               aria-label="Ticket code"
               placeholder="Enter ticket code"
               value={inputCode}
+              disabled={disabled}
               onChange={(e) => setInputCode(e.target.value)}
               className="flex-1 bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder-slate-400"
             />
             <button
               type="submit"
-              className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs px-4 rounded-lg shadow-sm transition-all flex items-center"
+              disabled={disabled || scanning || !inputCode.trim()}
+              className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs px-4 rounded-lg shadow-sm transition-all flex items-center disabled:opacity-50"
             >
-              Scan
+              {scanning ? (isOnline ? 'Verifying…' : 'Queueing…') : 'Scan'}
             </button>
           </form>
 
@@ -94,7 +99,9 @@ export const CheckInQRScanner = ({ eventId = null }) => {
               className={`mb-4 p-3 text-xs font-bold rounded-lg animate-fadeIn flex items-center gap-2 border ${
                 scanMessage.type === 'error'
                   ? 'bg-rose-50 border-rose-100 text-rose-700'
-                  : 'bg-indigo-50 border-indigo-100 text-indigo-700'
+                  : scanMessage.type === 'warning'
+                    ? 'bg-amber-50 border-amber-200 text-amber-800'
+                    : 'bg-emerald-50 border-emerald-100 text-emerald-700'
               }`}
             >
               <span className="animate-ping h-1.5 w-1.5 bg-current rounded-full" />

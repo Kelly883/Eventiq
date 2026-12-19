@@ -22,7 +22,7 @@ class OrganizerPayoutController extends Controller
         $query = Payout::query();
 
         // Scoping: organisers only see their own payouts; admins see all.
-        if (! $user->hasRole('admin') && ! $user->hasRole('super-admin')) {
+        if (! $user->isAdmin()) {
             $organizerId = $user->organizer ? $user->organizer->id : null;
 
             if (! $organizerId) {
@@ -36,6 +36,26 @@ class OrganizerPayoutController extends Controller
         if ($request->filled('status')) {
             $query->where('status', $request->input('status'));
         }
+        if ($request->filled('currency')) {
+            $query->where('currency', strtoupper($request->input('currency')));
+        }
+        if ($request->filled('event_id')) {
+            $eventId = (int) $request->input('event_id');
+            $query->whereExists(function ($sub) use ($eventId) {
+                $sub->selectRaw('1')->from('payout_calculation_items')
+                    ->join('payout_calculations', 'payout_calculations.id', '=', 'payout_calculation_items.payout_calculation_id')
+                    ->whereColumn('payout_calculations.payout_id', 'payouts.id')
+                    ->where('payout_calculation_items.event_id', $eventId);
+            });
+        }
+        if ($request->filled('search')) {
+            $search = $request->input('search');
+            $query->where(function ($q) use ($search) {
+                $q->where('payouts.id', 'LIKE', "%{$search}%")
+                    ->orWhere('payouts.gateway_reference', 'LIKE', "%{$search}%");
+            });
+        }
+        $query->with(['calculation', 'payoutMethod']);
 
         // IMPORTANT: use a plain range comparison (not whereDate) so the
         // predicate stays sargable and can leverage an index on created_at.
@@ -77,14 +97,14 @@ class OrganizerPayoutController extends Controller
         }
 
         // Admins can view any payout; organizers only their own
-        if (!$user->hasRole('admin') && !$user->hasRole('super-admin')) {
+        if (! $user->isAdmin()) {
             $organizerId = $user->organizer?->id;
             if (!$organizerId || (string) $payout->organizer_id !== (string) $organizerId) {
                 return response()->json(['message' => 'Forbidden — you do not own this payout'], 403);
             }
         }
 
-                $payout->load(['organizer']);
+                $payout->load(['organizer', 'calculation', 'payoutMethod']);
 
         return new PayoutResource($payout);
     }
@@ -92,48 +112,24 @@ class OrganizerPayoutController extends Controller
     public function summary(Request $request)
     {
         $user = $request->user();
-        if (!$user) {
+        if (! $user) {
             return response()->json(['message' => 'Unauthorized'], 401);
         }
-
         $query = Payout::query();
-        if (!$user->hasRole('admin') && !$user->hasRole('super-admin')) {
+        $organizerId = null;
+        if (! $user->isAdmin()) {
             $organizerId = $user->organizer?->id;
-            if (!$organizerId) {
+            if (! $organizerId) {
                 return response()->json(['message' => 'Forbidden — organizer profile required'], 403);
             }
             $query->where('organizer_id', $organizerId);
         }
+        $currency = strtoupper((string) $request->input('currency', $user->organizer?->currency ?? 'NGN'));
 
-        $totalPending = (clone $query)
-            ->where('status', Payout::STATUS_PENDING)
-            ->sum('payout_amount');
-
-        $totalProcessing = (clone $query)
-            ->where('status', Payout::STATUS_PROCESSING)
-            ->sum('payout_amount');
-
-        $totalProcessed = (clone $query)
-            ->where('status', Payout::STATUS_COMPLETED)
-            ->sum('payout_amount');
-
-        $totalEarned = (clone $query)
-            ->whereIn('status', [Payout::STATUS_COMPLETED, Payout::STATUS_PENDING, Payout::STATUS_PROCESSING])
-            ->sum('payout_amount');
-
-        $nextPayout = (clone $query)
-            ->where('status', Payout::STATUS_PENDING)
-            ->orderBy('created_at', 'asc')
-            ->first();
-
-        return response()->json([
-            'total_pending' => (float) $totalPending,
-            'total_processing' => (float) $totalProcessing,
-            'total_processed' => (float) $totalProcessed,
-            'total_earned' => (float) $totalEarned,
-            'next_payout' => $nextPayout ? (float) $nextPayout->payout_amount : 0,
-            'next_payout_date' => $nextPayout?->created_at,
-        ]);
+        return response()->json(
+            app(\App\Features\Payouts\Services\PayoutSummaryService::class)
+                ->summarize($query, $organizerId ? (int) $organizerId : null, $currency)
+        );
     }
 
     public function calculation(Request $request, Payout $payout)
@@ -144,7 +140,7 @@ class OrganizerPayoutController extends Controller
         }
 
         // Admins can view any calculation; organizers only their own
-        if (!$user->hasRole('admin') && !$user->hasRole('super-admin')) {
+        if (! $user->isAdmin()) {
             $organizerId = $user->organizer?->id;
             if (!$organizerId || (string) $payout->organizer_id !== (string) $organizerId) {
                 return response()->json(['message' => 'Forbidden — you do not own this payout'], 403);

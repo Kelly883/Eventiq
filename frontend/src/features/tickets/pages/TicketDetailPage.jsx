@@ -95,7 +95,7 @@ const TicketDetailPage = () => {
         {ticket.attendeeName && <p className="text-sm text-slate-500">Attendee: {ticket.attendeeName}</p>}
         {ticket.attendeeEmail && <p className="text-sm text-slate-500">Email: {ticket.attendeeEmail}</p>}
         <p className="text-sm text-slate-500">
-          Status: {ticket.checkedIn ? 'Checked in' : ticket.status || 'Unknown'}
+          Status: {ticket.fraudHeld ? 'Held for review' : ticket.checkedIn ? 'Checked in' : ticket.status || 'Unknown'}
           {ticket.checkedInAt ? ` (${formatEventDate(ticket.checkedInAt) || ticket.checkedInAt})` : ''}
         </p>
         {ticket.createdAt && (
@@ -105,27 +105,45 @@ const TicketDetailPage = () => {
         )}
       </div>
 
-      {/* QR encodes the backend verify URL when provided, otherwise the
-          exact qr_code_data check-in matches on. Never the raw id. */}
+      {/* QR encodes qr_code_data verbatim — the only canonical payload.
+          Fraud-held tickets show no usable QR. */}
       <div className="mb-6">
-        <QRCodeDisplay value={ticket.qrValue} label={`Ticket ${ticket.code || ticket.id} QR code`} />
-        {!ticket.qrValue && ticket.code && (
-          <p className="text-sm text-slate-500 mt-2">
-            Show code <strong>{ticket.code}</strong> at the door.
-          </p>
+        {ticket.fraudHeld ? (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4" role="status">
+            <p className="text-sm font-semibold text-amber-800">Ticket held for review</p>
+            <p className="text-sm text-amber-700 mt-1">
+              This ticket is on hold while a payment review completes, so its QR code is
+              disabled and it cannot be used for entry yet. You will be notified when the
+              hold is lifted — contact support if you believe this is a mistake.
+            </p>
+          </div>
+        ) : (
+          <>
+            <QRCodeDisplay value={ticket.qrValue} label={`Ticket ${ticket.code || ticket.id} QR code`} />
+            {!ticket.qrValue && ticket.code && (
+              <p className="text-sm text-slate-500 mt-2">
+                Show code <strong>{ticket.code}</strong> at the door.
+              </p>
+            )}
+          </>
         )}
       </div>
 
-      {/* Refund only when eligible; transfer has no backend endpoint,
-          so no transfer action is offered. */}
-      {ticket.refundRequestId || ticket.refundStatus ? (
+      {/* Refund only when the backend says refund_eligible; an existing
+          request links to its status by refund_request_id. Transfer has
+          no backend endpoint, so no transfer action is offered. */}
+      {ticket.refundRequestId ? (
         <div className="mt-6 pt-4 border-t border-slate-100">
           <Link
-            to={`/my-tickets/${ticketId}/refund-status`}
+            to={`/my-tickets/${ticketId}/refund-status?refundRequestId=${encodeURIComponent(ticket.refundRequestId)}`}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-indigo-600 hover:text-indigo-700 transition-colors"
           >
-            View Refund Status
+            View Refund Status{ticket.refundStatus ? ` (${ticket.refundStatus})` : ''}
           </Link>
+        </div>
+      ) : ticket.refundStatus ? (
+        <div className="mt-6 pt-4 border-t border-slate-100">
+          <p className="text-sm text-slate-500">Refund status: {ticket.refundStatus}</p>
         </div>
       ) : ticket.refundEligible ? (
         <div className="mt-6 pt-4 border-t border-slate-100">

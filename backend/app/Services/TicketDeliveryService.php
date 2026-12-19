@@ -21,9 +21,35 @@ class TicketDeliveryService
      * Send a ticket by email. $attachmentPath, if given, should be an
      * absolute path to a generated PDF/ticket file.
      */
-    public function sendViaEmail(string $toEmail, string $subject, string $body, ?string $attachmentPath = null): bool
+    public function sendViaEmail(string $toEmail, string $subject, string $body, ?string $attachmentPath = null, ?string $templateType = null, array $templateVariables = []): bool
     {
+        // Active DB template for the type wins over the caller's
+        // hardcoded subject/body; absent/inactive = hardcoded fallback.
+        $rendered = null;
+        if ($templateType) {
+            try {
+                $rendered = \App\Features\EmailNotifications\Services\TemplateResolver::renderEmail($templateType, $templateVariables);
+            } catch (\Throwable) {
+                $rendered = null;
+            }
+        }
         try {
+            if ($rendered) {
+                Mail::send([], [], function ($message) use ($toEmail, $rendered, $attachmentPath) {
+                    $message->to($toEmail)
+                        ->subject($rendered['subject'])
+                        ->from(
+                            $rendered['from_email'] ?: config('ticket-delivery.email.from_address'),
+                            $rendered['from_name'] ?: config('ticket-delivery.email.from_name')
+                        )
+                        ->html($rendered['html']);
+                    if ($attachmentPath && is_file($attachmentPath)) {
+                        $message->attach($attachmentPath);
+                    }
+                });
+
+                return true;
+            }
             Mail::raw($body, function ($message) use ($toEmail, $subject, $attachmentPath) {
                 $message->to($toEmail)
                     ->subject($subject)
@@ -124,11 +150,18 @@ class TicketDeliveryService
                 $data['subject'] ?? 'Your ticket',
                 $data['body'] ?? '',
                 $data['attachment_path'] ?? null,
+                $data['template_type'] ?? null,
+                $data['template_variables'] ?? [],
             )],
             'sms' => empty($data['to'])
                 ? ['sent' => false, 'reason' => 'no_phone_number']
                 : $this->sendViaSms($data['to'], $data['message'] ?? ''),
-            'dashboard' => $this->sendViaDashboard($data['user_id'], $data['ticket_reference'], $data['payload'] ?? []),
+            // When the caller already wrote the DeliveryEvent row
+            // (canonical resend service), dashboard delivery is that
+            // row — do not create a second one.
+            'dashboard' => ! empty($data['delivery_event_id'])
+                ? ['recorded' => true, 'checked' => true]
+                : $this->sendViaDashboard($data['user_id'], $data['ticket_reference'], $data['payload'] ?? []),
             default => throw new \InvalidArgumentException("Unknown delivery channel: {$channel}"),
         };
     }

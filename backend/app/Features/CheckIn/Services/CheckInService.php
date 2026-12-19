@@ -2,7 +2,243 @@
 
 namespace App\Features\CheckIn\Services;
 
+use App\Features\CheckIn\Models\CheckIn;
+use App\Features\CheckIn\Policies\CheckInPolicy;
+use App\Features\Checkout\Models\Ticket;
+use App\Models\AuditLog;
+use App\Models\Event;
+use App\Models\User;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
+
+/**
+ * The one check-in path. Every door surface — venue store, manual
+ * TCK- entry, QR check-in, bulk, QR offline-sync and the offline
+ * inbox engine — funnels through here so the gates cannot diverge:
+ *
+ *  - fraud hold (blocking fraud event on ticket OR order)
+ *  - selected-event match when the caller supplies an event
+ *  - event-ended (by end_datetime) judged at scan time, so an
+ *    offline scan made during the event still applies when synced
+ *    after it ends
+ *  - duplicate safety via row lock + conditional update
+ *    (status='valid' AND not checked in), never read-then-write
+ *  - a check_ins row (when the table exists) and an audit log row
+ *    on every successful check-in, whatever the surface
+ *
+ * Outcomes: checked_in | duplicate | fraud_held | event_mismatch |
+ * event_ended | invalid_status | not_found | forbidden.
+ * Callers map outcomes to their own response shapes.
+ */
 class CheckInService
 {
-    //
+    public function __construct(private readonly CheckInPolicy $policy = new CheckInPolicy())
+    {
+    }
+
+    /** Case-insensitive TCK-/TKT- or UUID resolution, PG-safe. */
+    public function resolveTicket(string $code): ?Ticket
+    {
+        $code = trim($code);
+        if ($code === '') {
+            return null;
+        }
+
+        $ticket = Ticket::resolveByCode($code);
+        if ($ticket) {
+            return $ticket;
+        }
+
+        // Stored QR payloads are exact-match only.
+        return Ticket::where('qr_code_data', $code)->first();
+    }
+
+    public function fraudHeld(Ticket $ticket): bool
+    {
+        return $ticket->fraudHeld();
+    }
+
+    public function eventEnded(Event $event, ?Carbon $at = null): bool
+    {
+        $end = $event->end_datetime ?? $event->start_datetime;
+
+        return $end !== null && ($at ?? now())->greaterThan($end);
+    }
+
+    /**
+     * @param  array{
+     *     selected_event_id?: string|int|null,
+     *     scanned_at?: Carbon|string|null,
+     *     checked_in_at?: Carbon|string|null,
+     *     device_checked_in_at?: Carbon|string|null,
+     *     device_scan_id?: ?string,
+     *     client_mutation_id?: ?string,
+     *     method?: string,
+     *     enforce_access?: bool,
+     *     audit_action?: string,
+     * }  $options
+     * @return array{outcome: string, ticket: ?Ticket, check_in: ?CheckIn, reason: ?string}
+     */
+    public function checkIn(Ticket|string $ticket, User $actor, array $options = []): array
+    {
+        $ticketId = $ticket instanceof Ticket ? $ticket->id : $ticket;
+        if (! Str::isUuid((string) $ticketId)) {
+            $resolved = $this->resolveTicket((string) $ticketId);
+            if (! $resolved) {
+                return $this->result('not_found');
+            }
+            $ticketId = $resolved->id;
+        }
+
+        $method = $options['method'] ?? 'api';
+        $scannedAt = isset($options['scanned_at']) ? Carbon::parse($options['scanned_at']) : now();
+        $checkedInAt = isset($options['checked_in_at']) ? Carbon::parse($options['checked_in_at']) : $scannedAt;
+
+        return DB::transaction(function () use ($ticketId, $actor, $options, $method, $scannedAt, $checkedInAt) {
+            $locked = Ticket::whereKey($ticketId)->lockForUpdate()->first();
+            if (! $locked) {
+                return $this->result('not_found');
+            }
+
+            // Soft-deleted events are not check-in-able (404 upstream).
+            $event = Event::find($locked->event_id);
+            if (! $event) {
+                return $this->result('not_found', $locked);
+            }
+
+            $selectedEventId = $options['selected_event_id'] ?? null;
+            if ($selectedEventId !== null && $selectedEventId !== ''
+                && (string) $selectedEventId !== (string) $locked->event_id) {
+                $this->audit($locked, $actor, 'check_in_rejected', $method, [
+                    'reason' => 'event_mismatch',
+                    'selected_event_id' => (string) $selectedEventId,
+                ]);
+
+                return $this->result('event_mismatch', $locked, 'Ticket does not belong to the selected event.');
+            }
+
+            if (($options['enforce_access'] ?? true)
+                && (! $this->policy->isVenueStaff($actor) || ! $this->policy->canAccessEvent($actor, $event))) {
+                return $this->result('forbidden', $locked, 'You are not authorized to check in tickets for this event.');
+            }
+
+            if ($locked->checked_in || $locked->status === 'checked_in' || $locked->checked_in_at !== null) {
+                return $this->result('duplicate', $locked, 'Ticket already checked in.');
+            }
+
+            if ($locked->status !== 'valid') {
+                return $this->result('invalid_status', $locked, 'Ticket is not valid for check-in.');
+            }
+
+            if ($this->fraudHeld($locked)) {
+                $this->audit($locked, $actor, 'check_in_rejected', $method, ['reason' => 'fraud_held']);
+
+                return $this->result('fraud_held', $locked, 'Ticket blocked due to fraud investigation.');
+            }
+
+            if ($this->eventEnded($event, $scannedAt)) {
+                $this->audit($locked, $actor, 'check_in_rejected', $method, ['reason' => 'event_ended']);
+
+                return $this->result('event_ended', $locked, 'This event has ended.');
+            }
+
+            // Conditional update is the duplicate race guard: only a
+            // still-valid, not-checked-in row transitions. A racing
+            // scan that lost the lock sees 0 rows and is a duplicate.
+            $updated = Ticket::whereKey($locked->id)
+                ->where('status', 'valid')
+                ->where(function ($q) {
+                    $q->where('checked_in', false)->orWhereNull('checked_in');
+                })
+                ->whereNull('checked_in_at')
+                ->update([
+                    'status' => 'checked_in',
+                    'checked_in' => true,
+                    'checked_in_at' => $checkedInAt,
+                    'checked_in_by' => $actor->id,
+                    'device_checked_in_at' => isset($options['device_checked_in_at'])
+                        ? Carbon::parse($options['device_checked_in_at'])
+                        : $locked->device_checked_in_at,
+                    'device_scan_id' => $options['device_scan_id'] ?? $locked->device_scan_id,
+                    'last_qr_scan_at' => $scannedAt,
+                    'qr_nonce' => null,
+                    'sync_status' => 'synced',
+                    'updated_at' => now(),
+                ]);
+
+            if ($updated === 0) {
+                return $this->result('duplicate', $locked->fresh(), 'Ticket already checked in.');
+            }
+
+            DB::table('tickets')->where('id', $locked->id)->increment('qr_code_scanned_count');
+
+            // Query-builder updates bypass model events; replay the
+            // transition so the check-in inbox notification fires on
+            // this path exactly as on model-save paths.
+            $locked->forceFill([
+                'status' => 'checked_in',
+                'checked_in' => true,
+                'checked_in_at' => $checkedInAt,
+                'checked_in_by' => $actor->id,
+            ]);
+            // Re-save the same values so the model's updated hook
+            // (check-in inbox notification) fires with wasChanged.
+            $locked->save();
+            $locked->refresh();
+
+            $checkIn = null;
+            if (Schema::hasTable('check_ins')) {
+                $mutationId = $options['client_mutation_id'] ?? $options['device_scan_id'] ?? null;
+                $attrs = [
+                    'ticket_id' => $locked->id,
+                    'user_id' => $locked->user_id,
+                    'event_id' => $locked->event_id,
+                    'scanned_by' => $actor->id,
+                    'status' => 'checked_in',
+                    'checked_in_at' => $checkedInAt,
+                    'client_mutation_id' => $mutationId,
+                ];
+                $checkIn = $mutationId
+                    ? CheckIn::firstOrCreate(['client_mutation_id' => $mutationId], $attrs)
+                    : CheckIn::create($attrs);
+            }
+
+            $this->audit($locked, $actor, $options['audit_action'] ?? 'check_in', $method, array_filter([
+                'scanned_at' => $scannedAt->toIso8601String(),
+                'client_mutation_id' => $options['client_mutation_id'] ?? null,
+                'device_scan_id' => $options['device_scan_id'] ?? null,
+            ]));
+
+            return [
+                'outcome' => 'checked_in',
+                'ticket' => $locked,
+                'check_in' => $checkIn,
+                'reason' => null,
+            ];
+        });
+    }
+
+    private function result(string $outcome, ?Ticket $ticket = null, ?string $reason = null): array
+    {
+        return ['outcome' => $outcome, 'ticket' => $ticket, 'check_in' => null, 'reason' => $reason];
+    }
+
+    private function audit(Ticket $ticket, User $actor, string $action, string $method, array $extra = []): void
+    {
+        AuditLog::create([
+            'user_id' => $actor->id,
+            'action' => $action,
+            'target_type' => 'ticket',
+            'target_id' => (string) $ticket->id,
+            'metadata' => array_merge([
+                'event_id' => (string) $ticket->event_id,
+                'ticket_id' => $ticket->ticket_id,
+                'attendee_name' => $ticket->attendee_name,
+                'method' => $method,
+            ], $extra),
+            'ip_address' => request()?->ip(),
+        ]);
+    }
 }

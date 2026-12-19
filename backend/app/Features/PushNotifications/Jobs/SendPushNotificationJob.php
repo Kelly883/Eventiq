@@ -37,6 +37,32 @@ class SendPushNotificationJob implements ShouldQueue
 
     public function handle(PushNotificationService $pushNotificationService): void
     {
+        // Active DB push template for this type wins when every
+        // placeholder can be filled; otherwise the writer's concrete
+        // title/body is sent unchanged. Test sends (bypass) keep the
+        // exact title/body the admin typed.
+        if ($this->type && ! $this->bypassPreferences) {
+            try {
+                $variables = [
+                    'order.id' => $this->data['order_id'] ?? null,
+                    'event.title' => $this->data['event_title'] ?? null,
+                    'event.date' => $this->data['event_date'] ?? $this->data['starts_at'] ?? null,
+                    'event.venue' => $this->data['event_venue'] ?? null,
+                    'ticket.code' => $this->data['ticket_code'] ?? $this->data['ticket_id'] ?? null,
+                    'message' => $this->body,
+                ];
+                $rendered = \App\Features\EmailNotifications\Services\TemplateResolver::renderPush(
+                    $this->type, array_filter($variables, fn ($v) => $v !== null && $v !== ''));
+                if ($rendered) {
+                    $this->title = $rendered['title'];
+                    $this->body = $rendered['body'];
+                    $this->data['template_id'] = (string) $rendered['template_id'];
+                }
+            } catch (\Throwable) {
+                // Template lookup must never block a push.
+            }
+        }
+
         $result = $pushNotificationService->sendToUser(
             $this->userId,
             $this->title,

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useEditor, EditorContent } from '@tiptap/react';
 import { templateEditorExtensions } from '../utils/tiptapConfig';
 
@@ -21,16 +21,56 @@ const ToolbarButton = ({ onClick, active, children, label }) => (
  * italic, links, lists, and MJML/HTML code blocks with syntax
  * highlighting (see tiptapConfig.js for extension setup).
  */
+const isMjml = (value = '') => /<\s*mj(ml|-)/i.test(value);
+
 const TemplateEditor = ({ content = '', onChange }) => {
   const [mjmlTooltipOpen, setMjmlTooltipOpen] = useState(false);
+  // Latched per mount (page keys this component by template id) so
+  // deleting the <mjml> tag mid-edit does not flip editors.
+  const [mjml] = useState(() => isMjml(content));
+  // Last value this editor emitted, so external selection changes sync in
+  // without clobbering the caret on our own onUpdate round-trip.
+  const emittedRef = useRef(null);
 
   const editor = useEditor({
     extensions: templateEditorExtensions,
-    content,
+    content: mjml ? '' : content,
     onUpdate: ({ editor }) => {
-      onChange?.(editor.getHTML());
+      const html = editor.getHTML();
+      emittedRef.current = html;
+      onChange?.(html);
     },
   });
+
+  // Selection sync: useEditor only reads `content` on mount, so switching
+  // templates previously left the previous template in the editor.
+  useEffect(() => {
+    if (!editor || mjml) return;
+    if (content === emittedRef.current) return;
+    if (editor.getHTML() !== content) {
+      editor.commands.setContent(content || '', { emitUpdate: false });
+    }
+  }, [editor, content, mjml]);
+
+  if (mjml) {
+    // MJML source is edited verbatim: TipTap would strip unknown mj-*
+    // tags and silently destroy the template on save.
+    return (
+      <div className="border border-slate-200 rounded-lg overflow-hidden">
+        <div className="border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-600">
+          MJML source (compiled to HTML by the server on save)
+        </div>
+        <label className="sr-only" htmlFor="template-mjml-source">MJML source</label>
+        <textarea
+          id="template-mjml-source"
+          value={content}
+          onChange={(e) => { emittedRef.current = e.target.value; onChange?.(e.target.value); }}
+          spellCheck={false}
+          className="w-full min-h-[300px] p-4 font-mono text-xs leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        />
+      </div>
+    );
+  }
 
   if (!editor) return null;
 

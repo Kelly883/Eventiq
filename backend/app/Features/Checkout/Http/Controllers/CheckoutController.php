@@ -246,11 +246,8 @@ class CheckoutController extends Controller
             if ($charge['status'] === 'success') {
                 $order->update(['status' => 'completed']);
                 app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->fulfil($order->fresh());
-                \App\Features\Delivery\Jobs\SendTicketDeliveryJob::dispatch('email', [
-                    'to' => $user->email,
-                    'subject' => 'Your tickets for ' . ($order->event->title ?? 'your event'),
-                    'body' => 'Thanks for your purchase! Your tickets are ready - view them in your dashboard.',
-                ]);
+                app(\App\Features\Delivery\Services\TicketResendService::class)
+                    ->dispatchPurchaseEmail($order->fresh());
             } elseif ($charge['status'] === 'failed') {
                 $order->update(['status' => 'failed']);
             }

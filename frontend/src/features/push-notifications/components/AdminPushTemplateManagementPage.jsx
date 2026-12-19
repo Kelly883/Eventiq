@@ -2,24 +2,49 @@ import React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, showToast } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
+import { useAuthContext } from '../../auth/context/AuthContext';
 
-const fetchTemplates = async () => {
-  const response = await api.get('/admin/push-templates');
-  return response.data?.data || response.data || [];
+// Backend contract (routes/api.php, PushTemplateManagementController):
+//   GET    /admin/push-templates?page&search -> resource collection + meta
+//   POST   /admin/push-templates             {name,type,title,body,variables?,is_active?}
+//   PATCH  /admin/push-templates/{id}        (no PUT route)
+//   DELETE /admin/push-templates/{id}
+//   POST   /admin/push-templates/send-test   {user_id, title?, body?}
+// Resource exposes isActive; writes accept is_active (isActive sent too,
+// defensively, for a parallel backend that may accept the camelCase name).
+const normalizeTemplate = (t) => (t ? { ...t, isActive: t.isActive ?? t.is_active ?? false } : t);
+
+const fetchTemplates = async ({ page = 1, search = '' } = {}) => {
+  const params = { page };
+  if (search.trim()) params.search = search.trim();
+  const response = await api.get('/admin/push-templates', { params });
+  const body = response.data ?? {};
+  const rows = Array.isArray(body) ? body : body.data ?? [];
+  return {
+    templates: (Array.isArray(rows) ? rows : []).map(normalizeTemplate),
+    meta: body.meta ?? { total: rows.length, current_page: page, last_page: 1 },
+  };
 };
 
 const createTemplate = async (payload) => {
   const response = await api.post('/admin/push-templates', payload);
-  return response.data?.data || response.data;
+  return normalizeTemplate(response.data?.data || response.data);
 };
 
 const updateTemplate = async ({ id, ...payload }) => {
-  const response = await api.put(`/admin/push-templates/${id}`, payload);
-  return response.data?.data || response.data;
+  const response = await api.patch(`/admin/push-templates/${encodeURIComponent(id)}`, payload);
+  return normalizeTemplate(response.data?.data || response.data);
 };
 
 const deleteTemplate = async (id) => {
-  await api.delete(`/admin/push-templates/${id}`);
+  await api.delete(`/admin/push-templates/${encodeURIComponent(id)}`);
+};
+
+const sendTestPush = async ({ userId, title, body }) => {
+  const response = await api.post('/admin/push-templates/send-test', {
+    user_id: userId, title, body,
+  });
+  return response.data;
 };
 
 const DEFAULT_PUSH_TEMPLATES = [
@@ -29,7 +54,6 @@ const DEFAULT_PUSH_TEMPLATES = [
     title: 'Order Confirmed',
     body: 'Your order #{{order.id}} is confirmed! View your tickets.',
     is_active: true,
-    priority: 5,
   },
   {
     name: 'Event Reminder',
@@ -37,7 +61,6 @@ const DEFAULT_PUSH_TEMPLATES = [
     title: 'Event Tomorrow',
     body: '{{event.title}} is tomorrow at {{event.date}}. See you there!',
     is_active: true,
-    priority: 7,
   },
   {
     name: 'Check-in Alert',
@@ -45,7 +68,6 @@ const DEFAULT_PUSH_TEMPLATES = [
     title: 'Ticket Scanned',
     body: 'Your ticket {{ticket.code}} was just scanned at {{event.venue}}.',
     is_active: true,
-    priority: 8,
   },
 ];
 
@@ -101,7 +123,9 @@ const TemplateModal = ({ isOpen, onClose, onSubmit, isLoading, initial }) => {
     if (!form.name.trim()) next.name = 'Template name is required';
     if (!form.type.trim()) next.type = 'Type is required';
     if (!form.title.trim()) next.title = 'Notification title is required';
+    else if (form.title.trim().length > 65) next.title = 'Title must be 65 characters or fewer';
     if (!form.body.trim()) next.body = 'Notification body is required';
+    else if (form.body.trim().length > 178) next.body = 'Body must be 178 characters or fewer';
     setErrors(next);
     return Object.keys(next).length === 0;
   };
@@ -114,7 +138,8 @@ const TemplateModal = ({ isOpen, onClose, onSubmit, isLoading, initial }) => {
       type: form.type.trim(),
       title: form.title.trim(),
       body: form.body.trim(),
-      is_active: initial?.is_active ?? true,
+      is_active: initial?.isActive ?? initial?.is_active ?? true,
+      isActive: initial?.isActive ?? initial?.is_active ?? true,
     });
   };
 
@@ -216,12 +241,17 @@ const DeleteConfirmModal = ({ isOpen, onClose, onConfirm, templateName, isLoadin
 
 const AdminPushTemplateManagementPage = () => {
   const queryClient = useQueryClient();
-  const { data: templates = [], isLoading, isError, error } = useQuery({
-    queryKey: ['push-templates'],
-    queryFn: fetchTemplates,
-  });
-
+  const { user } = useAuthContext() ?? {};
+  const [page, setPage] = React.useState(1);
   const [searchQuery, setSearchQuery] = React.useState('');
+  const { data, isLoading, isError, error, isFetching } = useQuery({
+    queryKey: ['push-templates', { page, search: searchQuery }],
+    queryFn: () => fetchTemplates({ page, search: searchQuery }),
+    placeholderData: (previous) => previous,
+  });
+  const templates = data?.templates ?? [];
+  const meta = data?.meta ?? {};
+  const lastPage = meta.last_page ?? 1;
   const [showCreate, setShowCreate] = React.useState(false);
   const [editing, setEditing] = React.useState(null);
   const [deleting, setDeleting] = React.useState(null);
@@ -259,11 +289,32 @@ const AdminPushTemplateManagementPage = () => {
   });
 
   const toggleActiveMutation = useMutation({
-    mutationFn: ({ id, is_active }) => updateTemplate({ id, is_active: !is_active }),
+    mutationFn: ({ id, isActive }) => updateTemplate({ id, is_active: !isActive, isActive: !isActive }),
     onSuccess: () => {
       invalidate();
     },
+    onError: (err) => showToast('Update failed', err?.response?.data?.message || 'Failed to toggle template.', 'error'),
   });
+
+  // Single test-send flow (one mutation, guarded against double-submit).
+  const sendTestMutation = useMutation({
+    mutationFn: sendTestPush,
+    onSuccess: (result) => showToast('Test push queued', result?.message || 'Test notification queued for your devices.', 'success'),
+    onError: (err) => showToast('Test push failed', err?.response?.data?.message || 'Failed to send test push.', 'error'),
+  });
+  const sendTestInFlight = React.useRef(false);
+  const handleSendTest = (template) => {
+    if (sendTestInFlight.current) return;
+    if (!user?.id) {
+      showToast('Test push unavailable', 'Sign in again so the test can be sent to your account.', 'error');
+      return;
+    }
+    sendTestInFlight.current = true;
+    sendTestMutation.mutate(
+      { userId: user.id, title: template.title, body: template.body },
+      { onSettled: () => { sendTestInFlight.current = false; } },
+    );
+  };
 
   const seedMutation = useMutation({
     mutationFn: seedDefaultPushTemplates,
@@ -274,11 +325,7 @@ const AdminPushTemplateManagementPage = () => {
     onError: (err) => showToast('Seeding failed', err?.response?.data?.message || 'Failed to seed default templates.', 'error'),
   });
 
-  const filtered = searchQuery.trim()
-    ? templates.filter((t) =>
-        [t.name, t.type, t.title, t.body].some((v) => v && String(v).toLowerCase().includes(searchQuery.toLowerCase()))
-      )
-    : templates;
+  const filtered = templates; // server-side search + pagination
 
   if (isLoading) {
     return (
@@ -317,7 +364,7 @@ const AdminPushTemplateManagementPage = () => {
       <div className="relative">
         <input
           value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
+          onChange={(e) => { setSearchQuery(e.target.value); setPage(1); }}
           placeholder="Search templates…"
           className="w-full rounded-lg border border-slate-200 pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
@@ -365,7 +412,7 @@ const AdminPushTemplateManagementPage = () => {
                     {typeLabels[template.type] || template.type}
                   </span>
                   <button
-                    onClick={() => toggleActiveMutation.mutate({ id: template.id, is_active: template.isActive })}
+                    onClick={() => toggleActiveMutation.mutate({ id: template.id, isActive: template.isActive })}
                     className={`px-2 py-0.5 text-[10px] font-bold rounded-full ${
                       template.isActive
                         ? 'bg-emerald-100 text-emerald-700'
@@ -381,6 +428,13 @@ const AdminPushTemplateManagementPage = () => {
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button
+                  onClick={() => handleSendTest(template)}
+                  disabled={sendTestMutation.isPending}
+                  className="px-3 py-1.5 rounded-lg border border-indigo-200 text-xs font-medium text-indigo-600 hover:bg-indigo-50 disabled:opacity-50"
+                >
+                  {sendTestMutation.isPending ? 'Sending…' : 'Send test'}
+                </button>
+                <button
                   onClick={() => setEditing(template)}
                   className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
                 >
@@ -395,6 +449,16 @@ const AdminPushTemplateManagementPage = () => {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {lastPage > 1 && (
+        <div className="flex items-center justify-between text-sm text-slate-600">
+          <button type="button" disabled={page <= 1 || isFetching} onClick={() => setPage((v) => Math.max(1, v - 1))}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium disabled:opacity-50">Previous</button>
+          <span>Page {meta.current_page ?? page} of {lastPage}{meta.total != null ? ` · ${meta.total} templates` : ''}</span>
+          <button type="button" disabled={page >= lastPage || isFetching} onClick={() => setPage((v) => Math.min(lastPage, v + 1))}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium disabled:opacity-50">Next</button>
         </div>
       )}
 

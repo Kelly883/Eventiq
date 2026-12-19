@@ -35,7 +35,17 @@ export const ProtectedRoute = ({ children, requiredRole = null, requiredRoles = 
   }
 
   if (!user) {
-    const toastTitle = unauthenticatedToast ? 'Sign in to view your tickets' : 'Session Expired';
+    // Toast copy matches the destination: door staff heading to the
+    // check-in desk are not told to sign in "to view your tickets".
+    const path = location.pathname;
+    const destinationTitle = path.startsWith('/check-in') || path.startsWith('/venue')
+      ? 'Sign in to access the check-in desk'
+      : path.startsWith('/my-tickets')
+        ? 'Sign in to view your tickets'
+        : path.startsWith('/admin')
+          ? 'Sign in to access admin'
+          : 'Sign in to continue';
+    const toastTitle = unauthenticatedToast ? destinationTitle : 'Session Expired';
     const toastDescription = unauthenticatedToast ? '' : 'Your session has expired. Please log in again.';
     return (
       <ToastRedirect

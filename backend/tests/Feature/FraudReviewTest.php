@@ -314,7 +314,7 @@ class FraudReviewTest extends TestCase
         // Pending hold blocks delivery resend.
         $this->actingAs($user, 'sanctum')
             ->postJson("/api/tickets/{$ticket->id}/resend-delivery", ['channel' => 'email', 'recipient' => $user->email])
-            ->assertStatus(403)->assertJsonPath('reason', 'ticket_blocked');
+            ->assertStatus(403)->assertJsonPath('reason', 'fraud_held');
 
         $this->actingAs($admin, 'sanctum')
             ->patchJson("/api/admin/fraud/alerts/{$alert->id}/review", ['action' => 'approve'])

@@ -73,6 +73,7 @@ class DeliveryEvent extends Model
         'max_attempts' => 'integer',
         'last_attempt_at' => 'datetime',
         'delivered_at' => 'datetime',
+        'next_retry_at' => 'datetime',
         'opened_at' => 'datetime',
         'clicked_at' => 'datetime',
         'archived_at' => 'datetime',

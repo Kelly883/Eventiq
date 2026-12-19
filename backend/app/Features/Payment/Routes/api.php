@@ -35,6 +35,7 @@ Route::post('/payments/flutterwave/verify', [FlutterwaveVerifyController::class,
 Route::middleware(['bearer', 'role:organizer'])->prefix('organizer/payout-methods')->group(function () {
     Route::get('/', [OrganizerPayoutMethodController::class, 'index']);
     Route::post('/', [OrganizerPayoutMethodController::class, 'store']);
+    Route::post('/{id}/verify', [OrganizerPayoutMethodController::class, 'verify']);
     Route::delete('/{id}', [OrganizerPayoutMethodController::class, 'destroy']);
 });
 

@@ -16,10 +16,8 @@ class EmailTemplateFactory extends Factory
     {
         return [
             'name' => $this->faker->company . ' ' . $this->faker->word,
-            'type' => $this->faker->randomElement([
-                'order_confirmation', 'event_reminder', 'ticket_delivery',
-                'check_in_confirmation', 'refund_notification',
-            ]),
+            // Unique per row: only one ACTIVE template per type may exist.
+            'type' => 'custom_' . $this->faker->unique()->numberBetween(1, 999999999),
             'subject' => 'Your ' . $this->faker->word . ' receipt',
             'from_name' => $this->faker->company,
             'from_email' => $this->faker->companyEmail,

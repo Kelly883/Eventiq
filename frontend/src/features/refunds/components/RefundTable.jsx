@@ -8,7 +8,7 @@ const fmtDate = (v) => (v ? new Date(v).toLocaleDateString() : '—');
  * Rows are RefundRequestResource objects. Actions are status-gated to
  * what the backend allows: approve/reject while pending, retry when failed.
  */
-const RefundTable = ({ refunds, onApprove, onReject, onRetry, actingId }) => {
+const RefundTable = ({ refunds, onApprove, onReject, onRetry, onView, actingId }) => {
   if (!refunds.length) {
     return (
       <div className="rounded-lg border border-slate-200 p-8 text-center text-sm text-slate-500">
@@ -21,7 +21,7 @@ const RefundTable = ({ refunds, onApprove, onReject, onRetry, actingId }) => {
       <table className="min-w-full">
         <thead>
           <tr>
-            {['Reference', 'Event', 'Ticket', 'Amount', 'Reason', 'Status', 'Submitted', 'Appeals', 'Actions'].map((h) => (
+            {['Reference', 'User', 'Event', 'Ticket', 'Amount', 'Reason', 'Status', 'Submitted', 'Appeals', 'Actions'].map((h) => (
               <th key={h} className="border-b border-slate-200 p-3 text-left text-xs font-medium text-slate-600">{h}</th>
             ))}
           </tr>
@@ -32,6 +32,7 @@ const RefundTable = ({ refunds, onApprove, onReject, onRetry, actingId }) => {
             return (
               <tr key={refund.refundRequestId} className="border-b border-slate-100 hover:bg-slate-50">
                 <td className="p-3 text-sm" title={refund.refundRequestId}>{refund.referenceNumber || refund.refundRequestId}</td>
+                <td className="p-3 text-sm">{refund.user?.name ?? refund.userName ?? refund.guestEmail ?? refund.user?.email ?? '—'}</td>
                 <td className="p-3 text-sm">{refund.ticket?.event?.title ?? (refund.eventId != null ? `#${refund.eventId}` : '—')}</td>
                 <td className="p-3 text-sm">{refund.ticketId ?? '—'}</td>
                 <td className="p-3 text-sm font-medium">{refund.formattedRefundAmount || `${refund.currency} ${refund.refundAmount}`}</td>
@@ -41,6 +42,12 @@ const RefundTable = ({ refunds, onApprove, onReject, onRetry, actingId }) => {
                 <td className="p-3 text-sm">{refund.appealCount ?? 0}</td>
                 <td className="p-3 text-sm">
                   <div className="flex gap-2">
+                    {onView && (
+                      <button type="button" onClick={() => onView(refund)}
+                        className="rounded bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200">
+                        View
+                      </button>
+                    )}
                     {refund.status === 'pending' && (
                       <>
                         <button type="button" disabled={busy} onClick={() => onApprove(refund)}

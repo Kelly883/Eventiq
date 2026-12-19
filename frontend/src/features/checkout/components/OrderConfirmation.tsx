@@ -1,4 +1,5 @@
 import React from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 import { formatCurrency } from '../../../lib/currencyUtils';
 
 interface OrderConfirmationProps {
@@ -22,6 +23,9 @@ interface OrderConfirmationProps {
     tierName?: string | null;
     eventTitle?: string | null;
     status?: string | null;
+    /** Canonical qr_code_data payload (null when unavailable/held). */
+    qrValue?: string | null;
+    fraudHeld?: boolean;
   }[];
   ticketCount?: number | null;
   /** Manual status re-check while pending (polling timeout path). */
@@ -118,15 +122,30 @@ export default function OrderConfirmation({
                 Tickets{ticketCount != null ? ` (${ticketCount})` : ''}
               </h3>
               {tickets && tickets.length > 0 ? (
-                <ul className="space-y-1">
+                <ul className="space-y-3">
                   {tickets.map((ticket, idx) => (
-                    <li key={ticket.id ?? idx} className="flex justify-between text-sm">
+                    <li key={ticket.id ?? idx} className="flex items-center justify-between gap-4 text-sm">
                       <span className="text-slate-700">
                         {ticket.tierName || 'Ticket'}
                         {ticket.eventTitle ? ` — ${ticket.eventTitle}` : ''}
                         {ticket.code ? ` · ${ticket.code}` : ''}
+                        {ticket.fraudHeld ? (
+                          <span className="block text-amber-700 mt-1">
+                            Held for review — QR disabled until the hold is lifted.
+                          </span>
+                        ) : ticket.status ? (
+                          <span className="block text-slate-500 capitalize mt-1">{ticket.status}</span>
+                        ) : null}
                       </span>
-                      {ticket.status && <span className="text-slate-500 capitalize">{ticket.status}</span>}
+                      {!ticket.fraudHeld && ticket.qrValue && (
+                        <span
+                          className="inline-block p-2 bg-white rounded-lg border border-slate-200"
+                          role="img"
+                          aria-label={`Ticket ${ticket.code || ticket.id} QR code`}
+                        >
+                          <QRCodeSVG value={ticket.qrValue} size={72} level="M" includeMargin />
+                        </span>
+                      )}
                     </li>
                   ))}
                 </ul>

@@ -60,7 +60,8 @@ class Payout extends Model
         });
 
         static::saving(function ($model) {
-            foreach (['gross_revenue', 'refunds_deducted', 'net_revenue', 'payout_amount'] as $field) {
+            // net_revenue may be negative (clawback period); the rest may not.
+            foreach (['gross_revenue', 'refunds_deducted', 'payout_amount'] as $field) {
                 if ($model->{$field} !== null && Money::compare((string) $model->{$field}, '0') < 0) {
                     throw new InvalidArgumentException("{$field} cannot be negative.");
                 }
@@ -110,6 +111,9 @@ class Payout extends Model
         'payout_method_details' => 'array',
         'policy_snapshot' => 'array',
         'retry_count' => 'integer',
+        'fraud_override_at' => 'datetime',
+        'balance_carry_applied' => 'decimal:2',
+        'carry_forward_amount' => 'decimal:2',
     ];
 
     protected $attributes = [
@@ -178,6 +182,33 @@ class Payout extends Model
     public function organizerPayout(): HasOne
     {
         return $this->transfer();
+    }
+
+    public function consumptions(): HasMany
+    {
+        return $this->hasMany(SettlementConsumption::class, 'payout_id');
+    }
+
+    /**
+     * Deterministic gateway reference for this settlement: the same
+     * reference is persisted before the first transfer attempt and
+     * reused on every retry, so the gateway can dedupe/reconcile
+     * instead of paying twice after a lost response.
+     */
+    public function gatewayReference(): string
+    {
+        if (! empty($this->gateway_reference)) {
+            return $this->gateway_reference;
+        }
+        $reference = 'stl_' . substr(hash('sha256', 'settlement:' . $this->id), 0, 32);
+        if ($this->exists && \Illuminate\Support\Facades\Schema::hasColumn('payouts', 'gateway_reference')) {
+            \Illuminate\Support\Facades\DB::table('payouts')
+                ->where('id', $this->id)->whereNull('gateway_reference')
+                ->update(['gateway_reference' => $reference, 'updated_at' => now()]);
+            $this->gateway_reference = $reference;
+        }
+
+        return $reference;
     }
 
     public function payoutMethod(): BelongsTo
@@ -299,7 +330,33 @@ class Payout extends Model
         if (!$from->canTransitionTo($to)) {
             throw new RuntimeException("Payout cannot transition from {$from->value} to {$to->value}.");
         }
-        $this->forceFill(array_merge(['status' => $to], $extra))->save();
+        // Conditional UPDATE: only the caller that still sees the
+        // expected status wins; a concurrent transition affects 0
+        // rows and is rejected instead of silently overwriting.
+        $attributes = array_merge(['status' => $to->value, 'updated_at' => now()], $extra);
+        foreach ($attributes as $key => $value) {
+            if ($value instanceof \BackedEnum) {
+                $attributes[$key] = $value->value;
+            } elseif (is_array($value)) {
+                $attributes[$key] = json_encode($value);
+            } elseif ($value instanceof \DateTimeInterface) {
+                $attributes[$key] = $value->format('Y-m-d H:i:s');
+            }
+        }
+        $updated = \Illuminate\Support\Facades\DB::table('payouts')
+            ->where('id', $this->id)
+            ->where('status', $from->value)
+            ->whereNull('deleted_at')
+            ->update($attributes);
+        if ($updated !== 1) {
+            $current = static::query()->where('id', $this->id)->value('status');
+            throw new RuntimeException(
+                "Payout cannot transition from " . ($current instanceof PayoutStatus ? $current->value : (string) $current)
+                . " to {$to->value} (concurrent change)."
+            );
+        }
+        $this->forceFill(array_merge(['status' => $to], $extra));
+        $this->syncOriginal();
         return $this;
     }
 
@@ -310,6 +367,17 @@ class Payout extends Model
 
     public function markAsApproved(?string $approvedBy = null): static
     {
+        // Maker-checker: whoever created/calculated a settlement can
+        // never approve it. System auto-approval passes null.
+        if ($approvedBy !== null) {
+            $maker = $this->initiated_by
+                ?? $this->calculation?->calculated_by_user_id;
+            if ($maker !== null && (string) $maker === (string) $approvedBy) {
+                throw new RuntimeException(
+                    'Maker-checker: the admin who created this settlement cannot approve it. Another admin must approve.'
+                );
+            }
+        }
         return $this->transitionTo(PayoutStatus::Approved, [
             'approved_by' => $approvedBy,
             'approved_at' => now(),
@@ -350,10 +418,35 @@ class Payout extends Model
 
     public function markAsCancelled(?string $reason = null): static
     {
-        return $this->transitionTo(PayoutStatus::Cancelled, [
+        $payout = $this->transitionTo(PayoutStatus::Cancelled, [
             'cancelled_at' => now(),
             'failure_reason' => $reason ?? $this->failure_reason,
         ]);
+        // Release settled items so the earnings can settle again, and
+        // reverse the carry-balance delta this payout applied.
+        try {
+            if (\Illuminate\Support\Facades\Schema::hasTable('settlement_consumptions')) {
+                \Illuminate\Support\Facades\DB::table('settlement_consumptions')
+                    ->where('payout_id', $this->id)->whereNull('released_at')
+                    ->update(['released_at' => now(), 'updated_at' => now()]);
+            }
+            $details = $this->calculation?->calculation_details ?? [];
+            $delta = $details['balance_delta'] ?? null;
+            if ($delta !== null && Money::compare((string) $delta, '0') !== 0) {
+                OrganizerBalance::adjust(
+                    (int) $this->organizer_id,
+                    $this->currency ?? 'NGN',
+                    Money::sub('0', (string) $delta),
+                );
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('Payout cancel release failed', [
+                'payout_id' => $this->id, 'error' => $e->getMessage(),
+            ]);
+            throw $e;
+        }
+
+        return $payout;
     }
 
     public function calculateNetAmount(): string

@@ -30,9 +30,7 @@ class ListPayoutsRequest extends FormRequest
 
         // Organisers (users with an organiser profile) and admins may list payouts.
         // Admins see every organiser's payouts; organisers are scoped in the controller.
-        return $user->organizer !== null
-            || $user->hasRole('admin')
-            || $user->hasRole('super-admin');
+        return $user->organizer !== null || $user->isAdmin();
     }
 
     public function rules(): array
@@ -60,6 +58,9 @@ class ListPayoutsRequest extends FormRequest
             // Sorting (validated to avoid arbitrary column injection).
             'sort_by'    => ['nullable', 'in:createdAt,payoutAmount'],
             'sort_dir'   => ['nullable', 'in:asc,desc'],
+            'currency'   => ['nullable', 'string', 'size:3'],
+            'event_id'   => ['nullable', 'integer', 'min:1'],
+            'search'     => ['nullable', 'string', 'max:100'],
         ];
     }
 

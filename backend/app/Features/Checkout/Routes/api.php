@@ -36,9 +36,9 @@ Route::middleware('bearer')->group(function () {
     // route would collide with /tickets/{identifier} above.
     Route::get('/tickets', [TicketController::class, 'index']);
     Route::get('/tickets/{identifier}', [TicketController::class, 'show']);
-    Route::post('/tickets/{identifier}/resend-email', [TicketController::class, 'resendEmail']);
-    Route::post('/tickets/{identifier}/resend-sms', [TicketController::class, 'resendSms']);
-    Route::post('/tickets/{identifier}/resend-dashboard', [TicketController::class, 'resendDashboard']);
+    Route::post('/tickets/{identifier}/resend-email', [TicketController::class, 'resendEmail'])->middleware('throttle:delivery-resend');
+    Route::post('/tickets/{identifier}/resend-sms', [TicketController::class, 'resendSms'])->middleware('throttle:delivery-resend');
+    Route::post('/tickets/{identifier}/resend-dashboard', [TicketController::class, 'resendDashboard'])->middleware('throttle:delivery-resend');
     Route::post('/tickets/{identifier}/wallet-pass', [TicketController::class, 'walletPass']);
     Route::get('/tickets/{identifier}/wallet-pass/download', [TicketController::class, 'downloadWalletPass']);
 });

@@ -5,11 +5,12 @@ namespace App\Mail;
 use App\Features\Refunds\Models\RefundRequest;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
+use App\Mail\Concerns\AppliesDbTemplate;
 use Illuminate\Queue\SerializesModels;
 
 class RefundRequested extends Mailable
 {
-    use Queueable, SerializesModels;
+    use Queueable, SerializesModels, AppliesDbTemplate;
 
     public function __construct(
         public RefundRequest $refundRequest,
@@ -18,6 +19,14 @@ class RefundRequested extends Mailable
 
     public function build()
     {
+        if ($this->applyDbTemplate('refund_requested', [
+            'refund.reference' => $this->refundRequest->reference_number,
+            'refund.amount' => $this->refundRequest->formatted_refund_amount,
+            'refund.status' => $this->refundRequest->status_label,
+        ])) {
+            return $this;
+        }
+
         return $this->subject('Refund Request Received - ' . $this->refundRequest->reference_number)
             ->markdown('emails.refunds.requested', [
                 'refundRequest' => $this->refundRequest,

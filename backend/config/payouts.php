@@ -18,4 +18,19 @@ return [
     'default_currency' => env('PAYOUTS_DEFAULT_CURRENCY', 'NGN'),
     'default_gateway' => env('PAYOUTS_DEFAULT_GATEWAY', 'paystack'),
     'stale_processing_minutes' => (int) env('PAYOUTS_STALE_PROCESSING_MINUTES', 60),
+
+    // Auto-dispatch approved settlements to the transfer job on the
+    // scheduler. Off by default: approval then process stays a manual
+    // two-step until the owner enables it.
+    'auto_dispatch' => (bool) env('PAYOUTS_AUTO_DISPATCH', false),
+
+    // Bank destination change cooling-off: payouts to a changed bank
+    // account are blocked for this many hours after the change.
+    'bank_change_cooling_off_hours' => (int) env('PAYOUTS_BANK_COOLING_OFF_HOURS', 48),
+
+    // Require gateway-verified bank accounts before processing.
+    // Enable after existing methods have been verified (organizer
+    // payout-methods verify endpoint); legacy unverified methods are
+    // blocked while this is on.
+    'require_verified_bank_account' => (bool) env('PAYOUTS_REQUIRE_VERIFIED_BANK_ACCOUNT', false),
 ];

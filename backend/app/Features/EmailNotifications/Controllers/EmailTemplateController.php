@@ -3,17 +3,16 @@
 namespace App\Features\EmailNotifications\Controllers;
 
 use App\Features\EmailNotifications\Models\EmailTemplate;
+use App\Features\EmailNotifications\Policies\EmailTemplatePolicy;
 use App\Features\EmailNotifications\Requests\StoreEmailTemplateRequest;
 use App\Features\EmailNotifications\Requests\UpdateEmailTemplateRequest;
 use App\Features\EmailNotifications\Resources\EmailTemplateResource;
 use App\Features\EmailNotifications\Services\EmailTemplateService;
+use App\Features\EmailNotifications\Services\HtmlSanitizer;
 use App\Http\Controllers\Controller;
-use App\Mail\TestEmailMailable;
-use App\Models\AuditLog;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 
 class EmailTemplateController extends Controller
 {
@@ -21,228 +20,252 @@ class EmailTemplateController extends Controller
     {
     }
 
+    private function policy(): EmailTemplatePolicy
+    {
+        return new EmailTemplatePolicy();
+    }
+
+    private function notFound(): JsonResponse
+    {
+        return response()->json(['success' => false, 'message' => 'Email template not found.'], 404);
+    }
+
     public function index(Request $request): JsonResponse
     {
-        $request->validate([
+        if (! $this->policy()->viewAny($request->user())) {
+            abort(403);
+        }
+        $validated = $request->validate([
             'filter.type' => ['nullable', 'string', 'max:50'],
-            'filter.is_active' => ['nullable', 'string', 'in:true,false'],
+            'filter.is_active' => ['nullable', 'in:true,false,1,0'],
             'filter.search' => ['nullable', 'string', 'max:100'],
+            'type' => ['nullable', 'string', 'max:50'],
+            'is_active' => ['nullable', 'in:true,false,1,0'],
+            'search' => ['nullable', 'string', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
-        $query = EmailTemplate::query()->orderByDesc('created_at');
+        $type = $validated['filter']['type'] ?? $validated['type'] ?? null;
+        $isActive = $validated['filter']['is_active'] ?? $validated['is_active'] ?? null;
+        $search = $validated['filter']['search'] ?? $validated['search'] ?? null;
 
-        if ($request->filled('filter.type')) {
-            $query->where('type', $request->input('filter.type'));
-        }
-
-        if ($request->filled('filter.is_active')) {
-            $query->where('is_active', $request->boolean('filter.is_active'));
-        }
-
-        if ($request->filled('filter.search')) {
-            $search = $request->input('filter.search');
-            $query->where(function ($q) use ($search) {
-                $q->where('name', 'LIKE', "%{$search}%")
-                    ->orWhere('type', 'LIKE', "%{$search}%")
-                    ->orWhere('subject', 'LIKE', "%{$search}%");
-            });
-        }
-
-        $templates = $query->paginate(20);
+        $templates = EmailTemplate::query()
+            ->when($type, fn ($q) => $q->where('type', $type))
+            ->when($isActive !== null, fn ($q) => $q->where('is_active', filter_var($isActive, FILTER_VALIDATE_BOOLEAN)))
+            ->when($search, fn ($q) => $q->where(fn ($w) => $w
+                ->where('name', 'LIKE', "%{$search}%")
+                ->orWhere('type', 'LIKE', "%{$search}%")
+                ->orWhere('subject', 'LIKE', "%{$search}%")))
+            ->orderByDesc('created_at')
+            ->paginate($validated['per_page'] ?? 20);
 
         return response()->json([
             'success' => true,
-            'data' => EmailTemplateResource::collection($templates),
+            'data' => EmailTemplateResource::collection($templates->items()),
             'meta' => [
                 'total' => $templates->total(),
                 'per_page' => $templates->perPage(),
                 'current_page' => $templates->currentPage(),
                 'last_page' => $templates->lastPage(),
             ],
+            'links' => [
+                'first' => $templates->url(1),
+                'last' => $templates->url($templates->lastPage()),
+                'prev' => $templates->previousPageUrl(),
+                'next' => $templates->nextPageUrl(),
+            ],
         ]);
     }
 
-    public function show(string $templateId): JsonResponse
+    public function show(Request $request, string $templateId): JsonResponse
     {
         $template = EmailTemplate::query()->find($templateId);
-
         if (! $template) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Email template not found.',
-            ], 404);
+            return $this->notFound();
         }
+        if (! $this->policy()->view($request->user(), $template)) {
+            abort(403);
+        }
+
+        return response()->json(['success' => true, 'data' => new EmailTemplateResource($template)]);
+    }
+
+    /** Sanitized preview for a sandboxed iframe (srcdoc). */
+    public function preview(Request $request, string $templateId): JsonResponse
+    {
+        $template = EmailTemplate::query()->find($templateId);
+        if (! $template) {
+            return $this->notFound();
+        }
+        if (! $this->policy()->view($request->user(), $template)) {
+            abort(403);
+        }
+        $rendered = $template->renderParts(
+            \App\Features\EmailNotifications\Services\SystemTemplateCatalog::sampleVariables($template->type)
+        );
 
         return response()->json([
             'success' => true,
-            'data' => new EmailTemplateResource($template),
-        ]);
+            'data' => [
+                'id' => $template->id,
+                'subject' => $rendered['subject'],
+                'preview_html' => HtmlSanitizer::clean($rendered['html']),
+                'sandbox' => true,
+            ],
+        ])->header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:")
+            ->header('X-Content-Type-Options', 'nosniff');
     }
 
     public function store(StoreEmailTemplateRequest $request): JsonResponse
     {
-        $validated = $request->validated();
-
-        if (! empty($validated['mjml_body'])) {
-            $validated['html_body'] = $this->compileMjml($validated['mjml_body']);
+        if (! $this->policy()->create($request->user())) {
+            abort(403);
         }
-
-        unset($validated['mjml_body']);
-
-        $template = EmailTemplate::query()->create($validated);
+        try {
+            $result = $this->templateService->save($request->validated());
+        } catch (QueryException) {
+            return response()->json([
+                'success' => false,
+                'message' => 'An active template of this type already exists.',
+            ], 409);
+        }
+        $this->templateService->audit('email_template.created', $result['template'], $request->user()?->id, [
+            'type' => $result['template']->type, 'name' => $result['template']->name,
+        ]);
 
         return response()->json([
             'success' => true,
-            'data' => new EmailTemplateResource($template),
+            'data' => new EmailTemplateResource($result['template']),
+            'warnings' => $result['warnings'],
+            'errors' => $result['errors'],
         ], 201);
     }
 
     public function update(UpdateEmailTemplateRequest $request, string $templateId): JsonResponse
     {
         $template = EmailTemplate::query()->find($templateId);
-
         if (! $template) {
+            return $this->notFound();
+        }
+        if (! $this->policy()->update($request->user(), $template)) {
+            abort(403);
+        }
+        $before = $template->only(['name', 'type', 'subject', 'from_name', 'from_email', 'is_active']);
+        try {
+            $result = $this->templateService->save($request->validated(), $template);
+        } catch (QueryException) {
             return response()->json([
                 'success' => false,
-                'message' => 'Email template not found.',
-            ], 404);
+                'message' => 'An active template of this type already exists.',
+            ], 409);
         }
-
-        $validated = $request->validated();
-
-        if (! empty($validated['mjml_body'])) {
-            $validated['html_body'] = $this->compileMjml($validated['mjml_body']);
-        }
-
-        unset($validated['mjml_body']);
-
-        $changedFields = [];
-
-        foreach ($validated as $field => $value) {
-            if ($template->{$field} !== $value) {
-                $changedFields[$field] = [
-                    'old' => $template->{$field},
-                    'new' => $value,
-                ];
+        $changed = [];
+        foreach ($before as $field => $old) {
+            $new = $result['template']->{$field};
+            if ($old !== $new) {
+                $changed[$field] = ['old' => $old, 'new' => $new];
             }
         }
-
-        $template->update($validated);
-
-        AuditLog::create([
-            'action' => 'email_template_updated',
-            'target_type' => 'email_template',
-            'target_id' => $template->id,
-            'user_id' => $request->user()?->id,
-            'changed_fields' => $changedFields,
-        ]);
+        if (array_key_exists('html_body', $request->validated()) || array_key_exists('mjml_body', $request->validated())) {
+            $changed['body'] = ['old' => '[redacted]', 'new' => '[redacted]'];
+        }
+        $this->templateService->audit('email_template.updated', $result['template'], $request->user()?->id, $changed);
 
         return response()->json([
             'success' => true,
-            'data' => new EmailTemplateResource($template),
+            'data' => new EmailTemplateResource($result['template']),
+            'warnings' => $result['warnings'],
+            'errors' => $result['errors'],
         ]);
     }
 
-    public function destroy(string $templateId): JsonResponse
+    /** PATCH /{id}/toggle-active {is_active?} — flips when omitted. */
+    public function toggleActive(Request $request, string $templateId): JsonResponse
     {
         $template = EmailTemplate::query()->find($templateId);
-
         if (! $template) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Email template not found.',
-            ], 404);
+            return $this->notFound();
         }
+        if (! $this->policy()->update($request->user(), $template)) {
+            abort(403);
+        }
+        $validated = $request->validate([
+            'is_active' => ['sometimes', 'boolean'],
+            'isActive' => ['sometimes', 'boolean'],
+        ]);
+        $target = $validated['is_active'] ?? $validated['isActive'] ?? ! $template->is_active;
+        $template->update(['is_active' => $target]);
+        $this->templateService->audit('email_template.toggled', $template, $request->user()?->id, [
+            'is_active' => (bool) $target,
+        ]);
 
+        return response()->json(['success' => true, 'data' => new EmailTemplateResource($template->fresh())]);
+    }
+
+    public function destroy(Request $request, string $templateId): JsonResponse
+    {
+        $template = EmailTemplate::query()->find($templateId);
+        if (! $template) {
+            return $this->notFound();
+        }
         if ($template->is_system_template) {
             return response()->json([
-                'success' => false,
-                'message' => 'System templates cannot be deleted.',
+                'success' => false, 'message' => 'System templates cannot be deleted.',
             ], 403);
         }
-
+        if (! $this->policy()->delete($request->user(), $template)) {
+            abort(403);
+        }
         $template->delete();
-
-        AuditLog::create([
-            'action' => 'email_template_deleted',
-            'target_type' => 'email_template',
-            'target_id' => $template->id,
-            'user_id' => auth()->id(),
-            'changed_fields' => [
-                'deleted_at' => now()->toDateTimeString(),
-            ],
+        $this->templateService->audit('email_template.deleted', $template, $request->user()?->id, [
+            'type' => $template->type, 'name' => $template->name,
         ]);
 
         return response()->json(null, 204);
     }
 
-    public function sendTest(Request $request): JsonResponse
+    /**
+     * POST /send-test {template_id, recipient_email}
+     * Aliases: POST /{id}/send-test {email}; idempotency via
+     * X-Idempotency-Key header or idempotency_key body field.
+     */
+    public function sendTest(Request $request, ?string $templateId = null): JsonResponse
     {
         $validated = $request->validate([
-            'template_id' => ['required', 'integer'],
-            'recipient_email' => ['required', 'string', 'email'],
+            'template_id' => [$templateId ? 'sometimes' : 'required', 'integer'],
+            'recipient_email' => ['sometimes', 'required_without:email', 'email', 'max:255', 'not_regex:/[\r\n]/'],
+            'email' => ['sometimes', 'required_without:recipient_email', 'email', 'max:255', 'not_regex:/[\r\n]/'],
+            'idempotency_key' => ['sometimes', 'nullable', 'string', 'max:128'],
+            'variables' => ['sometimes', 'nullable', 'array'],
         ]);
-
-        $template = EmailTemplate::query()->find($validated['template_id']);
-
+        $template = EmailTemplate::query()->find($templateId ?? $validated['template_id']);
         if (! $template) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Email template not found.',
-            ], 404);
+            return $this->notFound();
         }
-
+        if (! $this->policy()->sendTest($request->user(), $template)) {
+            abort(403);
+        }
         try {
-            Mail::to($validated['recipient_email'])->queue(
-                new TestEmailMailable(
-                    htmlContent: $template->html_body,
-                    recipientEmail: $validated['recipient_email'],
-                    subject: $template->subject,
-                )
+            $result = $this->templateService->sendTest(
+                $template,
+                $validated['recipient_email'] ?? $validated['email'],
+                $request->user()?->id,
+                $request->header('X-Idempotency-Key') ?? ($validated['idempotency_key'] ?? null),
+                $validated['variables'] ?? [],
             );
-
-            return response()->json([
-                'success' => true,
-                'message' => 'Test email queued',
-            ]);
         } catch (\Throwable $e) {
             return response()->json([
-                'success' => false,
-                'message' => 'Failed to send test email: ' . $e->getMessage(),
+                'success' => false, 'message' => 'Failed to send test email.',
             ], 500);
         }
-    }
 
-    private function compileMjml(string $mjml): string
-    {
-        try {
-            $mjmlService = new \MjmlPHP\Mjml();
-            $result = $mjmlService->toHtml($mjml);
-            return $result->html();
-        } catch (\Throwable $e) {
-            Log::warning('MJML compilation failed: ' . $e->getMessage() . '. Using fallback.');
-            return $this->compileMjmlFallback($mjml);
-        }
-    }
-
-    private function compileMjmlFallback(string $mjml): string
-    {
-        // Basic MJML to HTML conversion fallback
-        $html = $mjml;
-        $html = preg_replace('/<mjml>/', '<html>', $html);
-        $html = preg_replace('/<\/mjml>/', '</html>', $html);
-        $html = preg_replace('/<mj-head>.*?<\/mj-head>/s', '', $html);
-        $html = preg_replace('/<mj-body>/', '<body>', $html);
-        $html = preg_replace('/<\/mj-body>/', '</body>', $html);
-        $html = preg_replace('/<mj-section>/', '<div style="margin:0 auto;max-width:600px;">', $html);
-        $html = preg_replace('/<\/mj-section>/', '</div>', $html);
-        $html = preg_replace('/<mj-column>/', '<div>', $html);
-        $html = preg_replace('/<\/mj-column>/', '</div>', $html);
-        $html = preg_replace('/<mj-text>/', '<div>', $html);
-        $html = preg_replace('/<\/mj-text>/', '</div>', $html);
-        $html = preg_replace('/<mj-image[^>]*src="([^"]+)"[^>]*>/', '<img src="$1" style="max-width:100%;">', $html);
-        $html = preg_replace('/<mj-button[^>]*href="([^"]+)"[^>]*>(.*?)<\/mj-button>/s', '<a href="$1" style="display:inline-block;padding:10px 20px;background:#6366f1;color:#fff;text-decoration:none;border-radius:5px;">$2</a>', $html);
-
-        return $html;
+        return response()->json([
+            'success' => true,
+            'message' => $result['status'] === 'duplicate'
+                ? 'Test email already queued (duplicate suppressed).'
+                : 'Test email queued',
+            'data' => ['status' => $result['status'], 'subject' => $result['subject']],
+        ]);
     }
 }

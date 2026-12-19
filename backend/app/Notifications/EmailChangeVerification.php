@@ -27,6 +27,26 @@ class EmailChangeVerification extends Notification
         $frontendUrl = rtrim((string) config('app.frontend_url', config('app.url', 'http://localhost')), '/');
         $url = $frontendUrl . '/verify-email?token=' . urlencode($this->token);
 
+        try {
+            $rendered = \App\Features\EmailNotifications\Services\TemplateResolver::renderEmail(
+                'email_change_verification',
+                ['verify.url' => $url],
+                required: ['verify.url'],
+            );
+        } catch (\Throwable) {
+            $rendered = null;
+        }
+        if ($rendered) {
+            $message = (new MailMessage)
+                ->subject($rendered['subject'])
+                ->view('emails.test', ['html' => $rendered['html']]);
+            if (! empty($rendered['from_email'])) {
+                $message->from($rendered['from_email'], $rendered['from_name'] ?: null);
+            }
+
+            return $message;
+        }
+
         return (new MailMessage)
             ->subject('Verify your new email address')
             ->line('You asked to change the email address on your Eventiq account to this address.')

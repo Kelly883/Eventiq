@@ -48,6 +48,8 @@ class SendEventReminders extends Command
                 $event->title . ' starts ' . $event->start_datetime?->diffForHumans() . '.',
                 [
                     'event_id' => $event->id,
+                    'event_title' => $event->title,
+                    'event_date' => $event->start_datetime?->diffForHumans(),
                     'starts_at' => $event->start_datetime?->toIso8601String(),
                     'url' => '/my-tickets',
                 ],

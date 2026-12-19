@@ -58,7 +58,7 @@ class Ticket extends Model
                     'check_in_confirmation',
                     'Checked in',
                     $eventTitle ? "You're checked in for {$eventTitle}." : "You're checked in.",
-                    ['ticket_id' => $ticket->id, 'event_id' => $ticket->event_id, 'url' => '/my-tickets'],
+                    ['ticket_id' => $ticket->id, 'event_id' => $ticket->event_id, 'event_title' => $eventTitle, 'url' => '/my-tickets'],
                     dedupeKey: 'check_in:' . $ticket->id,
                     category: 'checkin',
                 );
@@ -144,36 +144,184 @@ class Ticket extends Model
     }
 
     /**
-     * The staff QR check-in verification endpoint this ticket's QR code
-     * is verified against (POST /api/check-in/qr). Exposed on ticket
-     * payloads so clients never hard-code a divergent verify URL.
+     * Resolve a ticket by UUID primary key or human code (TCK-/TKT-),
+     * case-insensitively. Never compares a non-UUID code against the
+     * uuid PK (Postgres would 500 on the cast, not miss).
      */
-    public function qrVerifyUrl(): string
+    public static function resolveByCode(string $identifier, array $with = []): ?static
     {
-        return rtrim((string) config('app.url'), '/') . '/api/check-in/qr';
+        $identifier = trim($identifier);
+        if ($identifier === '') {
+            return null;
+        }
+
+        if (Str::isUuid($identifier)) {
+            $ticket = static::with($with)->whereKey($identifier)->first();
+            if ($ticket) {
+                return $ticket;
+            }
+        }
+
+        return static::with($with)
+            ->whereRaw('LOWER(ticket_id) = ?', [Str::lower($identifier)])
+            ->first();
     }
 
     /**
-     * Refund eligibility as enforced by RefundService's status gate:
-     * only a valid, not-checked-in ticket may start a refund request
-     * (event refund policy then decides amount/approval).
-     *
-     * @return array{eligible: bool, reason: ?string, status: ?string, refund_status: ?string}
+     * Fraud hold: a blocking fraud event on the ticket OR its order
+     * (checkout risk checks are order-level). Uses eager-loaded
+     * relations when present to stay N+1-free in list payloads.
      */
-    public function refundEligibility(): array
+    public function fraudHeld(): bool
     {
-        $reason = match (true) {
-            $this->status !== 'valid' => 'Ticket is not valid (status: ' . $this->status . ').',
-            (bool) $this->checked_in => 'Ticket has already been checked in.',
-            default => null,
-        };
+        $blocking = \App\Features\Fraud\Models\FraudEvent::BLOCKING_STATUSES;
+
+        if ($this->relationLoaded('fraudEvents')) {
+            if ($this->fraudEvents->contains(fn ($f) => in_array($f->status, $blocking, true))) {
+                return true;
+            }
+            // Order-level holds are not in the ticket relation; only
+            // skip the query when the caller eager-loaded them onto
+            // the order as well.
+            if (! $this->order_id || ($this->relationLoaded('order') && $this->order?->relationLoaded('fraudEvents'))) {
+                return $this->order?->fraudEvents?->contains(
+                    fn ($f) => in_array($f->status, $blocking, true)
+                ) ?? false;
+            }
+        }
+
+        return \App\Features\Fraud\Models\FraudEvent::query()
+            ->where(function ($q) {
+                $q->where('ticket_id', $this->id);
+                if ($this->order_id) {
+                    $q->orWhere('order_id', $this->order_id);
+                }
+            })
+            ->whereIn('status', $blocking)
+            ->exists();
+    }
+
+    /** Event end (end_datetime, falling back to start) has passed. */
+    public function eventEnded(): bool
+    {
+        $event = $this->relationLoaded('event') ? $this->event : $this->event()->first();
+        $end = $event?->end_datetime ?? $event?->start_datetime;
+
+        return $end !== null && now()->greaterThan($end);
+    }
+
+    /**
+     * Display status for attendee payloads: a still-valid ticket for
+     * an event that has ended reads 'ended' (stored status is never
+     * rewritten by the passage of time).
+     */
+    public function displayStatus(): ?string
+    {
+        if ($this->status === 'valid' && $this->eventEnded()) {
+            return 'ended';
+        }
+
+        return $this->status;
+    }
+
+    /** Latest refund request (eager-loaded relation when available). */
+    public function latestRefundRequest(): ?\App\Features\Refunds\Models\RefundRequest
+    {
+        if ($this->relationLoaded('refundRequests')) {
+            return $this->refundRequests->sortByDesc('created_at')->first();
+        }
+
+        return $this->refundRequests()->latest('created_at')->first();
+    }
+
+    /**
+     * Refund eligibility mirroring RefundService::requestRefund's
+     * gates exactly, so the payload never promises a refund the
+     * service would refuse: valid + not checked in, no blocking
+     * fraud (ticket or order, last 30 days), no active refund
+     * request, event not started unless policy allows post-start
+     * refunds, and inside the policy refund window when set.
+     * (Method/reason allowlists and per-user caps depend on the
+     * request itself and stay service-side.)
+     *
+     * @return array{eligible: bool, reason: ?string, reason_code: ?string, status: ?string, refund_status: ?string, refund_request_id: ?string}
+     */
+    public function refundEligibility(?\App\Features\Refunds\Models\RefundPolicy $policy = null, bool $policyResolved = false): array
+    {
+        $latest = $this->latestRefundRequest();
+        $refundStatus = $latest?->status?->value ?? $this->refund_status ?? null;
+
+        $reason = null;
+        $code = null;
+        $event = $this->relationLoaded('event') ? $this->event : $this->event()->first();
+        if (! $policyResolved) {
+            $policy = $event
+                ? \App\Features\Refunds\Models\RefundPolicy::where('event_id', $event->id)
+                    ->where('is_active', true)->latest('created_at')->first()
+                : null;
+        }
+
+        if ($this->status === 'void' || $this->status === 'purged') {
+            [$reason, $code] = ['Ticket is void.', 'ticket_void'];
+        } elseif ((bool) $this->checked_in || $this->status === 'checked_in') {
+            [$reason, $code] = ['Ticket has already been checked in.', 'checked_in'];
+        } elseif ($this->status !== 'valid') {
+            [$reason, $code] = ['Ticket is not valid (status: ' . $this->status . ').', 'invalid_status'];
+        } elseif ($latest && in_array($latest->status?->value, \App\Features\Refunds\Enums\RefundStatusEnum::activeValues(), true)) {
+            [$reason, $code] = ['A refund request for this ticket is already in progress.', 'refund_in_progress'];
+        } elseif ($this->fraudHeldWithinDays(30)) {
+            [$reason, $code] = ['Ticket is under fraud investigation.', 'fraud_held'];
+        } elseif ($event?->start_datetime && $event->start_datetime->isPast()
+            && (! $policy || ! $policy->allow_refunds_after_event_start)) {
+            [$reason, $code] = ['The event has already started and refunds are not allowed after the event begins.', 'event_started'];
+        } elseif ($policy?->refund_window_days !== null && $this->orderCreatedAt()
+            && now()->greaterThan($this->orderCreatedAt()->copy()->addDays((int) $policy->refund_window_days))) {
+            [$reason, $code] = ["The refund window for this event ({$policy->refund_window_days} days from purchase) has closed.", 'refund_window_closed'];
+        }
 
         return [
             'eligible' => $reason === null,
             'reason' => $reason,
+            'reason_code' => $code,
             'status' => $this->status,
-            'refund_status' => $this->refund_status ?? null,
+            'refund_status' => $refundStatus,
+            'refund_request_id' => $latest?->id,
         ];
+    }
+
+    private function fraudHeldWithinDays(int $days): bool
+    {
+        $blocking = \App\Features\Fraud\Models\FraudEvent::BLOCKING_STATUSES;
+        $cutoff = now()->subDays($days);
+
+        if ($this->relationLoaded('fraudEvents')
+            && $this->order_id
+            && $this->relationLoaded('order')
+            && $this->order?->relationLoaded('fraudEvents')) {
+            return $this->fraudEvents->concat($this->order->fraudEvents)
+                ->contains(fn ($f) => in_array($f->status, $blocking, true)
+                    && $f->created_at && $f->created_at->greaterThan($cutoff));
+        }
+
+        return \App\Features\Fraud\Models\FraudEvent::query()
+            ->where(function ($q) {
+                $q->where('ticket_id', $this->id);
+                if ($this->order_id) {
+                    $q->orWhere('order_id', $this->order_id);
+                }
+            })
+            ->whereIn('status', $blocking)
+            ->where('created_at', '>', $cutoff)
+            ->exists();
+    }
+
+    private function orderCreatedAt(): ?\Illuminate\Support\Carbon
+    {
+        if ($this->relationLoaded('order')) {
+            return $this->order?->created_at;
+        }
+
+        return $this->order_id ? $this->order()->value('created_at') : null;
     }
 
     public function scopeForUser($query, string $userId)
@@ -208,13 +356,11 @@ class Ticket extends Model
 
     public function canCheckIn(): bool
     {
-        if ($this->id === null || $this->status !== 'valid') {
+        if ($this->id === null || $this->status !== 'valid' || $this->checked_in) {
             return false;
         }
 
-        return !$this->fraudEvents()
-            ->where('fraud_type', 'duplicate_checkin')
-            ->exists();
+        return ! $this->fraudHeld();
     }
 
     public function hasDuplicateFraudCheck(): bool

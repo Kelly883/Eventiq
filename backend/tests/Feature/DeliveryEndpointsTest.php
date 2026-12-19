@@ -171,12 +171,12 @@ class DeliveryEndpointsTest extends TestCase
             ]);
 
         $response->assertOk()
-            ->assertJsonPath('data.status', 'pending')
+            ->assertJsonPath('data.status', 'sent')
             ->assertJsonStructure(['data' => ['message', 'delivery_event_id', 'status', 'next_retry_at']]);
 
         $event = DeliveryEvent::where('ticket_id', $ticket->id)->where('channel', 'email')->first();
         $this->assertNotNull($event);
-        $this->assertEquals('pending', $event->status);
+        $this->assertEquals('sent', $event->status);
         $this->assertEquals($user->email, $event->recipient);
     }
 
@@ -201,12 +201,12 @@ class DeliveryEndpointsTest extends TestCase
                 'recipient' => $user->email,
             ]);
 
-        $response->assertOk()->assertJsonPath('data.status', 'pending');
+        $response->assertOk()->assertJsonPath('data.status', 'sent');
 
         $existingEvent->refresh();
-        $this->assertEquals('pending', $existingEvent->status);
+        $this->assertEquals('sent', $existingEvent->status);
         $this->assertEquals($user->email, $existingEvent->recipient);
-        $this->assertNotNull($existingEvent->next_retry_at);
+        $this->assertNull($existingEvent->next_retry_at);
         $this->assertEquals(2, $existingEvent->attempt_count);
     }
 
@@ -443,7 +443,7 @@ class DeliveryEndpointsTest extends TestCase
             ]);
 
         $response->assertStatus(403)
-            ->assertJsonPath('reason', 'ticket_blocked');
+            ->assertJsonPath('reason', 'fraud_held');
     }
 
     public function test_resend_delivery_rejects_purged_ticket(): void
@@ -525,7 +525,7 @@ class DeliveryEndpointsTest extends TestCase
             ]);
 
         $response->assertOk()
-            ->assertJsonPath('data.status', 'pending');
+            ->assertJsonPath('data.status', 'sent');
     }
 
     public function test_non_owner_non_admin_cannot_resend(): void

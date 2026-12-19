@@ -5,12 +5,13 @@ export const CheckInStatsDisplay = ({ total = 0, checkedIn = 0 }) => {
   const queue = useOfflineSyncStore((state) => state.queue);
   const history = useOfflineSyncStore((state) => state.history);
   
-  // Calculate stats
+  // The server count (refetched after every scan verdict) is the
+  // source of truth. Session history is NOT added on top — once a
+  // scan syncs it is already inside the server count, and history
+  // also spans other events, so adding it double-counts.
   const pendingSyncCount = queue.length;
-  const syncedOfflineCount = history.filter(h => h.status === 'synced').length;
-  
-  // Adjusted live checked-in count based on scans
-  const liveCheckedIn = checkedIn + syncedOfflineCount;
+  const admittedThisSession = history.filter(h => h.status === 'synced').length;
+  const liveCheckedIn = checkedIn;
   const percent = total > 0 ? Math.min(Math.round((liveCheckedIn / total) * 100), 100) : 0;
 
   return (
@@ -55,9 +56,11 @@ export const CheckInStatsDisplay = ({ total = 0, checkedIn = 0 }) => {
         <div>
           <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Pending Offline Sync</span>
           <span className="text-lg font-bold text-slate-800">
-            {pendingSyncCount > 0 ? `${pendingSyncCount} scan(s) queued` : 'All synced'}
+            {pendingSyncCount > 0 ? `${pendingSyncCount} scan(s) queued — not admitted yet` : 'All synced'}
           </span>
-          <span className="text-[10px] text-slate-400 block mt-0.5">Stored securely in LocalStorage</span>
+          <span className="text-[10px] text-slate-400 block mt-0.5">
+            {admittedThisSession} admitted this session
+          </span>
         </div>
       </div>
 

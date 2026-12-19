@@ -2,7 +2,7 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Features\PushNotifications\Controllers\DeviceTokenController;
-use App\Features\PushNotifications\Controllers\AdminPushTemplateController;
+use App\Features\PushNotifications\Controllers\PushTemplateManagementController;
 use App\Features\PushNotifications\Controllers\PushNotificationController;
 
 // Device token routes
@@ -15,4 +15,20 @@ Route::middleware('bearer')->group(function () {
     Route::post('/push-notifications/test', [PushNotificationController::class, 'test']);
 });
 
-// Admin push template routes — removed; superseded by PushTemplateManagementController in routes/api.php
+// Admin push templates. Canonical PATCH; PUT accepted as alias.
+Route::middleware(['bearer', 'role:admin', 'throttle:push-templates-send-test'])
+    ->prefix('admin/push-templates')->group(function () {
+        Route::post('/send-test', [PushTemplateManagementController::class, 'sendTest']);
+        Route::post('/{template}/send-test', [PushTemplateManagementController::class, 'sendTest']);
+    });
+
+Route::middleware(['bearer', 'role:admin', 'throttle:push-templates'])
+    ->prefix('admin/push-templates')->group(function () {
+        Route::get('/', [PushTemplateManagementController::class, 'index']);
+        Route::get('/{template}', [PushTemplateManagementController::class, 'show']);
+        Route::post('/', [PushTemplateManagementController::class, 'store']);
+        Route::patch('/{template}', [PushTemplateManagementController::class, 'update']);
+        Route::put('/{template}', [PushTemplateManagementController::class, 'update']);
+        Route::patch('/{template}/toggle-active', [PushTemplateManagementController::class, 'toggleActive']);
+        Route::delete('/{template}', [PushTemplateManagementController::class, 'destroy']);
+    });

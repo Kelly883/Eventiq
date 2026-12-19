@@ -60,6 +60,7 @@ class QRVerificationController extends Controller
 
         $validated = $request->validate([
             'encrypted_payload' => ['required', 'string'],
+            'event_id' => ['nullable'],
         ]);
 
         try {
@@ -91,7 +92,7 @@ class QRVerificationController extends Controller
             }
 
             // 5. Verify nonce to prevent replay attacks
-            $ticket = \App\Features\Checkout\Models\Ticket::with('event')->find($payload['ticket_id']);
+            $ticket = \Illuminate\Support\Str::isUuid((string) $payload['ticket_id']) ? \App\Features\Checkout\Models\Ticket::with('event')->find($payload['ticket_id']) : null;
             if (!$ticket) {
                 return response()->json([
                     'success' => false,
@@ -105,6 +106,22 @@ class QRVerificationController extends Controller
                     'success' => false,
                     'message' => 'QR code event mismatch.',
                 ], 403);
+            }
+
+            // Selected-event enforcement: a scan at the wrong door
+            // is rejected even though the QR itself is authentic.
+            if (!empty($validated['event_id']) && (string) $validated['event_id'] !== (string) $ticket->event_id) {
+                $this->auditVerification('qr_verification_failed', $ticket->id, $user, [
+                    'event_id' => $payload['event_id'],
+                    'selected_event_id' => (string) $validated['event_id'],
+                    'reason' => 'event_mismatch',
+                    'method' => 'venue_staff',
+                ]);
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Ticket does not belong to the selected event.',
+                    'reason' => 'event_mismatch',
+                ], 422);
             }
 
             if (!$ticket->event || !$this->checkInPolicy->canAccessEvent($user, $ticket->event)) {
@@ -164,9 +181,7 @@ class QRVerificationController extends Controller
             }
 
             // Check for fraud flags
-            $hasFraud = \App\Features\Fraud\Models\FraudEvent::where('ticket_id', $ticket->id)
-                ->whereIn('status', \App\Features\Fraud\Models\FraudEvent::BLOCKING_STATUSES)
-                ->exists();
+            $hasFraud = $ticket->fraudHeld();
 
             if ($hasFraud) {
                 $this->auditVerification('qr_verification_failed', $ticket->id, $user, [
@@ -178,6 +193,20 @@ class QRVerificationController extends Controller
                     'success' => false,
                     'message' => 'Ticket blocked due to fraud investigation.',
                 ], 403);
+            }
+
+            if ($ticket->eventEnded()) {
+                $this->auditVerification('qr_verification_failed', $ticket->id, $user, [
+                    'event_id' => $payload['event_id'],
+                    'reason' => 'event_ended',
+                    'method' => 'venue_staff',
+                ]);
+                return response()->json([
+                    'success' => false,
+                    'message' => 'This event has ended.',
+                    'reason' => 'event_ended',
+                    'data' => ['ticket_id' => $ticket->id, 'status' => 'ended'],
+                ], 422);
             }
 
             if ($ticket->qr_nonce && isset($payload['nonce']) && !hash_equals((string) $ticket->qr_nonce, (string) $payload['nonce'])) {
@@ -280,7 +309,7 @@ class QRVerificationController extends Controller
                 ], 403);
             }
 
-            $ticket = Ticket::with(['event', 'ticketTier'])->find($payload['ticket_id']);
+            $ticket = \Illuminate\Support\Str::isUuid((string) $payload['ticket_id']) ? Ticket::with(['event', 'ticketTier'])->find($payload['ticket_id']) : null;
 
             if (!$ticket) {
                 return response()->json([
@@ -359,9 +388,7 @@ class QRVerificationController extends Controller
             }
 
             // Check for fraud flags
-            $hasFraud = \App\Features\Fraud\Models\FraudEvent::where('ticket_id', $ticket->id)
-                ->whereIn('status', \App\Features\Fraud\Models\FraudEvent::BLOCKING_STATUSES)
-                ->exists();
+            $hasFraud = $ticket->fraudHeld();
 
             if ($hasFraud) {
                 $this->auditVerification('qr_verification_failed', $ticket->id, $user, [

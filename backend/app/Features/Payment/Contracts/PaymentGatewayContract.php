@@ -29,4 +29,11 @@ interface PaymentGatewayContract
     public function transfer(float $amount, array $bankDetails, string $narration, string $reference): array;
 
     public function checkTransferStatus(string $transferReference): array;
+
+    /**
+     * Resolve a bank account number to its holder name for payout
+     * destination verification. Returns ['account_name' => string]
+     * or throws when the gateway cannot resolve it.
+     */
+    public function resolveBankAccount(string $accountNumber, string $bankCode): array;
 }

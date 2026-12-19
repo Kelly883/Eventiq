@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { formatCurrency, formatPayoutMethod } from '../utils';
+import { coolingOffMessage, formatCurrency, formatPayoutMethod } from '../utils';
 import StatusBadges from './StatusBadges';
 
 const ExpandablePayoutRow = ({ payout }) => {
@@ -10,12 +10,12 @@ const ExpandablePayoutRow = ({ payout }) => {
       <tr onClick={() => setIsExpanded(!isExpanded)} className="hover:bg-gray-50 cursor-pointer">
         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">#{payout.id}</td>
         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">Event {payout.event_id}</td>
-        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{formatCurrency(payout.amount)}</td>
+        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{formatCurrency(payout.amount, payout.currency)}</td>
         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
           <StatusBadges status={payout.status} />
         </td>
         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-          {new Date(payout.created_at).toLocaleDateString()}
+          {payout.created_at ? new Date(payout.created_at).toLocaleDateString() : '—'}
         </td>
         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
           {isExpanded ? '▼' : '▶'}
@@ -29,6 +29,17 @@ const ExpandablePayoutRow = ({ payout }) => {
                 <p className="text-sm text-gray-500">Payout Method</p>
                 <p className="text-sm font-medium">{formatPayoutMethod(payout.payout_method)}</p>
               </div>
+              {payout.bank_last4 && (
+                <div>
+                  <p className="text-sm text-gray-500">Bank account</p>
+                  <p className="text-sm font-medium">{payout.bank_name ? `${payout.bank_name} ` : ''}••{payout.bank_last4}</p>
+                </div>
+              )}
+              {coolingOffMessage(payout) && (
+                <div>
+                  <p className="text-sm text-amber-700">{coolingOffMessage(payout)}</p>
+                </div>
+              )}
               {payout.transaction_id && (
                 <div>
                   <p className="text-sm text-gray-500">Transaction ID</p>

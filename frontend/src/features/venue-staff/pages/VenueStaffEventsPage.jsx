@@ -4,6 +4,7 @@ import Skeleton from '../../../components/Skeleton';
 import EmptyState from '../../../components/EmptyState';
 import { useVenueStaffDashboard } from '../hooks/useVenueStaffDashboard';
 import VenueEventCard from '../components/VenueEventCard';
+import VenueDeskHeader from '../../check-in/components/VenueDeskHeader';
 
 /**
  * Scoped check-in event list from GET /venue/events — assigned events
@@ -18,6 +19,7 @@ const VenueStaffEventsPage = () => {
     return (
       <div className="min-h-screen bg-slate-50 p-6 md:p-10">
         <div className="mx-auto max-w-7xl">
+        <VenueDeskHeader />
           <Skeleton lines={5} />
         </div>
       </div>
@@ -27,6 +29,7 @@ const VenueStaffEventsPage = () => {
   return (
     <div className="min-h-screen bg-slate-50 p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
+        <VenueDeskHeader />
         <div className="mb-8">
           <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">
             Event Check-In

@@ -4,16 +4,31 @@ import EventSelector from '../../analytics/components/EventSelector';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { api } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
-import { CheckInNavigation } from '../components';
+import { CheckInNavigation, VenueDeskHeader, EventContextBanner } from '../components';
+import { useVenueEvent } from '../hooks/useVenueEvent';
 
 const CheckInExportPage = () => {
   const { user } = useAuthContext();
   const [searchParams, setSearchParams] = useSearchParams();
   const eventId = searchParams.get('eventId');
+  const venue = useVenueEvent(eventId);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  // Exporting with no event dumps every event's records — that needs
+  // an explicit confirmation, never a single stray click.
+  const [pendingFormat, setPendingFormat] = useState(null);
+
+  const requestExport = (format) => {
+    if (venue.notFound) return;
+    if (!eventId) {
+      setPendingFormat(format);
+      return;
+    }
+    handleExport(format);
+  };
 
   const handleExport = async (format) => {
+    setPendingFormat(null);
     setLoading(true);
     setError('');
     try {
@@ -40,6 +55,7 @@ const CheckInExportPage = () => {
   return (
     <div className="min-h-screen bg-slate-50 p-6 md:p-10">
       <div className="mx-auto max-w-4xl space-y-6">
+        <VenueDeskHeader eventId={eventId} />
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 mb-6">
           <Link
             to={eventId ? `/check-in?eventId=${eventId}` : '/check-in'}
@@ -58,17 +74,12 @@ const CheckInExportPage = () => {
             />
           </div>
         </div>
-        {eventId && (
-          <div className="flex items-center gap-2 px-4 py-2 bg-indigo-50 border border-indigo-100 rounded-xl text-sm text-indigo-800 mb-4">
-            <span className="h-2 w-2 bg-emerald-500 rounded-full animate-pulse" />
-            Exporting data for: <span className="font-bold">Event #{eventId}</span>
-          </div>
-        )}
-        {!eventId && (
-          <div className="px-4 py-3 bg-amber-50 border border-amber-100 rounded-xl text-sm text-amber-800 mb-4">
-            ⚠️ No event selected — exporting all your check-in records across events.
-          </div>
-        )}
+        <EventContextBanner
+          eventId={eventId}
+          venue={venue}
+          actionLabel="Exporting data for"
+          noEventLabel="select an event above, or confirm below to export all your check-in records across events."
+        />
 
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900">Export Check-In Data</h1>
@@ -84,10 +95,38 @@ const CheckInExportPage = () => {
           </div>
         )}
 
+        {pendingFormat && !eventId && (
+          <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-900" role="alertdialog" aria-label="Confirm export of all events">
+            <p className="font-semibold">Export check-ins for ALL your events?</p>
+            <p className="mt-1">
+              No event is selected, so this {pendingFormat.toUpperCase()} file will contain
+              check-in records across every event you can access. Select an event above if
+              you only want one event.
+            </p>
+            <div className="mt-3 flex gap-3">
+              <button
+                type="button"
+                onClick={() => handleExport(pendingFormat)}
+                disabled={loading}
+                className="px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700 disabled:opacity-50"
+              >
+                Yes, export all events
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingFormat(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
           <button
-            onClick={() => handleExport('csv')}
-            disabled={loading}
+            onClick={() => requestExport('csv')}
+            disabled={loading || venue.notFound}
             className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm hover:border-indigo-300 hover:shadow-md transition-all text-left disabled:opacity-50"
           >
             <span className="text-3xl block mb-3">📄</span>
@@ -98,8 +137,8 @@ const CheckInExportPage = () => {
             <p className="text-xs text-indigo-600 mt-1">Best for: Excel, Google Sheets, data analysis</p>
           </button>
           <button
-            onClick={() => handleExport('json')}
-            disabled={loading}
+            onClick={() => requestExport('json')}
+            disabled={loading || venue.notFound}
             className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm hover:border-indigo-300 hover:shadow-md transition-all text-left disabled:opacity-50"
           >
             <span className="text-3xl block mb-3">📋</span>

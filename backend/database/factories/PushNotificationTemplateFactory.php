@@ -13,7 +13,8 @@ class PushNotificationTemplateFactory extends Factory
     {
         return [
             'name' => $this->faker->words(3, true),
-            'type' => $this->faker->randomElement(['order_confirmation', 'event_reminder', 'promotional']),
+            // Unique per row: only one ACTIVE template per type may exist.
+            'type' => 'custom_' . $this->faker->unique()->numberBetween(1, 999999999),
             'title' => $this->faker->sentence(3),
             'body' => $this->faker->sentence(8),
             'variables' => ['name', 'event'],

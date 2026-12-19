@@ -79,7 +79,7 @@ class Order extends Model
                     'order_confirmation',
                     'Order confirmed',
                     $eventTitle ? "Your order for {$eventTitle} is confirmed." : 'Your order is confirmed.',
-                    ['order_id' => $order->id, 'event_id' => $order->event_id, 'url' => '/my-tickets'],
+                    ['order_id' => $order->id, 'event_id' => $order->event_id, 'event_title' => $eventTitle, 'url' => '/my-tickets'],
                     dedupeKey: 'order_confirmation:' . $order->id,
                     category: 'ticket_updates',
                 );
@@ -154,6 +154,11 @@ class Order extends Model
     public function refundRequests(): HasMany
     {
         return $this->hasMany(\App\Features\Refunds\Models\RefundRequest::class);
+    }
+
+    public function fraudEvents(): HasMany
+    {
+        return $this->hasMany(\App\Features\Fraud\Models\FraudEvent::class, 'order_id');
     }
 
     public function getFormattedTotal(): string

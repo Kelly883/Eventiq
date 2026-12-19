@@ -95,7 +95,6 @@ const OrganizerPayoutDashboardPage = lazy(() => import('./features/payouts/pages
 const DeveloperPortalPage = lazy(() => import('./features/developer/pages/DeveloperPortalPage'));
 const UserRefundRequestPage = lazy(() => import('./features/refunds/pages/UserRefundRequestPage'));
 const UserRefundStatusPage = lazy(() => import('./features/refunds/pages/UserRefundStatusPage'));
-const AdminPushTemplateManagementPage = lazy(() => import('./features/push-notifications/components/AdminPushTemplateManagementPage'));
 const OrganizerSettingsLayout = lazy(() => import('./features/payment/components/OrganizerSettingsLayout'));
 const OrganizerSettingsPage = lazy(() => import('./features/payment/pages/OrganizerSettingsPage'));
 const PaymentMethodsPage = lazy(() => import('./features/payment/pages/PaymentMethodsPage'));
@@ -219,6 +218,11 @@ const NAV_ITEMS = [
   {
     to: '/venue/dashboard',
     label: 'Venue Dashboard',
+    visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'venue_staff', 'organizer', 'admin'),
+  },
+  {
+    to: '/check-in',
+    label: 'Check-In',
     visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'venue_staff', 'organizer', 'admin'),
   },
   {
@@ -482,8 +486,10 @@ function App() {
                 <Route path="analytics" element={<AdminAnalyticsPage />} />
                 <Route path="compliance/audit-logs" element={<AuditLogsViewerPage />} />
                 <Route path="compliance/reports" element={<ComplianceReportsPage />} />
-                <Route path="settings" element={<AdminSettingsPage />} />
+                <Route path="settings/*" element={<AdminSettingsPage />} />
                 <Route path="settlements/dashboard" element={<AdminSettlementDashboardPage />} />
+                <Route path="payouts" element={<AdminSettlementDashboardPage />} />
+                <Route path="payouts/dashboard" element={<AdminSettlementDashboardPage />} />
                 <Route path="payments" element={<AdminPaymentReconciliationPage />} />
                 <Route path="payments/reconciliation" element={<AdminPaymentReconciliationPage />} />
                 <Route path="refunds" element={<AdminRefundDashboardPage />} />

@@ -10,4 +10,9 @@ describe('App route guards', () => {
     expect(line).toContain('deniedPage');
     expect(line).toContain('AccessDeniedPage');
   });
+
+  it('admin settings route is a splat so nested template routes match', () => {
+    expect(appSource).toContain('<Route path="settings/*" element={<AdminSettingsPage />} />');
+    expect(appSource).toContain('path="payouts"');
+  });
 });

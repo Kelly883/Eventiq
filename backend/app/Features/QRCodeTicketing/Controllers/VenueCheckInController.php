@@ -30,7 +30,7 @@ class VenueCheckInController extends Controller
         }
 
         $validated = $request->validate([
-            'event_id' => ['required', 'string'],
+            'event_id' => ['required'],
             'ticket_id' => ['required', 'string'],
         ]);
 
@@ -43,98 +43,81 @@ class VenueCheckInController extends Controller
             return response()->json(['success' => false, 'message' => 'You are not authorized to access this event.'], 403);
         }
 
-        $outcome = null;
+        // Shared check-in service: manual code is case-insensitive
+        // (TCK- any case, or UUID), fraud hold covers order-level
+        // events, ended is judged by event end, duplicate is a
+        // conditional update, and check_ins + audit rows are written.
+        $service = app(\App\Features\CheckIn\Services\CheckInService::class);
+        $resolved = $service->resolveTicket($validated['ticket_id']);
+        if (!$resolved) {
+            return response()->json(['success' => false, 'message' => 'Ticket not found.'], 404);
+        }
 
         try {
-            DB::transaction(function () use ($validated, $user, &$outcome) {
-                $ticket = Ticket::where('event_id', $validated['event_id'])
-                    ->where('ticket_id', $validated['ticket_id'])
-                    ->lockForUpdate()
-                    ->first();
-
-                if (!$ticket) {
-                    $outcome = ['status' => 404, 'body' => ['success' => false, 'message' => 'Ticket not found.']];
-                    return;
-                }
-
-                if ($ticket->status === 'checked_in' || $ticket->checked_in) {
-                    $outcome = ['status' => 200, 'body' => [
-                        'success' => true,
-                        'message' => 'Ticket already checked in.',
-                        'data' => [
-                            'ticket_id' => $ticket->id,
-                            'ticket_reference' => $ticket->ticket_id,
-                            'status' => 'checked_in',
-                            'checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
-                            'is_duplicate' => true,
-                        ],
-                    ]];
-                    return;
-                }
-
-                if ($ticket->status !== 'valid') {
-                    $outcome = ['status' => 422, 'body' => [
-                        'success' => false,
-                        'message' => 'Ticket is not valid for check-in.',
-                        'data' => ['ticket_id' => $ticket->id, 'status' => $ticket->status],
-                    ]];
-                    return;
-                }
-
-                $hasFraud = \App\Features\Fraud\Models\FraudEvent::where('ticket_id', $ticket->id)
-                    ->whereIn('status', \App\Features\Fraud\Models\FraudEvent::BLOCKING_STATUSES)
-                    ->exists();
-
-                if ($hasFraud) {
-                    $outcome = ['status' => 403, 'body' => [
-                        'success' => false,
-                        'message' => 'Ticket blocked due to fraud investigation.',
-                        'data' => ['ticket_id' => $ticket->id, 'status' => $ticket->status],
-                    ]];
-                    return;
-                }
-
-                $now = now();
-                $ticket->update([
-                    'status' => 'checked_in',
-                    'checked_in' => true,
-                    'checked_in_at' => $now,
-                    'checked_in_by' => $user->id,
-                    'last_qr_scan_at' => $now,
-                    'qr_nonce' => null,
-                    'sync_status' => 'synced',
-                ]);
-                $ticket->increment('qr_code_scanned_count');
-
-                \App\Models\AuditLog::create([
-                    'action' => 'manual_check_in',
-                    'target_type' => Ticket::class,
-                    'target_id' => $ticket->id,
-                    'user_id' => $user->id,
-                    'metadata' => [
-                        'ticket_id' => $ticket->ticket_id,
-                        'event_id' => $ticket->event_id,
-                        'method' => 'manual',
-                    ],
-                    'ip_address' => request()->ip(),
-                ]);
-
-                $outcome = ['status' => 200, 'body' => [
-                    'success' => true,
-                    'message' => 'Manual check-in processed successfully.',
-                    'data' => [
-                        'ticket_id' => $ticket->id,
-                        'ticket_reference' => $ticket->ticket_id,
-                        'status' => 'checked_in',
-                        'checked_in_at' => $now->toDateTimeString(),
-                        'checked_in_by' => $user->id,
-                    ],
-                ]];
-            });
+            $result = $service->checkIn($resolved, $user, [
+                'selected_event_id' => $validated['event_id'],
+                'method' => 'manual',
+                'audit_action' => 'manual_check_in',
+            ]);
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::error('Manual check-in failed: ' . $e->getMessage());
             return response()->json(['success' => false, 'message' => 'Check-in failed. Please try again.'], 500);
         }
+
+        $ticket = $result['ticket'] ?? $resolved;
+        $outcome = match ($result['outcome']) {
+            'checked_in' => ['status' => 200, 'body' => [
+                'success' => true,
+                'message' => 'Manual check-in processed successfully.',
+                'data' => [
+                    'ticket_id' => $ticket->id,
+                    'ticket_reference' => $ticket->ticket_id,
+                    'status' => 'checked_in',
+                    'checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
+                    'checked_in_by' => $user->id,
+                ],
+            ]],
+            'duplicate' => ['status' => 200, 'body' => [
+                'success' => true,
+                'message' => 'Ticket already checked in.',
+                'data' => [
+                    'ticket_id' => $ticket->id,
+                    'ticket_reference' => $ticket->ticket_id,
+                    'status' => 'checked_in',
+                    'checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
+                    'is_duplicate' => true,
+                ],
+            ]],
+            'fraud_held' => ['status' => 403, 'body' => [
+                'success' => false,
+                'message' => 'Ticket blocked due to fraud investigation.',
+                'reason' => 'fraud_held',
+                'data' => ['ticket_id' => $ticket->id, 'status' => $ticket->status],
+            ]],
+            'event_mismatch' => ['status' => 422, 'body' => [
+                'success' => false,
+                'message' => 'Ticket does not belong to the selected event.',
+                'reason' => 'event_mismatch',
+                'data' => ['ticket_id' => $ticket->id, 'status' => $ticket->status],
+            ]],
+            'event_ended' => ['status' => 422, 'body' => [
+                'success' => false,
+                'message' => 'This event has ended.',
+                'reason' => 'event_ended',
+                'data' => ['ticket_id' => $ticket->id, 'status' => $ticket->status],
+            ]],
+            'forbidden' => ['status' => 403, 'body' => [
+                'success' => false,
+                'message' => 'You are not authorized to access this event.',
+            ]],
+            'not_found' => ['status' => 404, 'body' => ['success' => false, 'message' => 'Ticket not found.']],
+            default => ['status' => 422, 'body' => [
+                'success' => false,
+                'message' => 'Ticket is not valid for check-in.',
+                'reason' => 'invalid_status',
+                'data' => ['ticket_id' => $ticket->id, 'status' => $ticket->status],
+            ]],
+        };
 
         return response()->json($outcome['body'], $outcome['status']);
     }
@@ -154,7 +137,7 @@ class VenueCheckInController extends Controller
         }
 
         $validated = $request->validate([
-            'event_id' => ['required', 'string'],
+            'event_id' => ['required'],
             'query' => ['required', 'string'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:10'],
         ]);

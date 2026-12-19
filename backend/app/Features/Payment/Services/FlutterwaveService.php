@@ -208,6 +208,24 @@ class FlutterwaveService implements PaymentGatewayContract
         return $response->json('data');
     }
 
+    public function resolveBankAccount(string $accountNumber, string $bankCode): array
+    {
+        if ($this->secretKey === '') {
+            throw new \RuntimeException('Flutterwave is not configured.');
+        }
+        $response = Http::withToken($this->secretKey)->acceptJson()
+            ->timeout((int) config('payment.http_timeout', 10))
+            ->post("{$this->baseUrl}/accounts/resolve", [
+                'account_number' => $accountNumber,
+                'account_bank' => $bankCode,
+            ]);
+        if ($response->failed() || ! $response->json('data.account_name')) {
+            throw new \RuntimeException('Flutterwave could not resolve this bank account.');
+        }
+
+        return ['account_name' => $response->json('data.account_name')];
+    }
+
     public function checkTransferStatus(string $transferReference): array
     {
         $response = Http::withToken($this->secretKey)->acceptJson()->get("{$this->baseUrl}/transfers/{$transferReference}");

@@ -254,18 +254,21 @@ export function normalizeOrder(body) {
  * Normalise a ticket from GET /tickets, GET /tickets/:id,
  * GET /my-tickets, or an order's tickets array.
  *
- * QR: prefer an explicit verify URL field when the backend provides one
- * (qr_verify_url / verification_url / verify_url / qr_url); otherwise
- * render qr_code_data verbatim — that is exactly what check-in matches
- * (CheckInController: orWhere('qr_code_data', $ticketCode), and the
- * QR check-in endpoint decrypts qr_code_data). Never fabricate a QR
- * from the raw ticket id: it would not verify at the door.
+ * QR: qr_code_data is the ONLY canonical QR payload — render it
+ * verbatim, exactly what check-in matches on. qr_verify_url is
+ * removed/unreliable (it was identical across tickets and pointed at
+ * a nonexistent route), so no verify-URL field is ever preferred, and
+ * no QR is ever fabricated from the raw ticket id or code.
  *
- * Refund: explicit eligibility flags win (refund_eligible /
- * can_refund / refundEligible). When the backend does not send one yet,
- * derive conservatively: usable status, not checked in, no refund
- * already in flight, and the event has not ended (when its date is
- * known). Transfer is intentionally absent — no backend endpoint.
+ * Fraud hold: fraud_held === true means the ticket is held for review.
+ * qrValue is forced to null for held tickets so no surface can render
+ * a usable QR by forgetting the check; surfaces show the Held state.
+ *
+ * Refund: refund_eligible is exact and authoritative — the refund
+ * action is offered only when it is literally true. No client-side
+ * derivation (it disagreed with the backend). refund_request_id /
+ * refund_status identify an existing request. Transfer is
+ * intentionally absent — no backend endpoint.
  */
 export function normalizeTicket(raw) {
   const t = unwrap(raw) || {};
@@ -278,21 +281,9 @@ export function normalizeTicket(raw) {
   const checkedIn = Boolean(t.checked_in ?? t.checkedIn);
   const refundStatus = t.refund_status ?? t.refundStatus ?? null;
   const refundRequestId = t.refund_request_id ?? t.refundRequestId ?? null;
-
-  const explicitEligible =
-    t.refund_eligible ?? t.refundEligible ?? t.can_refund ?? t.canRefund ?? null;
-  let refundEligible;
-  if (typeof explicitEligible === 'boolean') {
-    refundEligible = explicitEligible;
-  } else {
-    const unusable = ['used', 'checked_in', 'cancelled', 'canceled', 'refunded', 'void', 'purged', 'expired', 'fraud_flagged', 'suspicious'];
-    const refundInFlight = Boolean(refundRequestId) ||
-      ['pending', 'requested', 'processing', 'approved', 'completed', 'refunded'].includes(
-        String(refundStatus || '').toLowerCase(),
-      );
-    const eventOver = eventEnd ? new Date(eventEnd).getTime() < Date.now() : false;
-    refundEligible = !checkedIn && !unusable.includes(status) && !refundInFlight && !eventOver;
-  }
+  const fraudHeld = t.fraud_held === true || t.fraudHeld === true;
+  // Exact backend eligibility only — never derived client-side.
+  const refundEligible = t.refund_eligible === true || t.refundEligible === true;
 
   return {
     id: t.id ?? null,
@@ -304,9 +295,10 @@ export function normalizeTicket(raw) {
     tierName: t.tier_name ?? t.tierName ?? t.type ?? t.tier ?? t.ticket_tier ?? null,
     attendeeName: t.attendee_name ?? t.attendeeName ?? t.holderName ?? t.holder_name ?? null,
     attendeeEmail: t.attendee_email ?? t.attendeeEmail ?? null,
-    qrValue:
-      t.qr_verify_url ?? t.verification_url ?? t.verify_url ?? t.qr_url ??
-      t.qr_code_data ?? t.qr_code ?? t.qrCodeData ?? null,
+    // Canonical payload only; held tickets expose no usable QR.
+    qrValue: fraudHeld ? null : (t.qr_code_data ?? null),
+    fraudHeld,
+    eventEnd,
     checkedIn,
     checkedInAt: t.checked_in_at ?? t.checkedInAt ?? null,
     createdAt: t.created_at ?? t.createdAt ?? null,

@@ -4,18 +4,20 @@ import EventSelector from '../../analytics/components/EventSelector';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { api } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
-import { CheckInNavigation } from '../components';
+import { CheckInNavigation, VenueDeskHeader, EventContextBanner } from '../components';
+import { useVenueEvent } from '../hooks/useVenueEvent';
 
 const CheckInStatsPage = () => {
   const { user } = useAuthContext();
   const [searchParams, setSearchParams] = useSearchParams();
   const eventId = searchParams.get('eventId');
+  const venue = useVenueEvent(eventId);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || venue.notFound) return;
 
     const fetchStats = async () => {
       setLoading(true);
@@ -33,7 +35,7 @@ const CheckInStatsPage = () => {
     };
 
     fetchStats();
-  }, [user, eventId]);
+  }, [user, eventId, venue.notFound]);
 
   const handleEventChange = (newEventId) => {
     if (newEventId) {
@@ -52,6 +54,7 @@ const CheckInStatsPage = () => {
   return (
     <div className="min-h-screen bg-slate-50 p-6 md:p-10">
       <div className="mx-auto max-w-4xl space-y-6">
+        <VenueDeskHeader eventId={eventId} />
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 mb-6">
           <Link
             to={eventId ? `/check-in?eventId=${eventId}` : '/check-in'}
@@ -67,17 +70,12 @@ const CheckInStatsPage = () => {
             />
           </div>
         </div>
-        {eventId && (
-          <div className="flex items-center gap-2 px-4 py-2 bg-indigo-50 border border-indigo-100 rounded-xl text-sm text-indigo-800 mb-4">
-            <span className="h-2 w-2 bg-emerald-500 rounded-full animate-pulse" />
-            Showing stats for: <span className="font-bold">Event #{eventId}</span>
-          </div>
-        )}
-        {!eventId && (
-          <div className="px-4 py-3 bg-amber-50 border border-amber-100 rounded-xl text-sm text-amber-800 mb-4">
-            ⚠️ No event selected — showing stats across all your events.
-          </div>
-        )}
+        <EventContextBanner
+          eventId={eventId}
+          venue={venue}
+          actionLabel="Showing stats for"
+          noEventLabel="showing stats across all your events."
+        />
 
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900">Check-In Statistics</h1>
@@ -87,7 +85,7 @@ const CheckInStatsPage = () => {
         </div>
         <CheckInNavigation eventId={eventId} />
 
-        {loading && (
+        {!venue.notFound && loading && (
           <div className="space-y-6" role="status" aria-label="Loading statistics">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
               <Skeleton variant="card" className="h-24" />
@@ -98,13 +96,13 @@ const CheckInStatsPage = () => {
           </div>
         )}
 
-        {!loading && error && (
+        {!venue.notFound && !loading && error && (
           <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
             {error}
           </div>
         )}
 
-        {!loading && !error && (
+        {!venue.notFound && !loading && !error && (
           <>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
               <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm">

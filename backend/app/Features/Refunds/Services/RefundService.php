@@ -211,6 +211,151 @@ class RefundService
         }
     }
 
+    /**
+     * Resolve a refund status lookup for the owner (or guest-email
+     * match). $identifier may be the refund request id, its reference
+     * number, or a TICKET id (bare deep link /refunds/status/{ticketId}
+     * with no refund id) — a ticket id resolves to that ticket's
+     * LATEST refund request. Non-owner / unknown always 404s so
+     * existence is never leaked.
+     */
+    public function resolveStatus(string $identifier, string $userId, ?string $guestEmail = null): RefundRequest
+    {
+        $owned = function ($query) use ($userId, $guestEmail) {
+            $query->where(function ($q) use ($userId, $guestEmail) {
+                $q->where('user_id', $userId);
+                if ($guestEmail) {
+                    $q->orWhere('guest_email', $guestEmail);
+                }
+            });
+        };
+
+        $isUuid = Str::isUuid($identifier);
+        $refund = RefundRequest::with(['ticket.event', 'appeals'])
+            ->where(function ($q) use ($identifier, $isUuid) {
+                // uuid columns reject non-uuid comparisons on Postgres.
+                if ($isUuid) {
+                    $q->where('id', $identifier);
+                }
+                $q->orWhere('reference_number', $identifier);
+            })
+            ->tap($owned)
+            ->first();
+        if ($refund) {
+            return $refund;
+        }
+
+        if (! $isUuid) {
+            throw new \Illuminate\Database\Eloquent\ModelNotFoundException('Refund request not found.');
+        }
+        // Ticket-id deep link: latest refund for that ticket, owned.
+        $refund = RefundRequest::with(['ticket.event', 'appeals'])
+            ->where('ticket_id', $identifier)
+            ->tap($owned)
+            ->latest('created_at')
+            ->first();
+        if ($refund) {
+            return $refund;
+        }
+
+        throw new \Illuminate\Database\Eloquent\ModelNotFoundException('Refund request not found.');
+    }
+
+    /**
+     * Ownership + eligibility prefetch for the refund request page.
+     * Non-owner / unknown ticket throws ModelNotFoundException (404,
+     * no existence leak); an owner always gets a payload with
+     * eligible=false + reasons instead of an error, so prefetching
+     * never surfaces a spurious 403.
+     *
+     * @return array<string,mixed>
+     */
+    public function eligibility(string $userId, string $ticketId, ?string $guestEmail = null): array
+    {
+        $ticket = Ticket::with(['order.items', 'ticketTier', 'event.organizer.user'])->find($ticketId);
+        if (! $ticket) {
+            throw new \Illuminate\Database\Eloquent\ModelNotFoundException('Ticket not found.');
+        }
+        $isGuestTicket = $ticket->user_id === null;
+        if (! $isGuestTicket && (string) $ticket->user_id !== $userId) {
+            throw new \Illuminate\Database\Eloquent\ModelNotFoundException('Ticket not found.');
+        }
+        if ($isGuestTicket) {
+            $ticketEmail = $ticket->attendee_email ?? $ticket->order?->billing_email;
+            if (! $guestEmail || ! $ticketEmail || strcasecmp($ticketEmail, $guestEmail) !== 0) {
+                throw new \Illuminate\Database\Eloquent\ModelNotFoundException('Ticket not found.');
+            }
+        }
+
+        $reasons = [];
+        if ($ticket->status !== 'valid') {
+            $reasons[] = 'ticket_not_valid';
+        }
+        $fraudEvent = FraudEvent::where(function ($q) use ($ticketId, $ticket) {
+            $q->where('ticket_id', $ticketId)->orWhere('order_id', $ticket->order_id);
+        })->whereIn('status', FraudEvent::BLOCKING_STATUSES)
+            ->where('created_at', '>', now()->subDays(30))->exists();
+        if ($fraudEvent) {
+            $reasons[] = 'fraud_investigation';
+        }
+
+        $event = $ticket->event;
+        $policy = $event ? RefundPolicy::where('event_id', $event->id)
+            ->where('is_active', true)->latest('created_at')->first() : null;
+
+        if ($event && $event->start_datetime?->isPast()
+            && (! $policy || ! $policy->allow_refunds_after_event_start)) {
+            $reasons[] = 'event_started';
+        }
+        if ($policy && $policy->refund_window_days !== null && $ticket->order?->created_at) {
+            $deadline = $ticket->order->created_at->copy()->addDays((int) $policy->refund_window_days);
+            if (now()->greaterThan($deadline)) {
+                $reasons[] = 'refund_window_closed';
+            }
+        }
+
+        $existing = RefundRequest::where('ticket_id', $ticketId)
+            ->whereIn('status', RefundStatusEnum::activeValues())
+            ->latest('created_at')->first();
+        if ($existing) {
+            $reasons[] = 'refund_already_in_progress';
+        }
+        $latest = $existing ?? RefundRequest::where('ticket_id', $ticketId)
+            ->latest('created_at')->first();
+
+        $originalAmount = $this->amountPaidForTicket($ticket);
+        $percentage = $policy ? (float) $policy->refund_percentage_before_event : 100.00;
+        if ($event && $event->start_datetime?->isPast() && $policy
+            && $policy->refund_percentage_after_event_start !== null) {
+            $percentage = (float) $policy->refund_percentage_after_event_start;
+        }
+
+        return [
+            'eligible' => $reasons === [],
+            'reasons' => $reasons,
+            'ticket' => [
+                'id' => (string) $ticket->id,
+                'status' => $ticket->status,
+                'event' => $event ? [
+                    'id' => (int) $event->id,
+                    'title' => $event->title,
+                    'startDatetime' => $event->start_datetime?->toISO8601String(),
+                ] : null,
+            ],
+            'originalAmount' => number_format($originalAmount, 2, '.', ''),
+            'refundPercentage' => $percentage,
+            'estimatedRefundAmount' => number_format(round($originalAmount * $percentage / 100, 2), 2, '.', ''),
+            'currency' => $ticket->order?->currency ?? $event?->currency ?? 'NGN',
+            'allowedRefundMethods' => $policy?->allowed_refund_methods,
+            'allowedReasons' => $policy?->refund_reasons,
+            'existingRefund' => $latest ? [
+                'refundRequestId' => $latest->id,
+                'referenceNumber' => $latest->reference_number,
+                'status' => $latest->status?->value,
+            ] : null,
+        ];
+    }
+
     private function enforcePolicy(?RefundPolicy $policy, Ticket $ticket, string $reason, string $refundMethod, ?string $userId, ?string $guestEmail): void
     {
         $event = $ticket->event;

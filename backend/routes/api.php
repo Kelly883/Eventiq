@@ -183,9 +183,19 @@ Route::middleware('bearer')->group(function () {
         Route::post('/{ticketId}/resend-delivery', [\App\Features\Delivery\Controllers\DeliveryController::class, 'resend'])->middleware('throttle:delivery-resend');
     });
 
-    // Admin delivery routes
-    Route::middleware('role:admin')->prefix('admin/delivery')->group(function () {
-        //
+    // Admin delivery routes (dashboard backend; see
+    // AdminDeliveryController for the response contract)
+    Route::middleware(['role:admin', 'throttle:admin'])->prefix('admin/delivery')->group(function () {
+        Route::get('/events', [\App\Features\Delivery\Controllers\AdminDeliveryController::class, 'index']);
+        Route::get('/stats', [\App\Features\Delivery\Controllers\AdminDeliveryController::class, 'stats']);
+        Route::get('/events/{id}', [\App\Features\Delivery\Controllers\AdminDeliveryController::class, 'show']);
+        Route::post('/events/{id}/resend', [\App\Features\Delivery\Controllers\AdminDeliveryController::class, 'resend'])
+            ->middleware('throttle:delivery-resend');
+        Route::post('/events/{id}/retry', [\App\Features\Delivery\Controllers\AdminDeliveryController::class, 'retry'])
+            ->middleware('throttle:delivery-resend');
+        // Aliases
+        Route::get('/', [\App\Features\Delivery\Controllers\AdminDeliveryController::class, 'index']);
+        Route::get('/{id}', [\App\Features\Delivery\Controllers\AdminDeliveryController::class, 'show']);
     });
 
     // User dashboard routes
@@ -264,17 +274,7 @@ Route::middleware(['bearer', 'throttle:push-device-token'])->group(function () {
     Route::delete('/notifications/device-tokens', [App\Features\PushNotifications\Controllers\DeviceTokenManagementController::class, 'destroy']);
 });
 
-// Push template routes (admin-only)
-Route::middleware(['bearer', 'role:admin', 'throttle:push-templates'])->prefix('admin/push-templates')->group(function () {
-    Route::get('/', [App\Features\PushNotifications\Controllers\PushTemplateManagementController::class, 'index']);
-    Route::post('/', [App\Features\PushNotifications\Controllers\PushTemplateManagementController::class, 'store']);
-    Route::patch('/{template}', [App\Features\PushNotifications\Controllers\PushTemplateManagementController::class, 'update']);
-    Route::delete('/{template}', [App\Features\PushNotifications\Controllers\PushTemplateManagementController::class, 'destroy']);
-});
-
-Route::middleware(['bearer', 'role:admin', 'throttle:push-templates-send-test'])->prefix('admin/push-templates')->group(function () {
-    Route::post('/send-test', [App\Features\PushNotifications\Controllers\PushTemplateManagementController::class, 'sendTest']);
-});
+// Push template routes live in app/Features/PushNotifications/Routes/api.php
 
 // Public API integration routes are protected by API keys.
 Route::middleware(['api.key', 'throttle:public-api'])->prefix('v1')->group(function () {

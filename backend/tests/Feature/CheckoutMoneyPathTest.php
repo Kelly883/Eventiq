@@ -476,7 +476,10 @@ class CheckoutMoneyPathTest extends TestCase
                   'refund_eligible', 'refund_eligibility'] as $field) {
             $this->assertArrayHasKey($field, $row, "my-tickets missing {$field}");
         }
-        $this->assertStringContainsString('/check-in', $row['qr_verify_url']);
+        // qr_verify_url was a generic nonexistent URL identical for
+        // every ticket; it is null now and qr_code_data is canonical.
+        $this->assertNull($row['qr_verify_url']);
+        $this->assertNotEmpty($row['qr_code_data']);
         $this->assertTrue($row['refund_eligible']);
     }
 

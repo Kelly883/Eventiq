@@ -3,7 +3,8 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { api } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
-import { CheckInNavigation } from '../components';
+import { CheckInNavigation, VenueDeskHeader, EventContextBanner } from '../components';
+import { useVenueEvent } from '../hooks/useVenueEvent';
 import EventSelector from '../../analytics/components/EventSelector';
 import { offlineTicketStore } from '../../offline/services/offlineTicketStore';
 
@@ -42,6 +43,7 @@ const CheckInSearchPage = () => {
   const { user } = useAuthContext();
   const [searchParams, setSearchParams] = useSearchParams();
   const eventId = searchParams.get('eventId');
+  const venue = useVenueEvent(eventId);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -53,7 +55,7 @@ const CheckInSearchPage = () => {
 
   const handleSearch = async (e) => {
     e.preventDefault();
-    if (!query.trim()) return;
+    if (!query.trim() || venue.notFound) return;
 
     setLoading(true);
     setError('');
@@ -76,6 +78,7 @@ const CheckInSearchPage = () => {
   return (
     <div className="min-h-screen bg-slate-50 p-6 md:p-10">
       <div className="mx-auto max-w-4xl space-y-6">
+        <VenueDeskHeader eventId={eventId} />
         <div className="flex flex-col sm:flex-row sm:items-center gap-4">
           <Link
             to={eventId ? `/check-in?eventId=${eventId}` : '/check-in'}
@@ -95,17 +98,12 @@ const CheckInSearchPage = () => {
           </div>
         </div>
 
-        {eventId && (
-          <div className="flex items-center gap-2 px-4 py-2 bg-indigo-50 border border-indigo-100 rounded-xl text-sm text-indigo-800">
-            <span className="h-2 w-2 bg-emerald-500 rounded-full animate-pulse" />
-            Searching attendees for: <span className="font-bold">Event #{eventId}</span>
-          </div>
-        )}
-        {!eventId && (
-          <div className="px-4 py-3 bg-amber-50 border border-amber-100 rounded-xl text-sm text-amber-800">
-            No event selected — searching attendees across all your events.
-          </div>
-        )}
+        <EventContextBanner
+          eventId={eventId}
+          venue={venue}
+          actionLabel="Searching attendees for"
+          noEventLabel="searching attendees across all your events."
+        />
 
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900">Search Attendees</h1>
@@ -118,6 +116,7 @@ const CheckInSearchPage = () => {
         <form onSubmit={handleSearch} className="flex gap-3">
           <input
             type="text"
+            disabled={venue.notFound}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Enter ticket code, email, or name..."
@@ -125,7 +124,7 @@ const CheckInSearchPage = () => {
           />
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || venue.notFound}
             className="px-6 py-2 bg-indigo-600 text-white font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50 transition-colors"
           >
             {loading ? 'Searching...' : 'Search'}

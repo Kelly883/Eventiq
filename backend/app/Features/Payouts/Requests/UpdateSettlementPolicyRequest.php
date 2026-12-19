@@ -9,7 +9,7 @@ class UpdateSettlementPolicyRequest extends FormRequest
 {
     public function authorize()
     {
-        return $this->user()?->hasRole('admin') || $this->user()?->hasRole('super-admin');
+        return $this->user()?->isAdmin() ?? false;
     }
 
     public function rules()

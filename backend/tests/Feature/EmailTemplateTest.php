@@ -280,8 +280,8 @@ class EmailTemplateTest extends TestCase
         ]);
 
         $this->assertDatabaseHas('audit_logs', [
-            'action' => 'email_template_updated',
-            'target_id' => $template->id,
+            'action' => 'email_template.updated',
+            'target_id' => (string) $template->id,
             'user_id' => $admin->id,
         ]);
     }
@@ -322,8 +322,8 @@ class EmailTemplateTest extends TestCase
         $this->actingAs($admin, 'sanctum')->deleteJson('/api/admin/email-templates/' . $template->id);
 
         $this->assertDatabaseHas('audit_logs', [
-            'action' => 'email_template_deleted',
-            'target_id' => $template->id,
+            'action' => 'email_template.deleted',
+            'target_id' => (string) $template->id,
             'user_id' => $admin->id,
         ]);
     }

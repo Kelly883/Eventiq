@@ -45,28 +45,57 @@ class RefundController extends Controller
             ->setStatusCode(201);
     }
 
-    /** GET /api/refunds/status/{id} (owner or guest-email match) */
+    /**
+     * GET /api/refunds/status/{id} — id may be the refund request id,
+     * its reference number, or a ticket id (bare deep link resolves to
+     * the ticket's latest refund). Owner or guest-email match only;
+     * non-owner is 404, never 403.
+     */
     public function getStatus(string $id)
     {
-        $user = request()->user();
-        $guestEmail = request()->query('guest_email');
-
-        $refundRequest = RefundRequest::with(['ticket.event', 'appeals'])
-            ->where('id', $id)
-            ->where(function ($q) use ($user, $guestEmail) {
-                $q->where('user_id', $user->id);
-                if ($guestEmail) {
-                    $q->orWhere('guest_email', $guestEmail);
-                }
-            })
-            ->firstOrFail();
+        try {
+            $refundRequest = $this->refundService->resolveStatus(
+                $id, request()->user()->id, request()->query('guest_email'));
+        } catch (ModelNotFoundException) {
+            return response()->json(['message' => 'Refund request not found.'], 404);
+        }
 
         return new RefundRequestResource($refundRequest);
+    }
+
+    /** GET /api/refunds/by-ticket/{ticketId} — latest refund for a ticket. */
+    public function latestByTicket(string $ticketId)
+    {
+        return $this->getStatus($ticketId);
+    }
+
+    /**
+     * GET /api/refunds/eligibility/{ticketId}?guest_email=
+     * Prefetch payload for the request page: owner gets 200 with
+     * eligible/reasons; non-owner/unknown ticket is 404.
+     */
+    public function eligibility(string $ticketId)
+    {
+        if (! \Illuminate\Support\Str::isUuid($ticketId)) {
+            return response()->json(['message' => 'Ticket not found.'], 404);
+        }
+        try {
+            $payload = $this->refundService->eligibility(
+                request()->user()->id, $ticketId, request()->query('guest_email'));
+        } catch (ModelNotFoundException) {
+            return response()->json(['message' => 'Ticket not found.'], 404);
+        }
+
+        return response()->json(['data' => $payload]);
     }
 
     /** POST /api/refunds/{id}/appeal */
     public function appeal(string $id, StoreRefundAppealRequest $request)
     {
+        if (! \Illuminate\Support\Str::isUuid($id)) {
+            return response()->json(['message' => 'Refund request not found.'], 404);
+        }
+
         try {
             $refundRequest = $this->refundService->appeal(
                 $id,

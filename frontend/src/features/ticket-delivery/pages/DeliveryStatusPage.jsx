@@ -10,33 +10,35 @@ const DeliveryStatusPage = () => {
   const [resendingChannel, setResendingChannel] = useState(null);
   const [toast, setToast] = useState(null);
 
-  useEffect(() => {
+  const fetchTicket = React.useCallback(async (silent = false) => {
     if (!ticketId) return;
-
-    const fetchTicket = async () => {
+    if (!silent) {
       setLoading(true);
       setError(null);
-      try {
-        const response = await api.get(`/tickets/${encodeURIComponent(ticketId)}`);
-        if (response?.data) {
-          setTicket(response.data);
-        } else {
-          setError(`No ticket found for code "${ticketId}".`);
-        }
-      } catch (err) {
+    }
+    try {
+      const response = await api.get(`/tickets/${encodeURIComponent(ticketId)}`);
+      const payload = response?.data?.data ?? response?.data ?? null;
+      if (payload && (payload.id != null || payload.code || payload.ticket_id)) {
+        setTicket(payload);
+      } else if (!silent) {
+        setError(`No ticket found for code "${ticketId}".`);
+      }
+    } catch (err) {
+      if (!silent) {
         const status = err?.response?.status;
         setError(
           status === 404
             ? `No ticket found for code "${ticketId}".`
             : 'Could not retrieve ticket. Please try again.'
         );
-      } finally {
-        setLoading(false);
       }
-    };
-
-    fetchTicket();
+    } finally {
+      if (!silent) setLoading(false);
+    }
   }, [ticketId]);
+
+  useEffect(() => { fetchTicket(); }, [fetchTicket]);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
@@ -44,14 +46,18 @@ const DeliveryStatusPage = () => {
   };
 
   const triggerRedelivery = async (channel) => {
-    if (!ticket?.code) return;
+    // Resend targets the loaded ticket's own identity (code or id).
+    const ticketRef = ticket?.code ?? ticket?.ticket_id ?? ticket?.id ?? ticketId;
+    if (!ticketRef || resendingChannel) return;
     setResendingChannel(channel);
     try {
       const endpoint = channel === 'email' ? 'resend-email' : channel === 'sms' ? 'resend-sms' : 'resend-dashboard';
-      await api.post(`/tickets/${encodeURIComponent(ticket.code)}/${endpoint}`);
+      await api.post(`/tickets/${encodeURIComponent(ticketRef)}/${endpoint}`);
+      // Success only on backend success; refetch for the real status.
       showToast(`Ticket re-delivered via ${channel.toUpperCase()}!`);
-    } catch {
-      showToast(`Failed to re-deliver via ${channel.toUpperCase()}.`, 'error');
+      await fetchTicket(true);
+    } catch (err) {
+      showToast(err?.response?.data?.message || `Failed to re-deliver via ${channel.toUpperCase()}.`, 'error');
     } finally {
       setResendingChannel(null);
     }
@@ -109,7 +115,10 @@ const DeliveryStatusPage = () => {
             <h2 className="text-lg font-bold text-slate-900 mb-4">Delivery Channels</h2>
             <div className="space-y-4">
               {['email', 'sms', 'dashboard'].map((channel) => {
-                const status = ticket.deliveryStatus?.[channel] || { sent: false, recipient: 'N/A', timestamp: null };
+                const reported = ticket.deliveryStatus?.[channel] ?? ticket.delivery_status?.[channel] ?? null;
+                const status = reported
+                  ? { sent: Boolean(reported.sent ?? reported.delivered), recipient: reported.recipient ?? reported.to ?? null, timestamp: reported.timestamp ?? reported.sent_at ?? null }
+                  : null;
                 return (
                   <div key={channel} className="flex items-center justify-between p-4 rounded-xl border border-slate-200 hover:bg-slate-50">
                     <div className="flex items-center gap-3">
@@ -118,19 +127,19 @@ const DeliveryStatusPage = () => {
                       </div>
                       <div>
                         <h4 className="text-sm font-semibold text-slate-800 capitalize">{channel}</h4>
-                        <p className="text-xs text-slate-500">{status.recipient}</p>
-                        {status.timestamp && (
+                        <p className="text-xs text-slate-500">{status?.recipient || (status ? '' : 'Status not reported')}</p>
+                        {status?.timestamp && (
                           <p className="text-xs text-slate-400">Receipt: {status.timestamp}</p>
                         )}
                       </div>
                     </div>
                     <div className="flex items-center gap-3">
                       <span className={`px-2 py-1 rounded text-xs font-bold ${
-                        status.sent
+                        status?.sent
                           ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                           : 'bg-amber-50 text-amber-700 border border-amber-200'
                       }`}>
-                        {status.sent ? 'Dispatched' : 'Pending'}
+                        {status ? (status.sent ? 'Dispatched' : 'Pending') : 'Unknown'}
                       </span>
                       <button
                         onClick={() => triggerRedelivery(channel)}

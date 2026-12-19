@@ -1,16 +1,27 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { api } from '../../../lib/api';
 
 const RECENT_EVENTS_KEY = 'eventiq_recent_events';
 const MAX_RECENT_EVENTS = 3;
-const MAX_SELECTED_EVENTS = 3;
 
-const normalizeStatus = (status) => {
-  const s = String(status || '').toLowerCase();
+const ENDED_STATUSES = ['ended', 'completed', 'finished', 'archived', 'past', 'cancelled', 'canceled'];
+
+/** An event is ended by status OR by its end time having passed. */
+export const isEventEnded = (event, now = Date.now()) => {
+  if (!event) return false;
+  if (ENDED_STATUSES.includes(String(event.status || '').toLowerCase())) return true;
+  const endsAt = event.ends_at ?? event.endsAt ?? event.end_datetime ?? event.endDatetime ?? event.end ?? null;
+  if (!endsAt) return false;
+  const endTime = new Date(endsAt).getTime();
+  return Number.isFinite(endTime) && endTime <= now;
+};
+
+const normalizeStatus = (e) => {
+  if (isEventEnded(e)) return 'ended';
+  const s = String(e.status || '').toLowerCase();
   if (['active', 'live', 'published', 'ongoing', 'running'].includes(s)) return 'active';
   if (['upcoming', 'scheduled', 'draft'].includes(s)) return 'upcoming';
-  if (['ended', 'completed', 'finished', 'archived', 'past', 'cancelled', 'canceled'].includes(s)) return 'ended';
   return 'unknown';
 };
 
@@ -18,7 +29,7 @@ const normalizeEvent = (e) => ({
   id: e.id,
   name: e.name || e.title || `Event #${e.id}`,
   date: e.date || (e.starts_at ? String(e.starts_at).slice(0, 10) : e.start_datetime ? String(e.start_datetime).slice(0, 10) : ''),
-  status: normalizeStatus(e.status),
+  status: normalizeStatus(e),
 });
 
 const sortEvents = (list) => {
@@ -43,10 +54,32 @@ const addRecentEvent = (eventId) => {
   const recent = getRecentEvents().map(String);
   const filtered = recent.filter((id) => id !== String(eventId));
   const updated = [String(eventId), ...filtered].slice(0, MAX_RECENT_EVENTS);
-  localStorage.setItem(RECENT_EVENTS_KEY, JSON.stringify(updated));
+  try {
+    localStorage.setItem(RECENT_EVENTS_KEY, JSON.stringify(updated));
+  } catch {
+    // Recent list is a nicety; never block selection on storage.
+  }
 };
 
-const EventSelector = ({ compact = false, showLabel = true, selectedEventIds: controlledSelectedEventIds, onSelect }) => {
+/**
+ * Single-event selector for the check-in desk.
+ *
+ * Controlled by `selectedEventId` (the URL's ?eventId=): the selection
+ * is derived from the prop on every render, so back/forward navigation
+ * and tab links are always reflected. Selecting an event REPLACES the
+ * selection and closes the dropdown — it never accumulates ids (the
+ * old multi-select produced corrupt ?eventId=1,2 URLs and locked the
+ * desk after 3 picks). onSelect receives one id string, or null when
+ * cleared.
+ */
+const EventSelector = ({
+  compact = false,
+  showLabel = true,
+  selectedEventId,
+  // Legacy prop name: tolerate it by taking the first id only.
+  selectedEventIds: legacySelectedEventIds,
+  onSelect,
+}) => {
   const navigate = useNavigate();
   const location = useLocation();
   const [events, setEvents] = useState([]);
@@ -55,13 +88,16 @@ const EventSelector = ({ compact = false, showLabel = true, selectedEventIds: co
   const [isOpen, setIsOpen] = useState(false);
   const [recentEventIds, setRecentEventIds] = useState([]);
   const [reloadKey, setReloadKey] = useState(0);
-  const [selectedEventIds, setSelectedEventIds] = useState(() => {
-    if (controlledSelectedEventIds != null && controlledSelectedEventIds !== '') {
-      return controlledSelectedEventIds.split(',').filter(Boolean).map(Number) || [];
-    }
-    return [];
-  });
-  const listboxRef = useRef(null);
+  const [uncontrolledId, setUncontrolledId] = useState(null);
+
+  const controlledRaw = selectedEventId !== undefined ? selectedEventId : legacySelectedEventIds;
+  const isControlled = controlledRaw !== undefined;
+  const selectedId = isControlled
+    ? (controlledRaw == null || controlledRaw === ''
+      ? null
+      : String(controlledRaw).split(',')[0].trim() || null)
+    : uncontrolledId;
+  const selectedEvent = events.find((e) => String(e.id) === String(selectedId)) || null;
 
   useEffect(() => {
     let cancelled = false;
@@ -89,34 +125,27 @@ const EventSelector = ({ compact = false, showLabel = true, selectedEventIds: co
     return () => { cancelled = true; };
   }, [reloadKey]);
 
-  const selectedEventIdsState = controlledSelectedEventIds != null && controlledSelectedEventIds !== '' ? controlledSelectedEventIds.split(',').filter(Boolean).map(Number) : selectedEventIds;
-  const selectedEvents = events.filter((e) => selectedEventIdsState.includes(e.id));
-  const remainingEvents = events.filter((e) => !selectedEventIdsState.includes(e.id));
-
-  const handleSelect = (eventId) => {
-    if (selectedEventIdsState.length >= MAX_SELECTED_EVENTS && !selectedEventIdsState.includes(eventId)) {
-      return; // Max 3 events selected, ignore new selection
-    }
-
-    let newSelectedIds;
-    if (selectedEventIdsState.includes(eventId)) {
-      newSelectedIds = selectedEventIdsState.filter((id) => id !== eventId);
-    } else {
-      newSelectedIds = [...selectedEventIdsState, eventId];
-    }
-
-    setSelectedEventIds(newSelectedIds);
-    addRecentEvent(eventId);
-
+  const applySelection = (id) => {
+    const nextId = id == null ? null : String(id);
+    if (!isControlled) setUncontrolledId(nextId);
+    if (nextId) addRecentEvent(nextId);
+    setIsOpen(false);
     if (onSelect) {
-      onSelect(newSelectedIds.join(','));
+      onSelect(nextId);
       return;
     }
-
-    const base = location.pathname.split('?')[0];
     const params = new URLSearchParams(location.search);
-    params.set('eventIds', newSelectedIds.join(','));
-    navigate(`${base}?${params.toString()}`);
+    if (nextId) params.set('eventId', nextId);
+    else params.delete('eventId');
+    params.delete('eventIds');
+    const qs = params.toString();
+    navigate(`${location.pathname}${qs ? `?${qs}` : ''}`);
+  };
+
+  // Clicking the selected event again clears it; any other event
+  // replaces the selection. Either way the dropdown closes.
+  const handleSelect = (eventId) => {
+    applySelection(String(eventId) === String(selectedId) ? null : eventId);
   };
 
   const retry = () => setReloadKey((k) => k + 1);
@@ -143,27 +172,51 @@ const EventSelector = ({ compact = false, showLabel = true, selectedEventIds: co
     ? 'Loading events…'
     : error
       ? 'Events unavailable'
-      : selectedEvents.length > 0 ? `${selectedEvents.length} events selected` : 'Select Event';
+      : selectedEvent
+        ? selectedEvent.name
+        : selectedId
+          ? 'Event not found'
+          : 'Select Event';
+
+  const renderEventRow = (event, { recent = false } = {}) => {
+    const isSelected = String(event.id) === String(selectedId);
+    return (
+      <button
+        key={`${recent ? 'recent-' : ''}${event.id}`}
+        type="button"
+        role="option"
+        aria-selected={isSelected}
+        onClick={() => handleSelect(event.id)}
+        className={`w-full flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50 transition-colors text-left ${
+          isSelected ? 'bg-indigo-50' : ''
+        }`}
+      >
+        {recent
+          ? <span className="text-sm">🕐</span>
+          : <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${getStatusColor(event.status)}`} />}
+        <div className="flex-1 min-w-0">
+          <div className="text-sm font-medium text-slate-800 truncate">{event.name}</div>
+          <div className="text-xs text-slate-500">
+            {[event.date, getStatusLabel(event.status)].filter(Boolean).join(' · ')}
+          </div>
+        </div>
+        {isSelected && <span className="text-indigo-600 text-sm font-bold" aria-hidden="true">✓</span>}
+      </button>
+    );
+  };
 
   if (compact) {
-    const disabled = selectedEventIdsState.length >= MAX_SELECTED_EVENTS;
-
     return (
       <div className="relative">
         <button
           type="button"
-          
+          aria-haspopup="listbox"
+          aria-expanded={isOpen}
           onClick={() => setIsOpen((open) => !open)}
-          className={`flex items-center gap-2 px-3 py-1.5 bg-white border border-slate-200 rounded-lg shadow-sm hover:bg-slate-50 transition-colors ${
-            disabled ? 'opacity-50 cursor-not-allowed' : ''
-          }`}
-          disabled={disabled}
+          className="flex items-center gap-2 px-3 py-1.5 bg-white border border-slate-200 rounded-lg shadow-sm hover:bg-slate-50 transition-colors"
         >
-          <span
-            className={`w-2 h-2 rounded-full ${selectedEvents.length > 0 ? getStatusColor(selectedEvents[0].status) : 'bg-slate-300'}`
-          }
-          />
-          <span className="text-sm font-medium text-slate-700 truncate max-w-[150px]">
+          <span className={`w-2 h-2 rounded-full ${selectedEvent ? getStatusColor(selectedEvent.status) : 'bg-slate-300'}`} />
+          <span className="text-sm font-medium text-slate-700 truncate max-w-[180px]">
             {buttonLabel}
           </span>
           <svg className={`w-4 h-4 text-slate-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -173,24 +226,14 @@ const EventSelector = ({ compact = false, showLabel = true, selectedEventIds: co
 
         {isOpen && (
           <>
-            <div className="fixed inset-0 z-10" onClick={() => setIsOpen(false)} />
+            <div className="fixed inset-0 z-10" onClick={() => setIsOpen(false)} aria-hidden="true" />
             <div
               role="listbox"
+              aria-label="Select event"
               id="event-selector-listbox"
               className="absolute right-0 z-20 mt-2 w-72 rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden"
               onKeyDown={(e) => {
-                if (e.key === 'ArrowDown') {
-                  e.preventDefault();
-                  const nextIndex = Math.min(listboxRef.current?.children?.length || 0, 0) + 1;
-                  // TODO: move focus to next option
-                }
-                if (e.key === 'ArrowUp') {
-                  e.preventDefault();
-                  // TODO: move focus to previous option
-                }
-                if (e.key === 'Escape') {
-                  setIsOpen(false);
-                }
+                if (e.key === 'Escape') setIsOpen(false);
               }}
             >
               {loading && (
@@ -210,6 +253,15 @@ const EventSelector = ({ compact = false, showLabel = true, selectedEventIds: co
               )}
               {!loading && !error && (
                 <>
+                  {selectedId && (
+                    <button
+                      type="button"
+                      onClick={() => applySelection(null)}
+                      className="w-full px-4 py-2.5 text-left text-sm font-medium text-slate-500 hover:bg-slate-50 border-b border-slate-100"
+                    >
+                      Clear selection (no event)
+                    </button>
+                  )}
                   {recentEventIds.length > 0 && (
                     <>
                       <div className="p-2 border-b border-slate-100">
@@ -218,29 +270,7 @@ const EventSelector = ({ compact = false, showLabel = true, selectedEventIds: co
                       <div>
                         {recentEventIds.map((eventId) => {
                           const event = events.find((e) => String(e.id) === eventId);
-                          if (!event) return null;
-                          return (
-                            <button
-                              key={`recent-${event.id}`}
-                              type="button"
-                              onClick={() => handleSelect(event.id)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault();
-                                  handleSelect(event.id);
-                                }
-                              }}
-                              className={`w-full flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50 transition-colors text-left ${
-                                String(event.id) === String(selectedEventIdsState[0]) ? 'bg-indigo-50' : ''
-                              }`}
-                            >
-                              <span className="text-sm">🕐</span>
-                              <div className="flex-1 min-w-0">
-                                <div className="text-sm font-medium text-slate-800 truncate">{event.name}</div>
-                                <div className="text-xs text-slate-500">{event.date}</div>
-                              </div>
-                            </button>
-                          );
+                          return event ? renderEventRow(event, { recent: true }) : null;
                         })}
                       </div>
                       <div className="border-t border-slate-100" />
@@ -250,42 +280,10 @@ const EventSelector = ({ compact = false, showLabel = true, selectedEventIds: co
                     <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider px-2">All Events</span>
                   </div>
                   <div className="max-h-64 overflow-y-auto">
-                    {remainingEvents.length === 0 && (
+                    {events.length === 0 && (
                       <div className="p-4 text-sm text-slate-500">No events available.</div>
                     )}
-                    {remainingEvents.map((event) => {
-                      const isSelected = selectedEventIdsState.includes(event.id);
-                      const disabled = selectedEventIdsState.length >= MAX_SELECTED_EVENTS && !isSelected;
-                      return (
-                        <button
-                          key={event.id}
-                          type="button"
-                          role="option"
-                          onClick={() => handleSelect(event.id)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              if (!disabled) handleSelect(event.id);
-                            }
-                          }}
-                          className={`w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-50 transition-colors text-left ${
-                            isSelected ? 'bg-indigo-50' : ''
-                          }`}
-                          disabled={disabled}
-                        >
-                          <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${getStatusColor(event.status)}`} />
-                          <div className="flex-1 min-w-0">
-                            <div className="text-sm font-medium text-slate-800 truncate">{event.name}</div>
-                            <div className="text-xs text-slate-500">{event.date}</div>
-                          </div>
-                          {disabled && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-500">
-                              Max 3 events
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
+                    {events.map((event) => renderEventRow(event))}
                   </div>
                 </>
               )}
@@ -299,19 +297,16 @@ const EventSelector = ({ compact = false, showLabel = true, selectedEventIds: co
   return (
     <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
       {showLabel && (
-        <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-3">
-          Current Events
+        <label htmlFor="event-selector-select" className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-3">
+          Current Event
         </label>
       )}
       <div className="flex items-center gap-3">
         <div className="flex-1">
           <select
-            value={selectedEventIdsState.length > 0 ? selectedEventIdsState.join(',') : ''}
-            onChange={(e) => {
-              const ids = e.target.value.split(',').filter(Boolean).map(Number);
-              setSelectedEventIds(ids);
-              if (onSelect) onSelect(e.target.value);
-            }}
+            id="event-selector-select"
+            value={selectedEvent ? String(selectedEvent.id) : ''}
+            onChange={(e) => applySelection(e.target.value || null)}
             disabled={loading || Boolean(error)}
             className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent disabled:bg-slate-50 disabled:text-slate-500"
           >
@@ -319,20 +314,12 @@ const EventSelector = ({ compact = false, showLabel = true, selectedEventIds: co
             {!loading && error && <option value="">Failed to load events</option>}
             {!loading && !error && (
               <>
-                <option value="">Select events...</option>
-                {events.map((event) => {
-                  const isSelected = selectedEventIdsState.includes(event.id);
-                  const disabled = selectedEventIdsState.length >= MAX_SELECTED_EVENTS && !isSelected;
-                  return (
-                    <option
-                      key={event.id}
-                      value={event.id}
-                      disabled={disabled}
-                    >
-                      {event.name} ({event.date}) {disabled && '—'}
-                    </option>
-                  );
-                })}
+                <option value="">Select event...</option>
+                {events.map((event) => (
+                  <option key={event.id} value={event.id}>
+                    {event.name} ({event.date}) — {getStatusLabel(event.status)}
+                  </option>
+                ))}
               </>
             )}
           </select>
@@ -346,13 +333,13 @@ const EventSelector = ({ compact = false, showLabel = true, selectedEventIds: co
             Retry
           </button>
         )}
-        {selectedEvents.length > 0 && !error && (
+        {selectedEvent && !error && (
           <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-            selectedEvents[0].status === 'active' ? 'bg-emerald-100 text-emerald-700' :
-            selectedEvents[0].status === 'upcoming' ? 'bg-amber-100 text-amber-700' :
+            selectedEvent.status === 'active' ? 'bg-emerald-100 text-emerald-700' :
+            selectedEvent.status === 'upcoming' ? 'bg-amber-100 text-amber-700' :
             'bg-slate-100 text-slate-600'
           }`}>
-            {selectedEvents.length === 1 ? getStatusLabel(selectedEvents[0].status) : `${selectedEvents.length} events selected`}
+            {getStatusLabel(selectedEvent.status)}
           </span>
         )}
       </div>

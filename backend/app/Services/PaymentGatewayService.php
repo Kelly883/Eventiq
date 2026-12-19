@@ -149,11 +149,19 @@ class PaymentGatewayService
      *   recipient step). See App\Features\Payment\Models\OrganizerPayoutMethod
      *   for where these are stored per-organizer.
      */
-    public function initiatePayout(string $gateway, float $amount, array $bankDetails, string $narration = 'Payout'): array
+    public function initiatePayout(string $gateway, float $amount, array $bankDetails, string $narration = 'Payout', ?string $reference = null): array
     {
-        $reference = 'pay_' . Str::uuid();
+        // Deterministic reference supplied by the caller (persisted
+        // before the attempt) so retries reconcile instead of paying
+        // twice. Random only for legacy callers without one.
+        $reference = $reference ?: 'pay_' . Str::uuid();
 
         return $this->resolveGateway($gateway)->transfer($amount, $bankDetails, $narration, $reference);
+    }
+
+    public function resolveBankAccount(string $gateway, string $accountNumber, string $bankCode): array
+    {
+        return $this->resolveGateway($gateway)->resolveBankAccount($accountNumber, $bankCode);
     }
 
     public function checkTransferStatus(string $gateway, string $transferReference): array

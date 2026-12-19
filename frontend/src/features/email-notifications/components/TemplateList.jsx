@@ -1,23 +1,15 @@
 import React from 'react';
 
 const TemplateList = ({ templates, selectedTemplate, onSelect, searchQuery, onSearchChange }) => {
-  const filteredTemplates = React.useMemo(() => {
-    if (!templates) return [];
-    if (!searchQuery?.trim()) return templates;
-    const query = searchQuery.toLowerCase();
-    return templates.filter(
-      (t) =>
-        t.name?.toLowerCase().includes(query) ||
-        t.key?.toLowerCase().includes(query) ||
-        t.subject?.toLowerCase().includes(query)
-    );
-  }, [templates, searchQuery]);
+  // Rows are server-filtered/paginated (filter[search]); do not re-filter
+  // client-side or page counts and matches disagree with the backend.
+  const filteredTemplates = templates ?? [];
 
   return (
     <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
       <div className="p-4 border-b border-slate-100">
         <h2 className="font-semibold text-slate-800">Templates</h2>
-        <p className="text-xs text-slate-500 mt-0.5">{filteredTemplates.length} of {templates?.length || 0} templates</p>
+        <p className="text-xs text-slate-500 mt-0.5">{filteredTemplates.length} templates on this page</p>
       </div>
       <div className="p-3 border-b border-slate-100">
         <div className="relative">
@@ -57,11 +49,11 @@ const TemplateList = ({ templates, selectedTemplate, onSelect, searchQuery, onSe
               <div className="text-xs text-slate-500 mt-0.5">{template.subject}</div>
               <div className="flex items-center gap-2 mt-2 flex-wrap">
                 <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
-                  template.status === 'active'
+                  template.isActive
                     ? 'bg-emerald-100 text-emerald-700'
                     : 'bg-slate-100 text-slate-600'
                 }`}>
-                  {template.status === 'active' ? 'Active' : 'Draft'}
+                  {template.isActive ? 'Active' : 'Inactive'}
                 </span>
                 <span className="text-[10px] text-slate-400">{template.key}</span>
                 {template.createdAt && (

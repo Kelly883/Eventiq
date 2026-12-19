@@ -1,8 +1,8 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { LoadingSpinner } from '../../common';
-import { refundApiError, requestRefund } from '../services/refundService';
+import { getTicketForRefund, refundApiError, requestRefund } from '../services/refundService';
 
 const UserRefundRequestPage = () => {
   const { ticketId } = useParams();
@@ -14,6 +14,34 @@ const UserRefundRequestPage = () => {
   const [error, setError] = useState(null);
   // One idempotency key per form session: a retried submit replays the
   // original request server-side instead of creating a duplicate.
+  // Ownership/eligibility prefetch: the form is only shown for a ticket
+  // the user owns (403 other owner, 404 unknown) that is refund-eligible.
+  const [prefetch, setPrefetch] = useState({ state: ticketId ? 'loading' : 'missing', info: null, message: null });
+  useEffect(() => {
+    if (!ticketId) { setPrefetch({ state: 'missing', info: null, message: null }); return undefined; }
+    let cancelled = false;
+    setPrefetch({ state: 'loading', info: null, message: null });
+    getTicketForRefund(ticketId)
+      .then((info) => {
+        if (cancelled) return;
+        setPrefetch({
+          state: info.eligible === false ? 'ineligible' : 'ready',
+          info,
+          message: info.eligibilityReason,
+        });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        const status = err?.response?.status;
+        setPrefetch({
+          state: status === 403 ? 'forbidden' : status === 404 ? 'not-found' : 'error',
+          info: null,
+          message: refundApiError(err, 'Failed to load this ticket. Please try again.'),
+        });
+      });
+    return () => { cancelled = true; };
+  }, [ticketId]);
+
   const idempotencyKey = useRef(
     globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `refund-${Date.now()}-${Math.random()}`,
   );
@@ -51,14 +79,62 @@ const UserRefundRequestPage = () => {
     }
   };
 
-  if (loading) return <LoadingSpinner message="Loading ticket information..." />;
-  if (!ticketId) return <div className="p-6">Please select a ticket from My Tickets.</div>;
+  if (loading || prefetch.state === 'loading') return <LoadingSpinner message="Loading ticket information..." />;
+
+  const backLink = (
+    <Link to={ticketId ? `/my-tickets/${ticketId}` : '/my-tickets'} className="text-sm font-medium text-indigo-600 hover:text-indigo-800">
+      ← Back to {ticketId ? 'ticket' : 'My Tickets'}
+    </Link>
+  );
+
+  if (prefetch.state !== 'ready') {
+    const heading = {
+      missing: 'No ticket selected',
+      'not-found': 'Ticket not found',
+      forbidden: 'Not your ticket',
+      ineligible: 'Refund not available for this ticket',
+      error: 'Could not load this ticket',
+    }[prefetch.state] ?? 'Refund unavailable';
+    const detail = prefetch.state === 'missing'
+      ? 'Please select a ticket from My Tickets to request a refund.'
+      : prefetch.state === 'not-found'
+        ? 'We could not find that ticket. Please check the link, or select your ticket from My Tickets.'
+        : prefetch.state === 'forbidden'
+          ? 'You can only request refunds for tickets you own. Please select your ticket from My Tickets.'
+          : prefetch.message || 'This ticket is not eligible for a refund.';
+    return (
+      <div className="mx-auto max-w-2xl p-6">
+        {backLink}
+        <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-5" role="alert">
+          <h1 className="text-lg font-bold text-slate-900">{heading}</h1>
+          <p className="mt-1 text-sm text-slate-600">{detail}</p>
+          {prefetch.info?.reference && (
+            <p className="mt-2 text-sm text-slate-500">Ticket reference: {prefetch.info.reference}</p>
+          )}
+          {prefetch.info?.latestRefundRequestId && (
+            <p className="mt-3">
+              <Link
+                to={`/my-tickets/${ticketId}/refund-status?refundRequestId=${encodeURIComponent(prefetch.info.latestRefundRequestId)}`}
+                className="text-sm font-medium text-indigo-600 underline"
+              >
+                View refund status
+              </Link>
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-2xl p-6">
       <div className="mb-6 border-b border-slate-200 pb-4">
-        <h1 className="text-2xl font-bold text-slate-900">Request a Refund</h1>
-        <p className="text-sm text-slate-500">Request money back for ticket #{ticketId}.</p>
+        {backLink}
+        <h1 className="mt-2 text-2xl font-bold text-slate-900">Request a Refund</h1>
+        <p className="text-sm text-slate-500">
+          Request money back for ticket {prefetch.info?.reference ?? `#${ticketId}`}
+          {prefetch.info?.eventTitle ? ` — ${prefetch.info.eventTitle}` : ''}.
+        </p>
       </div>
 
       {error && (

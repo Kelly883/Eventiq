@@ -23,7 +23,7 @@ class SendPaymentConfirmationJob implements ShouldQueue
     public function handle(TicketDeliveryService $deliveryService): void
     {
         $order = Order::query()
-            ->with(['user:id,email', 'event:id,title'])
+            ->with(['user:id,email,name', 'event:id,title'])
             ->find($this->orderId);
 
         if (! $order || ! $order->user?->email) {
@@ -42,7 +42,7 @@ class SendPaymentConfirmationJob implements ShouldQueue
             'order_confirmation',
             'Order confirmed',
             'Your order for ' . ($order->event->title ?? 'your event') . ' is confirmed.',
-            ['order_id' => $order->id, 'event_id' => $order->event_id, 'url' => '/my-tickets'],
+            ['order_id' => $order->id, 'event_id' => $order->event_id, 'event_title' => $order->event->title ?? null, 'url' => '/my-tickets'],
             dedupeKey: 'order_confirmation:' . $order->id,
             category: 'ticket_updates',
         );
@@ -57,6 +57,14 @@ class SendPaymentConfirmationJob implements ShouldQueue
             'to' => $order->user->email,
             'subject' => 'Payment confirmed for ' . ($order->event->title ?? 'your event'),
             'body' => 'Your payment has been confirmed and your order is now complete.',
+            'template_type' => 'order_confirmation',
+            'template_variables' => [
+                'user.name' => $order->user->name ?? '',
+                'user.email' => $order->user->email,
+                'event.title' => $order->event->title ?? '',
+                'order.id' => (string) $order->id,
+                'order.total' => strtoupper((string) ($order->currency ?: 'NGN')) . ' ' . number_format((float) $order->total_amount, 2),
+            ],
         ]);
     }
 }

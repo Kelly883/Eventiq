@@ -9,21 +9,29 @@ class PushNotificationTemplateResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
+        $t = $this->resource;
+
         return [
-            'id' => $this->resource->id,
-            'name' => $this->resource->name,
-            'type' => $this->resource->type,
-            'title' => $this->resource->title,
-            'body' => $this->resource->body,
-            'variables' => $this->resource->variables ?? [],
-            'isActive' => (bool) $this->resource->is_active,
-            'priority' => $this->resource->priority,
-            'badge' => $this->resource->badge,
-            'sound' => $this->resource->sound,
-            'clickAction' => $this->resource->click_action,
-            'collapseKey' => $this->resource->collapse_key,
-            'createdAt' => $this->resource->created_at,
-            'updatedAt' => $this->resource->updated_at,
+            'id' => $t->id,
+            'name' => $t->name,
+            'type' => $t->type,
+            'title' => $t->title,
+            'body' => $t->body,
+            'variables' => $t->variables ?? [],
+            'isActive' => (bool) $t->is_active,
+            'is_active' => (bool) $t->is_active,
+            'status' => $t->is_active ? 'active' : 'draft',
+            'isSystemTemplate' => (bool) $t->is_system_template,
+            'is_system_template' => (bool) $t->is_system_template,
+            'priority' => $t->priority,
+            'badge' => $t->badge,
+            'sound' => $t->sound,
+            'clickAction' => $t->click_action,
+            'click_action' => $t->click_action,
+            'collapseKey' => $t->collapse_key,
+            'collapse_key' => $t->collapse_key,
+            'createdAt' => $t->created_at,
+            'updatedAt' => $t->updated_at,
         ];
     }
 }

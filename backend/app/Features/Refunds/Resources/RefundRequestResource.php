@@ -68,10 +68,21 @@ class RefundRequestResource extends JsonResource
             ])->values()),
             'ticket' => $this->whenLoaded('ticket', fn () => $this->ticket ? [
                 'id' => (string) $this->ticket->id,
+                'status' => $this->ticket->status,
                 'event' => $this->ticket->relationLoaded('event') && $this->ticket->event ? [
                     'id' => (int) $this->ticket->event->id,
                     'title' => $this->ticket->event->title,
                 ] : null,
+            ] : null),
+            'user' => $this->whenLoaded('user', fn () => $this->user ? [
+                'id' => $this->user->id,
+                'name' => $this->user->name,
+                'email' => $this->user->email,
+            ] : null),
+            'event' => $this->whenLoaded('event', fn () => $this->event ? [
+                'id' => (int) $this->event->id,
+                'title' => $this->event->title,
+                'startDatetime' => $this->event->start_datetime?->toISO8601String(),
             ] : null),
             'createdAt' => $this->created_at?->toIso8601String(),
             'updatedAt' => $this->updated_at?->toIso8601String(),

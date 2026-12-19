@@ -88,6 +88,14 @@ Schedule::command('payouts:generate-settlements')
     ->name('payouts:generate-settlements')
     ->withoutOverlapping();
 
+// Reconcile stale processing payouts (gateway polling; no transfer
+// webhooks) and auto-dispatch approved settlements when
+// PAYOUTS_AUTO_DISPATCH is enabled.
+Schedule::command('payouts:sweep')
+    ->everyFifteenMinutes()
+    ->name('payouts:sweep')
+    ->withoutOverlapping();
+
 // Event reminders for ticket holders (24h window, deduped per
 // user+event, so hourly runs never duplicate).
 Schedule::command('notifications:event-reminders --hours=24')
@@ -100,4 +108,11 @@ Schedule::command('notifications:event-reminders --hours=24')
 Schedule::command('favorites:prune-orphans')
     ->dailyAt('03:30')
     ->name('favorites:prune-orphans')
+    ->withoutOverlapping();
+
+// Ticket delivery retry sweep: due pending/failed DeliveryEvents
+// (attempts remaining) are re-dispatched; blocked tickets skipped.
+Schedule::job(new \App\Features\Delivery\Jobs\RetryFailedDeliveryJob())
+    ->everyFiveMinutes()
+    ->name('delivery:retry-failed')
     ->withoutOverlapping();

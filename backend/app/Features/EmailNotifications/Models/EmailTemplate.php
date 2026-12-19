@@ -28,6 +28,19 @@ class EmailTemplate extends Model
         'preview_html',
     ];
 
+    protected static function booted(): void
+    {
+        // One active template per type: activating a template
+        // deactivates its siblings (DB partial unique index backstops).
+        static::saving(function (self $template) {
+            if ($template->is_active && ! $template->trashed()) {
+                static::query()->where('type', $template->type)
+                    ->where('is_active', true)->when($template->exists, fn ($q) => $q->where('id', '!=', $template->id))
+                    ->update(['is_active' => false]);
+            }
+        });
+    }
+
     protected $casts = [
         'is_active' => 'boolean',
         'is_system_template' => 'boolean',
@@ -47,44 +60,42 @@ class EmailTemplate extends Model
 
     public function setHtmlBodyAttribute($value): void
     {
-        $this->attributes['html_body'] = $this->sanitizeHtmlBody($value);
+        $this->attributes['html_body'] = $value === null ? null : $this->sanitizeHtmlBody((string) $value);
+        // Preview is always the sanitized body: the admin preview can
+        // render it in a sandboxed iframe without a second code path.
+        $this->attributes['preview_html'] = $this->attributes['html_body'];
     }
 
     public function sanitizeHtmlBody(string $html): string
     {
-        if (class_exists(\Mews\Purifier\Purifier::class)) {
-            return app('purifier')->clean($html);
-        }
+        return \App\Features\EmailNotifications\Services\HtmlSanitizer::clean($html);
+    }
 
-        $html = preg_replace('/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/is', '', $html);
-        $html = preg_replace('/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/is', '', $html);
-        $html = preg_replace('/<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/is', '', $html);
-        $html = preg_replace('/<embed\b[^<]*(?:(?!<\/embed>)<[^<]*)*<\/embed>/is', '', $html);
+    /**
+     * Render subject + HTML body separately with single-pass,
+     * escaped substitution. Missing variables render empty.
+     *
+     * @return array{subject: string, html: string, missing: array<int,string>}
+     */
+    public function renderParts(array $data = []): array
+    {
+        $subject = \App\Features\EmailNotifications\Services\TemplateRenderer::render(
+            (string) $this->subject, $data, escapeHtml: false);
+        $body = \App\Features\EmailNotifications\Services\TemplateRenderer::render(
+            (string) $this->html_body, $data, escapeHtml: true);
 
-        $html = preg_replace('/\s*on\w+\s*=\s*("|\')(?:\\\\\1|.)*?\1/is', '', $html);
-        $html = preg_replace('/\s*on\w+\s*=\s*[^\s>]+/is', '', $html);
-
-        $html = preg_replace('/<svg\b[^<]*(?:(?!<\/svg>)<[^<]*)*<\/svg>/is', '', $html);
-
-        $html = preg_replace('/\s(style|href|src)\s*=\s*("|\')(?:\\\\\2|.)*?\2/is', '', $html);
-
-        $allowedTags = '<a><abbr><acronym><b><blockquote><br><caption><cite><code><col><colgroup><dd><del><dfn><dl><dt><em><h1><h2><h3><h4><h5><h6><hr><i><img><ins><kbd><li><mark><ol><p><pre><q><s><samp><small><span><strike><strong><sub><sup><table><tbody><td><tfoot><th><thead><tr><u><ul><var>';
-        $html = strip_tags($html, $allowedTags);
-
-        return $html;
+        return [
+            'subject' => $subject['text'],
+            'html' => $body['text'],
+            'missing' => array_values(array_unique(array_merge($subject['missing'], $body['missing']))),
+        ];
     }
 
     public function render(array $data = []): string
     {
-        $subject = $this->subject;
-        $body = $this->html_body;
+        $parts = $this->renderParts($data);
 
-        foreach ($data as $key => $value) {
-            $subject = str_replace('{{' . $key . '}}', htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8'), $subject);
-            $body = str_replace('{{' . $key . '}}', htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8'), $body);
-        }
-
-        return $subject . "\n\n" . $body;
+        return $parts['subject'] . "\n\n" . $parts['html'];
     }
 
     public function validateVariables(): bool
@@ -94,7 +105,7 @@ class EmailTemplate extends Model
         }
 
         foreach ($this->variables as $variable) {
-            if (!preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/', $variable)) {
+            if (!preg_match('/^[a-zA-Z_][a-zA-Z0-9_.]*$/', $variable)) {
                 return false;
             }
         }

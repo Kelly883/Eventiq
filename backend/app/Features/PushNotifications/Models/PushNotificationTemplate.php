@@ -36,6 +36,17 @@ class PushNotificationTemplate extends Model
         'badge' => 'integer',
     ];
 
+    protected static function booted(): void
+    {
+        static::saving(function (self $template) {
+            if ($template->is_active && ! $template->trashed()) {
+                static::query()->where('type', $template->type)
+                    ->where('is_active', true)->when($template->exists, fn ($q) => $q->where('id', '!=', $template->id))
+                    ->update(['is_active' => false]);
+            }
+        });
+    }
+
     public static function newFactory()
     {
         return \Database\Factories\PushNotificationTemplateFactory::new();

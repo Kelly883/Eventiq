@@ -61,7 +61,9 @@ class CheckInController extends Controller
         $ticketId = null;
         $decryptedSuccess = false;
 
-        // 2. Cryptographic verification is mandatory: only signed QR payloads are accepted.
+        // Signed QR payloads are verified cryptographically; a manual
+        // human code (TCK-/TKT-, any case) resolves through the shared
+        // check-in service instead of being rejected outright.
         if (str_starts_with($ticketCode, 'ey') || strlen($ticketCode) > 60) {
             try {
                 $decryptedRaw = Crypt::decryptString($ticketCode);
@@ -69,10 +71,9 @@ class CheckInController extends Controller
 
                 if ($payload && isset($payload['ticket_id'])) {
                     $ticketId = $payload['ticket_id'];
-                    $eventId = $payload['event_id'] ?? $eventId;
+                    $payloadEventId = $payload['event_id'] ?? $eventId;
 
-                    // Verify HMAC signature
-                    $expectedSignature = hash_hmac('sha256', "{$eventId}-{$ticketId}", config('app.key'));
+                    $expectedSignature = hash_hmac('sha256', "{$payloadEventId}-{$ticketId}", config('app.key'));
                     if (hash_equals($expectedSignature, $payload['signature'] ?? '')) {
                         $decryptedSuccess = true;
                     } else {
@@ -87,73 +88,85 @@ class CheckInController extends Controller
             } catch (\Exception $e) {
                 Log::error("QR validation general exception: " . $e->getMessage());
             }
+
+            if (!$decryptedSuccess || !$ticketId) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Invalid ticket code. A valid signed QR code is required.',
+                ], 422);
+            }
+        } else {
+            $resolved = app(\App\Features\CheckIn\Services\CheckInService::class)->resolveTicket($ticketCode);
+            if (!$resolved) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Ticket not found or invalid.',
+                ], 404);
+            }
+            $ticketId = $resolved->id;
         }
 
-        if (!$decryptedSuccess || !$ticketId) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Invalid ticket code. A valid signed QR code is required.',
-            ], 422);
+        // Shared gates: fraud hold, selected-event match, ended,
+        // conditional duplicate guard, check_ins + audit rows.
+        $outcome = app(\App\Features\CheckIn\Services\CheckInService::class)->checkIn(
+            (string) $ticketId,
+            $request->user(),
+            [
+                'selected_event_id' => $eventId,
+                'scanned_at' => $scannedAt,
+                'client_mutation_id' => $clientMutationId,
+                'method' => $decryptedSuccess ? 'venue_qr' : 'venue_manual_code',
+            ]
+        );
+
+        $ticket = $outcome['ticket'];
+        switch ($outcome['outcome']) {
+            case 'checked_in':
+                break;
+            case 'not_found':
+                return response()->json(['success' => false, 'message' => 'Ticket not found or invalid.'], 404);
+            case 'forbidden':
+                return response()->json(['success' => false, 'message' => 'You are not authorized to check in tickets for this event.'], 403);
+            case 'duplicate':
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Ticket already checked in.',
+                    'ticket_id' => $ticket?->id,
+                    'checked_in_at' => $ticket?->checked_in_at,
+                    'is_duplicate' => true,
+                    'reason' => 'already_checked_in',
+                ], 422);
+            case 'fraud_held':
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Ticket blocked due to fraud investigation.',
+                    'ticket_id' => $ticket?->id,
+                    'reason' => 'fraud_held',
+                ], 403);
+            case 'event_mismatch':
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Ticket does not belong to the selected event.',
+                    'ticket_id' => $ticket?->id,
+                    'reason' => 'event_mismatch',
+                ], 422);
+            case 'event_ended':
+                return response()->json([
+                    'success' => false,
+                    'message' => 'This event has ended.',
+                    'ticket_id' => $ticket?->id,
+                    'reason' => 'event_ended',
+                ], 422);
+            default:
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Ticket cannot be checked in.',
+                    'ticket_id' => $ticket?->id,
+                    'reason' => 'invalid_status',
+                ], 422);
         }
 
-        // 3. Look up ticket by verified payload only — no raw-code or ID enumeration fallback.
-        $ticket = Ticket::find($ticketId);
-
-        if (!$ticket) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Ticket not found or invalid.',
-            ], 404);
-        }
-
-        $user = $request->user();
-        $event = \App\Models\Event::find($ticket->event_id);
-        if (!$event || !$this->checkInPolicy->canAccessEvent($user, $event)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'You are not authorized to check in tickets for this event.',
-            ], 403);
-        }
-
-        // 4. Double check ticket hasn't been checked in yet by another client
-        if ($ticket->checked_in) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Ticket already checked in.',
-                'checked_in_at' => $ticket->checked_in_at,
-            ], 422);
-        }
-
-        // 4a. Application-level duplicate-scan guard: prevent multiple
-        // successful check-in records for the same ticket at the DB level.
-        $alreadyCheckedIn = CheckIn::where('ticket_id', $ticket->id)
-            ->where('status', 'checked_in')
-            ->exists();
-
-        if ($alreadyCheckedIn) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Ticket already checked in.',
-                'ticket_id' => $ticket->id,
-                'is_duplicate' => true,
-            ], 422);
-        }
-
-        // 5. Update Ticket check-in state
-        $ticket->checked_in = true;
-        $ticket->checked_in_at = $scannedAt ?: now();
-        $ticket->save();
-
-        // 6. Record persistent CheckIn event
-        $checkIn = new CheckIn();
-        $checkIn->ticket_id = $ticket->id;
-        $checkIn->user_id = $ticket->user_id ?? null;
-        $checkIn->event_id = $ticket->event_id ?? null;
-        $checkIn->scanned_by = auth()->id();
-        $checkIn->status = 'checked_in';
-        $checkIn->checked_in_at = $scannedAt ?: now();
-        $checkIn->client_mutation_id = $clientMutationId;
-        $checkIn->save();
+        $checkIn = $outcome['check_in'];
 
         // 7. Real-time Broadcasting grouped under specific event.{id}.stats channels
         try {

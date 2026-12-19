@@ -1,0 +1,53 @@
+import React from 'react';
+import { Link } from 'react-router-dom';
+
+/**
+ * Event context banner for check-in sub-pages: shows the event's real
+ * name (never "Event #id"), a distinct not-found state for invalid
+ * ids, and the no-event warning. `venue` is a useVenueEvent result.
+ */
+const EventContextBanner = ({ eventId, venue, actionLabel, noEventLabel }) => {
+  if (!eventId) {
+    return (
+      <div className="px-4 py-3 bg-amber-50 border border-amber-100 rounded-xl text-sm text-amber-800 mb-4">
+        ⚠️ No event selected — {noEventLabel}
+      </div>
+    );
+  }
+
+  if (venue.notFound) {
+    return (
+      <div className="px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-800 mb-4" role="alert">
+        <p className="font-semibold">Event not found</p>
+        <p className="mt-1">
+          This event doesn&apos;t exist or you don&apos;t have access to it. It may have been
+          deleted, or the link is incorrect.
+        </p>
+        <Link to="/venue/events" className="inline-block mt-2 font-semibold underline">
+          Choose one of your events →
+        </Link>
+      </div>
+    );
+  }
+
+  if (venue.error) {
+    return (
+      <div className="px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-800 mb-4" role="alert">
+        {venue.error}{' '}
+        <button type="button" onClick={() => venue.refetch()} className="font-semibold underline">
+          Try again
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-2 px-4 py-2 bg-indigo-50 border border-indigo-100 rounded-xl text-sm text-indigo-800 mb-4">
+      <span className="h-2 w-2 bg-emerald-500 rounded-full animate-pulse" />
+      {actionLabel}:{' '}
+      <span className="font-bold">{venue.loading ? 'Loading event…' : venue.eventName || 'Selected event'}</span>
+    </div>
+  );
+};
+
+export default EventContextBanner;

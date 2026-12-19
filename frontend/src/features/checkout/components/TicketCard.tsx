@@ -15,6 +15,8 @@ interface Ticket {
   readonly eventVenue: string;
   readonly qrCodeData: string;
   readonly status: string;
+  /** Fraud-held tickets show the Held state with no usable QR. */
+  readonly fraudHeld?: boolean;
 }
 
 interface TicketTier {
@@ -129,18 +131,27 @@ const TicketCard: React.FC<TicketCardProps> = ({
       </div>
 
       <div className="mt-4 flex flex-col sm:flex-row items-center justify-between gap-3">
-        <QRCodeDisplay
-          data={ticket.qrCodeData}
-          size={150}
-          label={`Ticket ${ticket.id} QR code`}
-          lazy={lazyQr}
-        />
+        {ticket.fraudHeld ? (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3" role="status">
+            <p className="text-sm font-semibold text-amber-800">Held for review</p>
+            <p className="text-xs text-amber-700 mt-1">
+              QR disabled while a payment review completes.
+            </p>
+          </div>
+        ) : (
+          <QRCodeDisplay
+            data={ticket.qrCodeData}
+            size={150}
+            label={`Ticket ${ticket.id} QR code`}
+            lazy={lazyQr}
+          />
+        )}
 
         <div className="space-y-3 w-full sm:w-auto sm:space-y-0 sm:space-x-3">
           <button
             type="button"
             onClick={handleDownloadPdf}
-            disabled={pdfLoading}
+            disabled={pdfLoading || ticket.fraudHeld}
             className={`flex-1 px-4 py-2 rounded-md font-medium text-sm transition-colors ${
               pdfLoading
                 ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
@@ -153,7 +164,7 @@ const TicketCard: React.FC<TicketCardProps> = ({
           <button
             type="button"
             onClick={handleAddToWallet}
-            disabled={walletLoading}
+            disabled={walletLoading || ticket.fraudHeld}
             className={`flex-1 px-4 py-2 rounded-md font-medium text-sm transition-colors ${
               walletLoading
                 ? 'bg-slate-300 text-slate-500 cursor-not-allowed'

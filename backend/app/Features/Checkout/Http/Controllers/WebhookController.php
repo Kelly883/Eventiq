@@ -308,11 +308,10 @@ class WebhookController extends Controller
 
         $this->organizerNotificationService->notifyPaymentSuccess($order);
 
-        SendTicketDeliveryJob::dispatch('email', [
-            'to' => $order->user->email,
-            'subject' => 'Your tickets for ' . ($order->event->title ?? 'your event'),
-            'body' => 'Thanks for your purchase! Your tickets are ready - view them in your dashboard.',
-        ]);
+        // Ticket email respects email_ticket_updates; per-ticket
+        // DeliveryEvents recorded at fulfilment are marked by the job.
+        app(\App\Features\Delivery\Services\TicketResendService::class)
+            ->dispatchPurchaseEmail($order);
 
         return response()->json(['received' => true]);
     }

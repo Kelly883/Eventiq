@@ -22,8 +22,18 @@ export interface QueuedCheckIn {
 }
 
 export interface EnqueueScanResult {
-  status: 'queued' | 'duplicate' | 'already-checked-in';
+  /**
+   * admitted: server confirmed the check-in (online verdict).
+   * failed: server rejected it (invalid/held/already used...) — NOT admitted.
+   * queued: stored locally, no server verdict yet — NOT admitted.
+   */
+  status: 'admitted' | 'failed' | 'queued' | 'duplicate' | 'already-checked-in';
   message: string;
+}
+
+export interface SyncOutcome {
+  status: 'synced' | 'failed';
+  error?: string;
 }
 
 interface OfflineCheckInStoreState {
@@ -40,7 +50,7 @@ interface OfflineCheckInStoreState {
   // Actions
   setOnlineStatus: (isOnline: boolean) => void;
   enqueueScan: (ticketCode: string, eventId: number | string | null) => Promise<EnqueueScanResult>;
-  syncQueue: () => Promise<void>;
+  syncQueue: () => Promise<Record<string, SyncOutcome>>;
   syncTickets: () => Promise<void>;
   clearSyncedHistory: () => void;
   removeFailedScan: (id: string) => Promise<void>;
@@ -162,16 +172,55 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
           queue: [...state.queue, newScan],
         }));
 
-        // Try to run sync immediately if online
-        if (get().isOnline) {
-          get().syncQueue();
+        if (!get().isOnline) {
+          return {
+            status: 'queued' as const,
+            message: 'Queued offline — not admitted yet. It will sync when connection returns.',
+          };
         }
-        return { status: 'queued' as const, message: 'Queued for check-in.' };
+
+        // Online: await the server verdict before reporting anything.
+        // A scan is only "admitted" once the server confirms it; while
+        // it is merely queued the holder must not be waved through.
+        const deadline = Date.now() + 20000;
+        for (;;) {
+          const outcomes = await get().syncQueue();
+          const outcome = outcomes[newScan.id];
+          if (outcome?.status === 'synced') {
+            return { status: 'admitted' as const, message: 'Admitted — check-in confirmed by server.' };
+          }
+          if (outcome?.status === 'failed') {
+            return {
+              status: 'failed' as const,
+              message: outcome.error || 'Check-in rejected by server — not admitted.',
+            };
+          }
+          // Another sync may have settled it, or it is still queued
+          // (sync already running / network dropped mid-flight).
+          const settled = get().history.find((h) => h.id === newScan.id);
+          if (settled?.status === 'synced') {
+            return { status: 'admitted' as const, message: 'Admitted — check-in confirmed by server.' };
+          }
+          if (settled?.status === 'failed') {
+            return {
+              status: 'failed' as const,
+              message: settled.error || 'Check-in rejected by server — not admitted.',
+            };
+          }
+          if (!get().isOnline || Date.now() >= deadline) {
+            return {
+              status: 'queued' as const,
+              message: 'Queued — no server verdict yet, not admitted. Verify before admitting.',
+            };
+          }
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
       },
 
       syncQueue: async () => {
+        const outcomes: Record<string, SyncOutcome> = {};
         const { queue, isSyncing, isOnline } = get();
-        if (isSyncing || queue.length === 0 || !isOnline) return;
+        if (isSyncing || queue.length === 0 || !isOnline) return outcomes;
 
         set({ isSyncing: true });
 
@@ -222,7 +271,7 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
                 ),
                 isSyncing: false,
               }));
-              return;
+              return outcomes;
             }
             if (result && result.status === 'conflict') {
               throw Object.assign(new Error(result.error || 'Ticket already checked in'), {
@@ -248,6 +297,7 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
               status: 'synced' as const,
             };
 
+            outcomes[item.id] = { status: 'synced' };
             set((state) => ({
               queue: state.queue.filter((q) => q.id !== item.id),
               history: [completedItem, ...state.history].slice(0, 100), // keep last 100 scans in history
@@ -265,7 +315,7 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
                 ),
                 isSyncing: false,
               }));
-              return;
+              return outcomes;
             } else {
               // Severe application error (e.g., ticket invalid, expired, already scanned)
               // Update status to 'failed' and keep in history/queue with error so staff can inspect
@@ -282,6 +332,7 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
                 console.warn('Failed to delete from IndexedDB:', dbErr);
               }
 
+              outcomes[item.id] = { status: 'failed', error: failedItem.error };
               set((state) => ({
                 queue: state.queue.filter((q) => q.id !== item.id),
                 history: [failedItem, ...state.history].slice(0, 100),
@@ -291,6 +342,7 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
         }
 
         set({ isSyncing: false });
+        return outcomes;
       },
 
       syncTickets: async () => {

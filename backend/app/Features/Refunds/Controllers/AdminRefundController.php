@@ -17,24 +17,69 @@ class AdminRefundController extends Controller
     {
     }
 
-    /** GET /api/admin/refunds */
+    /**
+     * GET /api/admin/refunds?status=&event_id=&search=&page=&per_page=
+     * search matches reference number, requester name/email, guest
+     * email, ticket id. Invalid filters are 422, not silent ignores.
+     */
     public function index(Request $request)
     {
+        $validated = $request->validate([
+            'status' => ['nullable', 'string', 'in:pending,approved,rejected,processing,completed,failed'],
+            'event_id' => ['nullable', 'integer', 'min:1'],
+            'search' => ['nullable', 'string', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+
         $query = RefundRequest::with(['ticket.event', 'user', 'appeals']);
-
-        if ($status = $request->query('status')) {
-            $query->where('status', $status);
+        if (! empty($validated['status'])) {
+            $query->where('status', $validated['status']);
         }
-        if ($eventId = $request->query('event_id')) {
-            $query->where('event_id', $eventId);
+        if (! empty($validated['event_id'])) {
+            $query->where('event_id', $validated['event_id']);
+        }
+        if (! empty($validated['search'])) {
+            $search = $validated['search'];
+            $query->where(function ($q) use ($search) {
+                $q->where('reference_number', 'LIKE', "%{$search}%")
+                    ->orWhere('guest_email', 'LIKE', "%{$search}%")
+                    ->orWhereHas('user', fn ($u) => $u
+                        ->where('name', 'LIKE', "%{$search}%")
+                        ->orWhere('email', 'LIKE', "%{$search}%"));
+                if (\Illuminate\Support\Str::isUuid($search)) {
+                    $q->orWhere('id', $search)->orWhere('ticket_id', $search);
+                }
+            });
         }
 
-        return RefundRequestResource::collection($query->latest()->paginate(20));
+        return RefundRequestResource::collection(
+            $query->latest()->paginate($validated['per_page'] ?? 20)
+        );
+    }
+
+    /** GET /api/admin/refunds/{id} — detail incl. user/event/ticket. */
+    public function show(string $id)
+    {
+        if (! \Illuminate\Support\Str::isUuid($id)) {
+            return response()->json(['message' => 'Refund request not found.'], 404);
+        }
+        $refundRequest = RefundRequest::with(['ticket.event', 'user', 'event', 'appeals'])
+            ->find($id);
+        if (! $refundRequest) {
+            return response()->json(['message' => 'Refund request not found.'], 404);
+        }
+
+        return new RefundRequestResource($refundRequest);
     }
 
     /** PUT /api/admin/refunds/{id}/approve */
     public function approve(UpdateRefundRequest $request, string $id)
     {
+        if (! \Illuminate\Support\Str::isUuid($id)) {
+            return response()->json(['message' => 'Refund request not found.'], 404);
+        }
+
         try {
             $refundRequest = $this->refundService->approve(
                 $id,
@@ -55,6 +100,10 @@ class AdminRefundController extends Controller
     /** PUT /api/admin/refunds/{id}/reject */
     public function reject(UpdateRefundRequest $request, string $id)
     {
+        if (! \Illuminate\Support\Str::isUuid($id)) {
+            return response()->json(['message' => 'Refund request not found.'], 404);
+        }
+
         try {
             $refundRequest = $this->refundService->reject(
                 $id,
@@ -73,6 +122,10 @@ class AdminRefundController extends Controller
     /** POST /api/admin/refunds/{id}/retry */
     public function retry(Request $request, string $id)
     {
+        if (! \Illuminate\Support\Str::isUuid($id)) {
+            return response()->json(['message' => 'Refund request not found.'], 404);
+        }
+
         try {
             $refundRequest = $this->refundService->retryProcessing($id, $request->user()->id);
         } catch (ModelNotFoundException $e) {

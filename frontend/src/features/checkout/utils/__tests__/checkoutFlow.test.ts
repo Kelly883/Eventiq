@@ -100,21 +100,36 @@ describe('ticket normalisation (QR + refund eligibility)', () => {
   const future = new Date(Date.now() + 86400000).toISOString();
   const past = new Date(Date.now() - 86400000).toISOString();
 
-  it('prefers a backend verify URL, else exact qr_code_data, never the raw id', () => {
+  it('QR is qr_code_data only — verify URLs are ignored, never the raw id/code', () => {
     expect(normalizeTicket({ id: 't1', qr_verify_url: 'https://x/verify/abc', qr_code_data: 'raw' }).qrValue)
-      .toBe('https://x/verify/abc');
+      .toBe('raw');
+    expect(normalizeTicket({ id: 't1', qr_verify_url: 'https://x/verify/abc' }).qrValue).toBeNull();
+    expect(normalizeTicket({ id: 't1', code: 'TKT-9', qr_code: 'legacy' }).qrValue).toBeNull();
     expect(normalizeTicket({ id: 't1', qr_code_data: 'raw-payload' }).qrValue).toBe('raw-payload');
     expect(normalizeTicket({ id: 't1' }).qrValue).toBeNull();
   });
 
-  it('explicit eligibility wins; otherwise derives conservatively', () => {
+  it('fraud-held tickets expose no usable QR', () => {
+    const held = normalizeTicket({ id: 't1', status: 'active', qr_code_data: 'payload', fraud_held: true });
+    expect(held.fraudHeld).toBe(true);
+    expect(held.qrValue).toBeNull();
+    expect(normalizeTicket({ id: 't1', qr_code_data: 'payload', fraud_held: false }).qrValue).toBe('payload');
+    expect(normalizeTicket({ id: 't1', qr_code_data: 'payload' }).fraudHeld).toBe(false);
+  });
+
+  it('refund eligibility is exact refund_eligible only, never derived', () => {
+    expect(normalizeTicket({ id: 't', status: 'active', refund_eligible: true, event_start: future }).refundEligible).toBe(true);
     expect(normalizeTicket({ id: 't', status: 'active', refund_eligible: false, event_start: future }).refundEligible).toBe(false);
-    expect(normalizeTicket({ id: 't', status: 'used', refund_eligible: true }).refundEligible).toBe(true);
-    expect(normalizeTicket({ id: 't', status: 'active', event_start: future }).refundEligible).toBe(true);
-    expect(normalizeTicket({ id: 't', status: 'active', checked_in: true, event_start: future }).refundEligible).toBe(false);
-    expect(normalizeTicket({ id: 't', status: 'refunded', event_start: future }).refundEligible).toBe(false);
+    // Absent flag: no refund action, however usable the ticket looks.
+    expect(normalizeTicket({ id: 't', status: 'active', event_start: future }).refundEligible).toBe(false);
     expect(normalizeTicket({ id: 't', status: 'active', event_start: past }).refundEligible).toBe(false);
-    expect(normalizeTicket({ id: 't', status: 'active', refund_status: 'pending', event_start: future }).refundEligible).toBe(false);
+    expect(normalizeTicket({ id: 't', status: 'active', can_refund: true, event_start: future }).refundEligible).toBe(false);
+  });
+
+  it('carries refund request id/status through', () => {
+    const t = normalizeTicket({ id: 't', refund_request_id: 42, refund_status: 'pending', refund_eligible: false });
+    expect(t.refundRequestId).toBe(42);
+    expect(t.refundStatus).toBe('pending');
   });
 
   it('reads real fields from list and detail shapes', () => {

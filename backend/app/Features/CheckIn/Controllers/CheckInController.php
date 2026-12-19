@@ -77,9 +77,18 @@ class CheckInController extends Controller
             });
         }
 
-        $tickets = $query->orderBy('created_at', 'desc')->get();
+        $perPage = min(max((int) $request->query('per_page', 50), 1), 100);
+        $tickets = $query->orderBy('created_at', 'desc')->paginate($perPage);
 
-        return TicketResource::collection($tickets);
+        return response()->json([
+            'data' => TicketResource::collection($tickets->items()),
+            'meta' => [
+                'current_page' => $tickets->currentPage(),
+                'last_page' => $tickets->lastPage(),
+                'per_page' => $tickets->perPage(),
+                'total' => $tickets->total(),
+            ],
+        ]);
     }
 
     /**
@@ -87,9 +96,16 @@ class CheckInController extends Controller
      *
      * GET /api/venue/check-ins/{ticket}
      */
-    public function show(Request $request, CheckInTicket $ticket)
+    public function show(Request $request, string $ticket)
     {
         $this->authorizeVenueStaff($request->user());
+
+        // Resolve manually: route-model binding would compare a
+        // non-UUID segment against the uuid PK (PG 500, not 404).
+        $ticket = CheckInTicket::resolveByCode($ticket);
+        if (!$ticket) {
+            abort(404, 'Ticket not found.');
+        }
 
         if (!$this->canAccessTicket($request->user(), $ticket)) {
             abort(403, 'You are not authorized to view this ticket.');
@@ -111,7 +127,7 @@ class CheckInController extends Controller
 
         $validated = $request->validate([
             'ticket_code' => ['required', 'string'],
-            'event_id' => ['required', 'string'],
+            'event_id' => ['required'],
             'scanned_at' => ['nullable', 'date'],
             'client_mutation_id' => ['nullable', 'string'],
         ]);
@@ -137,51 +153,41 @@ class CheckInController extends Controller
             }
         }
 
-        // Wrap the orWhere chain in a closure so the event scope binds to every branch.
-        $ticketQuery = CheckInTicket::where(function ($q) use ($ticketCode) {
-            $q->where('ticket_id', $ticketCode)
-              ->orWhere('qr_code_data', $ticketCode)
-              ->orWhere('id', $ticketCode);
-        })
-            ->where('event_id', $eventId);
-        $ticket = $this->checkInPolicy
-            ->scopeToAccessibleEvents($ticketQuery, $request->user())
-            ->first();
-
-        if (!$ticket) {
+        // Shared check-in service: case-insensitive manual codes,
+        // fraud hold, selected-event match, ended, conditional
+        // duplicate guard, check_ins + audit rows.
+        $service = app(\App\Features\CheckIn\Services\CheckInService::class);
+        $resolved = $service->resolveTicket($ticketCode);
+        if (!$resolved) {
             return response()->json([
                 'success' => false,
                 'message' => 'Ticket not found or invalid.',
             ], 404);
         }
 
-        if (!$ticket->canCheckIn()) {
+        $outcome = $service->checkIn($resolved, $request->user(), [
+            'selected_event_id' => $eventId,
+            'scanned_at' => $scannedAt,
+            'client_mutation_id' => $clientMutationId,
+            'method' => 'venue_check_in',
+        ]);
+        $ticket = $outcome['ticket'] ?? $resolved;
+
+        if ($outcome['outcome'] !== 'checked_in') {
+            $status = match ($outcome['outcome']) {
+                'forbidden', 'fraud_held' => 403,
+                'not_found' => 404,
+                default => 422,
+            };
+
             return response()->json([
                 'success' => false,
-                'message' => 'Ticket cannot be checked in.',
-                'reason' => $ticket->status === 'checked_in' ? 'already_checked_in' : 'invalid_status',
+                'message' => $outcome['reason'] ?? 'Ticket cannot be checked in.',
+                'reason' => $outcome['outcome'] === 'duplicate' ? 'already_checked_in' : $outcome['outcome'],
+                'is_duplicate' => $outcome['outcome'] === 'duplicate',
                 'checked_in_at' => $ticket->checked_in_at,
-            ], 422);
+            ], $status);
         }
-
-        $ticket->status = 'checked_in';
-        $ticket->checked_in_at = $scannedAt;
-        $ticket->checked_in_by = $request->user()->id ?? null;
-        $ticket->save();
-
-        AuditLog::create([
-            'user_id' => $request->user()->id ?? null,
-            'action' => 'check_in',
-            'target_type' => 'ticket',
-            'target_id' => (string) $ticket->id,
-            'metadata' => array_filter([
-                'event_id' => (string) $eventId,
-                'ticket_id' => $ticket->ticket_id,
-                'attendee_name' => $ticket->attendee_name,
-                'scanned_at' => $scannedAt,
-                'client_mutation_id' => $clientMutationId,
-            ]),
-        ]);
 
         $ticket->loadMissing(['event', 'user', 'fraudEvents']);
 
@@ -204,6 +210,8 @@ class CheckInController extends Controller
         $validated = $request->validate([
             'q' => ['required', 'string', 'min:1'],
             'event_id' => ['nullable', 'string'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1'],
         ]);
 
         $query = CheckInTicket::query()->with(['event', 'user', 'fraudEvents']);
@@ -220,12 +228,19 @@ class CheckInController extends Controller
               ->orWhere('attendee_email', 'like', "%{$search}%");
         });
 
-        $results = $query->orderBy('created_at', 'desc')->get();
+        $perPage = min((int) ($validated['per_page'] ?? 50), 100);
+        $results = $query->orderBy('created_at', 'desc')->paginate($perPage);
 
         return response()->json([
-            'results' => TicketResource::collection($results),
-            'total' => $results->count(),
+            'results' => TicketResource::collection($results->items()),
+            'total' => $results->total(),
             'query' => $search,
+            'meta' => [
+                'current_page' => $results->currentPage(),
+                'last_page' => $results->lastPage(),
+                'per_page' => $results->perPage(),
+                'total' => $results->total(),
+            ],
         ]);
     }
 
@@ -288,15 +303,27 @@ class CheckInController extends Controller
             $query->byEvent($eventId);
         }
 
-        $tickets = $query->orderBy('created_at', 'desc')->get();
+        $perPage = min(max((int) $request->query('per_page', 100), 1), 1000);
+        $page = max((int) $request->query('page', 1), 1);
 
         if ($format === 'json') {
+            $tickets = $query->orderBy('created_at', 'desc')->paginate($perPage, ['*'], 'page', $page);
+
             return response()->json([
                 'success' => true,
-                'data' => TicketResource::collection($tickets),
+                'data' => TicketResource::collection($tickets->items()),
                 'exported_at' => now()->toIso8601String(),
+                'meta' => [
+                    'current_page' => $tickets->currentPage(),
+                    'last_page' => $tickets->lastPage(),
+                    'per_page' => $tickets->perPage(),
+                    'total' => $tickets->total(),
+                ],
             ]);
         }
+
+        // CSV is capped, never unbounded.
+        $tickets = $query->orderBy('created_at', 'desc')->limit(5000)->get();
 
         // CSV export
         $headers = [
@@ -349,10 +376,11 @@ class CheckInController extends Controller
         // lives in metadata); admins see everything.
         $user = $request->user();
         if (! $user->hasRole('admin')) {
-            $accessibleEventIds = \App\Models\Event::whereHas(
-                'venueStaff',
-                fn ($b) => $b->whereKey($user->id)
-            )->pluck('id')->map(fn ($id) => (string) $id)->all();
+            // Own + assigned (admin handled above): the same union
+            // scope as every other door surface.
+            $accessibleEventIds = $this->checkInPolicy
+                ->scopeEvents(\App\Models\Event::query(), $user)
+                ->pluck('id')->map(fn ($id) => (string) $id)->all();
             $query->where(function ($q) use ($accessibleEventIds) {
                 foreach ($accessibleEventIds as $accessibleId) {
                     $q->orWhere('metadata->event_id', $accessibleId);

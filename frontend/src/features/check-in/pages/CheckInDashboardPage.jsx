@@ -1,11 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   CheckInStatsDisplay,
   CheckInQRScanner,
   CheckInSearchBar,
   CheckInNavigation,
+  VenueDeskHeader,
 } from '../components';
+import { isEventEnded } from '../../analytics/components/EventSelector';
+import { isValidEventId } from '../hooks/useVenueEvent';
 import { useOfflineSyncStore } from '../../offline/services/offlineSyncStore';
 import EventSelector from '../../analytics/components/EventSelector';
 import { api } from '../../../lib/api';
@@ -28,32 +31,57 @@ const CheckInDashboardPage = () => {
   const clearSyncedHistory = useOfflineSyncStore((state) => state.clearSyncedHistory);
   // Restore queued scans from encrypted IndexedDB (survives reload).
   useEffect(() => { loadOfflineQueue(); }, [loadOfflineQueue]);
-  // Mark first visit as completed after mount
-  useEffect(() => {
-    localStorage.setItem(CHECKIN_FIRST_VISIT_KEY, "true");
-  }, []);
+  // First-visit onboarding: shown until staff dismiss it (not merely
+  // until the page mounts), so a first shift actually sees it.
   const [showFirstTimeBanner, setShowFirstTimeBanner] = useState(() => {
-    const hasVisited = localStorage.getItem(CHECKIN_FIRST_VISIT_KEY);
-    return !hasVisited;
+    try {
+      return !localStorage.getItem(CHECKIN_FIRST_VISIT_KEY);
+    } catch {
+      return false;
+    }
   });
+  const dismissFirstTimeBanner = () => {
+    try {
+      localStorage.setItem(CHECKIN_FIRST_VISIT_KEY, "true");
+    } catch {
+      // Storage unavailable: dismiss for this session anyway.
+    }
+    setShowFirstTimeBanner(false);
+  };
+  // Re-render clock so the ended guard closes the desk as soon as the
+  // event's end time passes, even between polls.
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
   // Fetch event details for ended-status check and surfacing deleted/missing
   // events. A 404 (deleted or mistyped event) must disable scanning with a
   // clear message — staff should never scan into an event that doesn't exist.
-  useEffect(() => {
+  const fetchEventDetails = useCallback((silent = false) => {
     if (!eventId) {
       setEventDetails(null);
       setEventLoading(false);
       setEventError('');
-      return;
+      return Promise.resolve();
     }
-    setEventLoading(true);
-    setEventError('');
+    if (!isValidEventId(eventId)) {
+      // Malformed id (e.g. legacy corrupt "1,2"): not-found, no fetch.
+      setEventDetails(null);
+      setEventLoading(false);
+      setEventError('Event not found — it may have been deleted or the ID is incorrect.');
+      return Promise.resolve();
+    }
+    if (!silent) {
+      setEventLoading(true);
+      setEventError('');
+      // Never validate scans against the previous event's details.
+      setEventDetails(null);
+    }
     // Scoped venue detail: assigned private/draft events load here,
-    // where the public /events/{id} would 404 for door staff.
-    api.get(`/venue/events/${eventId}`)
+    // where the public /events/{id} would 404 for door staff. Its
+    // checked_in count is the stats source of truth.
+    return api.get(`/venue/events/${eventId}`)
       .then((res) => setEventDetails(res.data?.data || res.data))
       .catch((err) => {
+        if (silent) return; // keep last known stats on a failed refetch
         setEventDetails(null);
         const status = err?.response?.status;
         setEventError(
@@ -64,13 +92,77 @@ const CheckInDashboardPage = () => {
               : 'Failed to load event details. Please try again.'
         );
       })
-      .finally(() => setEventLoading(false));
+      .finally(() => { if (!silent) setEventLoading(false); });
   }, [eventId]);
+
+  useEffect(() => { fetchEventDetails(); }, [fetchEventDetails]);
+
+  // Poll while an event is open so the desk closes itself when the
+  // event ends (status may never flip to 'ended' — ends_at passing is
+  // what closes check-in) and counts stay fresh during a shift.
+  useEffect(() => {
+    if (!eventId || !isValidEventId(eventId)) return undefined;
+    const timer = setInterval(() => {
+      setNowTick(Date.now());
+      fetchEventDetails(true);
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [eventId, fetchEventDetails]);
+
+  const eventEnded = isEventEnded(eventDetails, nowTick);
+  // Scanner stays locked until the selected event is validated
+  // (loaded, accessible, not ended).
+  const deskLocked = !eventId || eventLoading || Boolean(eventError) || !eventDetails || eventEnded;
+
+  // Stats refetch after every scan verdict and whenever the offline
+  // queue/history settles (a queued scan syncing later moves counts).
+  const handleScanSettled = useCallback(() => { fetchEventDetails(true); }, [fetchEventDetails]);
+  const settledCountsRef = useRef(null);
+  useEffect(() => {
+    const counts = `${queue.length}:${history.length}`;
+    if (settledCountsRef.current === null) {
+      settledCountsRef.current = counts;
+      return;
+    }
+    if (settledCountsRef.current !== counts) {
+      settledCountsRef.current = counts;
+      fetchEventDetails(true);
+    }
+  }, [queue.length, history.length, fetchEventDetails]);
 
   return (
     <div className="spa-page">
       <div className="spa-container" style={{ maxWidth: '1280px' }}>
-        
+        <VenueDeskHeader eventId={eventId} />
+
+        {showFirstTimeBanner && (
+          <div
+            className="spa-card"
+            style={{ padding: '16px', marginBottom: '24px', background: '#eef2ff', borderColor: '#c7d2fe' }}
+            role="note"
+            aria-label="Getting started with check-in"
+          >
+            <p style={{ fontSize: '14px', fontWeight: 800, color: '#3730a3' }}>
+              First time on the check-in desk?
+            </p>
+            <ol style={{ fontSize: '13px', color: '#3730a3', margin: '8px 0 12px 18px', lineHeight: 1.6 }}>
+              <li>Select your event above — scanning unlocks once it loads.</li>
+              <li>Scan each attendee&apos;s QR code, or type their ticket code (e.g. TCK-1234).</li>
+              <li>Only admit when the desk says <strong>Admitted</strong>. “Queued” means no server
+                verdict yet — the attendee is not checked in until it syncs.</li>
+              <li>Offline? Scans queue safely on this device and sync when connection returns.</li>
+            </ol>
+            <button
+              type="button"
+              onClick={dismissFirstTimeBanner}
+              className="spa-btn"
+              style={{ background: '#4f46e5', color: '#fff', fontSize: '12px', padding: '6px 16px' }}
+            >
+              Got it — start checking in
+            </button>
+          </div>
+        )}
+
         {/* Connection Status Banner */}
         <div
           className="spa-card"
@@ -191,7 +283,7 @@ const CheckInDashboardPage = () => {
               Ticket Check-In Desk
             </h1>
             <p className="spa-page__subtitle">
-              Unified check-in desk — scan QR codes, search attendees, view stats, export records & audit history. Select an event above to begin.
+              Unified check-in desk — scan QR codes, search attendees, view stats, export records & audit history. Select your event to begin.
             </p>
           </div>
           <div style={{ flexShrink: 0 }}>
@@ -230,7 +322,7 @@ const CheckInDashboardPage = () => {
               }}
             />
             <span style={{ fontWeight: 700 }}>
-              {eventLoading ? 'Loading event...' : eventDetails?.name || eventDetails?.title || `Event #${eventId}`}
+              {eventLoading ? 'Loading event...' : eventDetails?.name || eventDetails?.title || 'Selected event'}
             </span>
             <span style={{ color: '#6366f1' }}>·</span>
             <Link to="/check-in" style={{ color: '#4f46e5', textDecoration: 'underline', fontSize: '12px' }}>
@@ -256,12 +348,12 @@ const CheckInDashboardPage = () => {
               marginBottom: '24px',
             }}
           >
-            No event selected — choose an event above to filter stats, search & exports. Queue works offline regardless.
+            No event selected — choose your event to unlock scanning, stats, search & exports.
           </div>
         )}
 
-        {/* Event ended guard */}
-        {eventDetails && eventDetails.status === 'ended' && (
+        {/* Event ended guard — derived from ends_at, not just status */}
+        {eventDetails && eventEnded && (
           <div
             style={{
               padding: '16px',
@@ -276,7 +368,7 @@ const CheckInDashboardPage = () => {
               marginBottom: '24px',
             }}
           >
-            <span>⚠️ This event has ended — check-ins are closed.</span>
+            <span>⚠️ {eventDetails.name || eventDetails.title || 'This event'} has ended — check-ins are closed.</span>
             <Link to="/events" style={{ color: '#4f46e5', fontSize: '12px', fontWeight: 500 }}>
               Browse events →
             </Link>
@@ -318,7 +410,7 @@ const CheckInDashboardPage = () => {
           checkedIn={eventDetails?.checked_in ?? 0}
         />
 
-        {/* Core Layout Grid — disabled when no event selected, event ended, or event not found */}
+        {/* Core Layout Grid — locked until the event is validated and open */}
         <div
           className="spa-grid"
           style={{
@@ -326,15 +418,13 @@ const CheckInDashboardPage = () => {
             gap: '32px',
             marginTop: '32px',
             ...(window.innerWidth >= 1024 ? { gridTemplateColumns: '2fr 1fr' } : {}),
-            ...((!eventId || eventError || (eventDetails && eventDetails.status === 'ended'))
-              ? { opacity: 0.5, pointerEvents: 'none' }
-              : {}),
+            ...(deskLocked ? { opacity: 0.5, pointerEvents: 'none' } : {}),
           }}
         >
           {/* Main scanner/manual input */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-            <CheckInQRScanner eventId={eventId ? Number(eventId) : null} />
-            <CheckInSearchBar eventId={eventId ? Number(eventId) : null} />
+            <CheckInQRScanner eventId={eventId ? Number(eventId) : null} onScanSettled={handleScanSettled} disabled={deskLocked} />
+            <CheckInSearchBar eventId={eventId ? Number(eventId) : null} onScanSettled={handleScanSettled} disabled={deskLocked} />
           </div>
 
           {/* Sync logs and recent checks side panel */}
@@ -366,7 +456,7 @@ const CheckInDashboardPage = () => {
                     margin: 0,
                   }}
                 >
-                  <span>📥 Pending Sync Queue</span>
+                  <span>📥 Queued Scans — Not Admitted Yet</span>
                   <span
                     className="spa-badge spa-badge--warning"
                   >
@@ -415,7 +505,7 @@ const CheckInDashboardPage = () => {
                         className="spa-badge spa-badge--warning"
                         style={{ fontSize: '9px' }}
                       >
-                        {item.status}
+                        queued — not admitted
                       </span>
                     </div>
                   ))}
@@ -423,7 +513,7 @@ const CheckInDashboardPage = () => {
               )}
             </div>
 
-            {/* Recent Scans — synced & failed */}
+            {/* Recent Scans — admitted & rejected */}
             <div
               className="spa-card"
               style={{ padding: '20px', borderColor: '#e2e8f0' }}
@@ -439,7 +529,7 @@ const CheckInDashboardPage = () => {
                 }}
               >
                 <h3 style={{ fontWeight: 700, color: '#333', fontSize: '14px', margin: 0 }}>
-                  Recent Scans — synced & failed
+                  Recent Scans — admitted & rejected
                 </h3>
                 {history.length > 0 && (
                   <button
@@ -493,7 +583,7 @@ const CheckInDashboardPage = () => {
                         <span
                           className={`spa-badge ${item.status === 'synced' ? 'spa-badge--success' : 'spa-badge--error'}`}
                         >
-                          {item.status === 'synced' ? 'Synced' : 'Failed'}
+                          {item.status === 'synced' ? 'Admitted' : 'Not admitted'}
                         </span>
                       </div>
                       

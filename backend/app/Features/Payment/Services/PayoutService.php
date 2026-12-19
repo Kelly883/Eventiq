@@ -14,18 +14,61 @@ use Illuminate\Support\Str;
 /**
  * Transfer execution for organizer payouts.
  *
- * Idempotency: payout_idempotency_key is unique. A replay returns
- * the existing record without re-calling the gateway, EXCEPT when
- * the previous attempt failed — then the same record is re-attempted
- * (attempt_count incremented, new gateway reference). The
- * check-then-create race is closed by catching the unique violation
- * and returning the winner's row.
+ * Idempotency / no-double-transfer:
+ * - payout_idempotency_key is unique; replay returns the existing row.
+ * - The gateway reference is DETERMINISTIC (derived from the
+ *   idempotency key unless the caller supplies the settlement's
+ *   persisted reference), stored on the row BEFORE the gateway call,
+ *   and reused verbatim on every retry — the gateway dedupes by
+ *   reference, so a lost response cannot become a second transfer.
+ * - Before re-attempting a failed transfer, the gateway is queried
+ *   for that reference (reconcile-before-retry): success/processing
+ *   settles the local row without a new transfer.
  */
 class PayoutService
 {
     public function __construct(
         private PaymentGatewayService $paymentGatewayService,
     ) {
+    }
+
+    public static function deterministicReference(string $idempotencyKey): string
+    {
+        return 'stl_'.substr(hash('sha256', $idempotencyKey), 0, 32);
+    }
+
+    /**
+     * Pre-claim fraud/connection gate. Callers run this BEFORE
+     * claiming the settlement so a blocked payout stays approved and
+     * does not burn a retry. $fraudOverride is the audited superadmin
+     * override path; gateway-connection checks still apply.
+     */
+    public function assertTransferAllowed(Organizer $organizer, string $gateway, bool $fraudOverride = false): void
+    {
+        if (! $fraudOverride) {
+            if ($organizer->fraud_hold) {
+                Log::warning("Payout blocked: organizer {$organizer->id} is under fraud hold");
+                throw new \RuntimeException(
+                    "Organizer payout blocked: account under fraud investigation. Reason: {$organizer->fraud_hold_reason}"
+                );
+            }
+            $activeFraudEvents = FraudEvent::where('user_id', $organizer->user_id)
+                ->whereIn('status', FraudEvent::BLOCKING_STATUSES)
+                ->where('created_at', '>=', now()->subDays(30))
+                ->count();
+            if ($activeFraudEvents > 0) {
+                Log::warning("Payout blocked: organizer {$organizer->id} has {$activeFraudEvents} active fraud events");
+                throw new \RuntimeException(
+                    'Organizer payout blocked: account has active fraud events under investigation.'
+                );
+            }
+        }
+        if ($gateway === 'paystack' && ! $organizer->isPaystackConnected()) {
+            throw new \RuntimeException('Organizer does not have Paystack connected.');
+        }
+        if ($gateway === 'flutterwave' && ! $organizer->isFlutterwaveConnected()) {
+            throw new \RuntimeException('Organizer does not have Flutterwave connected.');
+        }
     }
 
     /**
@@ -40,32 +83,48 @@ class PayoutService
         string $idempotencyKey,
         ?string $settlementId = null,
         ?string $initiatedBy = null,
+        ?string $gatewayReference = null,
+        bool $fraudOverride = false,
     ): OrganizerPayout {
+        $reference = $gatewayReference ?: self::deterministicReference($idempotencyKey);
         $existing = OrganizerPayout::where('payout_idempotency_key', $idempotencyKey)->first();
-        if ($existing && $existing->status !== PaymentStatus::FAILED) {
-            Log::info("Payout with idempotency key {$idempotencyKey} already exists, returning existing payout");
+
+        if ($existing && $existing->status === PaymentStatus::SUCCESS) {
             return $existing;
         }
+        if ($existing && $existing->status === PaymentStatus::PROCESSING) {
+            return $this->refreshTransferStatus($existing);
+        }
 
-        $this->assertNotBlocked($organizer, $gateway);
+        $this->assertTransferAllowed($organizer, $gateway, $fraudOverride);
 
         if ($existing) {
-            // Failed attempt: reuse the record and actually re-attempt.
+            // Failed attempt: reconcile BEFORE any new transfer. The
+            // previous call may have reached the gateway even though
+            // we recorded a failure (lost response / crash).
+            $existing->forceFill([
+                'attempt_count' => ($existing->attempt_count ?? 0) + 1,
+                'last_attempt_at' => now(),
+                'reference' => $existing->reference ?: $reference,
+                'settlement_id' => $settlementId ?? $existing->settlement_id,
+            ])->save();
+            $reconciled = $this->reconcileByReference($existing);
+            if ($reconciled->status !== PaymentStatus::FAILED) {
+                return $reconciled;
+            }
             $payout = $existing;
             $payout->forceFill([
                 'status' => PaymentStatus::PENDING,
                 'failure_reason' => null,
-                'reference' => 'PO-' . strtoupper(Str::random(12)),
-                'attempt_count' => ($payout->attempt_count ?? 0) + 1,
-                'last_attempt_at' => now(),
-                'settlement_id' => $settlementId ?? $payout->settlement_id,
+                // SAME reference: gateway dedupes if it already has it.
+                'reference' => $existing->reference ?: $reference,
             ])->save();
         } else {
             try {
                 $payout = OrganizerPayout::create([
                     'organizer_id' => $organizer->id,
                     'gateway' => $gateway,
-                    'reference' => 'PO-' . strtoupper(Str::random(12)),
+                    'reference' => $reference,
                     'status' => PaymentStatus::PENDING,
                     'amount' => $amount,
                     'net_amount' => $amount,
@@ -78,12 +137,19 @@ class PayoutService
                     'metadata' => [
                         'narration' => $narration,
                         'initiated_at' => now()->toIso8601String(),
+                        'gateway_reference' => $reference,
+                        'bank_account_last4' => isset($bankDetails['account_number'])
+                            ? substr(preg_replace('/\D/', '', (string) $bankDetails['account_number']), -4)
+                            : null,
+                        'fraud_override' => $fraudOverride ?: null,
                     ],
                 ]);
             } catch (QueryException $e) {
                 $winner = OrganizerPayout::where('payout_idempotency_key', $idempotencyKey)->first();
                 if ($winner) {
-                    return $winner;
+                    return $winner->status === PaymentStatus::PROCESSING
+                        ? $this->refreshTransferStatus($winner)
+                        : $winner;
                 }
                 throw $e;
             }
@@ -91,20 +157,22 @@ class PayoutService
 
         try {
             $result = $this->paymentGatewayService->initiatePayout(
-                $gateway,
-                $amount,
-                $bankDetails,
-                $narration,
+                $gateway, $amount, $bankDetails, $narration, $payout->reference,
             );
-
             $gatewayStatus = strtolower((string) ($result['status'] ?? 'processing'));
             $succeeded = in_array($gatewayStatus, ['success', 'successful', 'completed', 'paid'], true);
+            $failed = in_array($gatewayStatus, ['failed', 'failure', 'reversed', 'cancelled'], true);
 
             $payout->forceFill([
-                'status' => $succeeded ? PaymentStatus::SUCCESS : PaymentStatus::PROCESSING,
-                'gateway_transfer_id' => $result['id'] ?? $result['reference'] ?? $result['transfer_code'] ?? null,
+                'status' => $succeeded ? PaymentStatus::SUCCESS
+                    : ($failed ? PaymentStatus::FAILED : PaymentStatus::PROCESSING),
+                'gateway_transfer_id' => $result['id'] ?? $result['reference'] ?? $result['transfer_code'] ?? $payout->reference,
                 'paid_at' => $succeeded ? now() : null,
-                'metadata' => array_merge($payout->metadata ?? [], ['gateway_result' => $result]),
+                'failure_reason' => $failed ? ($result['message'] ?? 'Gateway transfer failed') : null,
+                'metadata' => array_merge($payout->metadata ?? [], [
+                    'gateway_result' => $this->redactGatewayResult($result),
+                    'gateway_reference' => $payout->reference,
+                ]),
             ])->save();
 
             Log::info('Payout initiated', [
@@ -112,6 +180,7 @@ class PayoutService
                 'organizer_id' => $organizer->id,
                 'amount' => $amount,
                 'gateway' => $gateway,
+                'reference' => $payout->reference,
                 'status' => $payout->status->value,
             ]);
         } catch (\Throwable $e) {
@@ -119,13 +188,12 @@ class PayoutService
                 'status' => PaymentStatus::FAILED,
                 'failure_reason' => $e->getMessage(),
             ])->save();
-
             Log::error('Payout gateway initiation failed', [
                 'payout_id' => $payout->id,
                 'organizer_id' => $organizer->id,
+                'reference' => $payout->reference,
                 'error' => $e->getMessage(),
             ]);
-
             throw $e;
         }
 
@@ -133,64 +201,106 @@ class PayoutService
     }
 
     /**
-     * Poll the gateway for a processing transfer and settle its
-     * status. Returns the (possibly updated) record. No transfer
-     * webhooks exist for either gateway integration, so this is the
-     * reconciliation path (called by ProcessOrganizerPayoutJob).
+     * Query the gateway by our deterministic reference. Unknown /
+     * not-found means the transfer never landed: the row stays FAILED
+     * and the caller may re-attempt with the same reference.
      */
-    public function refreshTransferStatus(OrganizerPayout $payout): OrganizerPayout
+    public function reconcileByReference(OrganizerPayout $payout): OrganizerPayout
     {
-        if ($payout->status !== PaymentStatus::PROCESSING || !$payout->gateway_transfer_id) {
+        if (! $payout->reference) {
             return $payout;
         }
         $gateway = $payout->gateway instanceof \BackedEnum ? $payout->gateway->value : (string) $payout->gateway;
-        $result = $this->paymentGatewayService->checkTransferStatus($gateway, $payout->gateway_transfer_id);
-        $status = strtolower((string) ($result['status'] ?? ''));
+        try {
+            $result = $this->paymentGatewayService->checkTransferStatus($gateway, $payout->reference);
+        } catch (\Throwable $e) {
+            Log::info('Payout reconcile: gateway has no transfer for reference (safe to retry)', [
+                'payout_id' => $payout->id, 'reference' => $payout->reference,
+            ]);
 
+            return $payout;
+        }
+
+        return $this->applyGatewayStatus($payout, $result);
+    }
+
+    /** Poll the gateway for a processing transfer and settle its status. */
+    public function refreshTransferStatus(OrganizerPayout $payout): OrganizerPayout
+    {
+        if ($payout->status !== PaymentStatus::PROCESSING) {
+            return $payout;
+        }
+        $gateway = $payout->gateway instanceof \BackedEnum ? $payout->gateway->value : (string) $payout->gateway;
+        // Verify by OUR reference (Paystack /transfer/verify/{reference});
+        // fall back to the gateway id for legacy rows.
+        // Paystack verifies by reference; Flutterwave by transfer id.
+        $lookup = $gateway === 'flutterwave' && $payout->gateway_transfer_id
+            ? $payout->gateway_transfer_id
+            : ($payout->reference ?: $payout->gateway_transfer_id);
+        if (! $lookup) {
+            return $payout;
+        }
+        try {
+            $result = $this->paymentGatewayService->checkTransferStatus($gateway, $lookup);
+        } catch (\Throwable $e) {
+            Log::warning('Payout status refresh failed; keeping processing', [
+                'payout_id' => $payout->id, 'error' => $e->getMessage(),
+            ]);
+
+            return $payout;
+        }
+
+        return $this->applyGatewayStatus($payout, $result);
+    }
+
+    private function applyGatewayStatus(OrganizerPayout $payout, array $result): OrganizerPayout
+    {
+        $status = strtolower((string) ($result['status'] ?? ''));
         if (in_array($status, ['success', 'successful', 'completed', 'paid'], true)) {
             $payout->forceFill([
                 'status' => PaymentStatus::SUCCESS,
+                'gateway_transfer_id' => $result['id'] ?? $result['transfer_code'] ?? $payout->gateway_transfer_id ?? $payout->reference,
                 'paid_at' => now(),
-                'metadata' => array_merge($payout->metadata ?? [], ['gateway_result' => $result]),
+                'failure_reason' => null,
+                'metadata' => array_merge($payout->metadata ?? [], [
+                    'gateway_result' => $this->redactGatewayResult($result),
+                ]),
             ])->save();
         } elseif (in_array($status, ['failed', 'failure', 'reversed', 'cancelled'], true)) {
             $payout->forceFill([
                 'status' => PaymentStatus::FAILED,
                 'failure_reason' => $result['message'] ?? 'Gateway transfer failed',
-                'metadata' => array_merge($payout->metadata ?? [], ['gateway_result' => $result]),
+                'metadata' => array_merge($payout->metadata ?? [], [
+                    'gateway_result' => $this->redactGatewayResult($result),
+                ]),
             ])->save();
+        } elseif (in_array($status, ['processing', 'pending', 'queued'], true)
+            && $payout->status === PaymentStatus::FAILED) {
+            $payout->forceFill(['status' => PaymentStatus::PROCESSING, 'failure_reason' => null])->save();
         }
 
         return $payout->fresh();
     }
 
-    private function assertNotBlocked(Organizer $organizer, string $gateway): void
+    /** Strip bank details from stored gateway payloads (last4 only). */
+    private function redactGatewayResult(array $result): array
     {
-        if ($organizer->fraud_hold) {
-            Log::warning("Payout blocked: organizer {$organizer->id} is under fraud hold");
-            throw new \RuntimeException(
-                "Organizer payout blocked: account under fraud investigation. Reason: {$organizer->fraud_hold_reason}"
-            );
-        }
+        $walk = function ($value) use (&$walk) {
+            if (! is_array($value)) {
+                return $value;
+            }
+            foreach ($value as $key => $item) {
+                if (in_array(strtolower((string) $key), ['account_number', 'bank_account_number'], true)) {
+                    $digits = preg_replace('/\D/', '', (string) $item);
+                    $value[$key] = $digits ? '••••'.substr($digits, -4) : null;
+                } else {
+                    $value[$key] = $walk($item);
+                }
+            }
 
-        $activeFraudEvents = FraudEvent::where('user_id', $organizer->user_id)
-            ->whereIn('status', FraudEvent::BLOCKING_STATUSES)
-            ->where('created_at', '>=', now()->subDays(30))
-            ->count();
+            return $value;
+        };
 
-        if ($activeFraudEvents > 0) {
-            Log::warning("Payout blocked: organizer {$organizer->id} has {$activeFraudEvents} active fraud events");
-            throw new \RuntimeException(
-                'Organizer payout blocked: account has active fraud events under investigation.'
-            );
-        }
-
-        if ($gateway === 'paystack' && !$organizer->isPaystackConnected()) {
-            throw new \RuntimeException('Organizer does not have Paystack connected.');
-        }
-
-        if ($gateway === 'flutterwave' && !$organizer->isFlutterwaveConnected()) {
-            throw new \RuntimeException('Organizer does not have Flutterwave connected.');
-        }
+        return $walk($result);
     }
 }

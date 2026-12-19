@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { showToast } from '../../../lib/api';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { LoadingSpinner } from '../../common';
@@ -15,16 +15,15 @@ const UserRefundStatusPage = () => {
   const { ticketId, refundRequestId: paramId } = useParams();
   const [searchParams] = useSearchParams();
   const location = useLocation();
-  const navigate = useNavigate();
   const { loading: authLoading } = useAuthContext();
 
-  // The status endpoint is keyed by refund-request id, not ticket id.
-  // It arrives via route param, ?refundRequestId= (from the request
-  // page), or navigation state; otherwise let the user paste it.
+  // Explicit refund id wins (route param, ?refundRequestId=, nav state);
+  // a bare /my-tickets/:ticketId/refund-status deep link resolves the
+  // ticket's latest refund request via the ticket payload.
   const refundRequestId = paramId || searchParams.get('refundRequestId') || location.state?.refundRequestId || null;
-  const [enteredId, setEnteredId] = useState('');
 
-  const { refund, loading, error, appealing, refetch, appeal } = useRefundDetail(refundRequestId);
+  const { refund, ticketInfo, noRefund, loading, error, appealing, refetch, appeal } =
+    useRefundDetail(refundRequestId, { ticketId });
   const [showAppeal, setShowAppeal] = useState(false);
   const [appealReason, setAppealReason] = useState('');
   const [appealError, setAppealError] = useState(null);
@@ -53,34 +52,50 @@ const UserRefundStatusPage = () => {
     }
   };
 
-  if (authLoading || (refundRequestId && loading)) {
+  if (authLoading || loading) {
     return <LoadingSpinner message="Loading refund status..." />;
   }
 
-  if (!refundRequestId) {
+  const backLink = (
+    <Link to={ticketId ? `/my-tickets/${ticketId}` : '/my-tickets'} className="text-sm font-medium text-indigo-600 hover:text-indigo-800">
+      ← Back to {ticketId ? 'ticket' : 'My Tickets'}
+    </Link>
+  );
+  const ticketReference = ticketInfo?.reference ?? refund?.ticket?.id ?? refund?.ticketId ?? ticketId;
+
+  if (!refundRequestId && !ticketId) {
     return (
       <div className="mx-auto max-w-2xl p-6">
-        <h1 className="text-2xl font-bold text-slate-900">Refund Status</h1>
+        {backLink}
+        <h1 className="mt-2 text-2xl font-bold text-slate-900">Refund Status</h1>
         <p className="mt-2 text-sm text-slate-500">
-          Enter your refund reference to check its status{ticketId ? ` for ticket #${ticketId}` : ''}.
+          Select a ticket from My Tickets to see its refund status.
         </p>
-        <form
-          className="mt-4 flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (enteredId.trim()) {
-              navigate(`?refundRequestId=${encodeURIComponent(enteredId.trim())}`, { replace: true });
-            }
-          }}
-        >
-          <input value={enteredId} onChange={(e) => setEnteredId(e.target.value)}
-            placeholder="Refund reference" aria-label="Refund reference"
-            className="w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-          <button type="submit" disabled={!enteredId.trim()}
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
-            Check
-          </button>
-        </form>
+      </div>
+    );
+  }
+
+  if (noRefund) {
+    return (
+      <div className="mx-auto max-w-2xl p-6">
+        {backLink}
+        <h1 className="mt-2 text-2xl font-bold text-slate-900">Refund Status</h1>
+        <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-5">
+          <p className="text-sm text-slate-700">
+            No refund request has been made for ticket {ticketReference}
+            {ticketInfo?.eventTitle ? ` (${ticketInfo.eventTitle})` : ''} yet.
+          </p>
+          {ticketInfo?.eligible === false && ticketInfo?.eligibilityReason && (
+            <p className="mt-1 text-sm text-slate-500">{ticketInfo.eligibilityReason}</p>
+          )}
+          {ticketInfo?.eligible !== false && (
+            <p className="mt-3">
+              <Link to={`/my-tickets/${ticketId}/refund-request`} className="text-sm font-medium text-indigo-600 underline">
+                Request a refund
+              </Link>
+            </p>
+          )}
+        </div>
       </div>
     );
   }
@@ -88,7 +103,8 @@ const UserRefundStatusPage = () => {
   if (error) {
     return (
       <div className="mx-auto max-w-2xl p-6">
-        <div className="rounded-lg border border-red-200 bg-red-50 p-5" role="alert">
+        {backLink}
+        <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-5" role="alert">
           <p className="text-sm font-medium text-red-800">{error}</p>
           <button type="button" onClick={refetch}
             className="mt-3 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700">
@@ -104,7 +120,11 @@ const UserRefundStatusPage = () => {
   return (
     <div className="mx-auto max-w-2xl p-6">
       <div className="mb-6 border-b border-slate-200 pb-4">
-        <h1 className="text-2xl font-bold text-slate-900">Refund Status</h1>
+        {backLink}
+        <h1 className="mt-2 text-2xl font-bold text-slate-900">Refund Status</h1>
+        {ticketReference && (
+          <p className="text-sm text-slate-500">Ticket reference: {ticketReference}</p>
+        )}
       </div>
 
       <div className="mb-6 flex flex-wrap items-center gap-3">

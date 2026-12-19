@@ -17,7 +17,7 @@ class StoreRefundRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'ticket_id' => ['required', 'string', 'exists:tickets,id'],
+            'ticket_id' => ['required', 'string', 'uuid', 'exists:tickets,id'],
             'reason' => ['required', Rule::enum(RefundReasonEnum::class)],
             'refund_method' => ['required', Rule::enum(RefundMethodEnum::class)],
             'explanation' => ['nullable', 'string', 'max:5000'],

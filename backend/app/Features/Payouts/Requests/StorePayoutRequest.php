@@ -14,7 +14,7 @@ class StorePayoutRequest extends FormRequest
 {
     public function authorize()
     {
-        return $this->user()?->hasRole('admin') || $this->user()?->hasRole('super-admin');
+        return $this->user()?->isAdmin() ?? false;
     }
 
     public function rules()
@@ -29,6 +29,11 @@ class StorePayoutRequest extends FormRequest
             'currency' => ['sometimes', 'string', 'size:3'],
             'payout_method' => ['sometimes', Rule::in(['bank_transfer', 'paystack', 'flutterwave'])],
             'notes' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            // Orders this manual settlement consumes; omitted = all
+            // unsettled paid orders in the period. Gross must equal
+            // the consumed orders' total when any are consumed.
+            'order_ids' => ['sometimes', 'nullable', 'array', 'max:1000'],
+            'order_ids.*' => ['string'], 
         ];
     }
 }

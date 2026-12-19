@@ -5,7 +5,19 @@ import { api } from '../../../lib/api';
 //   POST /refunds/request            {ticket_id, reason, refund_method, explanation?, guest_email?, idempotency_key?}
 //   GET  /refunds/status/{id}        owner (or guest_email match)
 //   POST /refunds/{id}/appeal        {reason, guest_email?}
-//   GET  /admin/refunds?status=&event_id=&page=   (paginated, 20/page)
+//   GET  /tickets/{identifier}       owner/admin only (403 other owner,
+//                                    404 unknown); payload carries
+//                                    refund_eligible, refund_eligibility
+//                                    {eligible,reason,reason_code,
+//                                    refund_status,refund_request_id}
+//                                    where refund_request_id is the
+//                                    ticket's LATEST refund request.
+//   GET  /admin/refunds?status=&event_id=&page=&search=
+//                                    (search = reference/user, sent when
+//                                    set for the parallel backend; the
+//                                    in-tree controller ignores it)
+//   GET  /admin/refunds/{id}         detail (defensive: 404/405 falls
+//                                    back to the list row in the UI)
 //   PUT  /admin/refunds/{id}/approve {approved_amount?, admin_notes?}
 //   PUT  /admin/refunds/{id}/reject  {admin_notes?}
 //   POST /admin/refunds/{id}/retry
@@ -39,10 +51,71 @@ export async function appealRefund(refundRequestId, { reason, guestEmail } = {})
   return unwrap(await api.post(`/refunds/${encodeURIComponent(refundRequestId)}/appeal`, payload));
 }
 
-export async function listAdminRefunds({ status, eventId, page } = {}) {
+/**
+ * Ownership + eligibility prefetch for the refund-request page.
+ * Throws the raw api error so callers can branch on 403 vs 404.
+ * eligible is null when the backend does not report it (form allowed;
+ * the POST remains authoritative).
+ */
+export async function getTicketForRefund(ticketId) {
+  const ticket = unwrap(await api.get(`/tickets/${encodeURIComponent(ticketId)}`));
+  const eligibility = ticket?.refund_eligibility ?? ticket?.refundEligibility ?? {};
+  const eligible = ticket?.refund_eligible ?? ticket?.refundEligible ?? eligibility.eligible ?? null;
+  return {
+    ticket,
+    reference: ticket?.code ?? ticket?.ticket_id ?? ticket?.ticketId ?? ticket?.id ?? ticketId,
+    eventTitle: ticket?.eventName ?? ticket?.event_name ?? ticket?.event?.title ?? null,
+    eligible,
+    eligibilityReason: eligibility.reason ?? ticket?.refund_ineligibility_reason ?? null,
+    refundStatus: ticket?.refund_status ?? ticket?.refundStatus ?? eligibility.refund_status ?? null,
+    latestRefundRequestId: ticket?.refund_request_id ?? ticket?.refundRequestId
+      ?? eligibility.refund_request_id ?? eligibility.refundRequestId
+      ?? ticket?.latestRefundRequestId ?? ticket?.latest_refund_request_id ?? null,
+    embeddedRefund: ticket?.latestRefund ?? ticket?.latest_refund ?? ticket?.refund ?? null,
+  };
+}
+
+/**
+ * Resolve the latest refund for a ticket (bare deep link with no
+ * refundRequestId): ticket payload names the latest request, then the
+ * status endpoint returns the full resource. Returns null when the
+ * ticket has no refund request yet.
+ */
+export async function getLatestRefundForTicket(ticketId, { guestEmail } = {}) {
+  const info = await getTicketForRefund(ticketId);
+  if (info.embeddedRefund?.refundRequestId || info.embeddedRefund?.id) {
+    return { refund: info.embeddedRefund, ticketInfo: info };
+  }
+  if (!info.latestRefundRequestId) return { refund: null, ticketInfo: info };
+  const refund = await getRefundStatus(info.latestRefundRequestId, { guestEmail });
+  return { refund, ticketInfo: info };
+}
+
+export const REFUND_STATUSES = ['pending', 'approved', 'rejected', 'processing', 'completed', 'failed'];
+
+/** Validate admin list filters before they reach the API. */
+export function validateAdminRefundFilters({ status = '', eventId = '', search = '', page = 1 } = {}) {
+  const errors = {};
+  if (status && !REFUND_STATUSES.includes(status)) errors.status = 'Unknown refund status.';
+  if (eventId !== '' && eventId != null && (!/^\d+$/.test(String(eventId)) || Number(eventId) < 1)) {
+    errors.eventId = 'Event ID must be a positive whole number.';
+  }
+  if (search && String(search).trim().length > 100) errors.search = 'Search must be 100 characters or fewer.';
+  if (page != null && (!Number.isInteger(Number(page)) || Number(page) < 1)) errors.page = 'Page must be a positive whole number.';
+  return errors;
+}
+
+export async function listAdminRefunds({ status, eventId, search, page } = {}) {
+  const errors = validateAdminRefundFilters({ status, eventId, search, page });
+  if (Object.keys(errors).length) {
+    const err = new Error(Object.values(errors)[0]);
+    err.validationErrors = errors;
+    throw err;
+  }
   const params = {};
   if (status) params.status = status;
-  if (eventId !== '' && eventId != null) params.event_id = eventId;
+  if (eventId !== '' && eventId != null) params.event_id = Number(eventId);
+  if (search?.trim()) params.search = search.trim();
   if (page) params.page = page;
   const res = await api.get('/admin/refunds', { params });
   return {
@@ -50,6 +123,11 @@ export async function listAdminRefunds({ status, eventId, page } = {}) {
     meta: res?.data?.meta ?? null,
     links: res?.data?.links ?? null,
   };
+}
+
+/** Admin detail; callers fall back to the list row on 404/405. */
+export async function getAdminRefund(refundRequestId) {
+  return unwrap(await api.get(`/admin/refunds/${encodeURIComponent(refundRequestId)}`));
 }
 
 export async function approveRefund(refundRequestId, { approvedAmount, adminNotes } = {}) {
@@ -72,4 +150,6 @@ export async function retryRefund(refundRequestId) {
 export const refundService = {
   requestRefund, getRefundStatus, appealRefund, listAdminRefunds,
   approveRefund, rejectRefund, retryRefund,
+  getTicketForRefund, getLatestRefundForTicket, getAdminRefund,
+  validateAdminRefundFilters,
 };

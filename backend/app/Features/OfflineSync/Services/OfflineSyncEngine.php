@@ -192,64 +192,47 @@ class OfflineSyncEngine
             ];
         }
 
-        $policy = new CheckInPolicy();
-        $event = Event::find($ticket->event_id);
-        if (!$event || !$policy->isVenueStaff($actor) || !$policy->canAccessEvent($actor, $event)) {
-            throw new \RuntimeException('Actor is not authorized to check in tickets for this event.');
-        }
-
-        if ($ticket->status === 'void') {
-            return [
-                'status' => 'conflict',
-                'error' => 'Ticket is void.',
-                'server_state' => $this->serverState($ticket),
-            ];
-        }
-
-        // Already checked in (by another mutation/device): conflict
-        // with server state, via ConflictResolution revision check.
-        if ($ticket->checked_in_at !== null || $ticket->checked_in) {
-            $resolution = ConflictResolution::resolveLastWriteWins(
-                null,
-                $ticket->checked_in_at?->timestamp,
-                fn () => null
-            );
-
-            return [
-                'status' => 'conflict',
-                'error' => 'Ticket already checked in.',
-                'server_state' => array_merge($this->serverState($ticket), $resolution['server_state'] ?? []),
-            ];
-        }
-
+        // One shared check-in path: fraud hold (ticket or order),
+        // selected-event match, ended-by-end-date at scan time,
+        // conditional duplicate guard and audit all live in
+        // CheckInService, identical to every other door surface.
         $scannedAt = isset($payload['scanned_at'])
             ? Carbon::parse($payload['scanned_at'])
             : now();
 
-        $ticket->forceFill([
-            'checked_in' => true,
-            'checked_in_at' => $scannedAt,
-            'checked_in_by' => $actor->id,
-            'status' => 'checked_in',
+        $outcome = app(\App\Features\CheckIn\Services\CheckInService::class)->checkIn($ticket, $actor, [
+            'selected_event_id' => $payload['event_id'] ?? null,
+            'scanned_at' => $scannedAt,
             'device_checked_in_at' => $scannedAt,
             'device_scan_id' => $item->client_mutation_id,
-        ])->save();
+            'client_mutation_id' => $item->client_mutation_id,
+            'method' => 'offline_inbox',
+        ]);
 
-        if (Schema::hasTable('check_ins')) {
-            CheckIn::create([
-                'ticket_id' => $ticket->id,
-                'user_id' => $ticket->user_id,
-                'event_id' => $ticket->event_id,
-                'scanned_by' => $actor->id,
-                'status' => 'checked_in',
-                'checked_in_at' => $scannedAt,
-                'client_mutation_id' => $item->client_mutation_id,
-            ]);
+        if ($outcome['outcome'] === 'forbidden') {
+            throw new \RuntimeException('Actor is not authorized to check in tickets for this event.');
+        }
+
+        if ($outcome['outcome'] !== 'checked_in') {
+            $fresh = $outcome['ticket']?->fresh() ?? $ticket;
+            $error = match ($outcome['outcome']) {
+                'duplicate' => 'Ticket already checked in.',
+                'invalid_status' => $fresh->status === 'void' ? 'Ticket is void.' : ($outcome['reason'] ?? 'Ticket is not valid for check-in.'),
+                default => $outcome['reason'] ?? 'Check-in conflict.',
+            };
+
+            return [
+                'status' => 'conflict',
+                'error' => $error,
+                'server_state' => array_merge($this->serverState($fresh), [
+                    'reason' => $outcome['outcome'],
+                ]),
+            ];
         }
 
         return [
             'status' => 'applied',
-            'server_state' => $this->serverState($ticket->fresh()),
+            'server_state' => $this->serverState($outcome['ticket']->fresh()),
         ];
     }
 
@@ -265,7 +248,9 @@ class OfflineSyncEngine
                 if ($decoded && isset($decoded['ticket_id'], $decoded['event_id'])) {
                     $expected = hash_hmac('sha256', "{$decoded['event_id']}-{$decoded['ticket_id']}", config('app.key'));
                     if (hash_equals($expected, $decoded['signature'] ?? '')) {
-                        return Ticket::find($decoded['ticket_id']);
+                        return \Illuminate\Support\Str::isUuid((string) $decoded['ticket_id'])
+                            ? Ticket::find($decoded['ticket_id'])
+                            : Ticket::resolveByCode((string) $decoded['ticket_id']);
                     }
                 }
             } catch (\Throwable) {
@@ -273,16 +258,18 @@ class OfflineSyncEngine
             }
         }
 
+        // UUID PK only ever compared with a UUID (PG cast 500s on
+        // TCK- codes); human codes resolve case-insensitively.
         if ($ticketId) {
-            return Ticket::find($ticketId);
+            return Ticket::resolveByCode((string) $ticketId);
         }
 
         if ($ticketCode) {
             return Ticket::where('qr_code_data', $ticketCode)->first()
-                ?? Ticket::find($ticketCode);
+                ?? Ticket::resolveByCode((string) $ticketCode);
         }
 
-        return Ticket::find($item->entity_id)
+        return Ticket::resolveByCode((string) $item->entity_id)
             ?? Ticket::where('qr_code_data', $item->entity_id)->first();
     }
 

@@ -41,6 +41,20 @@ class PayoutResource extends JsonResource
             'retryCount' => $this->retry_count,
             'nextRetryAt' => $this->next_retry_at?->toISO8601String(),
             'canRetry' => $this->canRetry(),
+            'initiatedBy' => $this->initiated_by,
+            'gatewayReference' => $this->gateway_reference ?? null,
+            'balanceCarryApplied' => isset($this->balance_carry_applied) ? (float) $this->balance_carry_applied : 0,
+            'carryForwardAmount' => isset($this->carry_forward_amount) ? (float) $this->carry_forward_amount : 0,
+            'fraudOverrideBy' => $this->fraud_override_by ?? null,
+            'fraudOverrideAt' => isset($this->fraud_override_at) && $this->fraud_override_at ? $this->fraud_override_at->toISO8601String() : null,
+            'bankAccountLast4' => $this->relationLoaded('payoutMethod') && $this->payoutMethod
+                ? $this->payoutMethod->last4() : null,
+            'bankName' => $this->relationLoaded('payoutMethod') && $this->payoutMethod
+                ? $this->payoutMethod->bank_name : null,
+            'coolingOffUntil' => $this->relationLoaded('payoutMethod') && $this->payoutMethod?->isCoolingOff()
+                ? $this->payoutMethod->payout_available_at->toISO8601String() : null,
+            'eventIds' => $this->relationLoaded('calculation') && $this->calculation
+                ? ($this->calculation->event_ids ?? []) : null,
             'approvedBy' => $this->approved_by,
             'approvedAt' => $this->approved_at?->toISO8601String(),
             'processingStartedAt' => $this->processing_started_at?->toISO8601String(),

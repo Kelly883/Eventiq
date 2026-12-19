@@ -100,6 +100,12 @@ class OrderFulfilmentService
                         'qr_code_generated_at' => now(),
                         'qr_code_expires_at' => now()->addDays((int) env('QR_CODE_EXPIRY_DAYS', 30)),
                     ]);
+                    // Purchase delivery record per ticket (dashboard
+                    // sent; email pending or preference-blocked). The
+                    // order email job marks email rows sent/failed;
+                    // the retry sweep covers heal/reconcile paths.
+                    app(\App\Features\Delivery\Services\TicketResendService::class)
+                        ->recordPurchaseDelivery($ticket->fresh());
                     $issued++;
                 }
 

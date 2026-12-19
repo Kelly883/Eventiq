@@ -56,6 +56,11 @@ class MyTicketsController extends Controller
             ->with([
                 'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'deleted_at']),
                 'ticketTier' => fn ($q) => $q->select(['id', 'name']),
+                // Fraud hold + refund payload without per-ticket queries.
+                'fraudEvents' => fn ($q) => $q->select(['id', 'ticket_id', 'order_id', 'status', 'created_at']),
+                'refundRequests' => fn ($q) => $q->select(['id', 'ticket_id', 'status', 'created_at'])->orderByDesc('created_at'),
+                'order' => fn ($q) => $q->select(['id', 'status', 'created_at']),
+                'order.fraudEvents' => fn ($q) => $q->select(['id', 'ticket_id', 'order_id', 'status', 'created_at']),
             ])
             ->where('tickets.user_id', $request->user()->id);
 
@@ -75,11 +80,11 @@ class MyTicketsController extends Controller
         }
 
         if ($search) {
-            $escaped = addcslashes(Str::lower($search), '\\%_');
+            $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], Str::lower($search));
             $pattern = '%' . $escaped . '%';
             $query->where(function ($q) use ($pattern) {
-                $q->whereRaw("LOWER(tickets.ticket_id) LIKE ? ESCAPE '\\'", [$pattern])
-                    ->orWhereHas('event', fn ($eq) => $eq->whereRaw("LOWER(events.title) LIKE ? ESCAPE '\\'", [$pattern]));
+                $q->whereRaw("LOWER(tickets.ticket_id) LIKE ? ESCAPE '!'", [$pattern])
+                    ->orWhereHas('event', fn ($eq) => $eq->whereRaw("LOWER(events.title) LIKE ? ESCAPE '!'", [$pattern]));
             });
         }
 
@@ -88,8 +93,16 @@ class MyTicketsController extends Controller
 
         $tickets = $query->paginate($perPage);
 
+        // Batch refund policies for the page's events (no N+1).
+        $policies = \App\Features\Refunds\Models\RefundPolicy::whereIn('event_id', $tickets->pluck('event_id')->unique())
+            ->where('is_active', true)->orderByDesc('created_at')->get()->groupBy('event_id')
+            ->map(fn ($group) => $group->first());
+
         return response()->json([
-            'data' => $tickets->map(fn (Ticket $t) => [
+            'data' => $tickets->map(function (Ticket $t) use ($policies) {
+                $eligibility = $t->refundEligibility($policies->get($t->event_id), true);
+
+                return [
                 'id' => $t->id,
                 'ticket_id' => $t->ticket_id,
                 'code' => $t->ticket_id,
@@ -106,15 +119,21 @@ class MyTicketsController extends Controller
                 'attendee_email' => $t->attendee_email,
                 'qr_code_data' => $t->qr_code_data,
                 'qr_code' => $t->qr_code_data,
-                'qr_verify_url' => $t->qrVerifyUrl(),
-                'qr_verification_url' => $t->qrVerifyUrl(),
-                'refund_status' => $t->refund_status,
-                'refund_eligible' => $t->refundEligibility()['eligible'],
-                'refund_eligibility' => $t->refundEligibility(),
+                // Removed: generic nonexistent URL, identical for
+                // every ticket. qr_code_data is canonical.
+                'qr_verify_url' => null,
+                'qr_verification_url' => null,
+                'display_status' => $t->displayStatus(),
+                'fraud_held' => $t->fraudHeld(),
+                'refund_status' => $eligibility['refund_status'],
+                'refund_request_id' => $eligibility['refund_request_id'],
+                'refund_eligible' => $eligibility['eligible'],
+                'refund_eligibility' => $eligibility,
                 'checked_in' => (bool) $t->checked_in,
                 'checked_in_at' => $t->checked_in_at?->toDateTimeString(),
                 'created_at' => $t->created_at?->toDateTimeString(),
-            ]),
+                ];
+            }),
             'meta' => [
                 'total' => $tickets->total(),
                 'per_page' => $tickets->perPage(),
@@ -137,13 +156,19 @@ class MyTicketsController extends Controller
             ? substr($column, 0, strrpos($column, '.') + 1) . 'refund_status'
             : 'refund_status';
 
+        $blocking = "'" . implode("','", \App\Features\Fraud\Models\FraudEvent::BLOCKING_STATUSES) . "'";
+
         return $query->where(function ($q) use ($column) {
             $q->whereNull($column)
                 ->orWhereNotIn($column, self::NON_USABLE_STATUSES);
         })->where(function ($q) use ($refundColumn) {
             $q->whereNull($refundColumn)
                 ->orWhereNotIn($refundColumn, ['refunded', 'fully_refunded', 'charged_back', 'voided']);
-        });
+        })->whereRaw(
+            "NOT EXISTS (SELECT 1 FROM fraud_events WHERE fraud_events.status IN ({$blocking})"
+            . " AND (fraud_events.ticket_id = tickets.id"
+            . " OR (tickets.order_id IS NOT NULL AND fraud_events.order_id = tickets.order_id)))"
+        );
     }
 
     public function dashboardOverview(Request $request)
@@ -318,13 +343,19 @@ class MyTicketsController extends Controller
             ->with([
                 'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'venue_address', 'deleted_at']),
                 'ticketTier' => fn ($q) => $q->select(['id', 'name']),
+                'fraudEvents' => fn ($q) => $q->select(['id', 'ticket_id', 'order_id', 'status', 'created_at']),
+                'refundRequests' => fn ($q) => $q->select(['id', 'ticket_id', 'status', 'created_at'])->orderByDesc('created_at'),
+                'order' => fn ($q) => $q->select(['id', 'status', 'created_at']),
+                'order.fraudEvents' => fn ($q) => $q->select(['id', 'ticket_id', 'order_id', 'status', 'created_at']),
             ])
-            // Never compare a TCK- code against the uuid PK (Postgres 500).
+            // Never compare a TCK- code against the uuid PK (Postgres
+            // 500); human codes match case-insensitively.
             ->where(function ($q) use ($ticketId, $isUuid) {
                 if ($isUuid) {
-                    $q->where('id', $ticketId)->orWhere('ticket_id', $ticketId);
+                    $q->where('id', $ticketId)
+                        ->orWhereRaw('LOWER(ticket_id) = ?', [Str::lower($ticketId)]);
                 } else {
-                    $q->where('ticket_id', $ticketId);
+                    $q->whereRaw('LOWER(ticket_id) = ?', [Str::lower($ticketId)]);
                 }
             })
             ->first();
@@ -369,6 +400,8 @@ class MyTicketsController extends Controller
                 'created_at' => $d->created_at?->toDateTimeString(),
             ]);
 
+        $eligibility = $ticket->refundEligibility();
+
         return response()->json([
             'data' => [
                 'id' => $ticket->id,
@@ -380,12 +413,15 @@ class MyTicketsController extends Controller
                 'attendee_email' => $ticket->attendee_email,
                 'qr_code_data' => $ticket->qr_code_data,
                 'qr_code' => $ticket->qr_code_data,
-                'qr_verify_url' => $ticket->qrVerifyUrl(),
-                'qr_verification_url' => $ticket->qrVerifyUrl(),
+                'qr_verify_url' => null,
+                'qr_verification_url' => null,
                 'code' => $ticket->ticket_id,
-                'refund_status' => $ticket->refund_status ?? null,
-                'refund_eligible' => $ticket->refundEligibility()['eligible'],
-                'refund_eligibility' => $ticket->refundEligibility(),
+                'display_status' => $ticket->displayStatus(),
+                'fraud_held' => $ticket->fraudHeld(),
+                'refund_status' => $eligibility['refund_status'],
+                'refund_request_id' => $eligibility['refund_request_id'],
+                'refund_eligible' => $eligibility['eligible'],
+                'refund_eligibility' => $eligibility,
                 'checked_in' => (bool) $ticket->checked_in,
                 'checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
                 'created_at' => $ticket->created_at?->toDateTimeString(),

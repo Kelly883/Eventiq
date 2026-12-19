@@ -3,47 +3,61 @@
 namespace App\Features\Payouts\Services;
 
 use App\Features\Payouts\Enums\PayoutStatus;
+use App\Features\Payouts\Models\OrganizerBalance;
 use App\Features\Payouts\Models\Payout;
 use App\Features\Payouts\Models\PayoutCalculation;
 use App\Features\Payouts\Models\PayoutCalculationItem;
+use App\Features\Payouts\Models\SettlementBaseline;
+use App\Features\Payouts\Models\SettlementConsumption;
 use App\Features\Payouts\Models\SettlementPolicy;
 use App\Features\Payouts\Support\Money;
 use App\Models\Organizer;
 use Carbon\Carbon;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Settlement engine: turns organizer earnings into a Payout ledger
  * entry plus an immutable calculation with line items.
  *
- * Earnings definition (exact):
- * - Gross: SUM(orders.total_amount) for non-soft-deleted orders
- *   with status 'completed' on the organizer's events, created on/before the
- *   period end, not already included in a previous (non-cancelled)
- *   settlement's items. With carry-forward (default), unsettled
- *   orders from before the period start are included — that is how
- *   below-minimum balances roll into the next period.
- * - Refunds deducted: SUM(COALESCE(approved_amount, refund_amount))
- *   for refund_requests with status 'completed' completed on/before
- *   the period end, on the organizer's events, not already settled.
- * - Net revenue = gross - refunds.
- * - Platform commission = policy % of net revenue.
- * - Processing fee = policy % of gross (gateway charged on original).
- * - Tax withholding = policy % of net revenue.
- * - Payout amount = net - commission - processing - tax (floor 0;
- *   non-positive or below-minimum results are skipped, not created).
- * All math is decimal-string (Money/bcmath), rounded half-up 2dp.
+ * Earnings definition (single-source ledger, exact):
+ * - Gross: SUM(orders.total_amount) for non-soft-deleted orders in a
+ *   PAID status (completed, partially_refunded, refunded, chargeback)
+ *   on the organizer's events, created on/after the organizer's
+ *   settlement baseline and on/before the period end, not already
+ *   consumed by a previous settlement. Refunded/chargeback orders
+ *   stay in gross and their money comes back out through deductions —
+ *   the old completed-only gross double-counted every refund.
+ * - Deductions (each consumed exactly once via settlement_consumptions):
+ *   a) completed refund_requests (approved ?? refund amount);
+ *   b) chargebacks: payment amount minus what was already refunded
+ *      (partial-refund remainder clawback);
+ *   c) gateway refunds with no refund_request: payments.refunded_amount
+ *      minus refund_requests already counted for that order and minus
+ *      gateway-refund amounts already consumed.
+ * - Net = gross - deductions. Commission/tax = policy % of net
+ *   (negative net reverses fees), processing = policy % of gross.
+ * - Prior carry balance (negative = clawback debt) is applied; a
+ *   non-positive result creates a zero payout, consumes the items and
+ *   carries the debt forward in organizer_balances — never dropped.
+ *   A positive result below the policy minimum is skipped and rolls
+ *   forward unconsumed.
+ * - Baseline: first run for an organizer establishes baseline_at at
+ *   the period start, so historical earnings that may already have
+ *   been paid outside the system are never swept. An admin can move
+ *   the baseline explicitly (audited) to include history.
  *
- * Idempotency: one non-cancelled payout per organizer+period
- * (partial unique index + pre-check + race catch), and settled
- * order/refund ids are excluded from future calculations, so
- * re-running or overlapping periods never double-pay.
+ * Idempotency: one non-cancelled payout per organizer+period, plus
+ * partial-unique settled-item consumptions; cancelling a payout
+ * releases its consumptions and reverses its balance delta.
  */
 class SettlementService
 {
+    public const PAID_ORDER_STATUSES = ['completed', 'partially_refunded', 'refunded', 'chargeback'];
+
     /**
-     * @return array{payout: ?Payout, created: bool, skipped_reason: ?string}
+     * @return array{payout: ?Payout, created: bool, skipped_reason: ?string, historical_excluded: int}
      */
     public function generateForOrganizer(
         Organizer $organizer,
@@ -60,39 +74,52 @@ class SettlementService
             ->where('status', '!=', PayoutStatus::Cancelled->value)
             ->first();
         if ($existing) {
-            return ['payout' => $existing, 'created' => false, 'skipped_reason' => 'already_exists'];
+            return ['payout' => $existing, 'created' => false, 'skipped_reason' => 'already_exists', 'historical_excluded' => 0];
         }
 
         $policy = SettlementPolicy::resolveFor($organizer);
-        if (!$policy) {
-            return ['payout' => null, 'created' => false, 'skipped_reason' => 'no_policy'];
+        if (! $policy) {
+            return ['payout' => null, 'created' => false, 'skipped_reason' => 'no_policy', 'historical_excluded' => 0];
         }
 
-        if (!$force && $periodEnd->copy()->addDays((int) $policy->payout_hold_days)->isFuture()) {
-            return ['payout' => null, 'created' => false, 'skipped_reason' => 'hold_period'];
+        if (! $force && $periodEnd->copy()->addDays((int) $policy->payout_hold_days)->isFuture()) {
+            return ['payout' => null, 'created' => false, 'skipped_reason' => 'hold_period', 'historical_excluded' => 0];
         }
 
-        $settledOrderIds = $this->settledIds('order_id');
-        $settledRefundIds = $this->settledIds('refund_request_id');
+        $baseline = $this->baselineFor($organizer, $periodStart, $calculatedByUserId);
+        $settledOrderIds = $this->settledIds('order_id', 'order');
+        $settledRefundIds = $this->settledIds('refund_request_id', 'refund');
+
+        $historicalExcluded = (int) DB::table('orders')
+            ->join('events', 'events.id', '=', 'orders.event_id')
+            ->where('events.organizer_id', $organizer->id)
+            ->whereIn('orders.status', self::PAID_ORDER_STATUSES)
+            ->whereNull('orders.deleted_at')
+            ->where('orders.created_at', '<', $baseline)
+            ->when($settledOrderIds, fn ($q) => $q->whereNotIn('orders.id', $settledOrderIds))
+            ->count();
 
         $orders = DB::table('orders')
             ->join('events', 'events.id', '=', 'orders.event_id')
             ->where('events.organizer_id', $organizer->id)
-            ->where('orders.status', 'completed')
+            ->whereIn('orders.status', self::PAID_ORDER_STATUSES)
             ->whereNull('orders.deleted_at')
+            ->where('orders.created_at', '>=', $baseline)
             ->where('orders.created_at', '<=', $periodEnd)
-            ->when(!$carryForward, fn ($q) => $q->where('orders.created_at', '>=', $periodStart))
+            ->when(! $carryForward, fn ($q) => $q->where('orders.created_at', '>=', $periodStart))
             ->when($settledOrderIds, fn ($q) => $q->whereNotIn('orders.id', $settledOrderIds))
             ->orderBy('orders.created_at')
             ->get(['orders.id', 'orders.event_id', 'orders.total_amount', 'orders.currency']);
 
         $refunds = DB::table('refund_requests')
             ->join('events', 'events.id', '=', 'refund_requests.event_id')
+            ->join('orders', 'orders.id', '=', 'refund_requests.order_id')
             ->where('events.organizer_id', $organizer->id)
             ->where('refund_requests.status', 'completed')
             ->whereNotNull('refund_requests.completed_at')
             ->where('refund_requests.completed_at', '<=', $periodEnd)
-            ->when(!$carryForward, fn ($q) => $q->where('refund_requests.completed_at', '>=', $periodStart))
+            ->where('orders.created_at', '>=', $baseline)
+            ->when(! $carryForward, fn ($q) => $q->where('refund_requests.completed_at', '>=', $periodStart))
             ->when($settledRefundIds, fn ($q) => $q->whereNotIn('refund_requests.id', $settledRefundIds))
             ->whereNull('refund_requests.deleted_at')
             ->orderBy('refund_requests.completed_at')
@@ -102,42 +129,57 @@ class SettlementService
                 'refund_requests.currency',
             ]);
 
-        if ($orders->isEmpty() && $refunds->isEmpty()) {
-            return ['payout' => null, 'created' => false, 'skipped_reason' => 'no_earnings'];
+        $deductions = $this->gatewayDeductions($organizer, $baseline, $periodEnd, $carryForward ? null : $periodStart);
+
+        if ($orders->isEmpty() && $refunds->isEmpty() && $deductions === []) {
+            return ['payout' => null, 'created' => false, 'skipped_reason' => 'no_earnings', 'historical_excluded' => $historicalExcluded];
         }
 
         $currencies = $orders->pluck('currency')->merge($refunds->pluck('currency'))
+            ->merge(collect($deductions)->pluck('currency'))
             ->filter()->unique()->values();
         if ($currencies->count() > 1) {
-            return ['payout' => null, 'created' => false, 'skipped_reason' => 'mixed_currencies'];
+            return ['payout' => null, 'created' => false, 'skipped_reason' => 'mixed_currencies', 'historical_excluded' => $historicalExcluded];
         }
         $currency = $currencies->first() ?? $organizer->currency ?? config('payouts.default_currency', 'NGN');
 
         $gross = Money::add(...$orders->map(fn ($o) => (string) $o->total_amount)->all() ?: ['0']);
-        $refundsDeducted = Money::add(...$refunds->map(
+        $refundDeductions = Money::add(...$refunds->map(
             fn ($r) => (string) ($r->approved_amount ?? $r->refund_amount)
         )->all() ?: ['0']);
+        $gatewayDeductions = Money::add(...collect($deductions)->map(fn ($d) => $d['amount'])->all() ?: ['0']);
+        $refundsDeducted = Money::add($refundDeductions, $gatewayDeductions);
         $net = Money::sub($gross, $refundsDeducted);
         $commission = Money::percent($net, $policy->platform_commission_percentage ?? 0);
         $processing = Money::percent($gross, $policy->processing_fee_percentage ?? 0);
         $tax = Money::percent($net, $policy->tax_withholding_percentage ?? 0);
-        $payoutAmount = Money::sub(Money::sub(Money::sub($net, $commission), $processing), $tax);
+        $rawAmount = Money::sub(Money::sub(Money::sub($net, $commission), $processing), $tax);
 
-        if (!Money::isPositive($payoutAmount)) {
-            return ['payout' => null, 'created' => false, 'skipped_reason' => 'non_positive_amount'];
+        $priorBalance = OrganizerBalance::balanceFor((int) $organizer->id, $currency);
+        $amountAfterCarry = Money::add($rawAmount, $priorBalance);
+
+        if (Money::isPositive($amountAfterCarry) && ! $policy->meetsMinimumPayout($amountAfterCarry)) {
+            return ['payout' => null, 'created' => false, 'skipped_reason' => 'below_minimum', 'historical_excluded' => $historicalExcluded];
         }
-        if (!$policy->meetsMinimumPayout($payoutAmount)) {
-            return ['payout' => null, 'created' => false, 'skipped_reason' => 'below_minimum'];
-        }
+
+        $payoutAmount = Money::isPositive($amountAfterCarry) ? $amountAfterCarry : '0.00';
+        $carryForwardAmount = Money::isPositive($amountAfterCarry) ? '0.00' : Money::sub('0', $amountAfterCarry);
+        $balanceAfter = Money::isPositive($amountAfterCarry) ? '0.00' : $amountAfterCarry;
+        $balanceDelta = Money::sub($balanceAfter, $priorBalance);
+        $carryApplied = Money::compare($priorBalance, '0') < 0
+            ? Money::max('0', Money::sub($balanceAfter, $priorBalance))
+            : '0.00';
 
         $ticketsSold = $orders->isEmpty() ? 0 : DB::table('tickets')
             ->whereIn('order_id', $orders->pluck('id')->all())->count();
 
         try {
             $payout = DB::transaction(function () use (
-                $organizer, $policy, $periodStart, $periodEnd, $orders, $refunds,
+                $organizer, $policy, $periodStart, $periodEnd, $orders, $refunds, $deductions,
                 $gross, $refundsDeducted, $net, $commission, $processing, $tax,
-                $payoutAmount, $currency, $ticketsSold, $calculatedBy, $calculatedByUserId
+                $rawAmount, $payoutAmount, $carryForwardAmount, $carryApplied,
+                $priorBalance, $balanceAfter, $balanceDelta,
+                $currency, $ticketsSold, $calculatedBy, $calculatedByUserId, $baseline, $historicalExcluded
             ) {
                 $payout = new Payout([
                     'organizer_id' => $organizer->id,
@@ -159,6 +201,8 @@ class SettlementService
                     'tax_withholding_percentage' => $policy->tax_withholding_percentage,
                     'tax_withholding_amount' => $tax,
                     'payout_amount' => $payoutAmount,
+                    'balance_carry_applied' => $carryApplied,
+                    'carry_forward_amount' => $carryForwardAmount,
                     'status' => PayoutStatus::Calculated,
                     'calculated_at' => now(),
                 ])->save();
@@ -169,12 +213,13 @@ class SettlementService
                     'settlement_period_start_date' => $periodStart,
                     'settlement_period_end_date' => $periodEnd,
                     'event_ids' => $orders->pluck('event_id')->merge($refunds->pluck('event_id'))
+                        ->merge(collect($deductions)->pluck('event_id'))
                         ->unique()->values()->all(),
                     'order_ids' => $orders->pluck('id')->all(),
                     'refund_request_ids' => $refunds->pluck('id')->all(),
                     'total_order_count' => $orders->count(),
                     'total_tickets_sold' => $ticketsSold,
-                    'total_refunds_processed' => $refunds->count(),
+                    'total_refunds_processed' => $refunds->count() + count($deductions),
                     'calculation_details' => [
                         'gross_revenue' => $gross,
                         'refunds_deducted' => $refundsDeducted,
@@ -182,7 +227,16 @@ class SettlementService
                         'platform_commission_amount' => $commission,
                         'processing_fee_amount' => $processing,
                         'tax_withholding_amount' => $tax,
+                        'raw_payout_amount' => $rawAmount,
                         'payout_amount' => $payoutAmount,
+                        'balance_before' => $priorBalance,
+                        'balance_after' => $balanceAfter,
+                        'balance_delta' => $balanceDelta,
+                        'balance_carry_applied' => $carryApplied,
+                        'carry_forward_amount' => $carryForwardAmount,
+                        'baseline_at' => $baseline->toISO8601String(),
+                        'historical_excluded' => $historicalExcluded,
+                        'gateway_deductions' => $deductions,
                         'currency' => $currency,
                         'policy_snapshot' => $policy->snapshot(),
                     ],
@@ -208,6 +262,7 @@ class SettlementService
                         'net_amount' => Money::sub(Money::sub(Money::sub($itemGross, $itemCommission), $itemProcessing), $itemTax),
                         'item_details' => ['type' => 'order'],
                     ]);
+                    $this->consume($payout, 'order', $order->id, null, null, $itemGross, $currency);
                 }
                 foreach ($refunds as $refund) {
                     $amount = Money::normalize((string) ($refund->approved_amount ?? $refund->refund_amount));
@@ -223,33 +278,193 @@ class SettlementService
                         'net_amount' => Money::sub('0', $amount),
                         'item_details' => ['type' => 'refund'],
                     ]);
+                    $this->consume($payout, 'refund', $refund->order_id, $refund->id, null, $amount, $currency);
+                }
+                foreach ($deductions as $deduction) {
+                    PayoutCalculationItem::create([
+                        'payout_calculation_id' => $calculation->id,
+                        'event_id' => $deduction['event_id'],
+                        'order_id' => $deduction['order_id'],
+                        'refund_request_id' => null,
+                        'gross_amount' => Money::sub('0', $deduction['amount']),
+                        'commission_amount' => '0.00',
+                        'processing_fee_amount' => '0.00',
+                        'tax_withholding_amount' => '0.00',
+                        'net_amount' => Money::sub('0', $deduction['amount']),
+                        'item_details' => ['type' => $deduction['kind'], 'payment_id' => $deduction['payment_id']],
+                    ]);
+                    $this->consume($payout, $deduction['kind'], $deduction['order_id'], null, $deduction['payment_id'], $deduction['amount'], $currency);
                 }
 
-                if ($policy->canAutoApprove($payoutAmount)) {
+                if (Money::compare($balanceDelta, '0') !== 0) {
+                    OrganizerBalance::adjust((int) $organizer->id, $currency, $balanceDelta);
+                }
+
+                if (Money::isPositive($payoutAmount) && $policy->canAutoApprove($payoutAmount)) {
                     $payout->markAsApproved();
                 }
 
                 return $payout->fresh();
             });
         } catch (QueryException $e) {
-            // Concurrent run won the organizer+period unique index.
+            // Concurrent run won the organizer+period or settled-item unique index.
             $existing = Payout::byOrganizer($organizer->id)
                 ->where('settlement_period_start_date', $periodStart)
                 ->where('settlement_period_end_date', $periodEnd)
                 ->where('status', '!=', PayoutStatus::Cancelled->value)
                 ->first();
             if ($existing) {
-                return ['payout' => $existing, 'created' => false, 'skipped_reason' => 'already_exists'];
+                return ['payout' => $existing, 'created' => false, 'skipped_reason' => 'already_exists', 'historical_excluded' => $historicalExcluded];
             }
             throw $e;
         }
 
-        return ['payout' => $payout, 'created' => true, 'skipped_reason' => null];
+        return ['payout' => $payout, 'created' => true, 'skipped_reason' => null, 'historical_excluded' => $historicalExcluded];
+    }
+
+    /**
+     * Chargeback + gateway-only refund deductions not yet consumed.
+     *
+     * @return array<int, array{kind:string, payment_id:string, order_id:string, event_id:int, amount:string, currency:?string}>
+     */
+    private function gatewayDeductions(Organizer $organizer, Carbon $baseline, Carbon $periodEnd, ?Carbon $notBefore): array
+    {
+        if (! Schema::hasTable('payments') || ! Schema::hasColumn('payments', 'refunded_amount')) {
+            return [];
+        }
+        $payments = DB::table('payments')
+            ->join('orders', 'orders.id', '=', 'payments.order_id')
+            ->join('events', 'events.id', '=', 'orders.event_id')
+            ->where('events.organizer_id', $organizer->id)
+            ->where('orders.created_at', '>=', $baseline)
+            ->whereNull('orders.deleted_at')
+            ->where(function ($q) {
+                $q->where('payments.status', 'charged_back')
+                    ->orWhere('payments.refunded_amount', '>', 0);
+            })
+            ->get([
+                'payments.id', 'payments.order_id', 'payments.amount', 'payments.currency',
+                'payments.status', 'payments.refunded_amount', 'payments.refunded_at',
+                'payments.updated_at', 'orders.event_id', 'orders.currency as order_currency',
+            ]);
+        if ($payments->isEmpty()) {
+            return [];
+        }
+
+        $refundSums = DB::table('refund_requests')
+            ->whereIn('order_id', $payments->pluck('order_id')->unique()->all())
+            ->where('status', 'completed')->whereNull('deleted_at')
+            ->select('order_id')
+            ->selectRaw('COALESCE(SUM(COALESCE(approved_amount, refund_amount)), 0) as total')
+            ->groupBy('order_id')->pluck('total', 'order_id');
+
+        $consumedChargebacks = Schema::hasTable('settlement_consumptions')
+            ? DB::table('settlement_consumptions')->where('kind', 'chargeback')
+                ->whereNull('released_at')->pluck('payment_id')->all()
+            : [];
+        $consumedGateway = Schema::hasTable('settlement_consumptions')
+            ? DB::table('settlement_consumptions')->where('kind', 'gateway_refund')
+                ->whereNull('released_at')
+                ->select('payment_id')->selectRaw('COALESCE(SUM(amount),0) as total')
+                ->groupBy('payment_id')->pluck('total', 'payment_id')
+            : collect();
+
+        $deductions = [];
+        foreach ($payments as $payment) {
+            $when = $payment->refunded_at ?? $payment->updated_at;
+            if ($when && Carbon::parse($when)->greaterThan($periodEnd)) {
+                continue;
+            }
+            if ($notBefore && $when && Carbon::parse($when)->lessThan($notBefore)) {
+                continue;
+            }
+            $alreadyRefunded = Money::max(
+                Money::normalize((string) ($payment->refunded_amount ?? 0)),
+                Money::normalize((string) ($refundSums[$payment->order_id] ?? 0)),
+            );
+            if ($payment->status === 'charged_back') {
+                if (in_array((string) $payment->id, array_map('strval', $consumedChargebacks), true)) {
+                    continue;
+                }
+                // Partial-refund remainder: gateway clawed back what
+                // had not already been refunded.
+                $remainder = Money::sub(Money::normalize((string) $payment->amount), $alreadyRefunded);
+                if (Money::isPositive($remainder)) {
+                    $deductions[] = [
+                        'kind' => 'chargeback',
+                        'payment_id' => (string) $payment->id,
+                        'order_id' => (string) $payment->order_id,
+                        'event_id' => (int) $payment->event_id,
+                        'amount' => $remainder,
+                        'currency' => $payment->currency ?? $payment->order_currency,
+                    ];
+                }
+                continue;
+            }
+            $gatewayOnly = Money::sub(
+                Money::normalize((string) ($payment->refunded_amount ?? 0)),
+                Money::normalize((string) ($refundSums[$payment->order_id] ?? 0)),
+            );
+            $unconsumed = Money::sub($gatewayOnly, Money::normalize((string) ($consumedGateway[$payment->id] ?? 0)));
+            if (Money::isPositive($unconsumed)) {
+                $deductions[] = [
+                    'kind' => 'gateway_refund',
+                    'payment_id' => (string) $payment->id,
+                    'order_id' => (string) $payment->order_id,
+                    'event_id' => (int) $payment->event_id,
+                    'amount' => $unconsumed,
+                    'currency' => $payment->currency ?? $payment->order_currency,
+                ];
+            }
+        }
+
+        return $deductions;
+    }
+
+    private function consume(Payout $payout, string $kind, ?string $orderId, ?string $refundId, ?string $paymentId, string $amount, string $currency): void
+    {
+        if (! Schema::hasTable('settlement_consumptions')) {
+            return;
+        }
+        SettlementConsumption::create([
+            'payout_id' => $payout->id,
+            'organizer_id' => $payout->organizer_id,
+            'kind' => $kind,
+            'order_id' => $orderId,
+            'refund_request_id' => $refundId,
+            'payment_id' => $paymentId,
+            'amount' => $amount,
+            'currency' => $currency,
+        ]);
+    }
+
+    /** Baseline for an organizer, establishing it on first run. */
+    public function baselineFor(Organizer $organizer, Carbon $periodStart, ?string $actorId = null): Carbon
+    {
+        if (! Schema::hasTable('settlement_baselines')) {
+            return $periodStart->copy();
+        }
+        $row = SettlementBaseline::query()->where('organizer_id', $organizer->id)->first();
+        if ($row) {
+            return Carbon::parse($row->baseline_at);
+        }
+        try {
+            $row = SettlementBaseline::create([
+                'organizer_id' => $organizer->id,
+                'baseline_at' => $periodStart,
+                'source' => 'first_run',
+                'established_by' => $actorId,
+            ]);
+        } catch (QueryException) {
+            $row = SettlementBaseline::query()->where('organizer_id', $organizer->id)->firstOrFail();
+        }
+
+        return Carbon::parse($row->baseline_at);
     }
 
     /**
      * Generate settlements for every organizer for the period.
-     * @return array<int, array{organizer_id:int, created:bool, skipped_reason:?string, payout_id:?string}>
+     * @return array<int, array{organizer_id:int, created:bool, skipped_reason:?string, payout_id:?string, historical_excluded:int}>
      */
     public function generateForAll(Carbon $periodStart, Carbon $periodEnd, bool $force = false): array
     {
@@ -261,8 +476,10 @@ class SettlementService
                 'created' => $result['created'],
                 'skipped_reason' => $result['skipped_reason'],
                 'payout_id' => $result['payout']?->id,
+                'historical_excluded' => $result['historical_excluded'],
             ];
         });
+
         return $results;
     }
 
@@ -270,6 +487,7 @@ class SettlementService
     public static function lastCompletedPeriod(string $frequency, ?Carbon $now = null): array
     {
         $now = $now ?? now();
+
         return match ($frequency) {
             SettlementPolicy::FREQUENCY_DAILY => [
                 $now->copy()->subDay()->startOfDay(),
@@ -283,23 +501,36 @@ class SettlementService
                 $now->copy()->subMonthNoOverflow()->startOfMonth(),
                 $now->copy()->subMonthNoOverflow()->endOfMonth(),
             ],
-            default => [ // weekly Mon-Sun
+            default => [
                 $now->copy()->startOfWeek()->subWeek(),
                 $now->copy()->startOfWeek()->subSecond(),
             ],
         };
     }
 
-    /** Order/refund ids already settled in non-cancelled payouts. */
-    private function settledIds(string $column): array
+    /**
+     * Order/refund ids already settled: consumption ledger UNION
+     * legacy calculation items from non-cancelled payouts (pre-ledger
+     * settlements must never re-settle).
+     */
+    public function settledIds(string $column, string $kind): array
     {
-        return DB::table('payout_calculation_items')
+        $ids = [];
+        if (Schema::hasTable('settlement_consumptions')) {
+            $ids = DB::table('settlement_consumptions')
+                ->where('kind', $kind)->whereNull('released_at')
+                ->whereNotNull($column)->pluck($column)->all();
+        }
+        $legacy = DB::table('payout_calculation_items')
             ->join('payout_calculations', 'payout_calculations.id', '=', 'payout_calculation_items.payout_calculation_id')
             ->join('payouts', 'payouts.id', '=', 'payout_calculations.payout_id')
             ->whereNull('payouts.deleted_at')
             ->where('payouts.status', '!=', PayoutStatus::Cancelled->value)
             ->whereNotNull("payout_calculation_items.{$column}")
+            ->when($kind === 'order', fn ($q) => $q->whereNull('payout_calculation_items.refund_request_id'))
             ->pluck("payout_calculation_items.{$column}")
             ->all();
+
+        return array_values(array_unique(array_map('strval', array_merge($ids, $legacy))));
     }
 }

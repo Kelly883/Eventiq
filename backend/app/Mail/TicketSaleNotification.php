@@ -4,6 +4,7 @@ namespace App\Mail;
 
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
+use App\Mail\Concerns\AppliesDbTemplate;
 use Illuminate\Queue\SerializesModels;
 
 /**
@@ -15,7 +16,7 @@ use Illuminate\Queue\SerializesModels;
  */
 class TicketSaleNotification extends Mailable
 {
-    use Queueable, SerializesModels;
+    use Queueable, SerializesModels, AppliesDbTemplate;
 
     public function __construct(
         public string $eventTitle,
@@ -28,6 +29,15 @@ class TicketSaleNotification extends Mailable
 
     public function build()
     {
+        if ($this->applyDbTemplate('ticket_sale', [
+            'event.title' => $this->eventTitle,
+            'ticket.count' => $this->ticketCount,
+            'order.id' => $this->orderId,
+            'order.total' => $this->currency . ' ' . number_format((float) $this->totalAmount, 2),
+        ])) {
+            return $this;
+        }
+
         return $this->subject('New ticket sale — ' . $this->eventTitle)
             ->markdown('emails.organizer.ticket-sale');
     }

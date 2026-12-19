@@ -4,6 +4,7 @@ import Skeleton from '../../../components/Skeleton';
 import EmptyState from '../../../components/EmptyState';
 import { useVenueStaffDashboard } from '../hooks/useVenueStaffDashboard';
 import VenueEventCard from '../components/VenueEventCard';
+import VenueDeskHeader from '../../check-in/components/VenueDeskHeader';
 
 /**
  * Venue door-staff dashboard: scoped events and summary counts from
@@ -17,6 +18,7 @@ const VenueStaffDashboardPage = () => {
     return (
       <div className="min-h-screen bg-slate-50 p-6 md:p-10">
         <div className="mx-auto max-w-7xl">
+        <VenueDeskHeader />
           <Skeleton lines={6} />
         </div>
       </div>
@@ -34,6 +36,7 @@ const VenueStaffDashboardPage = () => {
   return (
     <div className="min-h-screen bg-slate-50 p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
+        <VenueDeskHeader />
         <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">

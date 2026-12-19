@@ -5,7 +5,6 @@ namespace App\Features\Checkout\Http\Controllers;
 use App\Features\Checkout\Models\Ticket;
 use App\Features\Delivery\Models\DeliveryEvent;
 use App\Http\Controllers\Controller;
-use App\Services\TicketDeliveryService;
 use Illuminate\Http\Request;
 
 class TicketController extends Controller
@@ -18,14 +17,36 @@ class TicketController extends Controller
      */
     public function index(Request $request)
     {
-        $tickets = Ticket::with(['event', 'ticketTier'])
+        $validated = $request->validate([
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $perPage = min((int) ($validated['per_page'] ?? 50), 100);
+
+        $tickets = Ticket::with(['event', 'ticketTier', 'user', 'fraudEvents', 'refundRequests', 'order.fraudEvents'])
             ->forUser($request->user()->id)
             ->orderByDesc('created_at')
-            ->get()
-            ->map(fn (Ticket $t) => $this->toTicketArray($t))
-            ->values();
+            ->orderByDesc('id')
+            ->paginate($perPage);
 
-        return response()->json(['data' => $tickets]);
+        // Batch delivery history + refund policies: no per-ticket queries.
+        $deliveries = DeliveryEvent::whereIn('ticket_id', $tickets->pluck('id'))
+            ->orderByDesc('created_at')->orderByDesc('id')->get()->groupBy('ticket_id');
+        $policies = \App\Features\Refunds\Models\RefundPolicy::whereIn('event_id', $tickets->pluck('event_id')->unique())
+            ->where('is_active', true)->orderByDesc('created_at')->get()->groupBy('event_id')
+            ->map(fn ($group) => $group->first());
+
+        return response()->json([
+            'data' => collect($tickets->items())->map(
+                fn (Ticket $t) => $this->toTicketArray($t, $deliveries->get($t->id, collect()), $policies->get($t->event_id))
+            )->values(),
+            'meta' => [
+                'current_page' => $tickets->currentPage(),
+                'last_page' => $tickets->lastPage(),
+                'per_page' => $tickets->perPage(),
+                'total' => $tickets->total(),
+            ],
+        ]);
     }
 
     /**
@@ -84,25 +105,29 @@ class TicketController extends Controller
 
         $this->authorizeTicketAccess($ticket, $request->user());
 
-        $payload = $this->deliveryPayload($ticket, $channel);
-        if ($channel === 'sms' && empty($payload['to'])) {
+        // Canonical guarded resend: void/fraud/refund/preference
+        // gates, pending DeliveryEvent, job actually dispatched.
+        // 'pending' means queued — provider outcome lands on the
+        // delivery event, never a fabricated success.
+        $result = app(\App\Features\Delivery\Services\TicketResendService::class)
+            ->resend($ticket, $channel, $request->input('recipient'), $request->user());
+
+        if (! $result['ok']) {
             return response()->json([
-                'message' => 'No phone number on file for SMS delivery.',
-                'reason' => 'no_phone_number',
-            ], 422);
-        }
-        if ($channel === 'email' && empty($payload['to'])) {
-            return response()->json([
-                'message' => 'No email address on file for email delivery.',
-                'reason' => 'no_email_address',
-            ], 422);
+                'message' => $result['message'],
+                'reason' => $result['reason'],
+            ], $result['http']);
         }
 
-        $result = app(TicketDeliveryService::class)->send($channel, $payload);
+        $event = $result['event'];
 
-        $this->recordDeliveryEvent($ticket, $channel, $result);
-
-        return response()->json(['data' => ['success' => true, 'channel' => $channel]]);
+        return response()->json(['data' => [
+            'success' => true,
+            'channel' => $channel,
+            'status' => $event->status,
+            'delivery_event_id' => $event->id,
+            'next_retry_at' => $event->next_retry_at?->toDateTimeString(),
+        ]]);
     }
 
     /**
@@ -313,16 +338,10 @@ class TicketController extends Controller
     {
         // Only query the UUID primary key with a UUID: on Postgres a
         // TCK- code compared against a uuid column is a 500, not a miss.
-        if (\Illuminate\Support\Str::isUuid($identifier)) {
-            $ticket = Ticket::with(['event', 'ticketTier', 'user'])->whereKey($identifier)->first();
-            if ($ticket) {
-                return $ticket;
-            }
-        }
-
-        return Ticket::with(['event', 'ticketTier', 'user'])
-            ->where('ticket_id', $identifier)
-            ->first();
+        return Ticket::resolveByCode(
+            $identifier,
+            ['event', 'ticketTier', 'user', 'fraudEvents', 'refundRequests', 'order.fraudEvents']
+        );
     }
 
     private function authorizeTicketAccess(Ticket $ticket, $user): void
@@ -332,62 +351,21 @@ class TicketController extends Controller
         }
     }
 
-    private function deliveryPayload(Ticket $ticket, string $channel): array
-    {
-        $user = $ticket->user;
-        $email = $ticket->attendee_email ?? optional($user)->email;
-        $tierName = $ticket->ticketTier->name ?? $ticket->tier ?? null;
-
-        $payload = [
-            'ticket_reference' => $ticket->ticket_id ?? $ticket->id,
-            'user_id' => $ticket->user_id,
-            'payload' => ['event' => $ticket->event->title ?? null],
-        ];
-
-        if ($channel === 'email') {
-            $payload['to'] = $email;
-            $payload['subject'] = $tierName ? "Your ticket - {$tierName}" : 'Your ticket';
-            $payload['body'] = "Ticket reference: " . ($ticket->ticket_id ?? $ticket->id);
-        } elseif ($channel === 'sms') {
-            $payload['to'] = $ticket->attendee_phone ?? optional($user)->phone ?? null;
-            $payload['message'] = "Your ticket: " . ($ticket->ticket_id ?? $ticket->id);
-        }
-
-        return $payload;
-    }
-
-    private function recordDeliveryEvent(Ticket $ticket, string $channel, array $result): void
-    {
-        $delivered = ! empty($result['sent']) || ! empty($result['recorded']);
-
-        try {
-            DeliveryEvent::create([
-                'ticket_id' => $ticket->id,
-                'user_id' => $ticket->user_id,
-                'event_id' => $ticket->event_id,
-                'channel' => $channel,
-                'status' => $delivered ? 'sent' : 'failed',
-                'ticket_reference' => $ticket->ticket_id ?? $ticket->id,
-                'recipient' => $ticket->attendee_email ?? null,
-                'payload' => $result,
-            ]);
-        } catch (\Throwable $e) {
-            // Recording is best-effort; delivery still proceeds.
-        }
-    }
-
     /**
      * Shape a ticket for the frontend (superset serving detail/status/delivery).
      */
-    private function toTicketArray(Ticket $ticket): array
+    private function toTicketArray(Ticket $ticket, $deliveries = null, $policy = null): array
     {
         $user = $ticket->user;
         $event = $ticket->event;
         $tier = $ticket->ticketTier;
 
-        $deliveries = DeliveryEvent::where('ticket_id', $ticket->id)
+        $deliveries ??= DeliveryEvent::where('ticket_id', $ticket->id)
             ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit(50)
             ->get();
+        $eligibility = $ticket->refundEligibility($policy, $policy !== null || func_num_args() >= 3);
 
         $deliveryStatus = [];
         foreach (['email', 'sms', 'dashboard'] as $channel) {
@@ -425,11 +403,16 @@ class TicketController extends Controller
             'qr_code_scanned_count' => (int) $ticket->qr_code_scanned_count,
             'checked_in' => (bool) $ticket->checked_in,
             'checked_in_at' => $ticket->checked_in_at,
-            'refund_status' => $ticket->refund_status,
-            'refund_eligible' => $ticket->refundEligibility()['eligible'],
-            'refund_eligibility' => $ticket->refundEligibility(),
-            'qr_verify_url' => $ticket->qrVerifyUrl(),
-            'qr_verification_url' => $ticket->qrVerifyUrl(),
+            'display_status' => $ticket->displayStatus(),
+            'fraud_held' => $ticket->fraudHeld(),
+            'refund_status' => $eligibility['refund_status'],
+            'refund_request_id' => $eligibility['refund_request_id'],
+            'refund_eligible' => $eligibility['eligible'],
+            'refund_eligibility' => $eligibility,
+            // Removed: was a generic nonexistent URL identical for
+            // every ticket. qr_code_data is the canonical payload.
+            'qr_verify_url' => null,
+            'qr_verification_url' => null,
             'order_id' => $ticket->order_id,
             'deliveryStatus' => $deliveryStatus,
             'event' => $event ? [

@@ -37,111 +37,83 @@ class TicketCheckInController extends Controller
             'qr_code_data' => ['nullable', 'string'],
         ]);
 
-        $outcome = null;
+        // Shared check-in service (fraud hold incl. order-level,
+        // ended, conditional duplicate guard, audit). The route
+        // segment may be a UUID or a human TCK- code, any case.
+        $service = app(\App\Features\CheckIn\Services\CheckInService::class);
+        $resolved = $service->resolveTicket($ticketId);
+        if (!$resolved) {
+            return response()->json(['message' => 'Ticket not found.'], 404);
+        }
 
         try {
-            DB::transaction(function () use ($ticketId, $user, &$outcome) {
-                $ticket = Ticket::with(['event'])->lockForUpdate()->find($ticketId);
-
-                if (!$ticket || !$ticket->event) {
-                    $outcome = ['status' => 404, 'body' => ['message' => 'Ticket not found.']];
-                    return;
-                }
-
-                if (!$this->checkInPolicy->canAccessEvent($user, $ticket->event)) {
-                    $outcome = ['status' => 403, 'body' => ['message' => 'You are not authorized to check in tickets for this event.']];
-                    return;
-                }
-
-                if ($ticket->checked_in || $ticket->status === 'checked_in') {
-                    \App\Models\AuditLog::create([
-                        'action' => 'check_in_duplicate',
-                        'target_type' => 'ticket',
-                        'target_id' => $ticket->id,
-                        'user_id' => $user->id,
-                        'metadata' => [
-                            'ticket_id' => $ticket->ticket_id,
-                            'event_id' => $ticket->event_id,
-                            'method' => 'api',
-                            'previous_checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
-                        ],
-                        'ip_address' => request()->ip(),
-                    ]);
-                    $outcome = ['status' => 200, 'body' => [
-                        'success' => true,
-                        'message' => 'Ticket already checked in.',
-                        'checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
-                        'is_duplicate' => true,
-                    ]];
-                    return;
-                }
-
-                if ($ticket->status !== 'valid') {
-                    $outcome = ['status' => 422, 'body' => [
-                        'success' => false,
-                        'message' => 'Ticket is not valid for check-in.',
-                        'reason' => $ticket->status === 'void' ? 'ticket_voided' : 'invalid_status',
-                    ]];
-                    return;
-                }
-
-                $hasFraud = FraudEvent::where('ticket_id', $ticket->id)
-                    ->whereIn('status', \App\Features\Fraud\Models\FraudEvent::BLOCKING_STATUSES)
-                    ->exists();
-
-                if ($hasFraud) {
-                    $outcome = ['status' => 403, 'body' => [
-                        'success' => false,
-                        'message' => 'Ticket blocked due to fraud investigation.',
-                        'reason' => 'fraud_flagged',
-                    ]];
-                    return;
-                }
-
-                $now = now();
-                $ticket->update([
-                    'status' => 'checked_in',
-                    'checked_in' => true,
-                    'checked_in_at' => $now,
-                    'checked_in_by' => $user->id,
-                    'last_qr_scan_at' => $now,
-                    'qr_nonce' => null,
-                    'sync_status' => 'synced',
-                ]);
-
-                \Illuminate\Support\Facades\DB::table('tickets')
-                    ->where('id', $ticket->id)
-                    ->increment('qr_code_scanned_count');
-
-                \App\Models\AuditLog::create([
-                    'action' => 'check_in',
-                    'target_type' => 'ticket',
-                    'target_id' => $ticket->id,
-                    'user_id' => $user->id,
-                    'metadata' => [
-                        'ticket_id' => $ticket->ticket_id,
-                        'event_id' => $ticket->event_id,
-                        'method' => 'api',
-                    ],
-                    'ip_address' => request()->ip(),
-                ]);
-
-                $outcome = ['status' => 200, 'body' => [
-                    'success' => true,
-                    'message' => 'Check-in processed successfully.',
-                    'data' => [
-                        'ticket_id' => $ticket->id,
-                        'ticket_reference' => $ticket->ticket_id,
-                        'status' => 'checked_in',
-                        'checked_in_at' => $now->toDateTimeString(),
-                        'checked_in_by' => $user->id,
-                    ],
-                ]];
-            });
+            $result = $service->checkIn($resolved, $user, [
+                'selected_event_id' => $request->input('event_id'),
+                'method' => 'api',
+            ]);
         } catch (\Throwable $e) {
             Log::error('Check-in failed: ' . $e->getMessage());
             return response()->json(['message' => 'Check-in failed. Please try again.'], 500);
         }
+
+        $ticket = $result['ticket'] ?? $resolved;
+        if ($result['outcome'] === 'duplicate') {
+            \App\Models\AuditLog::create([
+                'action' => 'check_in_duplicate',
+                'target_type' => 'ticket',
+                'target_id' => $ticket->id,
+                'user_id' => $user->id,
+                'metadata' => [
+                    'ticket_id' => $ticket->ticket_id,
+                    'event_id' => $ticket->event_id,
+                    'method' => 'api',
+                    'previous_checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
+                ],
+                'ip_address' => request()->ip(),
+            ]);
+        }
+
+        $outcome = match ($result['outcome']) {
+            'checked_in' => ['status' => 200, 'body' => [
+                'success' => true,
+                'message' => 'Check-in processed successfully.',
+                'data' => [
+                    'ticket_id' => $ticket->id,
+                    'ticket_reference' => $ticket->ticket_id,
+                    'status' => 'checked_in',
+                    'checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
+                    'checked_in_by' => $user->id,
+                ],
+            ]],
+            'duplicate' => ['status' => 200, 'body' => [
+                'success' => true,
+                'message' => 'Ticket already checked in.',
+                'checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
+                'is_duplicate' => true,
+            ]],
+            'fraud_held' => ['status' => 403, 'body' => [
+                'success' => false,
+                'message' => 'Ticket blocked due to fraud investigation.',
+                'reason' => 'fraud_flagged',
+            ]],
+            'event_mismatch' => ['status' => 422, 'body' => [
+                'success' => false,
+                'message' => 'Ticket does not belong to the selected event.',
+                'reason' => 'event_mismatch',
+            ]],
+            'event_ended' => ['status' => 422, 'body' => [
+                'success' => false,
+                'message' => 'This event has ended.',
+                'reason' => 'event_ended',
+            ]],
+            'forbidden' => ['status' => 403, 'body' => ['message' => 'You are not authorized to check in tickets for this event.']],
+            'not_found' => ['status' => 404, 'body' => ['message' => 'Ticket not found.']],
+            default => ['status' => 422, 'body' => [
+                'success' => false,
+                'message' => 'Ticket is not valid for check-in.',
+                'reason' => $ticket->status === 'void' ? 'ticket_voided' : 'invalid_status',
+            ]],
+        };
 
         return response()->json($outcome['body'], $outcome['status']);
     }
@@ -169,7 +141,10 @@ class TicketCheckInController extends Controller
 
         try {
             DB::transaction(function () use ($ticketId, $user, $validated, &$outcome) {
-                $ticket = Ticket::with(['event', 'order'])->lockForUpdate()->find($ticketId);
+                $resolvedVoid = Ticket::resolveByCode($ticketId);
+                $ticket = $resolvedVoid
+                    ? Ticket::with(['event', 'order'])->lockForUpdate()->find($resolvedVoid->id)
+                    : null;
 
                 if (!$ticket) {
                     $outcome = ['status' => 404, 'body' => ['message' => 'Ticket not found.']];
@@ -204,7 +179,7 @@ class TicketCheckInController extends Controller
                     }
                 }
 
-                if (!empty($validated['fraud_event_id'])) {
+                if (!empty($validated['fraud_event_id']) && Str::isUuid($validated['fraud_event_id'])) {
                     FraudEvent::where('id', $validated['fraud_event_id'])
                         ->where('ticket_id', $ticket->id)
                         ->update(['status' => 'rejected']);
@@ -267,7 +242,7 @@ class TicketCheckInController extends Controller
         }
 
         $validated = $request->validate([
-            'event_id' => ['required', 'string'],
+            'event_id' => ['required'],
             'last_sync_at' => ['nullable', 'date'],
             'lastSyncAt' => ['nullable', 'date'],
             'lastSync' => ['nullable', 'date'],
@@ -383,7 +358,7 @@ class TicketCheckInController extends Controller
         }
 
         $validated = $request->validate([
-            'event_id' => ['required', 'string'],
+            'event_id' => ['required'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max' => 500],
         ]);
 
@@ -455,7 +430,7 @@ class TicketCheckInController extends Controller
         }
 
         $validated = $request->validate([
-            'event_id' => ['required', 'string'],
+            'event_id' => ['required'],
             'ticket_ids' => ['required', 'array', 'max:100'],
             'ticket_ids.*' => ['required', 'string'],
         ]);
@@ -477,88 +452,35 @@ class TicketCheckInController extends Controller
         // Deduplicate ticket IDs to avoid double-processing
         $uniqueTicketIds = array_values(array_unique($ticketIds));
 
-        DB::transaction(function () use ($uniqueTicketIds, $ticketIds, $eventId, $user, &$results) {
-        // Fraud flags are loaded inside the transaction (same freshness
-        // guarantee as the locked ticket fetch) to avoid a stale-read window.
-        $fraudTicketIds = FraudEvent::whereIn('ticket_id', $uniqueTicketIds)
-            ->whereIn('status', \App\Features\Fraud\Models\FraudEvent::BLOCKING_STATUSES)
-            ->pluck('ticket_id')
-            ->all();
-
-        // Bulk fetch all tickets in a single query to avoid N+1
-        $tickets = Ticket::whereIn('id', $uniqueTicketIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
-
+        // Every ticket goes through the shared check-in service:
+        // fraud hold (ticket or order), selected-event match,
+        // ended, conditional duplicate guard, audit per ticket.
+        // IDs may be UUIDs or human codes in any case.
+        $service = app(\App\Features\CheckIn\Services\CheckInService::class);
         foreach ($ticketIds as $tid) {
-            $ticket = $tickets->get($tid);
-
-            if (!$ticket) {
+            $resolved = $service->resolveTicket((string) $tid);
+            if (!$resolved) {
                 $results[] = ['ticket_id' => $tid, 'success' => false, 'message' => 'Ticket not found'];
                 continue;
             }
 
-            if ($ticket->event_id != $eventId) {
-                $results[] = ['ticket_id' => $tid, 'success' => false, 'message' => 'Ticket does not belong to this event'];
-                continue;
-            }
+            $result = $service->checkIn($resolved, $user, [
+                'selected_event_id' => $eventId,
+                'method' => 'bulk_api',
+                'audit_action' => 'bulk_check_in',
+            ]);
 
-            if ($ticket->checked_in || $ticket->status === 'checked_in') {
-                $results[] = ['ticket_id' => $tid, 'success' => true, 'message' => 'Already checked in'];
-                continue;
-            }
-
-            if (in_array($ticket->id, $fraudTicketIds, true)) {
-                $results[] = ['ticket_id' => $tid, 'success' => false, 'message' => 'Ticket blocked due to fraud investigation'];
-                continue;
-            }
-
-            if ($ticket->status !== 'valid') {
-                $results[] = ['ticket_id' => $tid, 'success' => false, 'message' => 'Ticket is not valid'];
-                continue;
-            }
-
-            $results[] = ['ticket_id' => $tid, 'success' => true, 'message' => 'Checked in', 'pending' => true];
+            $results[] = match ($result['outcome']) {
+                'checked_in' => ['ticket_id' => $tid, 'success' => true, 'message' => 'Checked in'],
+                'duplicate' => ['ticket_id' => $tid, 'success' => true, 'message' => 'Already checked in'],
+                'event_mismatch' => ['ticket_id' => $tid, 'success' => false, 'message' => 'Ticket does not belong to this event'],
+                'fraud_held' => ['ticket_id' => $tid, 'success' => false, 'message' => 'Ticket blocked due to fraud investigation'],
+                'event_ended' => ['ticket_id' => $tid, 'success' => false, 'message' => 'This event has ended'],
+                'forbidden' => ['ticket_id' => $tid, 'success' => false, 'message' => 'You are not authorized to check in tickets for this event'],
+                'not_found' => ['ticket_id' => $tid, 'success' => false, 'message' => 'Ticket not found'],
+                default => ['ticket_id' => $tid, 'success' => false, 'message' => 'Ticket is not valid'],
+            };
         }
-
-        // Perform all updates in the same transaction as the locked fetch
-        $pendingIds = array_values(array_unique(collect($results)->where('pending', true)->pluck('ticket_id')->toArray()));
-        if (!empty($pendingIds)) {
-            {
-                $now = now();
-                Ticket::whereIn('id', $pendingIds)->update([
-                    'status' => 'checked_in',
-                    'checked_in' => true,
-                    'checked_in_at' => $now,
-                    'checked_in_by' => $user->id,
-                    'sync_status' => 'synced',
-                ]);
-
-                // Increment scan counts via raw update (avoids N+1)
-                \Illuminate\Support\Facades\DB::table('tickets')
-                    ->whereIn('id', $pendingIds)
-                    ->increment('qr_code_scanned_count');
-
-                // Bulk create audit logs
-                $auditLogs = array_map(fn ($id) => [
-                    'id' => (string) \Illuminate\Support\Str::uuid(),
-                    'action' => 'bulk_check_in',
-                    'target_type' => 'ticket',
-                    'target_id' => $id,
-                    'user_id' => $user->id,
-                    'metadata' => json_encode(\App\Support\AuditSanitizer::sanitizeJsonField(['method' => 'bulk_api'])),
-                    'ip_address' => request()->ip(),
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ], $pendingIds);
-                \App\Models\AuditLog::insert($auditLogs);
-            }
-        }
-        });
-
-        // Remove pending flag from results
-        $results = array_map(function ($r) {
-            unset($r['pending']);
-            return $r;
-        }, $results);
 
         // Counts reflect unique tickets, so duplicated IDs in one payload
         // do not inflate totals (results still carry one entry per input).
@@ -590,7 +512,7 @@ class TicketCheckInController extends Controller
         }
 
         $validated = $request->validate([
-            'event_id' => ['required', 'string'],
+            'event_id' => ['required'],
             'qr_code_data' => ['nullable', 'string'],
             'ticket_id' => ['nullable', 'string'],
         ]);
@@ -655,7 +577,7 @@ class TicketCheckInController extends Controller
             ]);
         }
 
-        $ticket = Ticket::with(['event'])->find($resolvedTicketId);
+        $ticket = Ticket::resolveByCode((string) $resolvedTicketId, ['event']);
 
         if (!$ticket) {
             return response()->json([
@@ -695,8 +617,9 @@ class TicketCheckInController extends Controller
         $previousCheckInBy = $isDuplicate ? $ticket->checked_in_by : null;
 
         // Check fraud events
-        $fraudCount = \App\Features\Fraud\Models\FraudEvent::where('ticket_id', $ticket->id)->count();
-        $riskLevel = $fraudCount > 0 ? 'high' : ($isDuplicate ? 'medium' : 'low');
+        $fraudHeld = $ticket->fraudHeld();
+        $eventMismatch = (string) $ticket->event_id !== (string) $eventId;
+        $riskLevel = ($fraudHeld || $eventMismatch) ? 'high' : ($isDuplicate ? 'medium' : 'low');
 
         return response()->json([
             'data' => [
@@ -705,9 +628,15 @@ class TicketCheckInController extends Controller
                 'previous_check_in_at' => $previousCheckInAt?->toDateTimeString(),
                 'previous_check_in_by' => $previousCheckInBy,
                 'risk_level' => $riskLevel,
-                'message' => $isDuplicate
-                    ? 'Ticket was already checked in at ' . ($previousCheckInAt?->toDateTimeString() ?? 'unknown')
-                    : 'Ticket is valid for check-in.',
+                'fraud_held' => $fraudHeld,
+                'event_mismatch' => $eventMismatch,
+                'message' => $eventMismatch
+                    ? 'Ticket does not belong to the selected event.'
+                    : ($fraudHeld
+                        ? 'Ticket blocked due to fraud investigation.'
+                        : ($isDuplicate
+                            ? 'Ticket was already checked in at ' . ($previousCheckInAt?->toDateTimeString() ?? 'unknown')
+                            : 'Ticket is valid for check-in.')),
             ],
         ]);
     }
@@ -747,7 +676,7 @@ class TicketCheckInController extends Controller
         }
 
         $validated = $request->validate([
-            'event_id' => ['required', 'string'],
+            'event_id' => ['required'],
             'local_check_ins' => ['nullable', 'array', 'max:500'],
             'local_check_ins.*.ticket_id' => ['required', 'string'],
             'local_check_ins.*.checked_in_at' => ['required', 'date'],
@@ -790,174 +719,98 @@ class TicketCheckInController extends Controller
         $serverNow = now();
         $clockSkewTolerance = 10;
 
-        $pendingEntries = [];
-        DB::transaction(function () use ($ticketIds, $localCheckIns, $eventId, $event, $user, $serverNow, $clockSkewTolerance, &$results, &$synced, &$conflicts, &$warnings, &$pendingEntries) {
-        $pendingEntries = [];
-        $claimedTicketIds = [];
-        $tickets = Ticket::whereIn('id', $ticketIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
-        $fraudTicketIds = FraudEvent::whereIn('ticket_id', $ticketIds)
-            ->whereIn('status', \App\Features\Fraud\Models\FraudEvent::BLOCKING_STATUSES)
-            ->pluck('ticket_id')
-            ->all();
-
+        // Shared check-in service per entry: fraud hold, event
+        // match, ended judged at device scan time, conditional
+        // duplicate guard, check_ins + audit. Server time remains
+        // the stored checked_in_at; device time is preserved in
+        // device_checked_in_at.
+        $service = app(\App\Features\CheckIn\Services\CheckInService::class);
         foreach ($localCheckIns as $local) {
-            $ticket = $tickets->get($local['ticket_id']);
-
-            if (!$ticket || $ticket->event_id != $eventId) {
-                $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'not_found'];
-                $conflicts++;
-                continue;
-            }
-
-            if (!$ticket->event) {
-                $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'not_found'];
-                $conflicts++;
-                continue;
-            }
-
-            if (!$this->checkInPolicy->canAccessEvent($user, $ticket->event)) {
-                $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'forbidden'];
-                $conflicts++;
-                continue;
-            }
-
-            if ($ticket->status === 'void') {
-                $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'conflict', 'message' => 'Ticket is void'];
-                $conflicts++;
-                continue;
-            }
-
-            $hasFraud = in_array($ticket->id, $fraudTicketIds, true);
-
-            if ($hasFraud) {
-                $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'conflict', 'message' => 'Ticket blocked due to fraud'];
-                $conflicts++;
-                continue;
-            }
-
             $scanId = $local['scan_id'] ?? null;
             $scanId = ($scanId === '' ? null : $scanId);
             $localCheckedInAt = \Carbon\Carbon::parse($local['checked_in_at']);
+            $entry = ['ticket_id' => $local['ticket_id']];
+            if ($scanId !== null) {
+                $entry['scan_id'] = $scanId;
+            }
 
             if ($localCheckedInAt->greaterThan($serverNow->copy()->addMinutes($clockSkewTolerance))) {
-                $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'conflict', 'message' => 'Future check-in time rejected'];
+                $results[] = $entry + ['status' => 'conflict', 'message' => 'Future check-in time rejected'];
                 $conflicts++;
                 continue;
             }
 
             if ($event->start_datetime && $localCheckedInAt->lt($event->start_datetime)) {
-                $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'conflict', 'message' => 'Check-in time before event start'];
+                $results[] = $entry + ['status' => 'conflict', 'message' => 'Check-in time before event start'];
                 $conflicts++;
                 continue;
             }
 
-            if (isset($claimedTicketIds[$ticket->id])) {
-                $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'conflict', 'message' => 'Ticket already claimed in this sync batch'];
+            $resolved = $service->resolveTicket((string) $local['ticket_id']);
+            if (!$resolved) {
+                $results[] = $entry + ['status' => 'not_found'];
                 $conflicts++;
                 continue;
             }
 
-            if ($scanId !== null && $ticket->device_scan_id !== null && hash_equals((string) $ticket->device_scan_id, (string) $scanId)
-                && ($ticket->checked_in || $ticket->status === 'checked_in')) {
-                $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'synced', 'message' => 'Already synced (idempotent)', 'scan_id' => $scanId];
-                $synced++;
-                continue;
-            }
-
-            // Legacy clients without scan_id: a retry of the same offline
-            // scan by the same staff user carries the identical device
-            // timestamp stored on the first sync — treat it as idempotent
-            // instead of a conflict so flaky connections can safely retry.
-            if ($scanId === null && $ticket->device_checked_in_at !== null
-                && $ticket->device_checked_in_at->equalTo($localCheckedInAt)
-                && (string) $ticket->checked_in_by === (string) $user->id
-                && ($ticket->checked_in || $ticket->status === 'checked_in')) {
-                $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'synced', 'message' => 'Already synced (idempotent)'];
-                $synced++;
-                continue;
-            }
-
-            if ($ticket->checked_in && $ticket->checked_in_at) {
-                $results[] = [
-                    'ticket_id' => $local['ticket_id'],
-                    'status' => 'conflict',
-                    'server_checked_in_at' => $ticket->checked_in_at->toDateTimeString(),
-                ];
-                $conflicts++;
-                continue;
-            }
-
-            if ($ticket->status === 'checked_in' || $ticket->checked_in) {
-                $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'synced', 'message' => 'Already checked in'];
-                $synced++;
-                continue;
-            }
-
-            if ($ticket->status !== 'valid') {
-                $results[] = ['ticket_id' => $local['ticket_id'], 'status' => 'conflict', 'message' => 'Ticket is not valid'];
-                $conflicts++;
-                continue;
-            }
-
-            $claimedTicketIds[$ticket->id] = true;
-            $pendingEntries[] = [
-                'ticket_id' => $ticket->id,
+            $result = $service->checkIn($resolved, $user, [
+                'selected_event_id' => $eventId,
+                'scanned_at' => $localCheckedInAt,
+                'checked_in_at' => $serverNow,
                 'device_checked_in_at' => $localCheckedInAt,
-                'scan_id' => $scanId,
-            ];
-            $pendingResult = ['ticket_id' => $local['ticket_id'], 'status' => 'pending'];
-            if ($scanId !== null) {
-                $pendingResult['scan_id'] = $scanId;
-            }
-            $results[] = $pendingResult;
-        }
+                'device_scan_id' => $scanId,
+                'method' => 'offline_sync',
+                'audit_action' => 'offline_sync_check_in',
+            ]);
+            $ticket = $result['ticket'] ?? $resolved;
 
-        if (!empty($pendingEntries)) {
-            {
-                foreach ($pendingEntries as $pendingEntry) {
-                    Ticket::where('id', $pendingEntry['ticket_id'])->update([
-                        'status' => 'checked_in',
-                        'checked_in' => true,
-                        'checked_in_at' => $serverNow,
-                        'device_checked_in_at' => $pendingEntry['device_checked_in_at'],
-                        'device_scan_id' => $pendingEntry['scan_id'],
-                        'checked_in_by' => $user->id,
-                        'sync_status' => 'synced',
-                    ]);
-                }
-
-                $pendingIds = array_column($pendingEntries, 'ticket_id');
-                DB::table('tickets')->whereIn('id', $pendingIds)->increment('qr_code_scanned_count');
-
-                $auditLogs = array_map(fn ($entry) => [
-                    'id' => (string) Str::uuid(),
-                    'action' => 'offline_sync_check_in',
-                    'target_type' => 'ticket',
-                    'target_id' => $entry['ticket_id'],
-                    'user_id' => $user->id,
-                    'metadata' => json_encode(\App\Support\AuditSanitizer::sanitizeJsonField([
-                        'method' => 'offline_sync',
-                        'server_authoritative_timestamp' => $serverNow->toDateTimeString(),
-                        'device_checked_in_at' => $entry['device_checked_in_at']->toDateTimeString(),
-                        'device_scan_id' => $entry['scan_id'],
-                    ])),
-                    'ip_address' => request()->ip(),
-                    'created_at' => $serverNow,
-                    'updated_at' => $serverNow,
-                ], $pendingEntries);
-                \App\Models\AuditLog::insert($auditLogs);
-            }
-        }
-        });
-
-        foreach ($results as $idx => $result) {
-            if ($result['status'] === 'pending') {
-                $syncedResult = ['ticket_id' => $result['ticket_id'], 'status' => 'synced'];
-                if (isset($result['scan_id'])) {
-                    $syncedResult['scan_id'] = $result['scan_id'];
-                }
-                $results[$idx] = $syncedResult;
-                $synced++;
+            switch ($result['outcome']) {
+                case 'checked_in':
+                    $results[] = $entry + ['status' => 'synced'];
+                    $synced++;
+                    break;
+                case 'duplicate':
+                    // Idempotent replay of the same scan (same scan_id,
+                    // or legacy same device timestamp by same staff).
+                    $idempotent = ($scanId !== null && $ticket->device_scan_id !== null
+                            && hash_equals((string) $ticket->device_scan_id, (string) $scanId))
+                        || ($scanId === null && $ticket->device_checked_in_at !== null
+                            && $ticket->device_checked_in_at->equalTo($localCheckedInAt)
+                            && (string) $ticket->checked_in_by === (string) $user->id);
+                    if ($idempotent) {
+                        $results[] = $entry + ['status' => 'synced', 'message' => 'Already synced (idempotent)'];
+                        $synced++;
+                    } else {
+                        $results[] = $entry + [
+                            'status' => 'conflict',
+                            'server_checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
+                        ];
+                        $conflicts++;
+                    }
+                    break;
+                case 'fraud_held':
+                    $results[] = $entry + ['status' => 'conflict', 'message' => 'Ticket blocked due to fraud'];
+                    $conflicts++;
+                    break;
+                case 'event_ended':
+                    $results[] = $entry + ['status' => 'conflict', 'message' => 'Event has ended'];
+                    $conflicts++;
+                    break;
+                case 'forbidden':
+                    $results[] = $entry + ['status' => 'forbidden'];
+                    $conflicts++;
+                    break;
+                case 'event_mismatch':
+                case 'not_found':
+                    $results[] = $entry + ['status' => 'not_found'];
+                    $conflicts++;
+                    break;
+                default:
+                    $results[] = $entry + [
+                        'status' => 'conflict',
+                        'message' => $ticket->status === 'void' ? 'Ticket is void' : 'Ticket is not valid',
+                    ];
+                    $conflicts++;
             }
         }
 

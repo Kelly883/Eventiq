@@ -4,11 +4,11 @@ import {
 } from '../services/refundService';
 
 /**
- * Admin refund list backed by GET /admin/refunds (status/event_id/page
- * are the only filters the backend supports). Approve/reject/retry hit
+ * Admin refund list backed by GET /admin/refunds (status/event_id/page,
+ * plus search for reference/user when the backend supports it). Approve/reject/retry hit
  * the real endpoints and refetch so the list reflects server state.
  */
-export function useRefunds({ status = '', eventId = '', page = 1, enabled = true } = {}) {
+export function useRefunds({ status = '', eventId = '', search = '', page = 1, enabled = true } = {}) {
   const [refunds, setRefunds] = useState([]);
   const [meta, setMeta] = useState(null);
   const [loading, setLoading] = useState(enabled);
@@ -22,7 +22,7 @@ export function useRefunds({ status = '', eventId = '', page = 1, enabled = true
     setLoading(true);
     setError(null);
     try {
-      const result = await listAdminRefunds({ status, eventId, page });
+      const result = await listAdminRefunds({ status, eventId, search, page });
       if (seq !== requestSeq.current) return;
       setRefunds(result.refunds);
       setMeta(result.meta);
@@ -34,7 +34,7 @@ export function useRefunds({ status = '', eventId = '', page = 1, enabled = true
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
-  }, [enabled, status, eventId, page]);
+  }, [enabled, status, eventId, search, page]);
 
   useEffect(() => { refetch(); }, [refetch]);
 

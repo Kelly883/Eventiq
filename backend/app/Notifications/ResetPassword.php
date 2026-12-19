@@ -25,6 +25,28 @@ class ResetPassword extends BaseResetPassword
 
         $expire = (int) config('auth.passwords.' . config('auth.defaults.passwords', 'users') . '.expire', 60);
 
+        // DB template wins when active AND it keeps the reset link
+        // placeholder; otherwise the hardcoded message below is sent.
+        try {
+            $rendered = \App\Features\EmailNotifications\Services\TemplateResolver::renderEmail(
+                'password_reset',
+                ['reset.url' => $url, 'reset.expire_minutes' => $expire],
+                required: ['reset.url'],
+            );
+        } catch (\Throwable) {
+            $rendered = null;
+        }
+        if ($rendered) {
+            $message = (new MailMessage)
+                ->subject($rendered['subject'])
+                ->view('emails.test', ['html' => $rendered['html']]);
+            if (! empty($rendered['from_email'])) {
+                $message->from($rendered['from_email'], $rendered['from_name'] ?: null);
+            }
+
+            return $message;
+        }
+
         return (new MailMessage)
             ->subject('Reset Password Notification')
             ->line('You are receiving this email because we received a password reset request for your account.')

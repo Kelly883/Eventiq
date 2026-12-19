@@ -11,7 +11,9 @@ class PayoutPolicy
 {
     private function isAdmin(User $user): bool
     {
-        return $user->hasRole('admin') || $user->hasRole('super-admin');
+        // Canonical: legacy role column + admin role + every
+        // superadmin spelling (route role:admin uses the same check).
+        return $user->isAdmin();
     }
 
     public function viewAny(User $user): bool
@@ -45,7 +47,13 @@ class PayoutPolicy
 
     public function approve(User $user, Payout $payout): bool
     {
-        return $this->isAdmin($user);
+        if (! $this->isAdmin($user)) {
+            return false;
+        }
+        // Maker-checker: creator/calculator cannot approve own work.
+        $maker = $payout->initiated_by ?? $payout->calculation?->calculated_by_user_id;
+
+        return $maker === null || (string) $maker !== (string) $user->id;
     }
 
     public function process(User $user, Payout $payout): bool

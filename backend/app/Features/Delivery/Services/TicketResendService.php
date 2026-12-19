@@ -1,0 +1,289 @@
+<?php
+
+namespace App\Features\Delivery\Services;
+
+use App\Features\Checkout\Models\Ticket;
+use App\Features\Delivery\Jobs\SendTicketDeliveryJob;
+use App\Features\Delivery\Models\DeliveryEvent;
+use App\Features\Notifications\Services\InboxNotificationService;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * The one canonical ticket (re)delivery path. Every resend surface —
+ * POST /tickets/{id}/resend-delivery, resend-email|sms|dashboard and
+ * the admin delivery endpoints — funnels through here so the gates
+ * cannot diverge:
+ *
+ *  - void / purged / checked-in tickets refused
+ *  - fraud hold (blocking event on ticket OR order) refused
+ *  - refunded / chargeback orders and refunded tickets refused
+ *  - email preference (email_ticket_updates=false) refused for email
+ *  - recipient must be the ticket owner's (email) when supplied
+ *  - max attempts enforced; a DeliveryEvent row is written/updated
+ *    as 'pending' and SendTicketDeliveryJob is actually dispatched
+ *    (after commit). The job marks the row sent/failed truthfully —
+ *    'pending' in the response means queued, never fake success.
+ */
+class TicketResendService
+{
+    public const CHANNELS = ['email', 'sms', 'dashboard'];
+
+    /**
+     * @return array{ok: bool, http: int, reason: ?string, message: string, event: ?DeliveryEvent}
+     */
+    public function resend(Ticket $ticket, string $channel, ?string $recipient = null, ?User $actor = null): array
+    {
+        if (! in_array($channel, self::CHANNELS, true)) {
+            return $this->fail(422, 'invalid_channel', "Unsupported delivery channel: {$channel}");
+        }
+
+        $ticket->loadMissing(['order', 'user', 'event', 'ticketTier']);
+
+        if (in_array($ticket->status, ['void', 'purged', 'checked_in'], true)) {
+            return $this->fail(403, 'ticket_blocked', 'Cannot resend delivery for a blocked ticket. Contact support.');
+        }
+
+        if ($ticket->fraudHeld()) {
+            return $this->fail(403, 'fraud_held', 'Cannot resend delivery for a ticket under fraud investigation. Contact support.');
+        }
+
+        $order = $ticket->order;
+        if (($order && in_array($order->status, ['refunded', 'chargeback', 'partially_refunded'], true))
+            || in_array($ticket->refund_status, ['refunded', 'fully_refunded', 'charged_back', 'voided'], true)) {
+            return $this->fail(403, 'order_refunded', 'Cannot resend delivery for a refunded order. Contact support.');
+        }
+
+        $recipient = $recipient !== null && $recipient !== '' ? $recipient : $this->defaultRecipient($ticket, $channel);
+
+        if ($channel === 'email') {
+            if (! $recipient) {
+                return $this->fail(422, 'no_email_address', 'No email address on file for email delivery.');
+            }
+            if (! filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
+                return $this->fail(400, 'invalid_email', 'Invalid email format.');
+            }
+            $ownerEmail = $ticket->user?->email;
+            if ($ownerEmail && strcasecmp($recipient, $ownerEmail) !== 0
+                && strcasecmp($recipient, (string) $ticket->attendee_email) !== 0) {
+                return $this->fail(400, 'recipient_mismatch', 'Recipient email must match the ticket owner email. Contact support for assistance.');
+            }
+            if ($ticket->user_id
+                && ! app(InboxNotificationService::class)->emailAllowed((string) $ticket->user_id, 'ticket_updates')) {
+                return $this->fail(403, 'email_preference_off', 'Ticket emails are turned off in notification preferences.');
+            }
+        }
+
+        if ($channel === 'sms' && ! $recipient) {
+            return $this->fail(422, 'no_phone_number', 'No phone number on file for SMS delivery.');
+        }
+
+        $event = DB::transaction(function () use ($ticket, $channel, $recipient) {
+            $latest = DeliveryEvent::where('ticket_id', $ticket->id)
+                ->where('channel', $channel)
+                ->orderByDesc('created_at')
+                ->lockForUpdate()
+                ->first();
+
+            if ($latest && $latest->attempt_count >= $latest->max_attempts
+                && in_array($latest->status, ['failed', 'pending'], true)) {
+                return null;
+            }
+
+            $nextRetryAt = now()->addMinutes(5);
+            if ($latest && in_array($latest->status, ['failed', 'pending'], true)) {
+                $latest->update([
+                    'status' => 'pending',
+                    'recipient' => $recipient,
+                    'subject' => $this->subject($ticket),
+                    'body' => $this->body($ticket),
+                    'next_retry_at' => $nextRetryAt,
+                    'last_attempt_at' => now(),
+                    'attempt_count' => $latest->attempt_count + 1,
+                    'error_message' => null,
+                ]);
+
+                return $latest->fresh();
+            }
+
+            return DeliveryEvent::create([
+                'ticket_id' => $ticket->id,
+                'user_id' => $ticket->user_id,
+                'event_id' => $ticket->event_id,
+                'order_id' => $ticket->order_id,
+                'channel' => $channel,
+                'status' => 'pending',
+                'ticket_reference' => $ticket->ticket_id ?? $ticket->id,
+                'recipient' => $recipient,
+                'subject' => $this->subject($ticket),
+                'body' => $this->body($ticket),
+                'attempt_count' => 1,
+                'max_attempts' => 3,
+                'last_attempt_at' => now(),
+                'next_retry_at' => $nextRetryAt,
+            ]);
+        });
+
+        if ($event === null) {
+            return $this->fail(400, 'max_attempts_exceeded', 'Maximum delivery attempts exceeded. Contact support.');
+        }
+
+        SendTicketDeliveryJob::dispatch($channel, $this->jobPayload($ticket, $channel, $recipient, $event))
+            ->afterCommit();
+
+        // Truthful status: 'pending' when queued async, the actual
+        // outcome when the queue ran inline (sync).
+        $event->refresh();
+
+        return [
+            'ok' => true,
+            'http' => 200,
+            'reason' => null,
+            'message' => 'Delivery resend initiated.',
+            'event' => $event,
+        ];
+    }
+
+    /**
+     * Record purchase-time delivery for a freshly issued ticket:
+     * dashboard delivery is immediate (ticket is in the account),
+     * email is pending until the order email job marks it, or
+     * blocked when email_ticket_updates is off. Idempotent per
+     * ticket+channel so fulfilment healing never duplicates rows.
+     */
+    public function recordPurchaseDelivery(Ticket $ticket): void
+    {
+        if (! Schema::hasTable('delivery_events')) {
+            return;
+        }
+
+        $ticket->loadMissing(['user', 'event']);
+        $recipient = $ticket->attendee_email ?? $ticket->user?->email;
+        $emailAllowed = ! $ticket->user_id
+            || app(InboxNotificationService::class)->emailAllowed((string) $ticket->user_id, 'ticket_updates');
+
+        DeliveryEvent::firstOrCreate(
+            ['ticket_id' => $ticket->id, 'channel' => 'dashboard'],
+            [
+                'user_id' => $ticket->user_id,
+                'event_id' => $ticket->event_id,
+                'order_id' => $ticket->order_id,
+                'status' => 'sent',
+                'ticket_reference' => $ticket->ticket_id ?? $ticket->id,
+                'recipient' => $recipient,
+                'subject' => $this->subject($ticket),
+                'body' => $this->body($ticket),
+                'attempt_count' => 1,
+                'max_attempts' => 3,
+                'last_attempt_at' => now(),
+                'delivered_at' => now(),
+            ]
+        );
+
+        DeliveryEvent::firstOrCreate(
+            ['ticket_id' => $ticket->id, 'channel' => 'email'],
+            [
+                'user_id' => $ticket->user_id,
+                'event_id' => $ticket->event_id,
+                'order_id' => $ticket->order_id,
+                'status' => $emailAllowed ? 'pending' : 'blocked',
+                'ticket_reference' => $ticket->ticket_id ?? $ticket->id,
+                'recipient' => $recipient,
+                'subject' => $this->subject($ticket),
+                'body' => $this->body($ticket),
+                'attempt_count' => $emailAllowed ? 1 : 0,
+                'max_attempts' => 3,
+                'last_attempt_at' => $emailAllowed ? now() : null,
+                'next_retry_at' => $emailAllowed ? now()->addMinutes(10) : null,
+                'error_message' => $emailAllowed ? null : 'email_preference_off',
+            ]
+        );
+    }
+
+    /**
+     * Dispatch the single order ticket-email job after purchase,
+     * gated by email_ticket_updates. The job marks every pending
+     * per-ticket email DeliveryEvent for the order sent/failed.
+     * Returns false when preference-gated (events already recorded
+     * as blocked at fulfilment).
+     */
+    public function dispatchPurchaseEmail(\App\Features\Checkout\Models\Order $order): bool
+    {
+        $order->loadMissing(['user', 'event']);
+        if (! $order->user?->email) {
+            return false;
+        }
+        if (! app(InboxNotificationService::class)->emailAllowed((string) $order->user_id, 'ticket_updates')) {
+            return false;
+        }
+
+        $eventIds = Schema::hasTable('delivery_events')
+            ? DeliveryEvent::where('order_id', $order->id)
+                ->where('channel', 'email')
+                ->where('status', 'pending')
+                ->pluck('id')
+                ->all()
+            : [];
+
+        SendTicketDeliveryJob::dispatch('email', [
+            'to' => $order->user->email,
+            'subject' => 'Your tickets for ' . ($order->event->title ?? 'your event'),
+            'body' => 'Thanks for your purchase! Your tickets are ready - view them in your dashboard.',
+            'delivery_event_ids' => $eventIds,
+        ]);
+
+        return true;
+    }
+
+    public function jobPayload(Ticket $ticket, string $channel, ?string $recipient, ?DeliveryEvent $event = null): array
+    {
+        $payload = [
+            'ticket_reference' => $ticket->ticket_id ?? $ticket->id,
+            'user_id' => $ticket->user_id,
+            'delivery_event_id' => $event?->id,
+            'payload' => ['event' => $ticket->event?->title],
+        ];
+
+        if ($channel === 'email') {
+            $payload['to'] = $recipient;
+            $payload['subject'] = $this->subject($ticket);
+            $payload['body'] = $this->body($ticket);
+        } elseif ($channel === 'sms') {
+            $payload['to'] = $recipient;
+            $payload['message'] = 'Your ticket: ' . ($ticket->ticket_id ?? $ticket->id);
+        }
+
+        return $payload;
+    }
+
+    private function defaultRecipient(Ticket $ticket, string $channel): ?string
+    {
+        return match ($channel) {
+            'email', 'dashboard' => $ticket->attendee_email ?? $ticket->user?->email,
+            'sms' => $ticket->user?->phone ?? null,
+            default => null,
+        };
+    }
+
+    private function subject(Ticket $ticket): string
+    {
+        $tierName = $ticket->ticketTier?->name ?? $ticket->tier ?? null;
+
+        return $tierName ? "Your ticket - {$tierName}" : 'Your ticket';
+    }
+
+    private function body(Ticket $ticket): string
+    {
+        $eventTitle = $ticket->event?->title;
+
+        return 'Ticket reference: ' . ($ticket->ticket_id ?? $ticket->id)
+            . ($eventTitle ? " for {$eventTitle}" : '')
+            . '. View it in your dashboard.';
+    }
+
+    private function fail(int $http, string $reason, string $message): array
+    {
+        return ['ok' => false, 'http' => $http, 'reason' => $reason, 'message' => $message, 'event' => null];
+    }
+}

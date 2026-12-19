@@ -8,18 +8,43 @@ class UpdatePushTemplateRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user() !== null;
+        return $this->user()?->isAdmin() ?? false;
+    }
+
+    protected function prepareForValidation(): void
+    {
+        $merge = [];
+        if (! $this->has('is_active') && $this->has('isActive')) {
+            $merge['is_active'] = $this->input('isActive');
+        }
+        if (! $this->has('click_action') && $this->has('clickAction')) {
+            $merge['click_action'] = $this->input('clickAction');
+        }
+        if (! $this->has('collapse_key') && $this->has('collapseKey')) {
+            $merge['collapse_key'] = $this->input('collapseKey');
+        }
+        if ($merge) {
+            $this->merge($merge);
+        }
     }
 
     public function rules(): array
     {
+        $noCrlf = ['not_regex:/[\r\n]/'];
+
         return [
-            'name' => ['nullable', 'string', 'max:255'],
-            'type' => ['nullable', 'string', 'max:50'],
-            'title' => ['nullable', 'string', 'max:65'],
-            'body' => ['nullable', 'string', 'max:178'],
-            'variables' => ['nullable', 'array'],
-            'is_active' => ['nullable', 'boolean'],
+            'name' => ['sometimes', 'required', 'string', 'max:255', ...$noCrlf],
+            'type' => ['sometimes', 'required', 'string', 'max:50', 'regex:/^[a-z0-9_]+$/'],
+            'title' => ['sometimes', 'required', 'string', 'max:65', ...$noCrlf],
+            'body' => ['sometimes', 'required', 'string', 'max:178'],
+            'variables' => ['sometimes', 'nullable', 'array', 'max:100'],
+            'variables.*' => ['string', 'max:100', 'regex:/^[A-Za-z_][A-Za-z0-9_.]*$/'],
+            'is_active' => ['sometimes', 'boolean'],
+            'priority' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:10'],
+            'badge' => ['sometimes', 'nullable', 'integer', 'min:0'],
+            'sound' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'click_action' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'collapse_key' => ['sometimes', 'nullable', 'string', 'max:255'],
         ];
     }
 }

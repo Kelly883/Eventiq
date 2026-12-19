@@ -330,7 +330,8 @@ class PushNotificationTest extends TestCase
             ->assertJsonPath('success', true)
             ->assertJsonPath('message', 'Test notifications queued for 2 device(s).');
 
-        Queue::assertPushed(\App\Features\PushNotifications\Jobs\SendPushNotificationJob::class, 2);
+        // ONE job fans out to all devices; per-device dispatch delivered duplicates.
+        Queue::assertPushed(\App\Features\PushNotifications\Jobs\SendPushNotificationJob::class, 1);
     }
 
     public function test_send_test_with_no_devices(): void

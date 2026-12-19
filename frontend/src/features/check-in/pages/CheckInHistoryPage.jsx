@@ -5,18 +5,20 @@ import { useAuthContext } from '../../auth/context/AuthContext';
 import { api } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
 import EmptyState from '../../../components/EmptyState';
-import { CheckInNavigation } from '../components';
+import { CheckInNavigation, VenueDeskHeader, EventContextBanner } from '../components';
+import { useVenueEvent } from '../hooks/useVenueEvent';
 
 const CheckInHistoryPage = () => {
   const { user } = useAuthContext();
   const [searchParams, setSearchParams] = useSearchParams();
   const eventId = searchParams.get('eventId');
+  const venue = useVenueEvent(eventId);
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || venue.notFound) return;
 
     const fetchHistory = async () => {
       setLoading(true);
@@ -34,7 +36,7 @@ const CheckInHistoryPage = () => {
     };
 
     fetchHistory();
-  }, [user, eventId]);
+  }, [user, eventId, venue.notFound]);
 
   /*
    * Same shell-first layout as the statistics page: back link, event
@@ -44,6 +46,7 @@ const CheckInHistoryPage = () => {
   return (
     <div className="min-h-screen bg-slate-50 p-6 md:p-10">
       <div className="mx-auto max-w-4xl space-y-6">
+        <VenueDeskHeader eventId={eventId} />
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 mb-6">
           <Link
             to={eventId ? `/check-in?eventId=${eventId}` : '/check-in'}
@@ -62,17 +65,12 @@ const CheckInHistoryPage = () => {
             />
           </div>
         </div>
-        {eventId && (
-          <div className="flex items-center gap-2 px-4 py-2 bg-indigo-50 border border-indigo-100 rounded-xl text-sm text-indigo-800 mb-4">
-            <span className="h-2 w-2 bg-emerald-500 rounded-full animate-pulse" />
-            Showing history for: <span className="font-bold">Event #{eventId}</span>
-          </div>
-        )}
-        {!eventId && (
-          <div className="px-4 py-3 bg-amber-50 border border-amber-100 rounded-xl text-sm text-amber-800 mb-4">
-            ⚠️ No event selected — showing history across all your events.
-          </div>
-        )}
+        <EventContextBanner
+          eventId={eventId}
+          venue={venue}
+          actionLabel="Showing history for"
+          noEventLabel="showing history across all your events."
+        />
 
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900">Check-In History</h1>
@@ -82,7 +80,7 @@ const CheckInHistoryPage = () => {
         </div>
         <CheckInNavigation eventId={eventId} />
 
-        {loading && (
+        {!venue.notFound && loading && (
           <div className="space-y-3" role="status" aria-label="Loading history">
             <Skeleton variant="card" className="h-16" />
             <Skeleton variant="card" className="h-16" />
@@ -90,13 +88,13 @@ const CheckInHistoryPage = () => {
           </div>
         )}
 
-        {!loading && error && (
+        {!venue.notFound && !loading && error && (
           <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
             {error}
           </div>
         )}
 
-        {!loading && !error && history.length === 0 && (
+        {!venue.notFound && !loading && !error && history.length === 0 && (
           <EmptyState
             icon="📋"
             title="No check-in history"
@@ -104,7 +102,7 @@ const CheckInHistoryPage = () => {
           />
         )}
 
-        {!loading && !error && history.length > 0 && (
+        {!venue.notFound && !loading && !error && history.length > 0 && (
           <div className="space-y-3">
             {history.map((item) => (
               <div key={item.id} className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
