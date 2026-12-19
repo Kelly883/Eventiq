@@ -52,6 +52,7 @@ export type AuditLogAction =
   | 'compliance.audit_logs.export'
   | 'compliance.audit_logs.bulk_tag'
   | 'compliance_report.queued'
+  | 'compliance_report.downloaded'
   | 'admin.dashboard.overview'
   | 'admin.dashboard.activity_feed'
   | 'admin.dashboard.alerts'
@@ -170,6 +171,7 @@ export const AUDIT_LOG_ACTIONS: readonly AuditLogAction[] = [
   'compliance.audit_logs.export',
   'compliance.audit_logs.bulk_tag',
   'compliance_report.queued',
+  'compliance_report.downloaded',
   'admin.dashboard.overview',
   'admin.dashboard.activity_feed',
   'admin.dashboard.alerts',
