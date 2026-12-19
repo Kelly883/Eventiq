@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { useEventContext } from '../components/OrganizerEventLayout';
 import { publishToggleStatus, rawEventStatus } from '../utils/eventStatus';
+import VenueStaffManager from '../../venue-staff/components/VenueStaffManager';
 
 const OrganizerEventOverviewPage = () => {
   const { event, eventId, togglePublish, togglingStatus } = useEventContext();
@@ -63,6 +64,10 @@ const OrganizerEventOverviewPage = () => {
           <p className="mt-1 text-xs text-[#999999]">Sales velocity, conversion rates, and performance metrics.</p>
           <span className="mt-3 inline-flex text-xs font-medium text-[#FF6B6B]">View →</span>
         </Link>
+      </div>
+
+      <div className="mt-6">
+        <VenueStaffManager eventId={eventId} />
       </div>
 
       <p className="mt-4 text-center text-xs text-[#B3B3B3]">Deep link: /organizer/events/{eventId}</p>

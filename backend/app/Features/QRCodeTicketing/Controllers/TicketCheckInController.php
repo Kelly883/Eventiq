@@ -86,7 +86,7 @@ class TicketCheckInController extends Controller
                 }
 
                 $hasFraud = FraudEvent::where('ticket_id', $ticket->id)
-                    ->whereIn('status', ['flagged', 'auto_blocked'])
+                    ->whereIn('status', \App\Features\Fraud\Models\FraudEvent::BLOCKING_STATUSES)
                     ->exists();
 
                 if ($hasFraud) {
@@ -207,7 +207,7 @@ class TicketCheckInController extends Controller
                 if (!empty($validated['fraud_event_id'])) {
                     FraudEvent::where('id', $validated['fraud_event_id'])
                         ->where('ticket_id', $ticket->id)
-                        ->update(['status' => 'confirmed_fraud']);
+                        ->update(['status' => 'rejected']);
                 }
 
                 DeliveryEvent::create([
@@ -481,7 +481,7 @@ class TicketCheckInController extends Controller
         // Fraud flags are loaded inside the transaction (same freshness
         // guarantee as the locked ticket fetch) to avoid a stale-read window.
         $fraudTicketIds = FraudEvent::whereIn('ticket_id', $uniqueTicketIds)
-            ->whereIn('status', ['flagged', 'auto_blocked'])
+            ->whereIn('status', \App\Features\Fraud\Models\FraudEvent::BLOCKING_STATUSES)
             ->pluck('ticket_id')
             ->all();
 
@@ -796,7 +796,7 @@ class TicketCheckInController extends Controller
         $claimedTicketIds = [];
         $tickets = Ticket::whereIn('id', $ticketIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
         $fraudTicketIds = FraudEvent::whereIn('ticket_id', $ticketIds)
-            ->whereIn('status', ['flagged', 'auto_blocked'])
+            ->whereIn('status', \App\Features\Fraud\Models\FraudEvent::BLOCKING_STATUSES)
             ->pluck('ticket_id')
             ->all();
 

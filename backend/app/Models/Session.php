@@ -27,6 +27,9 @@ class Session extends Model
         'revokedAt',
         'lastActivityAt',
         'rememberMe',
+        'ip_address',
+        'user_agent',
+        'device_name',
     ];
 
     protected $casts = [

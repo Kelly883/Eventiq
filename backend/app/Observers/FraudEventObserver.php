@@ -9,14 +9,14 @@ class FraudEventObserver
 {
     public function created(FraudEvent $fraudEvent): void
     {
-        if (in_array($fraudEvent->status, ['flagged', 'auto_blocked'])) {
+        if ($fraudEvent->isBlocking() || in_array($fraudEvent->getOriginal('status'), FraudEvent::BLOCKING_STATUSES, true)) {
             AdminDashboardCacheService::invalidateAlerts();
         }
     }
 
     public function updated(FraudEvent $fraudEvent): void
     {
-        if (in_array($fraudEvent->status, ['flagged', 'auto_blocked'])) {
+        if ($fraudEvent->isBlocking() || in_array($fraudEvent->getOriginal('status'), FraudEvent::BLOCKING_STATUSES, true)) {
             AdminDashboardCacheService::invalidateAlerts();
         }
     }

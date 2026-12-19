@@ -1,5 +1,7 @@
 {
-  "app": { "name": "EventIQ" },
+  "app": {
+    "name": "EventIQ"
+  },
   "common": {
     "welcome": "ようこそ",
     "loading": "読み込み中...",
@@ -13,5 +15,31 @@
     "search": "検索",
     "login": "ログイン",
     "logout": "ログアウト"
+  },
+  "nav": {
+    "home": "ホーム",
+    "browse": "探す",
+    "tickets": "チケット",
+    "dashboard": "ダッシュボード",
+    "browseEvents": "イベントを探す",
+    "calendar": "カレンダー",
+    "myTickets": "マイチケット"
+  },
+  "settings": {
+    "title": "設定",
+    "subtitle": "アカウント設定と環境設定を管理します。",
+    "account": "アカウント",
+    "notifications": "通知",
+    "accessibility": "アクセシビリティ",
+    "language": "言語と地域",
+    "paymentMethods": "支払い方法",
+    "permissions": "権限",
+    "deviceSync": "デバイス同期"
+  },
+  "dashboard": {
+    "upcomingEvents": "今後のイベント",
+    "recentTickets": "最近のチケット",
+    "attendeeSubtitle": "チケット、今後のイベント、アカウントをまとめて確認できます。",
+    "loadErrorTitle": "ダッシュボードを読み込めませんでした"
   }
 }

@@ -1,0 +1,323 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { fraudApi, fraudErrorMessage } from '../services/fraudApi';
+import {
+  FRAUD_ACTION_LABELS,
+  fraudStatusLabel,
+  isTerminalFraudStatus,
+  reviewActionsForStatus,
+} from '../types/fraud';
+import { formatFraudAmount, formatFraudDate, formatRiskScore } from '../utils/fraudFormatters';
+import { FraudFactorsDisplay } from '../components/FraudFactorsDisplay';
+import { RiskBadge } from '../components/RiskBadge';
+import { StatusBadge } from '../components/FraudAlertTable';
+
+const ACTION_CLASSES = {
+  approve: 'bg-green-600 text-white hover:bg-green-700 focus:ring-green-300',
+  reject: 'bg-red-600 text-white hover:bg-red-700 focus:ring-red-300',
+  dismiss: 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 focus:ring-slate-300',
+  escalate: 'bg-purple-600 text-white hover:bg-purple-700 focus:ring-purple-300',
+};
+
+function DetailItem({ label, children }) {
+  return (
+    <div>
+      <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</dt>
+      <dd className="mt-0.5 text-sm font-medium text-slate-800">{children}</dd>
+    </div>
+  );
+}
+
+/**
+ * Review modal for one fraud alert.
+ *
+ * Props:
+ *  - alertId: id to load fresh detail for
+ *  - initialAlert: row data shown immediately while detail loads
+ *  - onClose: called on Esc / backdrop / X (parent restores focus)
+ *  - onReview(action, note): performs the review; must throw on failure
+ *    (modal stays open with the error) and resolves on success (parent
+ *    closes, refetches and toasts).
+ */
+const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview }) => {
+  const [alert, setAlert] = useState(initialAlert);
+  const [loading, setLoading] = useState(!initialAlert);
+  const [loadError, setLoadError] = useState('');
+  const [refreshWarning, setRefreshWarning] = useState('');
+  const [note, setNote] = useState('');
+  const [submittingAction, setSubmittingAction] = useState(null);
+  const [submitError, setSubmitError] = useState('');
+  const dialogRef = useRef(null);
+  const submitting = submittingAction !== null;
+
+  const loadAlert = useCallback(async () => {
+    setLoading((prev) => prev || !initialAlert);
+    setLoadError('');
+    try {
+      const fresh = await fraudApi.getAlert(alertId);
+      setAlert(fresh);
+      setRefreshWarning('');
+    } catch (err) {
+      if (initialAlert) {
+        setRefreshWarning(
+          'Could not refresh this alert — showing the list data. A review may be rejected if it changed.',
+        );
+      } else {
+        setLoadError(fraudErrorMessage(err, 'Unable to load this fraud alert. Please try again.'));
+      }
+    } finally {
+      setLoading(false);
+    }
+    // initialAlert is the row snapshot at open time; only refetch per id.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alertId]);
+
+  useEffect(() => {
+    loadAlert();
+  }, [loadAlert]);
+
+  // Focus the dialog on open; trap Tab inside; Esc closes (unless a
+  // review is in flight — closing then would imply it was cancelled).
+  useEffect(() => {
+    dialogRef.current?.focus();
+  }, []);
+
+  const requestClose = useCallback(() => {
+    if (!submitting) onClose();
+  }, [onClose, submitting]);
+
+  useEffect(() => {
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        requestClose();
+        return;
+      }
+      if (event.key !== 'Tab' || !dialogRef.current) return;
+      const focusables = dialogRef.current.querySelectorAll(
+        'button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+      );
+      if (focusables.length === 0) {
+        event.preventDefault();
+        dialogRef.current.focus();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      } else if (!dialogRef.current.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => document.removeEventListener('keydown', handleKeyDown, true);
+  }, [requestClose]);
+
+  const handleAction = async (action) => {
+    if (submitting) return;
+    setSubmittingAction(action);
+    setSubmitError('');
+    try {
+      await onReview(action, note);
+      // Success: parent closes the modal, refetches and restores focus.
+    } catch (err) {
+      setSubmitError(
+        fraudErrorMessage(err, `Could not ${action} this alert. Please try again.`),
+      );
+      setSubmittingAction(null);
+    }
+  };
+
+  const actions = alert ? reviewActionsForStatus(alert.status) : [];
+  const terminal = alert ? isTerminalFraudStatus(alert.status) : false;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) requestClose();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="fraud-review-title"
+        aria-busy={submitting || loading}
+        tabIndex={-1}
+        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-2xl focus:outline-none"
+      >
+        <div className="mb-4 flex items-center justify-between">
+          <h2 id="fraud-review-title" className="text-lg font-bold text-slate-800">
+            Fraud Alert Review{alert ? ` #${alert.id}` : ''}
+          </h2>
+          <button
+            type="button"
+            onClick={requestClose}
+            disabled={submitting}
+            aria-label="Close fraud alert review"
+            className="rounded px-2 py-1 text-sm text-slate-500 transition-colors hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
+          >
+            ✕
+          </button>
+        </div>
+
+        {loading && !alert && (
+          <div role="status" aria-label="Loading alert details" className="space-y-3">
+            <p className="text-sm text-slate-500">Loading alert details…</p>
+            <div className="h-4 animate-pulse rounded bg-slate-200" />
+            <div className="h-4 w-2/3 animate-pulse rounded bg-slate-200" />
+            <div className="h-4 w-1/2 animate-pulse rounded bg-slate-200" />
+          </div>
+        )}
+
+        {loadError && !alert && (
+          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4">
+            <p className="text-sm font-medium text-red-700">{loadError}</p>
+            <button
+              type="button"
+              onClick={loadAlert}
+              className="mt-3 rounded border border-red-300 bg-white px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-400"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {alert && (
+          <>
+            {refreshWarning && (
+              <p role="alert" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                {refreshWarning}
+              </p>
+            )}
+
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              <StatusBadge status={alert.status} />
+              <RiskBadge riskLevel={alert.risk_level} riskScore={alert.risk_score} />
+              <span className="text-sm text-slate-500">
+                Risk score {formatRiskScore(alert.risk_score)}
+              </span>
+            </div>
+
+            <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <DetailItem label="User">
+                {alert.user ? (
+                  <>
+                    {alert.user.name || 'Unnamed user'}
+                    {alert.user.email && (
+                      <span className="block text-xs font-normal text-slate-500">{alert.user.email}</span>
+                    )}
+                    <span className="block text-xs font-normal text-slate-500">ID {alert.user.id}</span>
+                  </>
+                ) : (
+                  'No user recorded'
+                )}
+              </DetailItem>
+              <DetailItem label="Order">
+                {alert.order ? (
+                  <>
+                    #{alert.order.id}
+                    {alert.order.reference && (
+                      <span className="block text-xs font-normal text-slate-500">{alert.order.reference}</span>
+                    )}
+                    <span className="block text-xs font-normal text-slate-500">
+                      {formatFraudAmount(alert.order.total, alert.order.currency)}
+                      {alert.order.status ? ` · ${alert.order.status}` : ''}
+                    </span>
+                  </>
+                ) : (
+                  'No order recorded'
+                )}
+              </DetailItem>
+              <DetailItem label="Amount">{formatFraudAmount(alert.amount, alert.currency)}</DetailItem>
+              <DetailItem label="Gateway">{alert.gateway || '—'}</DetailItem>
+              <DetailItem label="Transaction reference">{alert.transaction_reference || '—'}</DetailItem>
+              <DetailItem label="Event type">
+                {alert.event_type ? alert.event_type.replace(/_/g, ' ') : '—'}
+              </DetailItem>
+              <DetailItem label="Flagged at">{formatFraudDate(alert.created_at)}</DetailItem>
+            </dl>
+
+            <div className="mt-5">
+              <h3 className="mb-2 text-sm font-bold text-slate-800">Risk factors</h3>
+              <FraudFactorsDisplay factors={alert.factors} />
+            </div>
+
+            <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4">
+              <h3 className="mb-1 text-sm font-bold text-slate-800">Review history</h3>
+              {alert.reviewed_at || alert.reviewed_by ? (
+                <p className="text-sm text-slate-600">
+                  {fraudStatusLabel(alert.status)}
+                  {alert.reviewed_by?.name ? ` by ${alert.reviewed_by.name}` : ''}
+                  {alert.reviewed_at ? ` on ${formatFraudDate(alert.reviewed_at)}` : ''}
+                  {alert.review_note && (
+                    <span className="mt-1 block text-slate-500">“{alert.review_note}”</span>
+                  )}
+                </p>
+              ) : (
+                <p className="text-sm text-slate-500">Not reviewed yet.</p>
+              )}
+            </div>
+
+            {submitError && (
+              <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm font-medium text-red-700">
+                {submitError}
+              </p>
+            )}
+
+            {terminal ? (
+              <p className="mt-5 rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-600" role="status">
+                This alert is <strong>{fraudStatusLabel(alert.status).toLowerCase()}</strong> — the
+                outcome is final and no further review actions are available.
+              </p>
+            ) : (
+              <div className="mt-5">
+                <label htmlFor="fraud-review-note" className="mb-1 block text-sm font-medium text-slate-600">
+                  Review note <span className="font-normal text-slate-400">(optional)</span>
+                </label>
+                <textarea
+                  id="fraud-review-note"
+                  value={note}
+                  onChange={(event) => setNote(event.target.value)}
+                  disabled={submitting}
+                  rows={3}
+                  placeholder="Why are you taking this action?"
+                  className="w-full rounded border px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
+                />
+                <div className="mt-4 flex flex-wrap gap-2" aria-label="Review actions">
+                  {actions.map((action) => (
+                    <button
+                      key={action}
+                      type="button"
+                      onClick={() => handleAction(action)}
+                      disabled={submitting}
+                      aria-label={`${FRAUD_ACTION_LABELS[action]} this alert`}
+                      className={`flex-1 rounded-lg px-4 py-2 text-sm font-medium transition-colors focus:outline-none focus:ring-2 disabled:pointer-events-none disabled:opacity-50 ${ACTION_CLASSES[action]}`}
+                    >
+                      {submittingAction === action
+                        ? `${FRAUD_ACTION_LABELS[action]}…`
+                        : FRAUD_ACTION_LABELS[action]}
+                    </button>
+                  ))}
+                </div>
+                {submitting && (
+                  <p role="status" className="mt-2 text-sm text-slate-500">
+                    Submitting review…
+                  </p>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default FraudAlertReviewModal;

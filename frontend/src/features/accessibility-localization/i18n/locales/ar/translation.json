@@ -1,5 +1,7 @@
 {
-  "app": { "name": "EventIQ" },
+  "app": {
+    "name": "EventIQ"
+  },
   "common": {
     "welcome": "مرحبا",
     "loading": "جار التحميل...",
@@ -13,5 +15,31 @@
     "search": "بحث",
     "login": "تسجيل الدخول",
     "logout": "تسجيل الخروج"
+  },
+  "nav": {
+    "home": "الرئيسية",
+    "browse": "تصفح",
+    "tickets": "التذاكر",
+    "dashboard": "لوحة التحكم",
+    "browseEvents": "تصفح الفعاليات",
+    "calendar": "التقويم",
+    "myTickets": "تذاكري"
+  },
+  "settings": {
+    "title": "الإعدادات",
+    "subtitle": "إدارة إعدادات حسابك وتفضيلاتك.",
+    "account": "الحساب",
+    "notifications": "الإشعارات",
+    "accessibility": "إمكانية الوصول",
+    "language": "اللغة والمنطقة",
+    "paymentMethods": "طرق الدفع",
+    "permissions": "الأذونات",
+    "deviceSync": "مزامنة الجهاز"
+  },
+  "dashboard": {
+    "upcomingEvents": "الفعاليات القادمة",
+    "recentTickets": "التذاكر الأخيرة",
+    "attendeeSubtitle": "تذاكرك وفعالياتك القادمة وحسابك في مكان واحد.",
+    "loadErrorTitle": "تعذر تحميل لوحة التحكم"
   }
 }

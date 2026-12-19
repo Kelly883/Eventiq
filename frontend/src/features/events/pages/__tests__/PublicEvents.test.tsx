@@ -91,8 +91,8 @@ function mockDetailApi() {
   mockedApi.get.mockImplementation((url: string) => {
     if (url === '/events/5') return Promise.resolve({ data: { data: DETAIL_EVENT } });
     if (url === '/events/5/related') return Promise.resolve({ data: { data: RELATED } });
-    if (url === '/favorites/5/check')
-      return Promise.resolve({ data: { data: { is_favorite: false } } });
+    if (url === '/favorites/ids')
+      return Promise.resolve({ data: { data: { ids: [] } } });
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
 }
@@ -272,7 +272,7 @@ function mockBrowseApi() {
       return Promise.resolve({
         data: { data: [{ id: 1, slug: 'music', name: 'Music', events_count: 4 }] },
       });
-    if (url === '/favorites') return Promise.resolve({ data: { data: [] } });
+    if (url === '/favorites/ids') return Promise.resolve({ data: { data: { ids: [] } } });
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
 }

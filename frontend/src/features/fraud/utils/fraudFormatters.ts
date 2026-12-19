@@ -1,75 +1,40 @@
-import type { DetectionMethod, EventType, FraudEventStatus, RiskLevel } from '../types/fraud';
-import { formatCurrency as formatCurrencyValue } from '@/lib/currencyUtils';
+import { formatCurrency } from '@/lib/currencyUtils';
 
-export function formatRiskScore(score: number): string {
-  return score.toFixed(2);
+/** Amounts arrive as number|string|null depending on the column type. */
+export function formatFraudAmount(
+  amount: number | string | null | undefined,
+  currency: string | null | undefined,
+): string {
+  if (amount === null || amount === undefined || amount === '') return '—';
+  const value = Number(amount);
+  if (!Number.isFinite(value)) return '—';
+  return formatCurrency(value, currency || 'NGN');
 }
 
-export function getRiskLevelColor(level: RiskLevel): string {
-  return level === 'high' ? 'text-red-600' : level === 'medium' ? 'text-amber-600' : 'text-green-600';
+export function formatFraudDate(value: string | null | undefined): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
-export function getFraudTypeBadgeColor(eventType: EventType): string {
-  return eventType === 'card_testing' || eventType === 'high_risk_payment_method'
-    ? 'text-red-600'
-    : eventType === 'duplicate_ticket_attempt' || eventType === 'duplicate_checkin'
-      ? 'text-amber-600'
-      : 'text-gray-600';
+export function formatRiskScore(score: number | string | null | undefined): string {
+  if (score === null || score === undefined || score === '') return '—';
+  const value = Number(score);
+  if (!Number.isFinite(value)) return '—';
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }
 
-export function getDetectionMethodBadgeColor(method: DetectionMethod): string {
-  return method === 'sift_science' || method === 'stripe_radar'
-    ? 'text-purple-600'
-    : method === 'manual_review'
-      ? 'text-blue-600'
-      : method === 'rule_based'
-        ? 'text-gray-600'
-        : 'text-green-600';
-}
-
-export function getEventTypeLabel(type: EventType): string {
-  const labels: Record<EventType, string> = {
-    duplicate_ticket_attempt: 'Duplicate Ticket Attempt',
-    velocity_check_failed: 'Velocity Check Failed',
-    payment_pattern_suspicious: 'Suspicious Payment Pattern',
-    device_fingerprint_mismatch: 'Device Fingerprint Mismatch',
-    geolocation_anomaly: 'Geolocation Anomaly',
-    card_testing: 'Card Testing',
-    high_risk_payment_method: 'High Risk Payment Method',
-    duplicate_checkin: 'Duplicate Check-in',
-    invalid_qr: 'Invalid QR Code',
-    manual_override: 'Manual Override',
-  };
-
-  return labels[type] ?? type.replace(/_/g, ' ');
-}
-
-export function getDetectionMethodLabel(method: DetectionMethod): string {
-  const labels: Record<DetectionMethod, string> = {
-    sift_science: 'Sift Science',
-    stripe_radar: 'Stripe Radar',
-    duplicate_detection: 'Duplicate Detection',
-    velocity_check: 'Velocity Check',
-    rule_based: 'Rule Based',
-    qr_validation: 'QR Validation',
-    manual_review: 'Manual Review',
-  };
-
-  return labels[method] ?? method.replace(/_/g, ' ');
-}
-
-export function formatCurrency(amount: number, currency: string): string {
-  return formatCurrencyValue(amount, currency);
-}
-
-export function getStatusLabel(status: FraudEventStatus): string {
-  const labels: Record<FraudEventStatus, string> = {
-    flagged: 'Flagged',
-    reviewed: 'Reviewed',
-    approved: 'Approved',
-    rejected: 'Rejected',
-    auto_blocked: 'Auto Blocked',
-  };
-
-  return labels[status] ?? status;
+/** flagged_rate may be a 0–1 fraction or a 0–100 percentage; show %. */
+export function formatFlaggedRate(rate: number | string | null | undefined): string {
+  const value = Number(rate ?? 0);
+  if (!Number.isFinite(value)) return '0%';
+  const percent = value > 0 && value <= 1 ? value * 100 : value;
+  return `${percent.toFixed(percent % 1 === 0 ? 0 : 1)}%`;
 }

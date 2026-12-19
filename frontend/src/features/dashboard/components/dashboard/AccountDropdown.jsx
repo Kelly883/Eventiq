@@ -43,9 +43,18 @@ const AccountDropdown = () => {
         aria-haspopup="menu"
         aria-expanded={open}
       >
-        <span className="dashboard-account-avatar" aria-hidden="true">
-          {initials}
-        </span>
+        {(user.avatar_url || user.avatarUrl) ? (
+          <img
+            src={user.avatar_url || user.avatarUrl}
+            alt=""
+            className="dashboard-account-avatar"
+            style={{ objectFit: 'cover' }}
+          />
+        ) : (
+          <span className="dashboard-account-avatar" aria-hidden="true">
+            {initials}
+          </span>
+        )}
         <span className="dashboard-account-name">{user.name || 'Account'}</span>
         <Icon name={open ? 'chevron-down' : 'chevron-down'} size={16} />
       </button>
@@ -56,15 +65,79 @@ const AccountDropdown = () => {
             <div className="dashboard-account-menu-name">{user.name || 'User'}</div>
             <div className="dashboard-account-menu-email">{user.email}</div>
           </div>
+          {/* Account/profile is for every signed-in user, not only
+              organizers — attendees previously had no profile page. */}
+          <Link
+            to="/settings/account"
+            className="dashboard-account-menu-item"
+            onClick={() => setOpen(false)}
+            role="menuitem"
+          >
+            <Icon name="user" size={18} />
+            My Profile
+          </Link>
           {getUserRoles(user).includes('organizer') && (
+            <>
+              <Link
+                to="/my/profile"
+                className="dashboard-account-menu-item"
+                onClick={() => setOpen(false)}
+                role="menuitem"
+              >
+                <Icon name="users" size={18} />
+                Organizer Profile
+              </Link>
+              <Link
+                to="/dashboard/organizer"
+                className="dashboard-account-menu-item"
+                onClick={() => setOpen(false)}
+                role="menuitem"
+              >
+                <Icon name="layout" size={18} />
+                Organizer Dashboard
+              </Link>
+            </>
+          )}
+          <Link
+            to="/notifications"
+            className="dashboard-account-menu-item"
+            onClick={() => setOpen(false)}
+            role="menuitem"
+          >
+            <Icon name="settings" size={18} />
+            Notifications
+          </Link>
+          <Link
+            to="/favorites"
+            className="dashboard-account-menu-item"
+            onClick={() => setOpen(false)}
+            role="menuitem"
+          >
+            <Icon name="browse" size={18} />
+            Favorites
+          </Link>
+          {(getUserRoles(user).includes('venue_staff') ||
+            getUserRoles(user).includes('organizer') ||
+            getUserRoles(user).includes('admin')) && (
             <Link
-              to="/my/profile"
+              to="/venue/dashboard"
               className="dashboard-account-menu-item"
               onClick={() => setOpen(false)}
               role="menuitem"
             >
-              <Icon name="user" size={18} />
-              My Profile
+              <Icon name="ticket" size={18} />
+              Venue Dashboard
+            </Link>
+          )}
+          {getUserRoles(user).includes('admin') && (
+            <Link
+              to="/admin"
+              className="dashboard-account-menu-item"
+              onClick={() => setOpen(false)}
+              role="menuitem"
+            >
+              <Icon name="settings" size={18} />
+              Admin
             </Link>
           )}
           <Link

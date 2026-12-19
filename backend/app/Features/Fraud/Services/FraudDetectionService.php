@@ -42,11 +42,17 @@ class FraudDetectionService
         $reference = $transaction['reference'] ?? null;
         $provider = $transaction['provider'] ?? null;
 
-        if ($reference && $provider) {
+        // Enrichment only when the gateway is actually configured —
+        // otherwise this is a doomed network call on every detect.
+        $gatewayConfigured = $provider && config("fraud.{$provider}.secret_key");
+        if ($reference && $provider && $gatewayConfigured) {
             try {
                 $details = $this->getTransactionDetails($reference, $provider);
+                // verifyTransaction returns the gateway 'data' payload
+                // directly; tolerate a wrapped shape too.
+                $payload = $details['data'] ?? $details;
                 if ($provider === 'paystack') {
-                    $auth = $details['data']['authorization'] ?? [];
+                    $auth = $payload['authorization'] ?? [];
                     $paymentDetails = [
                         'bin' => $auth['bin'] ?? null,
                         'last4' => $auth['last4'] ?? null,
@@ -55,7 +61,7 @@ class FraudDetectionService
                     ];
                     $cardFingerprint = $auth['signature'] ?? null;
                 } elseif ($provider === 'flutterwave') {
-                    $card = $details['data']['card'] ?? [];
+                    $card = $payload['card'] ?? [];
                     $paymentDetails = [
                         'bin' => $card['first_6digits'] ?? null,
                         'last4' => $card['last_4digits'] ?? null,
@@ -86,46 +92,55 @@ class FraudDetectionService
         $maxTicketsLimit = config('fraud.thresholds.max_tickets_per_transaction', 10);
         $ticketLimitExceeded = $ticketCount > $maxTicketsLimit;
 
-        // Check duplicate ticket if qr code is supplied
+        // Check duplicate ticket if qr code is supplied. Canonical key is
+        // qr_code_data (the tickets column); qr_code is a legacy alias.
+        $qrCodeData = $transaction['qr_code_data'] ?? $transaction['qr_code'] ?? null;
         $duplicateTicket = false;
-        if (!empty($transaction['ticket_tier_id']) && !empty($transaction['qr_code_data'])) {
-            $dupCheck = $this->detectDuplicateTickets((int)$transaction['ticket_tier_id'], $transaction['qr_code_data']);
+        if (!empty($transaction['ticket_tier_id']) && !empty($qrCodeData)) {
+            $dupCheck = $this->detectDuplicateTickets((int)$transaction['ticket_tier_id'], $qrCodeData);
             $duplicateTicket = $dupCheck['duplicate'] ?? false;
         }
 
-        $riskScore = $siftScore['score'] ?? 0;
-        $thresholds = config('fraud.thresholds');
+        // Meaningful local scoring first: weighted signals on the shared
+        // scale (FraudEvent thresholds). Sift, when configured and
+        // reporting, can only augment the local score — its absence must
+        // never collapse a flagged transaction to score 0 / low, and no
+        // single weak flag auto-blocks.
+        $factorWeights = [
+            'velocity_exceeded' => ($velocity['exceeded'] ?? false) ? 35 : 0,
+            'card_testing_suspected' => ($cardTesting['suspected'] ?? false) ? 35 : 0,
+            'device_limit_exceeded' => ($deviceCheck['suspected'] ?? false) ? 20 : 0,
+            'ip_limit_exceeded' => ($ipCheck['suspected'] ?? false) ? 20 : 0,
+            'max_tickets_limit_exceeded' => $ticketLimitExceeded ? 25 : 0,
+            'duplicate_ticket_detected' => $duplicateTicket ? 45 : 0,
+        ];
 
-        $flags = [];
-        if ($velocity['exceeded'] ?? false) {
-            $flags[] = 'velocity_exceeded';
+        $factors = [];
+        foreach ($factorWeights as $code => $points) {
+            if ($points > 0) {
+                $factors[] = ['code' => $code, 'label' => FraudEvent::factorLabel($code), 'points' => $points];
+            }
         }
-        if ($cardTesting['suspected'] ?? false) {
-            $flags[] = 'card_testing_suspected';
-        }
-        if ($deviceCheck['suspected'] ?? false) {
-            $flags[] = 'device_limit_exceeded';
-        }
-        if ($ipCheck['suspected'] ?? false) {
-            $flags[] = 'ip_limit_exceeded';
-        }
-        if ($ticketLimitExceeded) {
-            $flags[] = 'max_tickets_limit_exceeded';
-        }
-        if ($duplicateTicket) {
-            $flags[] = 'duplicate_ticket_detected';
+        $flags = array_column($factors, 'code');
+
+        $localScore = min(100, array_sum(array_column($factors, 'points')));
+        $riskScore = $localScore;
+        if (($siftScore['reported'] ?? false) && ($siftScore['score'] ?? 0) > $localScore) {
+            $riskScore = min(100, (int) $siftScore['score']);
+            $factors[] = ['code' => 'sift_risk', 'label' => FraudEvent::factorLabel('sift_risk'), 'points' => $riskScore - $localScore];
+            $flags[] = 'sift_risk';
         }
 
-        $decision = match (true) {
-            $riskScore >= ($thresholds['high_risk'] ?? 75) || ! empty($flags) => 'block',
-            $riskScore >= ($thresholds['medium_risk'] ?? 31) => 'review',
-            default => 'approve',
-        };
+        $decision = FraudEvent::decisionForScore($riskScore);
+        $riskLevel = FraudEvent::riskLevelForScore($riskScore);
 
         $result = [
             'decision' => $decision,
+            'status' => FraudEvent::statusForDecision($decision),
             'risk_score' => $riskScore,
+            'risk_level' => $riskLevel,
             'flags' => $flags,
+            'factors' => $factors,
             'sift' => $siftScore,
             'velocity' => $velocity,
             'card_testing' => $cardTesting,
@@ -151,7 +166,13 @@ class FraudDetectionService
             }
         }
 
-        $this->logFraudEvent(array_merge($transaction, ['result' => $result]));
+        // Persist every decision (approved denominator included),
+        // fail-closed: a persistence failure throws instead of returning
+        // an unrecorded decision.
+        $result['fraud_event_id'] = $this->logFraudEvent(array_merge($transaction, [
+            'result' => $result,
+            'payment_details' => $paymentDetails,
+        ]))->id;
 
         return $result;
     }
@@ -320,7 +341,7 @@ class FraudDetectionService
      * Flags a user with an unusually high number of distinct failed/attempted
      * transactions in a short window - a classic card-testing pattern.
      */
-    public function detectCardTesting(?int $userId, ?string $ip = null): array
+    public function detectCardTesting(?string $userId, ?string $ip = null): array
     {
         $threshold = config('fraud.thresholds.card_testing_threshold', 5);
 
@@ -368,131 +389,81 @@ class FraudDetectionService
     }
 
     /**
-     * Persists the fraud event to the database and logs it.
+     * Persists the fraud event and returns it.
      *
-     * Only persists events with a decision of 'block' or 'review' to avoid
-     * filling the table with approved transactions. Approved events are still logged.
+     * Every decision is persisted — approved checks are the denominator
+     * for flagged_rate. order_id/user_id are real UUIDs or null (never a
+     * gateway reference or a fabricated id). Fail-closed: persistence
+     * errors propagate to the caller; a decision is never returned
+     * unrecorded.
      */
-    public function logFraudEvent(array $event): void
+    public function logFraudEvent(array $event): FraudEvent
     {
         $result = $event['result'] ?? [];
+        $decision = $result['decision'] ?? 'approve';
+        $riskScore = (int) ($result['risk_score'] ?? 0);
+        $flags = $result['flags'] ?? [];
 
         Log::info('Fraud event evaluated', [
             'user_id' => $event['user_id'] ?? null,
+            'order_id' => $event['order_id'] ?? null,
             'reference' => $event['reference'] ?? null,
             'provider' => $event['provider'] ?? null,
-            'decision' => $result['decision'] ?? null,
-            'risk_score' => $result['risk_score'] ?? null,
-            'flags' => $result['flags'] ?? [],
+            'decision' => $decision,
+            'risk_score' => $riskScore,
+            'flags' => $flags,
         ]);
 
-        // Only persist non-approved events to the database
-        $decision = $result['decision'] ?? 'approve';
-        if ($decision === 'approve') {
-            return;
-        }
+        $fraudType = match (true) {
+            in_array('duplicate_ticket_detected', $flags, true) => 'duplicate_ticket_attempt',
+            in_array('card_testing_suspected', $flags, true) => 'card_testing',
+            in_array('velocity_exceeded', $flags, true) => 'velocity_check_failed',
+            in_array('device_limit_exceeded', $flags, true) => 'device_fingerprint_mismatch',
+            in_array('ip_limit_exceeded', $flags, true) => 'geolocation_anomaly',
+            default => 'payment_pattern_suspicious',
+        };
 
-        if (!Schema::hasTable('fraud_events')) {
-            Log::warning('FraudDetectionService::logFraudEvent skipped - fraud_events table not available.');
-            return;
-        }
+        $factors = $result['factors'] ?? array_map(
+            fn ($code) => ['code' => $code, 'label' => FraudEvent::factorLabel($code), 'points' => null],
+            $flags
+        );
 
-        try {
-            $riskScore = $result['risk_score'] ?? 0;
-            $riskLevel = match (true) {
-                $riskScore >= 75 => 'high',
-                $riskScore >= 31 => 'medium',
-                default => 'low',
-            };
-
-            // Map flags to the most relevant event_type
-            $flags = $result['flags'] ?? [];
-            $eventType = match (true) {
-                in_array('duplicate_ticket_detected', $flags) => 'duplicate_ticket_attempt',
-                in_array('card_testing_suspected', $flags) => 'card_testing',
-                in_array('velocity_exceeded', $flags) => 'velocity_check_failed',
-                in_array('device_limit_exceeded', $flags) => 'device_fingerprint_mismatch',
-                in_array('ip_limit_exceeded', $flags) => 'geolocation_anomaly',
-                in_array('max_tickets_limit_exceeded', $flags) => 'payment_pattern_suspicious',
-                default => 'payment_pattern_suspicious',
-            };
-
-            $detectionMethod = 'rule_based';
-            if (!empty($event['provider']) && $event['provider'] === 'paystack') {
-                $detectionMethod = 'rule_based';
-            } elseif (!empty($event['provider']) && $event['provider'] === 'flutterwave') {
-                $detectionMethod = 'rule_based';
-            }
-
-            $status = match ($decision) {
-                'block' => 'auto_blocked',
-                default => 'flagged',
-            };
-
-            // Build the fraud_factors payload
-            $fraudFactors = $flags;
-
-            // Build velocity metrics from result
-            $velocityMetrics = null;
-            if (isset($result['velocity'])) {
-                $velocityMetrics = [
-                    'count_1h' => $result['velocity']['count_1h'] ?? null,
-                    'count_24h' => $result['velocity']['count_24h'] ?? null,
-                    'exceeded' => $result['velocity']['exceeded'] ?? false,
-                ];
-            }
-
-            // Build device info from result and event
-            $deviceInfo = null;
-            $deviceIp = $event['ip'] ?? null;
-            $deviceId = $event['device_id'] ?? null;
-            $sessionId = $event['session_id'] ?? null;
-            if ($deviceIp || $deviceId) {
-                $deviceInfo = [
-                    'ip' => $deviceIp,
-                    'device_id' => $deviceId,
-                    'session_id' => $sessionId,
-                ];
-            }
-
-            // Build payment details from event
-            $paymentDetailsPayload = null;
-            if (!empty($event['card_fingerprint'])) {
-                $paymentDetailsPayload = [
-                    'card_fingerprint' => $event['card_fingerprint'],
-                    'amount' => $event['amount'] ?? null,
-                    'currency' => $event['currency'] ?? null,
-                ];
-            }
-
-            FraudEvent::create([
-                'order_id' => $event['order_id'] ?? $event['reference'],
-                'user_id' => $event['user_id'] ?? '00000000-0000-0000-0000-000000000000',
-                'ticket_id' => $event['ticket_id'] ?? null,
-                'event_id' => $event['event_id'] ?? null,
-                'fraud_type' => $eventType,
-                'risk_score' => $riskScore,
-                'risk_level' => $riskLevel,
-                'detection_method' => $detectionMethod,
-                'fraud_factors' => $fraudFactors,
-                'payment_details' => $paymentDetailsPayload,
-                'velocity_metrics' => $velocityMetrics,
-                'device_info' => $deviceInfo,
-                'duplicate_ticket_info' => $result['duplicate_ticket'] ?? false ? $result['duplicate_ticket'] : null,
-                'status' => $status,
-                'ip_address' => $deviceIp,
-                'session_id' => $sessionId,
-                'card_fingerprint' => $event['card_fingerprint'] ?? null,
-                'amount' => $event['amount'] ?? null,
-                'currency' => $event['currency'] ?? null,
-                'source' => 'api',
-                'automated_action_taken' => $decision,
-            ]);
-        } catch (\Throwable $e) {
-            Log::error('FraudDetectionService::logFraudEvent failed to persist: ' . $e->getMessage(), [
-                'trace' => $e->getTraceAsString(),
-            ]);
-        }
+        return FraudEvent::create([
+            'order_id' => $event['order_id'] ?? null,
+            'user_id' => $event['user_id'] ?? null,
+            'user_email' => $event['email'] ?? null,
+            'ticket_id' => $event['ticket_id'] ?? null,
+            'event_id' => $event['event_id'] ?? null,
+            'fraud_type' => $fraudType,
+            'risk_score' => $riskScore,
+            'risk_level' => FraudEvent::riskLevelForScore($riskScore),
+            'detection_method' => 'rule_based',
+            'fraud_factors' => $factors,
+            'payment_details' => $event['payment_details'] ?? null,
+            'velocity_metrics' => isset($result['velocity']) ? [
+                'count_1h' => $result['velocity']['count_1h'] ?? null,
+                'count_24h' => $result['velocity']['count_24h'] ?? null,
+                'exceeded' => $result['velocity']['exceeded'] ?? false,
+            ] : null,
+            'device_info' => ($event['ip'] ?? null) || ($event['device_id'] ?? null) ? [
+                'ip' => $event['ip'] ?? null,
+                'device_id' => $event['device_id'] ?? null,
+                'session_id' => $event['session_id'] ?? null,
+            ] : null,
+            'duplicate_ticket_info' => ($result['duplicate_ticket'] ?? false) ? ['duplicate' => true] : null,
+            'status' => FraudEvent::statusForDecision($decision),
+            'ip_address' => $event['ip'] ?? null,
+            'session_id' => $event['session_id'] ?? null,
+            'device_fingerprint' => $event['device_id'] ?? null,
+            'card_fingerprint' => $event['card_fingerprint'] ?? null,
+            'amount' => $event['amount'] ?? null,
+            'currency' => $event['currency'] ?? null,
+            'payment_gateway' => $event['provider'] ?? null,
+            'payment_intent_id' => $event['reference'] ?? null,
+            'source' => 'api',
+            'automated_action_taken' => $decision,
+            'detected_at' => now(),
+        ]);
     }
 
     /**

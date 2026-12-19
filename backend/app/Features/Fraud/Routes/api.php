@@ -17,8 +17,13 @@ Route::middleware(['bearer', 'role:admin', 'throttle:discovery'])->prefix('fraud
     Route::get('/event/{id}', [FraudController::class, 'eventDetails']);
 });
 
-// Admin fraud management — flagged transactions list and details
+// Admin fraud management — canonical alerts contract + legacy endpoints
 Route::middleware(['bearer', 'role:admin'])->prefix('admin/fraud')->group(function () {
+    Route::get('/alerts', [AdminFraudController::class, 'alerts']);
+    Route::get('/alerts/{id}', [AdminFraudController::class, 'alert']);
+    Route::patch('/alerts/{id}/review', [AdminFraudController::class, 'review']);
+    Route::get('/stats', [AdminFraudController::class, 'stats']);
+    // Legacy (kept working for older dashboard builds)
     Route::get('/flagged-transactions', [AdminFraudController::class, 'flaggedTransactions']);
     Route::get('/transaction-details/{fraudEventId}', [AdminFraudController::class, 'transactionDetails']);
 });

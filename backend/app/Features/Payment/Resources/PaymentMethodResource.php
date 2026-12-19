@@ -12,7 +12,9 @@ class PaymentMethodResource extends JsonResource
         return [
             'id' => $this->id,
             'gateway' => $this->gateway?->value,
-            'gatewayPaymentMethodId' => $this->gateway_payment_method_id,
+            // gateway_payment_method_id is deliberately NOT exposed:
+            // chargeToken() falls back to it as the chargeable token,
+            // so it is a secret-equivalent. Charging is unaffected.
             'type' => $this->type?->value,
             'status' => $this->status?->value,
             'reusable' => (bool) $this->reusable,

@@ -6,7 +6,7 @@ import React from 'react';
  * Takes method, isEnabled, and onChange callback.
  * Shows verification status and a 'Verify Now' button if unverified.
  *
- * Used on DeliverySettingsPage.
+ * Formerly used on the delivery settings page.
  */
 interface DeliveryMethodToggleProps {
   /** Delivery method: 'email', 'sms', or 'dashboard' */

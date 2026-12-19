@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import BrandLogo from '../common/components/BrandLogo';
 import { useAuthContext } from '../auth/context/AuthContext';
 import { getUserRoles, getDashboardTarget, getDashboardLabel } from '../../lib/authRoles';
+import NotificationBell from '../notifications/components/NotificationBell';
 
 const Header = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -48,7 +49,10 @@ const Header = () => {
 
         <div className="nav-actions">
           {isLoggedIn ? (
-            <Link to={dashboardTarget} className="btn-primary">{dashboardLabel}</Link>
+            <>
+              <NotificationBell />
+              <Link to={dashboardTarget} className="btn-primary">{dashboardLabel}</Link>
+            </>
           ) : (
             <>
               <Link to="/login" className="btn-text">Sign in</Link>

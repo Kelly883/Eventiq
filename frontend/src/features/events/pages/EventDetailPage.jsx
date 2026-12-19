@@ -201,9 +201,11 @@ const EventDetailPage = () => {
     if (!user || status !== 'ready') return undefined;
     let cancelled = false;
     api
-      .get(`/favorites/${eventId}/check`)
+      .get('/favorites/ids')
       .then((res) => {
-        if (!cancelled) setIsFavorite(Boolean(res.data?.data?.is_favorite));
+        if (cancelled) return;
+        const ids = res.data?.data?.ids ?? res.data?.ids ?? [];
+        setIsFavorite((Array.isArray(ids) ? ids : []).map(Number).includes(Number(eventId)));
       })
       .catch(() => {});
     return () => {

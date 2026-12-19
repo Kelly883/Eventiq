@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api, showToast } from '../../../lib/api';
-import { applyLanguagePreference } from '../../../lib/userPreferences';
+import { applyLanguagePreference, cacheDateTimeFormats } from '../../../lib/userPreferences';
 
 // Only languages with a bundled translation file are offered — offering
 // the full backend list implied translations that do not exist (choosing
@@ -24,6 +24,9 @@ const RTL_LANGUAGES = new Set(['ar']);
 const LanguagePreferencePage = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState(null);
+  const [saveError, setSaveError] = useState(null);
+  const [saved, setSaved] = useState(false);
   const [preferences, setPreferences] = useState({
     language: 'en',
     region: 'US',
@@ -34,9 +37,11 @@ const LanguagePreferencePage = () => {
     rtlEnabled: false,
   });
 
+  const [reloadKey, setReloadKey] = useState(0);
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setLoadError(null);
     api
       .get('/users/me/language-preferences')
       .then((response) => {
@@ -55,6 +60,8 @@ const LanguagePreferencePage = () => {
       })
       .catch(() => {
         if (!cancelled) {
+          // Do not present defaults as if they were the saved values.
+          setLoadError('Unable to load your saved language preferences.');
           showToast('Unable to load language preferences', '', 'warning');
         }
       })
@@ -64,14 +71,17 @@ const LanguagePreferencePage = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
 
   const updatePreference = (key, value) => {
+    setSaved(false);
     setPreferences((prev) => ({ ...prev, [key]: value }));
   };
 
   const save = async () => {
     setSaving(true);
+    setSaveError(null);
+    setSaved(false);
     try {
       await api.patch('/users/me/language-preferences/update', {
         language: preferences.language,
@@ -85,8 +95,12 @@ const LanguagePreferencePage = () => {
       // Apply immediately (i18next + <html lang/dir> + Intl locale),
       // not just on next boot.
       await applyLanguagePreference(preferences.language, preferences.region);
+      // Date/time patterns are applied to dashboard and ticket dates.
+      cacheDateTimeFormats(preferences.dateFormat, preferences.timeFormat);
+      setSaved(true);
       showToast('Language preferences saved', '', 'success');
     } catch {
+      setSaveError('Failed to save language preferences. Your changes were not saved.');
       showToast('Failed to save language preferences', '', 'warning');
     } finally {
       setSaving(false);
@@ -101,12 +115,30 @@ const LanguagePreferencePage = () => {
     );
   }
 
+  if (loadError) {
+    return (
+      <div className="bg-white border border-red-200 rounded-xl shadow-sm p-6" role="alert">
+        <h2 className="text-2xl font-bold text-slate-900">Language &amp; region</h2>
+        <p className="mt-2 text-sm text-red-700">{loadError}</p>
+        <button
+          type="button"
+          onClick={() => setReloadKey((k) => k + 1)}
+          className="mt-4 px-4 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50"
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold text-slate-900">Language &amp; Region</h2>
-          <p className="text-sm text-slate-500">Choose your preferred language and regional formats. Only languages with a bundled translation are listed; other parts of the app may remain in English.</p>
+          <p className="text-sm text-slate-500">Choose your preferred language and regional formats. Navigation, dashboard, and settings headings are translated for the languages listed; some other parts of the app may remain in English. Your date and time formats apply to dashboard and ticket dates.</p>
+          {saved && <p role="status" className="mt-1 text-sm text-emerald-700">Preferences saved.</p>}
+          {saveError && <p role="alert" className="mt-1 text-sm text-red-700">{saveError}</p>}
         </div>
         <button
           type="button"
@@ -148,6 +180,41 @@ const LanguagePreferencePage = () => {
               <option value="YYYY-MM-DD">YYYY-MM-DD</option>
             </select>
           </div>
+        </div>
+        <div className="p-4">
+          <div className="font-semibold text-slate-900">Time format</div>
+          <div className="mt-2">
+            <select
+              value={preferences.timeFormat}
+              onChange={(event) => updatePreference('timeFormat', event.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+              aria-label="Time format"
+            >
+              <option value="12-hour">12-hour (2:30 PM)</option>
+              <option value="24-hour">24-hour (14:30)</option>
+            </select>
+          </div>
+          <p className="mt-2 text-xs text-slate-500">
+            Preview:{' '}
+            {(() => {
+              const now = new Date();
+              const dd = String(now.getDate()).padStart(2, '0');
+              const mm = String(now.getMonth() + 1).padStart(2, '0');
+              const yyyy = now.getFullYear();
+              const date =
+                preferences.dateFormat === 'DD/MM/YYYY'
+                  ? `${dd}/${mm}/${yyyy}`
+                  : preferences.dateFormat === 'YYYY-MM-DD'
+                    ? `${yyyy}-${mm}-${dd}`
+                    : `${mm}/${dd}/${yyyy}`;
+              const time = now.toLocaleTimeString(undefined, {
+                hour: 'numeric',
+                minute: '2-digit',
+                hour12: preferences.timeFormat !== '24-hour',
+              });
+              return `${date}, ${time}`;
+            })()}
+          </p>
         </div>
         <div className="p-4 flex items-center justify-between">
           <div>

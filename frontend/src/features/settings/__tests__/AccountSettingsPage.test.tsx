@@ -1,0 +1,256 @@
+import React from 'react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const apiGet = vi.fn();
+const apiPatch = vi.fn();
+const apiPost = vi.fn();
+const apiDelete = vi.fn();
+const showToast = vi.fn();
+vi.mock('../../../lib/api', () => ({
+  api: {
+    get: (...args: unknown[]) => apiGet(...args),
+    patch: (...args: unknown[]) => apiPatch(...args),
+    post: (...args: unknown[]) => apiPost(...args),
+    delete: (...args: unknown[]) => apiDelete(...args),
+  },
+  showToast: (...args: unknown[]) => showToast(...args),
+}));
+
+const logout = vi.fn(async () => {});
+const refreshAuth = vi.fn(async () => {});
+vi.mock('../../auth/context/AuthContext', () => ({
+  useAuthContext: () => ({ user: { name: 'Ada' }, logout, refreshAuth }),
+}));
+
+import AccountSettingsPage from '../pages/AccountSettingsPage';
+
+const PROFILE = {
+  id: 7,
+  name: 'Ada Attendee',
+  email: 'ada@example.com',
+  phone: '+2348000000000',
+  avatar_url: null,
+  email_verified_at: '2026-01-01T00:00:00Z',
+  created_at: '2025-06-01T00:00:00Z',
+  roles: ['attendee'],
+};
+
+const SESSIONS = [
+  {
+    id: 1,
+    device_name: 'This Browser',
+    ip_address: '127.0.0.1',
+    user_agent: 'TestAgent',
+    last_used_at: '2026-12-18T10:00:00Z',
+    created_at: '2026-12-01T10:00:00Z',
+    is_current: true,
+  },
+  {
+    id: 2,
+    device_name: 'Old Phone',
+    ip_address: '10.0.0.2',
+    user_agent: 'PhoneAgent',
+    last_used_at: '2026-12-10T10:00:00Z',
+    created_at: '2026-11-01T10:00:00Z',
+    is_current: false,
+  },
+];
+
+function mockHappyApi() {
+  apiGet.mockImplementation((url: string) => {
+    if (url === '/users/me/profile') return Promise.resolve({ data: { data: PROFILE } });
+    if (url === '/users/me/sessions') return Promise.resolve({ data: { data: SESSIONS } });
+    if (url === '/users/me/orders')
+      return Promise.resolve({
+        data: {
+          data: [
+            {
+              id: 99,
+              reference: 'ORD-99',
+              status: 'paid',
+              total: '5000.00',
+              currency: 'NGN',
+              created_at: '2026-12-01T00:00:00Z',
+              event: { id: 3, title: 'Lagos Live' },
+            },
+          ],
+          meta: { current_page: 1, last_page: 1, total: 1 },
+        },
+      });
+    return Promise.reject(new Error(`unexpected GET ${url}`));
+  });
+}
+
+const renderPage = (path = '/settings/account') =>
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/settings/account" element={<AccountSettingsPage />} />
+        <Route path="/login" element={<div>Login page</div>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+describe('AccountSettingsPage', () => {
+  beforeEach(() => {
+    [apiGet, apiPatch, apiPost, apiDelete, showToast, logout, refreshAuth].forEach((fn) =>
+      fn.mockReset(),
+    );
+    logout.mockResolvedValue(undefined);
+    refreshAuth.mockResolvedValue(undefined);
+    mockHappyApi();
+  });
+
+  it('loads profile, sessions (current marked) and orders', async () => {
+    renderPage();
+    expect(await screen.findByDisplayValue('Ada Attendee')).toBeInTheDocument();
+    expect(screen.getByText(/ada@example.com \(verified\)/)).toBeInTheDocument();
+    expect(await screen.findByText('This Browser')).toBeInTheDocument();
+    expect(screen.getByText('This device')).toBeInTheDocument();
+    expect(await screen.findByText('Lagos Live')).toBeInTheDocument();
+    expect(screen.getByText(/NGN 5000.00/)).toBeInTheDocument();
+  });
+
+  it('saves profile name/phone via PATCH and confirms', async () => {
+    apiPatch.mockResolvedValue({
+      data: { data: { ...PROFILE, name: 'Ada New', phone: '+2348111111111' } },
+    });
+    renderPage();
+    const nameInput = await screen.findByLabelText('Name');
+    fireEvent.change(nameInput, { target: { value: 'Ada New' } });
+    fireEvent.change(screen.getByLabelText(/Phone/), { target: { value: '+2348111111111' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+    await waitFor(() =>
+      expect(apiPatch).toHaveBeenCalledWith('/users/me/profile', {
+        name: 'Ada New',
+        phone: '+2348111111111',
+      }),
+    );
+    expect(await screen.findByText('Profile saved.')).toBeInTheDocument();
+  });
+
+  it('maps 422 errors onto profile fields', async () => {
+    apiPatch.mockRejectedValue({
+      response: {
+        status: 422,
+        data: { message: 'Invalid', errors: { phone: ['The phone format is invalid.'] } },
+      },
+    });
+    renderPage();
+    await screen.findByLabelText('Name');
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+    expect(await screen.findByText('The phone format is invalid.')).toBeInTheDocument();
+  });
+
+  it('requests email change with password and explains verification', async () => {
+    apiPost.mockResolvedValue({ data: { message: 'sent' } });
+    renderPage();
+    await screen.findByLabelText('Name');
+    fireEvent.change(screen.getByLabelText('New email address'), {
+      target: { value: 'new@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText(/Current password \(to confirm/), {
+      target: { value: 'secret-pass' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send verification link' }));
+    await waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith('/users/me/email/change', {
+        email: 'new@example.com',
+        password: 'secret-pass',
+      }),
+    );
+    expect(await screen.findByText(/verification link to new@example.com/)).toBeInTheDocument();
+  });
+
+  it('verifies an email-change token landing on the account page', async () => {
+    apiPost.mockResolvedValue({ data: { message: 'verified' } });
+    renderPage('/settings/account?token=tok-123');
+    await waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith('/users/me/email/verify', { token: 'tok-123' }),
+    );
+    expect(
+      await screen.findByText('Your email address has been verified and updated.'),
+    ).toBeInTheDocument();
+  });
+
+  it('changes password, rejecting a mismatched confirmation client-side', async () => {
+    apiPost.mockResolvedValue({ data: { message: 'ok' } });
+    renderPage();
+    await screen.findByLabelText('Name');
+    fireEvent.change(screen.getByLabelText('Current password', { exact: true }), {
+      target: { value: 'old-pass-1' },
+    });
+    fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'new-pass-123' } });
+    fireEvent.change(screen.getByLabelText('Confirm new password'), {
+      target: { value: 'different-123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+    expect(
+      await screen.findByText('The password confirmation does not match.'),
+    ).toBeInTheDocument();
+    expect(apiPost).not.toHaveBeenCalledWith('/users/me/password', expect.anything());
+
+    fireEvent.change(screen.getByLabelText('Confirm new password'), {
+      target: { value: 'new-pass-123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+    await waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith('/users/me/password', {
+        current_password: 'old-pass-1',
+        password: 'new-pass-123',
+        password_confirmation: 'new-pass-123',
+      }),
+    );
+    expect(await screen.findByText('Password changed.')).toBeInTheDocument();
+  });
+
+  it('revokes a non-current session after inline confirmation', async () => {
+    apiDelete.mockResolvedValue({ data: {} });
+    renderPage();
+    expect(await screen.findByText('Old Phone')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm revoke' }));
+    await waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/users/me/sessions/2'));
+    await waitFor(() => expect(screen.queryByText('Old Phone')).not.toBeInTheDocument());
+    expect(screen.getByText('This Browser')).toBeInTheDocument();
+  });
+
+  it('deletes the account only with password, typed confirmation and acknowledgement', async () => {
+    apiDelete.mockResolvedValue({ data: {} });
+    renderPage();
+    await screen.findByLabelText('Name');
+    fireEvent.click(screen.getByRole('button', { name: 'Delete my account' }));
+    expect(await screen.findByText('Type DELETE to confirm.')).toBeInTheDocument();
+    expect(apiDelete).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText('Current password (to delete account)'), {
+      target: { value: 'secret-pass' },
+    });
+    fireEvent.change(screen.getByLabelText('Type DELETE to confirm'), {
+      target: { value: 'DELETE' },
+    });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete my account' }));
+    await waitFor(() =>
+      expect(apiDelete).toHaveBeenCalledWith('/users/me', { data: { password: 'secret-pass' } }),
+    );
+    expect(await screen.findByText('Login page')).toBeInTheDocument();
+  });
+
+  it('shows a load error with retry instead of an empty profile', async () => {
+    apiGet.mockImplementation((url: string) => {
+      if (url === '/users/me/profile')
+        return Promise.reject({
+          response: { status: 500, data: { message: 'Profile unavailable' } },
+        });
+      return Promise.resolve({ data: { data: [] } });
+    });
+    renderPage();
+    expect(await screen.findByText('Profile unavailable')).toBeInTheDocument();
+    mockHappyApi();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByDisplayValue('Ada Attendee')).toBeInTheDocument();
+  });
+});

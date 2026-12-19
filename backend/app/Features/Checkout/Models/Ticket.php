@@ -43,6 +43,27 @@ class Ticket extends Model
                 ]);
             }
         });
+
+        // Check-in confirmation inbox row on the transition into
+        // checked-in, whichever door path did it (QR, manual, bulk,
+        // offline sync). Deduped per ticket. Bulk query-builder
+        // updates bypass model events and therefore this hook.
+        static::updated(function (Ticket $ticket) {
+            $becameCheckedIn = ($ticket->wasChanged('checked_in') && $ticket->checked_in)
+                || ($ticket->wasChanged('status') && $ticket->status === 'checked_in');
+            if ($becameCheckedIn && $ticket->user_id) {
+                $eventTitle = $ticket->event?->title;
+                app(\App\Features\Notifications\Services\InboxNotificationService::class)->notify(
+                    (string) $ticket->user_id,
+                    'check_in_confirmation',
+                    'Checked in',
+                    $eventTitle ? "You're checked in for {$eventTitle}." : "You're checked in.",
+                    ['ticket_id' => $ticket->id, 'event_id' => $ticket->event_id, 'url' => '/my-tickets'],
+                    dedupeKey: 'check_in:' . $ticket->id,
+                    category: 'checkin',
+                );
+            }
+        });
     }
 
     protected $fillable = [

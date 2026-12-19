@@ -1,5 +1,7 @@
 {
-  "app": { "name": "EventIQ" },
+  "app": {
+    "name": "EventIQ"
+  },
   "common": {
     "welcome": "Willkommen",
     "loading": "Wird geladen...",
@@ -13,5 +15,31 @@
     "search": "Suchen",
     "login": "Anmelden",
     "logout": "Abmelden"
+  },
+  "nav": {
+    "home": "Start",
+    "browse": "Entdecken",
+    "tickets": "Tickets",
+    "dashboard": "Dashboard",
+    "browseEvents": "Events entdecken",
+    "calendar": "Kalender",
+    "myTickets": "Meine Tickets"
+  },
+  "settings": {
+    "title": "Einstellungen",
+    "subtitle": "Verwalten Sie Ihre Kontoeinstellungen und Präferenzen.",
+    "account": "Konto",
+    "notifications": "Benachrichtigungen",
+    "accessibility": "Barrierefreiheit",
+    "language": "Sprache & Region",
+    "paymentMethods": "Zahlungsmethoden",
+    "permissions": "Berechtigungen",
+    "deviceSync": "Gerätesynchronisierung"
+  },
+  "dashboard": {
+    "upcomingEvents": "Bevorstehende Events",
+    "recentTickets": "Zuletzt gekaufte Tickets",
+    "attendeeSubtitle": "Ihre Tickets, bevorstehende Events und Ihr Konto an einem Ort.",
+    "loadErrorTitle": "Ihr Dashboard konnte nicht geladen werden"
   }
 }

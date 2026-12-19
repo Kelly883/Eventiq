@@ -1,0 +1,293 @@
+import React from 'react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('../../services/fraudApi', () => ({
+  fraudApi: {
+    listAlerts: vi.fn(),
+    getAlert: vi.fn(),
+    getStats: vi.fn(),
+    reviewAlert: vi.fn(),
+  },
+  fraudErrorMessage: (err: any, fallback: string) =>
+    err?.response?.data?.message || fallback,
+}));
+vi.mock('../../../../lib/api', () => ({ showToast: vi.fn() }));
+
+import { fraudApi } from '../../services/fraudApi';
+import { showToast } from '../../../../lib/api';
+// @ts-ignore -- JS module without declarations
+import FraudDetectionDashboardPage from '../FraudDetectionDashboardPage';
+
+const api = fraudApi as unknown as Record<string, ReturnType<typeof vi.fn>>;
+const toast = showToast as unknown as ReturnType<typeof vi.fn>;
+
+const STATS = {
+  total_checks: 120,
+  pending: 3,
+  approved: 90,
+  rejected: 10,
+  dismissed: 5,
+  escalated: 2,
+  auto_blocked: 10,
+  flagged_rate: 0.25,
+  avg_risk_score: 41.5,
+  by_risk_level: { low: 80, medium: 20, high: 12, critical: 8 },
+};
+
+const ALERT = {
+  id: 7,
+  status: 'pending',
+  risk_level: 'critical',
+  risk_score: 92,
+  factors: [{ code: 'velocity_exceeded', label: 'Velocity exceeded', points: 40 }],
+  user: { id: 3, name: 'Amina Bello', email: 'amina@example.com' },
+  order: { id: 11, total: 25000, currency: 'NGN', status: 'paid', reference: 'ORD-11' },
+  amount: 25000,
+  currency: 'NGN',
+  gateway: 'paystack',
+  transaction_reference: 'TXN-7',
+  event_type: 'payment_pattern_suspicious',
+  created_at: '2026-12-18T10:00:00Z',
+  reviewed_by: null,
+  reviewed_at: null,
+  review_note: null,
+};
+
+const listResult = (data: unknown[], meta = {}) => ({
+  data,
+  meta: { current_page: 1, last_page: 1, per_page: 15, total: data.length, ...meta },
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.listAlerts.mockResolvedValue(listResult([ALERT]));
+  api.getStats.mockResolvedValue(STATS);
+  api.getAlert.mockResolvedValue(ALERT);
+  api.reviewAlert.mockResolvedValue({ ...ALERT, status: 'approved' });
+});
+
+describe('FraudDetectionDashboardPage states', () => {
+  it('shows a loading skeleton, then stats cards and alert rows', async () => {
+    let resolveList: (v: unknown) => void = () => {};
+    api.listAlerts.mockReturnValue(new Promise((resolve) => { resolveList = resolve; }));
+    render(<FraudDetectionDashboardPage />);
+    expect(screen.getByLabelText('Loading fraud alerts')).toBeInTheDocument();
+    expect(screen.queryByText('No fraud alerts')).not.toBeInTheDocument();
+
+    resolveList(listResult([ALERT]));
+    expect(await screen.findByText('Amina Bello')).toBeInTheDocument();
+    expect(screen.getByText('Total checks')).toBeInTheDocument();
+    expect(screen.getByText('120')).toBeInTheDocument();
+    expect(screen.getByText('25%')).toBeInTheDocument(); // flagged_rate fraction
+    expect(screen.getByText('41.5')).toBeInTheDocument(); // avg risk score
+    expect(api.listAlerts).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 1, per_page: 15 }),
+    );
+    expect(api.getStats).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders a failure as an error with retry — never as "no alerts" — and retry recovers', async () => {
+    api.listAlerts
+      .mockRejectedValueOnce({ response: { data: { message: 'Server exploded' } } })
+      .mockResolvedValue(listResult([ALERT]));
+    render(<FraudDetectionDashboardPage />);
+
+    expect(await screen.findByText('Couldn’t load fraud alerts')).toBeInTheDocument();
+    expect(screen.getByText('Server exploded')).toBeInTheDocument();
+    expect(screen.queryByText('No fraud alerts')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Amina Bello')).toBeInTheDocument();
+  });
+
+  it('renders a genuine empty result as the empty state, distinct from error', async () => {
+    api.listAlerts.mockResolvedValue(listResult([]));
+    render(<FraudDetectionDashboardPage />);
+    expect(await screen.findByText('No fraud alerts')).toBeInTheDocument();
+    expect(screen.queryByText('Couldn’t load fraud alerts')).not.toBeInTheDocument();
+  });
+
+  it('stats failure shows its own retry without hiding the list', async () => {
+    api.getStats
+      .mockRejectedValueOnce({ response: { data: { message: 'Stats down' } } })
+      .mockResolvedValue(STATS);
+    render(<FraudDetectionDashboardPage />);
+    expect(await screen.findByText('Stats down')).toBeInTheDocument();
+    expect(await screen.findByText('Amina Bello')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry statistics' }));
+    expect(await screen.findByText('Total checks')).toBeInTheDocument();
+  });
+});
+
+describe('filters and pagination', () => {
+  it('status and risk filters refetch from page 1 with canonical params', async () => {
+    render(<FraudDetectionDashboardPage />);
+    await screen.findByText('Amina Bello');
+
+    fireEvent.change(screen.getByLabelText('Filter by status'), { target: { value: 'pending' } });
+    await waitFor(() =>
+      expect(api.listAlerts).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: 'pending', page: 1 }),
+      ),
+    );
+
+    fireEvent.change(screen.getByLabelText('Filter by risk level'), {
+      target: { value: 'critical' },
+    });
+    await waitFor(() =>
+      expect(api.listAlerts).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: 'pending', risk_level: 'critical', page: 1 }),
+      ),
+    );
+  });
+
+  it('search is debounced then refetches with the search term', async () => {
+    render(<FraudDetectionDashboardPage />);
+    await screen.findByText('Amina Bello');
+    const callsBefore = api.listAlerts.mock.calls.length;
+
+    fireEvent.change(screen.getByLabelText('Search fraud alerts'), {
+      target: { value: 'amina' },
+    });
+    expect(api.listAlerts.mock.calls.length).toBe(callsBefore); // not yet
+    await waitFor(
+      () =>
+        expect(api.listAlerts).toHaveBeenLastCalledWith(
+          expect.objectContaining({ search: 'amina', page: 1 }),
+        ),
+      { timeout: 2000 },
+    );
+  });
+
+  it('pagination requests the next page', async () => {
+    api.listAlerts.mockResolvedValue(
+      listResult([ALERT], { current_page: 1, last_page: 3, total: 40 }),
+    );
+    render(<FraudDetectionDashboardPage />);
+    await screen.findByText('Amina Bello');
+    fireEvent.click(screen.getByLabelText('Next page'));
+    await waitFor(() =>
+      expect(api.listAlerts).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 })),
+    );
+  });
+
+  it('filtered empty state offers clearing the filters', async () => {
+    api.listAlerts.mockResolvedValue(listResult([]));
+    render(<FraudDetectionDashboardPage />);
+    await screen.findByText('No fraud alerts');
+    fireEvent.change(screen.getByLabelText('Filter by status'), { target: { value: 'rejected' } });
+    expect(await screen.findByText('No fraud alerts match these filters')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await waitFor(() =>
+      expect(api.listAlerts).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: undefined, page: 1 }),
+      ),
+    );
+  });
+});
+
+describe('review modal', () => {
+  const openModal = async () => {
+    render(<FraudDetectionDashboardPage />);
+    const row = await screen.findByRole('button', { name: /Review fraud alert 7/ });
+    fireEvent.click(row);
+    const dialog = await screen.findByRole('dialog');
+    return { row, dialog };
+  };
+
+  it('shows rich detail: user, order, amount, factors, review history, all four actions', async () => {
+    const { dialog } = await openModal();
+    expect(within(dialog).getByText(/amina@example.com/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/ORD-11/)).toBeInTheDocument();
+    expect(within(dialog).getAllByText(/25,000/).length).toBeGreaterThan(0);
+    expect(within(dialog).getByText(/Velocity exceeded/)).toBeInTheDocument();
+    expect(within(dialog).getByText('Not reviewed yet.')).toBeInTheDocument();
+    for (const label of ['Approve', 'Reject', 'Dismiss', 'Escalate']) {
+      expect(within(dialog).getByRole('button', { name: `${label} this alert` })).toBeEnabled();
+    }
+    expect(api.getAlert).toHaveBeenCalledWith(7);
+  });
+
+  it('a failed review stays open with the error, keeps the note, and does not refetch', async () => {
+    api.reviewAlert.mockRejectedValue({ response: { data: { message: 'Already reviewed' } } });
+    const { dialog } = await openModal();
+    const listCalls = api.listAlerts.mock.calls.length;
+    const statsCalls = api.getStats.mock.calls.length;
+
+    fireEvent.change(within(dialog).getByLabelText(/Review note/), {
+      target: { value: 'looks legit' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Approve this alert' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Already reviewed');
+    expect(screen.getByRole('dialog')).toBeInTheDocument(); // still open
+    expect(within(dialog).getByLabelText(/Review note/)).toHaveValue('looks legit');
+    expect(api.reviewAlert).toHaveBeenCalledWith(7, 'approve', 'looks legit');
+    expect(api.listAlerts.mock.calls.length).toBe(listCalls);
+    expect(api.getStats.mock.calls.length).toBe(statsCalls);
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('submitting disables the action buttons', async () => {
+    let rejectReview: (e: unknown) => void = () => {};
+    api.reviewAlert.mockReturnValue(new Promise((_, reject) => { rejectReview = reject; }));
+    const { dialog } = await openModal();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Reject this alert' }));
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Approve this alert' })).toBeDisabled(),
+    );
+    expect(within(dialog).getByText('Submitting review…')).toBeInTheDocument();
+    rejectReview(new Error('nope'));
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Approve this alert' })).toBeEnabled();
+  });
+
+  it('success closes, refetches list AND stats, toasts, and restores focus to the row', async () => {
+    const { row, dialog } = await openModal();
+    const listCalls = api.listAlerts.mock.calls.length;
+    const statsCalls = api.getStats.mock.calls.length;
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Approve this alert' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.listAlerts.mock.calls.length).toBe(listCalls + 1);
+    expect(api.getStats.mock.calls.length).toBe(statsCalls + 1);
+    expect(toast).toHaveBeenCalledWith('Alert reviewed', expect.stringContaining('approved'), 'success');
+    await waitFor(() => expect(document.activeElement).toBe(row));
+  });
+
+  it('terminal alerts show the outcome and no actions', async () => {
+    const terminal = {
+      ...ALERT,
+      status: 'auto_blocked',
+      reviewed_by: { id: 1, name: 'System' },
+      reviewed_at: '2026-12-18T11:00:00Z',
+      review_note: 'Score above threshold',
+    };
+    api.listAlerts.mockResolvedValue(listResult([terminal]));
+    api.getAlert.mockResolvedValue(terminal);
+    render(<FraudDetectionDashboardPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /Review fraud alert 7/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/outcome is final/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Score above threshold/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Approve this alert' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/Review note/)).not.toBeInTheDocument();
+  });
+
+  it('Esc closes and restores focus to the invoking row; Tab is trapped', async () => {
+    const { row, dialog } = await openModal();
+    const escalate = within(dialog).getByRole('button', { name: 'Escalate this alert' });
+    escalate.focus();
+    fireEvent.keyDown(escalate, { key: 'Tab' });
+    // Wrapped from the last focusable back to the first (close button).
+    expect(document.activeElement).toBe(
+      within(dialog).getByLabelText('Close fraud alert review'),
+    );
+
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(document.activeElement).toBe(row));
+  });
+});

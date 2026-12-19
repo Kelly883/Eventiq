@@ -14,7 +14,7 @@ import '../../../styles/shared-pages.css';
 const CHECKIN_FIRST_VISIT_KEY = "eventiq-checkin-first-visit";
 
 const CheckInDashboardPage = () => {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const eventId = searchParams.get('eventId');
   const [eventDetails, setEventDetails] = useState(null);
   const [eventLoading, setEventLoading] = useState(false);
@@ -49,7 +49,9 @@ const CheckInDashboardPage = () => {
     }
     setEventLoading(true);
     setEventError('');
-    api.get(`/events/${eventId}`)
+    // Scoped venue detail: assigned private/draft events load here,
+    // where the public /events/{id} would 404 for door staff.
+    api.get(`/venue/events/${eventId}`)
       .then((res) => setEventDetails(res.data?.data || res.data))
       .catch((err) => {
         setEventDetails(null);
@@ -193,7 +195,11 @@ const CheckInDashboardPage = () => {
             </p>
           </div>
           <div style={{ flexShrink: 0 }}>
-            <EventSelector compact selectedEventId={eventId} />
+            <EventSelector
+              compact
+              selectedEventId={eventId}
+              onSelect={(id) => setSearchParams(id ? { eventId: id } : {})}
+            />
           </div>
         </div>
 
@@ -307,7 +313,10 @@ const CheckInDashboardPage = () => {
         <CheckInNavigation eventId={eventId} />
 
         {/* Metrics display */}
-        <CheckInStatsDisplay total={150} checkedIn={35} />
+        <CheckInStatsDisplay
+          total={eventDetails?.tickets_sold ?? eventDetails?.total_expected ?? 0}
+          checkedIn={eventDetails?.checked_in ?? 0}
+        />
 
         {/* Core Layout Grid — disabled when no event selected, event ended, or event not found */}
         <div

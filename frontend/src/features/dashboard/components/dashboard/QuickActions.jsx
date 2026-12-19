@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import Icon from './Icon';
 
 const QuickActions = ({ actions = [], onActionClick }) => {
@@ -22,14 +23,14 @@ const QuickActions = ({ actions = [], onActionClick }) => {
 
           if (action.to) {
             return (
-              <a
+              <Link
                 key={action.to}
-                href={action.to}
+                to={action.to}
                 className="action-card"
                 onClick={() => onActionClick?.(action)}
               >
                 {content}
-              </a>
+              </Link>
             );
           }
 

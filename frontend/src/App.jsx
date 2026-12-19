@@ -6,6 +6,8 @@ import BrandLogo from './features/common/components/BrandLogo';
 import ToastContainer from './features/notifications/components/ToastContainer';
 import SessionModal from './features/auth/components/SessionModal';
 import { useFCMTokenSync } from './features/push-notifications/hooks/useFCMTokenSync';
+import { useForegroundPushNotifications } from './features/push-notifications/hooks/useForegroundPushNotifications';
+import NotificationBell from './features/notifications/components/NotificationBell';
 import { ProtectedRoute, PublicRoute } from './features/auth/components/RouteGuards';
 import { useAuthContext } from './features/auth/context/AuthContext';
 import { safeRedirectPath, normalizeFromPath } from './features/auth/utils';
@@ -28,12 +30,13 @@ const CheckInExportPage = lazy(() => import('./features/check-in/pages/CheckInEx
 const CheckInHistoryPage = lazy(() => import('./features/check-in/pages/CheckInHistoryPage'));
 const VenueStaffEventsPage = lazy(() => import('./features/venue-staff/pages/VenueStaffEventsPage'));
 const VenueStaffDashboardPage = lazy(() => import('./features/venue-staff/pages/VenueStaffDashboardPage'));
+const NotificationsInboxPage = lazy(() => import('./features/notifications/pages/NotificationsInboxPage'));
+const FavoritesPage = lazy(() => import('./features/favorites/FavoritesPage'));
 const EventBrowsePage = lazy(() => import('./features/events/pages/EventBrowsePage'));
 const EventDetailPage = lazy(() => import('./features/events/pages/EventDetailPage'));
 const CategoryBrowsePage = lazy(() => import('./features/events/pages/CategoryBrowsePage'));
 const EventCalendarPage = lazy(() => import('./features/events-calendar/pages/EventCalendarPage'));
 const TicketStatusPage = lazy(() => import('./features/ticket-delivery/pages/TicketStatusPage'));
-const DeliverySettingsPage = lazy(() => import('./features/ticket-delivery/pages/DeliverySettingsPage'));
 const DeliveryStatusPage = lazy(() => import('./features/ticket-delivery/pages').then(m => ({ default: m.DeliveryStatusPage })));
 const AdminDashboardPage = lazy(() => import('./features/admin/pages/AdminDashboardPage'));
 const AdminSettingsPage = lazy(() => import('./features/admin/pages/AdminSettingsPage'));
@@ -80,6 +83,9 @@ const SettingsLayout = lazy(() => import('./features/settings/components/Setting
 const AccessibilitySettingsPage = lazy(() => import('./features/settings/pages/AccessibilitySettingsPage'));
 const LanguagePreferencePage = lazy(() => import('./features/settings/pages/LanguagePreferencePage'));
 const DeviceLocalizationSyncPage = lazy(() => import('./features/settings/pages/DeviceLocalizationSyncPage'));
+const AccountSettingsPage = lazy(() => import('./features/settings/pages/AccountSettingsPage'));
+const NotificationPreferencesPage = lazy(() => import('./features/settings/pages/NotificationPreferencesPage'));
+const EmailVerifyPage = lazy(() => import('./features/settings/pages/EmailVerifyPage'));
 const MyTicketsLayout = lazy(() => import('./features/tickets/components/MyTicketsLayout'));
 const AdminLayout = lazy(() => import('./features/admin/components/AdminLayout'));
 const DashboardLayout = lazy(() => import('./features/dashboard/components/DashboardLayout'));
@@ -191,9 +197,29 @@ const NAV_ITEMS = [
     visible: (isLoggedIn) => isLoggedIn,
   },
   {
+    to: '/favorites',
+    label: 'Favorites',
+    visible: (isLoggedIn) => isLoggedIn,
+  },
+  {
+    to: '/notifications',
+    label: 'Notifications',
+    visible: (isLoggedIn) => isLoggedIn,
+  },
+  {
     to: '/settings',
     label: 'Settings',
     visible: (isLoggedIn) => isLoggedIn,
+  },
+  {
+    to: '/dashboard/organizer',
+    label: 'Organizer Dashboard',
+    visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer'),
+  },
+  {
+    to: '/venue/dashboard',
+    label: 'Venue Dashboard',
+    visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'venue_staff', 'organizer', 'admin'),
   },
   {
     to: '/admin',
@@ -209,6 +235,7 @@ const NAV_ITEMS = [
 
 function App() {
   useFCMTokenSync();
+  useForegroundPushNotifications();
   const location = useLocation();
   const navigate = useNavigate();
   // location is now reactive — header visibility updates on route changes
@@ -360,7 +387,7 @@ function App() {
       {recoveryBanner}
       {/* Navigation Bar — hidden on auth pages, homepage, and authenticated app layouts
           (DashboardLayout, AdminLayout, MyTicketsLayout, SettingsLayout, etc. have their own headers) */}
-      {!isAuthPage && !isHomepage && !location.pathname.startsWith('/dashboard') && !location.pathname.startsWith('/admin') && !location.pathname.startsWith('/my-tickets') && !location.pathname.startsWith('/settings') && !location.pathname.startsWith('/organizer') && !location.pathname.startsWith('/venue') && !location.pathname.startsWith('/check-in') && (
+      {!isAuthPage && !isHomepage && !location.pathname.startsWith('/dashboard') && !location.pathname.startsWith('/admin') && !location.pathname.startsWith('/my-tickets') && !location.pathname.startsWith('/settings') && !location.pathname.startsWith('/organizer') && !location.pathname.startsWith('/venue') && !location.pathname.startsWith('/check-in') && !location.pathname.startsWith('/notifications') && !location.pathname.startsWith('/favorites') && (
         <header className="app-header">
           <div className="app-header-inner">
             {/* Logo */}
@@ -389,16 +416,27 @@ function App() {
 
             {/* Auth buttons */}
             {user ? (
-              <button
-                type="button"
-                onClick={async () => {
-                  await logout();
-                  navigate('/login', { replace: true });
-                }}
-                className="app-header-link"
-              >
-                Sign Out
-              </button>
+              <>
+                <NotificationBell />
+                <NavLink
+                  to="/settings/account"
+                  className={({ isActive }) =>
+                    `app-header-link ${isActive ? 'active' : ''}`
+                  }
+                >
+                  My Profile
+                </NavLink>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await logout();
+                    navigate('/login', { replace: true });
+                  }}
+                  className="app-header-link"
+                >
+                  Sign Out
+                </button>
+              </>
             ) : (
               <NavLink
                 to="/login"
@@ -452,9 +490,12 @@ function App() {
                 <Route path="refunds/dashboard" element={<AdminRefundDashboardPage />} />
               </Route>
              <Route path="/settings" element={<ProtectedRoute><AttendeeLayout><SettingsLayout /></AttendeeLayout></ProtectedRoute>}>
-               <Route index element={<DeliverySettingsPage />} />
+               <Route index element={<Navigate to="/settings/account" replace />} />
+               <Route path="account" element={<AccountSettingsPage />} />
+               <Route path="notifications" element={<NotificationPreferencesPage />} />
                <Route path="permissions" element={<UserPermissionsPage />} />
-               <Route path="delivery-preferences" element={<DeliverySettingsPage />} />
+               {/* Legacy alias: delivery preferences are notification preferences now */}
+               <Route path="delivery-preferences" element={<Navigate to="/settings/notifications" replace />} />
                <Route path="accessibility" element={<AccessibilitySettingsPage />} />
                <Route path="language" element={<LanguagePreferencePage />} />
                <Route path="device-localization" element={<DeviceLocalizationSyncPage />} />
@@ -504,19 +545,24 @@ function App() {
             </Route>
             <Route path="/o/:organizerId" element={<OrganizerPublicProfilePage />} />
             <Route path="/organizer/:organizerId" element={<OrganizerProfileCompatRedirect />} />
+            {/* Attendee profile lives in settings; /profile is the short link for every user */}
+            <Route path="/profile" element={<ProtectedRoute><Navigate to="/settings/account" replace /></ProtectedRoute>} />
+            <Route path="/verify-email" element={<EmailVerifyPage />} />
             <Route path="/my/profile" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access their organizer profile." />}><MyOrganizerProfilePage /></ProtectedRoute>} />
             <Route path="/organizer/profile" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access their organizer profile." />}><OrganizerProfileNotSetUpPage /></ProtectedRoute>} />
             <Route path="/organizer/profile/edit" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can edit an organizer profile." />}><OrganizerProfileEditPage /></ProtectedRoute>} />
             <Route path="/organizer/profile/settings" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access organizer profile settings." />}><OrganizerProfileSettingsPage /></ProtectedRoute>} />
-            <Route path="/venue/events" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer']}><VenueStaffEventsPage /></ProtectedRoute>} />
-            <Route path="/venue/dashboard" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer']}><VenueStaffDashboardPage /></ProtectedRoute>} />
+            <Route path="/notifications" element={<ProtectedRoute><AttendeeLayout><NotificationsInboxPage /></AttendeeLayout></ProtectedRoute>} />
+            <Route path="/favorites" element={<ProtectedRoute><AttendeeLayout><FavoritesPage /></AttendeeLayout></ProtectedRoute>} />
+            <Route path="/venue/events" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><VenueStaffEventsPage /></ProtectedRoute>} />
+            <Route path="/venue/dashboard" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><VenueStaffDashboardPage /></ProtectedRoute>} />
             <Route path="/venue/check-in" element={<Navigate to="/check-in" replace />} />
             <Route path="/venue/check-in/:eventId" element={<VenueCheckInRedirect />} />
-            <Route path="/check-in" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer']}><CheckInDashboardPage /></ProtectedRoute>} />
-            <Route path="/check-in/search" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer']}><CheckInSearchPage /></ProtectedRoute>} />
-            <Route path="/check-in/stats" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer']}><CheckInStatsPage /></ProtectedRoute>} />
-            <Route path="/check-in/export" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer']}><CheckInExportPage /></ProtectedRoute>} />
-            <Route path="/check-in/history" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer']}><CheckInHistoryPage /></ProtectedRoute>} />
+            <Route path="/check-in" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><CheckInDashboardPage /></ProtectedRoute>} />
+            <Route path="/check-in/search" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><CheckInSearchPage /></ProtectedRoute>} />
+            <Route path="/check-in/stats" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><CheckInStatsPage /></ProtectedRoute>} />
+            <Route path="/check-in/export" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><CheckInExportPage /></ProtectedRoute>} />
+            <Route path="/check-in/history" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><CheckInHistoryPage /></ProtectedRoute>} />
             <Route path="/venue-scan" element={<Navigate to="/venue/events" replace />} />
             <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
             <Route path="/register" element={<PublicRoute><RegisterPage /></PublicRoute>} />

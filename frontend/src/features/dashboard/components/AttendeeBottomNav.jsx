@@ -1,5 +1,6 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import Icon from './dashboard/Icon';
 import '../dashboard.css';
 
@@ -12,14 +13,16 @@ import '../dashboard.css';
  * - Items: Home, Browse, Tickets, Calendar, Settings.
  */
 const items = [
-  { to: '/dashboard', label: 'Home', icon: 'layout', end: true },
-  { to: '/events', label: 'Browse', icon: 'browse', end: false },
-  { to: '/my-tickets', label: 'Tickets', icon: 'ticket', end: false },
-  { to: '/events/calendar', label: 'Calendar', icon: 'calendar', end: false },
-  { to: '/settings', label: 'Settings', icon: 'settings', end: false },
+  { to: '/dashboard', labelKey: 'nav.home', label: 'Home', icon: 'layout', end: true },
+  { to: '/events', labelKey: 'nav.browse', label: 'Browse', icon: 'browse', end: false },
+  { to: '/my-tickets', labelKey: 'nav.tickets', label: 'Tickets', icon: 'ticket', end: false },
+  { to: '/events/calendar', labelKey: 'nav.calendar', label: 'Calendar', icon: 'calendar', end: false },
+  { to: '/settings', labelKey: 'settings.title', label: 'Settings', icon: 'settings', end: false },
 ];
 
-export const AttendeeBottomNav = () => (
+export const AttendeeBottomNav = () => {
+  const { t } = useTranslation();
+  return (
   <nav className="attendee-bottom-nav" aria-label="Attendee navigation">
     {items.map((item) => (
       <NavLink
@@ -39,13 +42,14 @@ export const AttendeeBottomNav = () => (
               />
             </span>
             <span className={`attendee-nav-item-label ${isActive ? 'active' : ''}`}>
-              {item.label}
+              {t(item.labelKey, { defaultValue: item.label })}
             </span>
           </>
         )}
       </NavLink>
     ))}
   </nav>
-);
+  );
+};
 
 export default AttendeeBottomNav;

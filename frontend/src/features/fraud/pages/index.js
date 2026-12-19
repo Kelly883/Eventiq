@@ -1,2 +1,2 @@
 export { default as FraudDetectionDashboardPage } from './FraudDetectionDashboardPage';
-export { default as FraudTransactionReviewModal } from './FraudTransactionReviewModal';
+export { default as FraudAlertReviewModal } from './FraudAlertReviewModal';

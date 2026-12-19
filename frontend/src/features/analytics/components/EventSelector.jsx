@@ -17,7 +17,7 @@ const normalizeStatus = (status) => {
 const normalizeEvent = (e) => ({
   id: e.id,
   name: e.name || e.title || `Event #${e.id}`,
-  date: e.date || (e.start_datetime ? String(e.start_datetime).slice(0, 10) : ''),
+  date: e.date || (e.starts_at ? String(e.starts_at).slice(0, 10) : e.start_datetime ? String(e.start_datetime).slice(0, 10) : ''),
   status: normalizeStatus(e.status),
 });
 
@@ -69,7 +69,9 @@ const EventSelector = ({ compact = false, showLabel = true, selectedEventIds: co
       setLoading(true);
       setError('');
       try {
-        const response = await api.get('/events');
+        // Scoped door-staff events (own + assigned, private/draft
+        // included) — the public list would hide assigned events.
+        const response = await api.get('/venue/events', { params: { per_page: 100 } });
         const list = (response.data?.data || response.data || []).map(normalizeEvent);
         if (!cancelled) {
           setEvents(sortEvents(list));

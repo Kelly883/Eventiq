@@ -1,4 +1,5 @@
 import React from 'react';
+import VenueStaffManager from '../../../venue-staff/components/VenueStaffManager';
 
 export const EventDetailsPanel = ({ event, loading, notes, onFlag, onUnflag, onCancel, actionError }) => {
   if (loading) return <div className="animate-pulse h-40 bg-gray-100 rounded" />;
@@ -21,6 +22,10 @@ export const EventDetailsPanel = ({ event, loading, notes, onFlag, onUnflag, onC
         <div className="text-sm text-red-700 mt-1">Cancellation reason: {event.moderationReason}</div>
       )}
       {actionError && <div className="text-sm text-red-700 mt-2" role="alert">{actionError}</div>}
+      {/* Admins may assign door staff for any event. */}
+      <div className="mt-4">
+        <VenueStaffManager eventId={event.id} />
+      </div>
       <div className="mt-3 flex gap-2 flex-wrap">
         {event.status !== 'flagged' && event.status !== 'cancelled' && (
           <button

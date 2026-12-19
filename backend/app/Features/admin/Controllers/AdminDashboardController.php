@@ -182,7 +182,7 @@ class AdminDashboardController extends Controller
             'pendingApprovals' => (int) Event::where('status', 'draft')->count()
                 + (int) Payout::whereIn('status', ['pending', 'calculated'])->count(),
             'flaggedTransactions' => (int) Event::where('status', 'flagged')->count()
-                + (int) FraudEvent::whereIn('status', ['flagged', 'auto_blocked'])->count(),
+                + (int) FraudEvent::whereIn('status', FraudEvent::BLOCKING_STATUSES)->count(),
             'failedPayouts' => (int) Payout::where('status', 'failed')
                 ->whereBetween('created_at', [$startDate, $endDate])->count(),
             'revenueTrend' => $direction($revenue($startDate, $endDate), $revenue($prevStart, $prevEnd)),
@@ -460,7 +460,7 @@ class AdminDashboardController extends Controller
                     NULL as description,
                     NULL as error_message
                 FROM fraud_events
-                WHERE status IN ('flagged', 'auto_blocked')
+                WHERE status IN ('pending','flagged','reviewed','escalated','auto_blocked','rejected','confirmed_fraud')
                 
                 UNION ALL
                 
@@ -600,7 +600,7 @@ class AdminDashboardController extends Controller
 
         $countSql = "
             SELECT COUNT(*) as total FROM (
-                SELECT 1 FROM fraud_events WHERE status IN ('flagged', 'auto_blocked')
+                SELECT 1 FROM fraud_events WHERE status IN ('pending','flagged','reviewed','escalated','auto_blocked','rejected','confirmed_fraud')
                 UNION ALL
                 SELECT 1 FROM payouts WHERE status = 'failed'
                 UNION ALL
@@ -616,7 +616,7 @@ class AdminDashboardController extends Controller
                     SELECT 
                         CASE risk_level WHEN 'high' THEN 'critical' WHEN 'medium' THEN 'warning' ELSE 'info' END as severity
                     FROM fraud_events
-                    WHERE status IN ('flagged', 'auto_blocked')
+                    WHERE status IN ('pending','flagged','reviewed','escalated','auto_blocked','rejected','confirmed_fraud')
                     
                     UNION ALL
                     

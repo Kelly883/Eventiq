@@ -12,6 +12,7 @@ vi.mock('../../../../lib/authRoles', () => ({
 }));
 vi.mock('../../../../lib/userPreferences', () => ({
   loadAndApplyUserPreferences: vi.fn(async () => {}),
+  clearUserPreferencesCache: vi.fn(),
 }));
 vi.mock('../../../offline/services/deviceToken', () => ({
   clearStoredDeviceToken: vi.fn(async () => {}),

@@ -1,38 +1,17 @@
-import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import Skeleton from '../../../components/Skeleton';
-import { api } from '../../../lib/api';
+import EmptyState from '../../../components/EmptyState';
+import { useVenueStaffDashboard } from '../hooks/useVenueStaffDashboard';
+import VenueEventCard from '../components/VenueEventCard';
 
+/**
+ * Venue door-staff dashboard: scoped events and summary counts from
+ * GET /venue/events (own + assigned, private/draft included).
+ */
 const VenueStaffDashboardPage = () => {
   const navigate = useNavigate();
-  const [stats, setStats] = useState({ totalEvents: 0, activeEvents: 0 });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    async function fetchDashboardData() {
-      setLoading(true);
-      setError(null);
-      try {
-        const eventsRes = await api.get('/events', { params: { venue_access: 'true' } });
-        if (!cancelled) {
-          const events = eventsRes.data?.events || eventsRes.data?.data || [];
-          const list = Array.isArray(events) ? events : [];
-          setStats({
-            totalEvents: list.length,
-            activeEvents: list.filter(e => e.status === 'active').length,
-          });
-        }
-      } catch (err) {
-        if (!cancelled) setError('Failed to load venue dashboard');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-    fetchDashboardData();
-    return () => { cancelled = true; };
-  }, []);
+  const { events, summary, loading, error, refetch } = useVenueStaffDashboard();
 
   if (loading) {
     return (
@@ -44,74 +23,71 @@ const VenueStaffDashboardPage = () => {
     );
   }
 
+  const cards = [
+    { label: 'Total Events', value: summary?.total_events ?? events.length },
+    { label: 'Upcoming Events', value: summary?.upcoming_events ?? 0 },
+    { label: 'Events Today', value: summary?.today_events ?? 0 },
+    { label: 'Checked In', value: summary?.total_checked_in ?? 0 },
+    { label: 'Expected', value: summary?.total_expected ?? 0 },
+  ];
+
   return (
     <div className="min-h-screen bg-slate-50 p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
-        <div className="mb-8">
-          <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">
-            Venue Staff Dashboard
-          </h1>
-          <p className="mt-2 text-slate-600">
-            Welcome back! Manage event check-ins and attendee scanning.
-          </p>
+        <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">
+              Venue Staff Dashboard
+            </h1>
+            <p className="mt-2 text-slate-600">
+              Door check-in for events you own or are assigned to.
+            </p>
+          </div>
+          <Link
+            to="/venue/events"
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+          >
+            All check-in events
+          </Link>
         </div>
 
-        {error && (
-          <div className="mb-6 rounded-md border border-red-200 bg-red-50 p-4">
-            <div className="text-sm text-red-800">{error}</div>
+        {error ? (
+          <div className="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert">
+            {error}{' '}
+            <button type="button" className="font-semibold underline" onClick={refetch}>
+              Try again
+            </button>
           </div>
+        ) : (
+          <>
+            <div className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+              {cards.map((card) => (
+                <div
+                  key={card.label}
+                  className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm"
+                >
+                  <p className="text-sm font-medium text-slate-600">{card.label}</p>
+                  <p className="mt-2 text-3xl font-bold text-slate-900">{card.value}</p>
+                </div>
+              ))}
+            </div>
+
+            {events.length === 0 ? (
+              <EmptyState
+                title="No events assigned"
+                description="You have no events to check in yet. An organizer can assign you as door staff by your account email."
+                actionLabel="View My Tickets"
+                onAction={() => navigate('/my-tickets')}
+              />
+            ) : (
+              <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+                {events.map((event) => (
+                  <VenueEventCard key={event.id} event={event} />
+                ))}
+              </div>
+            )}
+          </>
         )}
-
-        <div className="mb-8 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-          <div
-            className="cursor-pointer rounded-lg border border-slate-200 bg-white p-6 shadow-sm hover:shadow-md"
-            onClick={() => navigate('/venue/events')}
-          >
-            <p className="text-sm font-medium text-slate-600">Total Events</p>
-            <p className="mt-2 text-3xl font-bold text-slate-900">{stats.totalEvents}</p>
-          </div>
-          <div
-            className="cursor-pointer rounded-lg border border-slate-200 bg-white p-6 shadow-sm hover:shadow-md"
-            onClick={() => navigate('/venue/events?filter=active')}
-          >
-            <p className="text-sm font-medium text-slate-600">Active Events</p>
-            <p className="mt-2 text-3xl font-bold text-slate-900">{stats.activeEvents}</p>
-          </div>
-          <div
-            className="cursor-pointer rounded-lg border border-slate-200 bg-white p-6 shadow-sm hover:shadow-md"
-            onClick={() => navigate('/venue/events')}
-          >
-            <p className="text-sm font-medium text-slate-600">Start Check-In</p>
-            <p className="mt-2 text-sm text-slate-500">Select an event to begin</p>
-          </div>
-        </div>
-
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          <button
-            onClick={() => navigate('/venue/events')}
-            className="rounded-lg border border-slate-200 bg-white p-4 text-left shadow-sm hover:bg-slate-50"
-          >
-            <span className="text-sm font-medium text-slate-700">Event List</span>
-          </button>
-          <button
-            onClick={() => navigate('/check-in')}
-            className="rounded-lg border border-slate-200 bg-white p-4 text-left shadow-sm hover:bg-slate-50"
-          >
-            <span className="text-sm font-medium text-slate-700">Quick Check-In</span>
-          </button>
-          <button
-            onClick={() => navigate('/check-in/stats')}
-            className="rounded-lg border border-slate-200 bg-white p-4 text-left shadow-sm hover:bg-slate-50"
-          >
-            <span className="text-sm font-medium text-slate-700">View Stats</span>
-          </button>
-          <button
-            onClick={() => navigate('/my-tickets')}
-            className="rounded-lg border border-slate-200 bg-white p-4 text-left shadow-sm hover:bg-slate-50"
-          >
-            <span className="text-sm font-medium text-slate-700">My Tickets</span>
-          </button>
-        </div>
       </div>
     </div>
   );

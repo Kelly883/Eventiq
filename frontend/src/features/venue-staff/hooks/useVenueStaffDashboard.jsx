@@ -1,41 +1,36 @@
 import { useState, useEffect, useCallback } from 'react';
-import { api } from '../../../lib/api';
+import { fetchVenueEvents, venueErrorMessage } from '../venueApi';
 
-export function useVenueStaffDashboard() {
-  const [stats, setStats] = useState({
-    totalEvents: 0,
-    activeEvents: 0,
-    pendingCheckIns: 0,
-    completedCheckIns: 0,
-  });
+/**
+ * Scoped venue door-staff events + summary from GET /venue/events.
+ * Counts come from the API summary — never hardcoded, never derived
+ * from the public event list (which hides private/draft assignments).
+ */
+export function useVenueStaffDashboard({ page = 1 } = {}) {
   const [events, setEvents] = useState([]);
+  const [summary, setSummary] = useState(null);
+  const [lastPage, setLastPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const fetchDashboardData = useCallback(async () => {
+  const refetch = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const eventsRes = await api.get('/events', { params: { venue_access: 'true' } });
-      const eventsData = eventsRes.data?.events || eventsRes.data?.data || [];
-      const list = Array.isArray(eventsData) ? eventsData : [];
-      setEvents(list);
-      setStats({
-        totalEvents: list.length,
-        activeEvents: list.filter((e) => e.status === 'active').length,
-        pendingCheckIns: 0,
-        completedCheckIns: 0,
-      });
+      const result = await fetchVenueEvents({ page });
+      setEvents(result.events);
+      setSummary(result.summary);
+      setLastPage(Math.max(1, result.lastPage));
     } catch (err) {
-      setError('Failed to load venue dashboard data');
+      setError(venueErrorMessage(err, 'Failed to load venue events'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [page]);
 
   useEffect(() => {
-    fetchDashboardData();
-  }, [fetchDashboardData]);
+    refetch();
+  }, [refetch]);
 
-  return { stats, events, loading, error, refetch: fetchDashboardData };
+  return { events, summary, lastPage, loading, error, refetch };
 }

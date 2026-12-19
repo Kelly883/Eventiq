@@ -174,7 +174,7 @@ class PayoutService
         }
 
         $activeFraudEvents = FraudEvent::where('user_id', $organizer->user_id)
-            ->where('status', 'auto_blocked')
+            ->whereIn('status', FraudEvent::BLOCKING_STATUSES)
             ->where('created_at', '>=', now()->subDays(30))
             ->count();
 

@@ -34,6 +34,8 @@ class User extends Authenticatable
     protected $fillable = [
         'name',
         'email',
+        'phone',
+        'avatar_url',
         'passwordHash',
         'emailVerified',
         'lastLoginAt',
@@ -54,6 +56,7 @@ class User extends Authenticatable
     protected $hidden = [
         'passwordHash',
         'remember_token',
+        'pending_email_token_hash',
         'two_factor_secret',
         'two_factor_recovery_codes',
         'permissions',
@@ -107,6 +110,8 @@ class User extends Authenticatable
             'password_changed_at' => 'datetime',
             'trial_ends_at' => 'datetime',
             'email_verified_at' => 'datetime',
+            'pending_email_expires_at' => 'datetime',
+            'anonymized_at' => 'datetime',
             'admin_last_used_at' => 'datetime',
             'suspension_date' => 'datetime',
             'suspended_until' => 'datetime',

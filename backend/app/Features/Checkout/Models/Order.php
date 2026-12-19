@@ -62,6 +62,29 @@ class Order extends Model
                 $order->status = $from;
             }
         });
+
+        // Order-confirmation inbox row on the transition into
+        // completed, whichever path completed it (webhook, callback,
+        // saved-method, reconciliation). Deduped per order; the
+        // confirmation email is gated separately in
+        // SendPaymentConfirmationJob (email_ticket_updates).
+        static::updated(function (Order $order) {
+            if ($order->wasChanged('status')
+                && $order->status === 'completed'
+                && $order->getOriginal('status') !== 'completed'
+                && $order->user_id) {
+                $eventTitle = $order->event?->title;
+                app(\App\Features\Notifications\Services\InboxNotificationService::class)->notify(
+                    (string) $order->user_id,
+                    'order_confirmation',
+                    'Order confirmed',
+                    $eventTitle ? "Your order for {$eventTitle} is confirmed." : 'Your order is confirmed.',
+                    ['order_id' => $order->id, 'event_id' => $order->event_id, 'url' => '/my-tickets'],
+                    dedupeKey: 'order_confirmation:' . $order->id,
+                    category: 'ticket_updates',
+                );
+            }
+        });
     }
 
     /** Statuses from which no payment event may revive the order. */

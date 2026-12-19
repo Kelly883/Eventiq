@@ -27,6 +27,11 @@ class TestUsersSeeder extends Seeder
             ['description' => 'Organizer']
         );
 
+        Role::firstOrCreate(
+            ['name' => 'venue_staff'],
+            ['description' => 'Venue door staff (check-in for assigned events)', 'isSystemRole' => true]
+        );
+
         User::unguarded(fn() => User::updateOrCreate(
             ['email' => 'admin@eventiq.test'],
             [

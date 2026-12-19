@@ -32,7 +32,7 @@ class FraudEventFactory extends Factory
                 'manual_override',
             ]),
             'risk_score' => $this->faker->randomFloat(2, 0, 100),
-            'risk_level' => $this->faker->randomElement(['low', 'medium', 'high']),
+            'risk_level' => $this->faker->randomElement(['low', 'medium', 'high', 'critical']),
             'detection_method' => $this->faker->randomElement([
                 'sift_science',
                 'stripe_radar',
@@ -48,7 +48,7 @@ class FraudEventFactory extends Factory
             'device_info' => [],
             'duplicate_ticket_info' => [],
             'detected_at' => now(),
-            'status' => $this->faker->randomElement(['flagged', 'reviewed', 'approved', 'rejected', 'auto_blocked']),
+            'status' => $this->faker->randomElement(['pending', 'approved', 'rejected', 'dismissed', 'escalated', 'auto_blocked']),
             'session_id' => $this->faker->uuid(),
             'ip_address' => $this->faker->ipv4(),
             'card_fingerprint' => $this->faker->uuid(),

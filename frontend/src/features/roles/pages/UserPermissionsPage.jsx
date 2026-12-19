@@ -16,8 +16,10 @@ const UserPermissionsPage = () => {
     Boolean(location.state?.deniedByRole)
   );
 
-  // Access request form state
-  const [requestedPermission, setRequestedPermission] = useState('admin-access');
+  // Access request form state. No default selection: defaulting to
+  // 'admin-access' meant the most privileged request was one careless
+  // submit away; the user must choose explicitly.
+  const [requestedPermission, setRequestedPermission] = useState('');
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [requestStatus, setRequestStatus] = useState(null); // 'submitted' | 'pending' | null
@@ -63,7 +65,7 @@ const UserPermissionsPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div>
       <div className="mx-auto max-w-3xl">
         {showDeniedBanner && (
           <div
@@ -147,11 +149,15 @@ const UserPermissionsPage = () => {
                     </label>
                     <select
                       id="access-level"
+                      required
                       value={requestedPermission}
                       onChange={(e) => setRequestedPermission(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
                     >
-                      {ACCESS_OPTIONS.map((opt) => (
+                      <option value="" disabled>Select the access you need…</option>
+                      {ACCESS_OPTIONS.filter(
+                        (opt) => !(opt.value === 'organizer-access' && userRoles.includes('organizer')),
+                      ).map((opt) => (
                         <option key={opt.value} value={opt.value}>{opt.label}</option>
                       ))}
                     </select>
@@ -168,7 +174,7 @@ const UserPermissionsPage = () => {
                       minLength={10}
                       maxLength={1000}
                       rows={3}
-                      placeholder="e.g., Our team admin left and I need to manage event roles."
+                      placeholder="e.g., I organise community events and need to create listings and sell tickets."
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
                     />
                   </div>
@@ -184,10 +190,16 @@ const UserPermissionsPage = () => {
                       {submitting ? 'Submitting…' : 'Submit Request'}
                     </button>
                     <Link
-                      to="/dashboard/organizer"
+                      to="/settings/account"
                       className="text-sm font-semibold text-slate-500 hover:text-slate-700 transition-colors"
                     >
-                      ← Back to Dashboard
+                      ← Back to Account
+                    </Link>
+                    <Link
+                      to="/dashboard"
+                      className="text-sm font-semibold text-slate-500 hover:text-slate-700 transition-colors"
+                    >
+                      Dashboard
                     </Link>
                   </div>
                 </form>

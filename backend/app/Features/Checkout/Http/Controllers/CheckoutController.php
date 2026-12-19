@@ -115,6 +115,12 @@ class CheckoutController extends Controller
                 'fraud_score' => $fraudScore,
             ]);
 
+            // Persist the blocked check (no order exists yet, so order_id
+            // is null) so it lands in the admin review queue. Fail-closed:
+            // if persistence fails the request errors rather than letting
+            // an unrecorded high-risk checkout proceed or vanish.
+            $this->persistFraudCheck($fraudScore, $user, null, $reference, $validated['gateway'], (float) $check['total'], $check['currency'], $request->ip(), (int) $validated['event_id']);
+
             return response()->json([
                 'message' => 'Transaction blocked due to suspicious activity. Please contact support.',
                 'reason' => 'high_risk',
@@ -127,7 +133,7 @@ class CheckoutController extends Controller
         $requiresVerification = $fraudScore['action'] === 'monitor';
 
         try {
-            [$order, $total] = DB::transaction(function () use ($user, $validated, $reference, $idempotencyKey) {
+            [$order, $total] = DB::transaction(function () use ($user, $validated, $reference, $idempotencyKey, $fraudScore) {
                 // Lock tiers in id order, then re-validate under lock so
                 // limits/availability cannot race a concurrent checkout.
                 $tierIds = collect($validated['items'])
@@ -190,6 +196,12 @@ class CheckoutController extends Controller
                     'idempotency_key' => $idempotencyKey,
                     'save_payment_method' => (bool) ($validated['save_payment_method'] ?? false),
                 ]);
+
+                // Persist every scored checkout (approved denominator and
+                // pending-review alike) against the real order, atomically
+                // with order creation: a persistence failure rolls the
+                // order back instead of proceeding unrecorded.
+                $this->persistFraudCheck($fraudScore, $user, $order->id, $reference, $validated['gateway'], $total, $check['currency'], request()->ip(), (int) $validated['event_id']);
 
                 foreach ($lineItems as $line) {
                     OrderItem::create([
@@ -306,6 +318,31 @@ class CheckoutController extends Controller
             'gateway_data' => $gatewayData,
             'requires_additional_verification' => $requiresVerification,
         ]));
+    }
+
+    /** Write the fraud_events row for a scored checkout. Throws on failure. */
+    private function persistFraudCheck(array $fraudScore, $user, ?string $orderId, string $reference, string $gateway, float $amount, ?string $currency, ?string $ip, ?int $eventId): void
+    {
+        \App\Features\Fraud\Models\FraudEvent::create([
+            'order_id' => $orderId,
+            'user_id' => $user->id,
+            'user_email' => $user->email,
+            'event_id' => $eventId,
+            'fraud_type' => 'checkout_risk_check',
+            'risk_score' => $fraudScore['score'],
+            'risk_level' => $fraudScore['risk_level'],
+            'detection_method' => 'rule_based',
+            'fraud_factors' => $fraudScore['factors'] ?? [],
+            'status' => $fraudScore['status'],
+            'amount' => $amount,
+            'currency' => $currency,
+            'payment_gateway' => $gateway,
+            'payment_intent_id' => $reference,
+            'ip_address' => $ip,
+            'source' => 'checkout',
+            'automated_action_taken' => $fraudScore['decision'],
+            'detected_at' => now(),
+        ]);
     }
 
     private function findByIdempotencyKey($userId, string $key): ?Order

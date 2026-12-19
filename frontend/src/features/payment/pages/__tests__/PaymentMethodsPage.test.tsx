@@ -1,0 +1,91 @@
+import React from 'react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const apiGet = vi.fn();
+const apiPost = vi.fn();
+const apiDelete = vi.fn();
+vi.mock('../../../../lib/api', () => ({
+  api: {
+    get: (...args: unknown[]) => apiGet(...args),
+    post: (...args: unknown[]) => apiPost(...args),
+    delete: (...args: unknown[]) => apiDelete(...args),
+  },
+  showToast: vi.fn(),
+}));
+
+import PaymentMethodsPage from '../PaymentMethodsPage';
+
+const METHODS = [
+  {
+    id: 1,
+    brand: 'Visa',
+    lastFour: '4242',
+    gateway: 'paystack',
+    isDefault: true,
+    chargeable: true,
+    isExpired: false,
+  },
+  {
+    id: 2,
+    brand: 'Mastercard',
+    lastFour: '5555',
+    gateway: 'flutterwave',
+    isDefault: false,
+    chargeable: true,
+    isExpired: false,
+  },
+];
+
+const renderPage = () =>
+  render(
+    <MemoryRouter>
+      <PaymentMethodsPage />
+    </MemoryRouter>,
+  );
+
+describe('PaymentMethodsPage', () => {
+  beforeEach(() => {
+    apiGet.mockReset();
+    apiPost.mockReset();
+    apiDelete.mockReset();
+  });
+
+  it('lists saved methods with the default marked', async () => {
+    apiGet.mockResolvedValue({ data: { data: METHODS } });
+    renderPage();
+    expect(await screen.findByText(/Visa •••• 4242/)).toBeInTheDocument();
+    expect(screen.getByText(/Mastercard •••• 5555/)).toBeInTheDocument();
+    expect(screen.getByText('Default')).toBeInTheDocument();
+    expect(apiGet).toHaveBeenCalledWith('/user/payment-methods');
+  });
+
+  it('sets a method as default and refetches', async () => {
+    apiGet.mockResolvedValue({ data: { data: METHODS } });
+    apiPost.mockResolvedValue({ data: {} });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Set as default' }));
+    await waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith('/user/payment-methods/2/set-default'),
+    );
+    await waitFor(() => expect(apiGet).toHaveBeenCalledTimes(2));
+  });
+
+  it('shows an honest empty state', async () => {
+    apiGet.mockResolvedValue({ data: { data: [] } });
+    renderPage();
+    expect(await screen.findByText(/No saved payment methods yet/)).toBeInTheDocument();
+  });
+
+  it('shows a load error with retry', async () => {
+    apiGet.mockRejectedValueOnce({
+      response: { data: { message: 'Methods unavailable' } },
+    });
+    renderPage();
+    expect(await screen.findByText('Methods unavailable')).toBeInTheDocument();
+    apiGet.mockResolvedValue({ data: { data: METHODS } });
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(/Visa •••• 4242/)).toBeInTheDocument();
+  });
+});

@@ -3,13 +3,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, act } from '@testing-library/react';
 
 vi.mock('../../../../lib/api', () => ({
-  api: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
   refreshCsrf: vi.fn(async () => {}),
   showToast: vi.fn(),
 }));
 vi.mock('../../../../lib/authRoles', () => ({ getUserRoles: () => [] }));
 vi.mock('../../../../lib/userPreferences', () => ({
   loadAndApplyUserPreferences: vi.fn(async () => {}),
+  clearUserPreferencesCache: vi.fn(),
 }));
 vi.mock('../../../offline/services/deviceToken', () => ({
   clearStoredDeviceToken: vi.fn(async () => {}),
@@ -26,7 +27,7 @@ import { api } from '../../../../lib/api';
 import { hasAuthToken, clearAuthToken } from '../../services/authTokenStorage';
 import { AuthProvider, useAuthContext } from '../AuthContext';
 
-const mockedApi = api as unknown as { get: ReturnType<typeof vi.fn>; post: ReturnType<typeof vi.fn> };
+const mockedApi = api as unknown as { get: ReturnType<typeof vi.fn>; post: ReturnType<typeof vi.fn>; delete: ReturnType<typeof vi.fn> };
 const mockedHasToken = hasAuthToken as unknown as ReturnType<typeof vi.fn>;
 const mockedClearToken = clearAuthToken as unknown as ReturnType<typeof vi.fn>;
 const USER = { id: 'u-1', email: 'a@example.com', name: 'Amina', roles: [] };
@@ -95,11 +96,18 @@ describe('session-expired handling', () => {
       throw { response: { status: 404 } };
     });
     mockedApi.post.mockResolvedValue({ data: {} });
+    // Push-token unregister fails: logout must still complete.
+    mockedApi.delete.mockRejectedValue(new Error('offline'));
+    localStorage.setItem('fcm_token', 'push-token-1');
     localStorage.setItem('cart', JSON.stringify([{ ticket_tier_id: 3, quantity: 1 }]));
     sessionStorage.setItem('eventiq-checkout-idempotency', JSON.stringify({ key: 'k', fingerprint: 'f' }));
     render(<AuthProvider><Capture /></AuthProvider>);
     await act(async () => {});
     await act(async () => { await ctx.logout(); });
+    expect(mockedApi.delete).toHaveBeenCalledWith('/users/me/push-tokens', {
+      data: { token: 'push-token-1' },
+    });
+    expect(localStorage.getItem('fcm_token')).toBeNull();
     expect(localStorage.getItem('cart')).toBeNull();
     expect(sessionStorage.getItem('eventiq-checkout-idempotency')).toBeNull();
     expect(ctx.user).toBeNull();

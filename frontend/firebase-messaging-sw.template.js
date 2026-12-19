@@ -36,15 +36,50 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId) {
   console.warn('[firebase-sw] VITE_FIREBASE_* not set at build time — push disabled.');
 }
 
-// Focus/open the app when a notification is clicked.
+// Only same-origin absolute paths from a push payload may be opened.
+// External URLs, protocol-relative //host, backslash tricks and script
+// schemes are ignored — a crafted push must never send a signed-in
+// user off-site. Mirrors safeInternalPath in the app bundle.
+function safeInternalPath(url) {
+  if (typeof url !== 'string') return null;
+  var trimmed = url.trim();
+  if (trimmed.charAt(0) !== '/' || trimmed.slice(0, 2) === '//') return null;
+  if (trimmed.indexOf('\\') !== -1) return null;
+  for (var i = 0; i < trimmed.length; i++) {
+    var code = trimmed.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return null;
+  }
+  try {
+    var parsed = new URL(trimmed, self.location.origin);
+    if (parsed.origin !== self.location.origin) return null;
+    return parsed.pathname + parsed.search + parsed.hash;
+  } catch {
+    return null;
+  }
+}
+
+// Focus/open the app when a notification is clicked, deep-linking to
+// the validated internal path carried in the payload when present.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  var data = event.notification.data || {};
+  var target =
+    safeInternalPath(data.url) ||
+    safeInternalPath(data.deep_link) ||
+    safeInternalPath(data.link) ||
+    '/notifications';
   event.waitUntil(
-    self.clients.matchAll({ type: 'window' }).then((clients) => {
-      if (clients.length > 0) {
-        return clients[0].focus();
-      }
-      return self.clients.openWindow('/');
-    })
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((clients) => {
+        for (var i = 0; i < clients.length; i++) {
+          var client = clients[i];
+          if ('navigate' in client) {
+            return client.navigate(target).then((c) => (c || client).focus());
+          }
+        }
+        if (clients.length > 0) return clients[0].focus();
+        return self.clients.openWindow(target);
+      })
   );
 });

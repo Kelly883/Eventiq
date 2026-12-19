@@ -1,5 +1,7 @@
 {
-  "app": { "name": "EventIQ" },
+  "app": {
+    "name": "EventIQ"
+  },
   "common": {
     "welcome": "Bienvenue",
     "loading": "Chargement...",
@@ -13,5 +15,31 @@
     "search": "Rechercher",
     "login": "Se connecter",
     "logout": "Se déconnecter"
+  },
+  "nav": {
+    "home": "Accueil",
+    "browse": "Parcourir",
+    "tickets": "Billets",
+    "dashboard": "Tableau de bord",
+    "browseEvents": "Parcourir les événements",
+    "calendar": "Calendrier",
+    "myTickets": "Mes billets"
+  },
+  "settings": {
+    "title": "Paramètres",
+    "subtitle": "Gérez les paramètres et préférences de votre compte.",
+    "account": "Compte",
+    "notifications": "Notifications",
+    "accessibility": "Accessibilité",
+    "language": "Langue et région",
+    "paymentMethods": "Moyens de paiement",
+    "permissions": "Autorisations",
+    "deviceSync": "Synchronisation de l'appareil"
+  },
+  "dashboard": {
+    "upcomingEvents": "Événements à venir",
+    "recentTickets": "Billets récents",
+    "attendeeSubtitle": "Vos billets, événements à venir et compte au même endroit.",
+    "loadErrorTitle": "Impossible de charger votre tableau de bord"
   }
 }

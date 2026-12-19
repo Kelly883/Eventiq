@@ -4,21 +4,268 @@ namespace App\Features\Fraud\Http\Controllers;
 
 use App\Features\Fraud\Models\FraudEvent;
 use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
+/**
+ * Admin fraud review API (bearer + role:admin via route middleware).
+ *
+ * Canonical contract:
+ *   GET   /api/admin/fraud/alerts?search=&status=&risk_level=&page=&per_page=
+ *   GET   /api/admin/fraud/alerts/{id}
+ *   GET   /api/admin/fraud/stats
+ *   PATCH /api/admin/fraud/alerts/{id}/review {action, note?}
+ * Alert shape: FraudEvent::toAlertArray() — factors are always
+ * [{code, label, points}] objects.
+ *
+ * Legacy flagged-transactions / transaction-details keep their old
+ * response shapes for older dashboard builds.
+ */
 class AdminFraudController extends Controller
 {
+    /** Review action => resulting canonical status. */
+    private const REVIEW_ACTIONS = [
+        'approve' => 'approved',
+        'reject' => 'rejected',
+        'dismiss' => 'dismissed',
+        'escalate' => 'escalated',
+    ];
+
+    /** Canonical statuses from which each action may be taken. */
+    private const REVIEWABLE_FROM = ['pending', 'escalated', 'auto_blocked'];
+
+    public function alerts(Request $request)
+    {
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:255'],
+            'status' => ['nullable', 'string', 'in:' . implode(',', FraudEvent::STATUSES)],
+            'risk_level' => ['nullable', 'string', 'in:low,medium,high,critical'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $query = FraudEvent::query()
+            ->with(['user:id,name,email', 'order', 'reviewer:id,name'])
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
+
+        if (! empty($validated['status'])) {
+            $query->whereIn('status', FraudEvent::storedStatusesFor($validated['status']));
+        }
+
+        if (! empty($validated['risk_level'])) {
+            [$min, $max] = FraudEvent::scoreRangeForRiskLevel($validated['risk_level']);
+            $query->whereBetween('risk_score', [$min, $max]);
+        }
+
+        if (! empty($validated['search'])) {
+            $search = trim($validated['search']);
+            $like = '%' . mb_strtolower($search) . '%';
+            $query->where(function ($q) use ($search, $like) {
+                // Case-insensitive substring match portable across PG/SQLite.
+                $q->whereRaw('LOWER(payment_intent_id) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(user_email) LIKE ?', [$like])
+                    ->orWhereHas('user', function ($u) use ($like) {
+                        $u->whereRaw('LOWER(email) LIKE ?', [$like])
+                            ->orWhereRaw('LOWER(name) LIKE ?', [$like]);
+                    })
+                    ->orWhereHas('order', function ($o) use ($like) {
+                        $o->whereRaw('LOWER(payment_intent_id) LIKE ?', [$like]);
+                    });
+                if (Str::isUuid($search)) {
+                    $q->orWhere('order_id', $search)->orWhere('id', $search);
+                }
+            });
+        }
+
+        $paginator = $query->paginate($validated['per_page'] ?? 25);
+
+        return response()->json([
+            'data' => collect($paginator->items())->map(fn (FraudEvent $e) => $e->toAlertArray())->values(),
+            'meta' => [
+                'current_page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+            ],
+        ]);
+    }
+
+    public function alert(string $id)
+    {
+        $event = $this->findAlert($id);
+        if (! $event) {
+            return response()->json(['message' => 'Fraud alert not found.'], 404);
+        }
+
+        return response()->json(['data' => $event->toAlertArray()]);
+    }
+
+    public function stats()
+    {
+        $counts = [];
+        foreach (FraudEvent::STATUSES as $status) {
+            $counts[$status] = FraudEvent::whereIn('status', FraudEvent::storedStatusesFor($status))->count();
+        }
+
+        $total = FraudEvent::count();
+        // Flagged = checks that raised or sustained a hold, over all checks.
+        $flagged = $counts['pending'] + $counts['escalated'] + $counts['auto_blocked'] + $counts['rejected'];
+
+        $byRiskLevel = [];
+        foreach (['low', 'medium', 'high', 'critical'] as $level) {
+            [$min, $max] = FraudEvent::scoreRangeForRiskLevel($level);
+            $byRiskLevel[$level] = FraudEvent::whereBetween('risk_score', [$min, $max])->count();
+        }
+
+        return response()->json([
+            'data' => [
+                'total_checks' => $total,
+                'pending' => $counts['pending'],
+                'approved' => $counts['approved'],
+                'rejected' => $counts['rejected'],
+                'dismissed' => $counts['dismissed'],
+                'escalated' => $counts['escalated'],
+                'auto_blocked' => $counts['auto_blocked'],
+                'flagged_rate' => $total > 0 ? round($flagged / $total * 100, 2) : 0.0,
+                'avg_risk_score' => $total > 0 ? round((float) FraudEvent::avg('risk_score'), 2) : 0.0,
+                'by_risk_level' => $byRiskLevel,
+            ],
+        ]);
+    }
+
+    /**
+     * PATCH /api/admin/fraud/alerts/{id}/review
+     *
+     * Transitions: pending/escalated/auto_blocked --approve--> approved,
+     * --reject--> rejected, --dismiss--> dismissed, --escalate--> escalated
+     * (not from escalated). Approved/rejected/dismissed are terminal.
+     * Approve/dismiss clear the holds that block check-in, delivery,
+     * payout and refund (those paths block on FraudEvent::BLOCKING_STATUSES);
+     * reject/escalate sustain them. Every review writes an audit log row
+     * in the same transaction.
+     */
+    public function review(Request $request, string $id)
+    {
+        $validated = $request->validate([
+            'action' => ['required', 'string', 'in:' . implode(',', array_keys(self::REVIEW_ACTIONS))],
+            'note' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        if (! Str::isUuid($id)) {
+            return response()->json(['message' => 'Fraud alert not found.'], 404);
+        }
+
+        $admin = $request->user();
+        $action = $validated['action'];
+        $newStatus = self::REVIEW_ACTIONS[$action];
+
+        $result = DB::transaction(function () use ($id, $admin, $action, $newStatus, $validated, $request) {
+            $event = FraudEvent::whereKey($id)->lockForUpdate()->first();
+            if (! $event) {
+                return null;
+            }
+
+            $from = $event->canonicalStatusValue();
+            $allowed = in_array($from, self::REVIEWABLE_FROM, true)
+                && ! ($action === 'escalate' && $from === 'escalated');
+            if (! $allowed) {
+                return ['invalid_from' => $from];
+            }
+
+            $event->forceFill([
+                'status' => $newStatus,
+                'reviewed_by' => $admin->id,
+                'reviewed_at' => now(),
+                'review_notes' => $validated['note'] ?? $event->review_notes,
+                'escalated_at' => $action === 'escalate' ? now() : $event->escalated_at,
+                'resolution' => $newStatus,
+            ])->save();
+
+            AuditLog::create([
+                'user_id' => $admin->id,
+                'action' => 'fraud_review_' . $action,
+                'target_type' => 'fraud_event',
+                'target_id' => $event->id,
+                'status' => 'success',
+                'ip_address' => $request->ip(),
+                'description' => "Fraud alert {$from} -> {$newStatus} via {$action}",
+                'metadata' => [
+                    'from_status' => $from,
+                    'to_status' => $newStatus,
+                    'note' => $validated['note'] ?? null,
+                    'order_id' => $event->order_id,
+                    'risk_score' => (int) round((float) $event->risk_score),
+                ],
+            ]);
+
+            return $event;
+        });
+
+        if ($result === null) {
+            return response()->json(['message' => 'Fraud alert not found.'], 404);
+        }
+        if (is_array($result)) {
+            return response()->json([
+                'message' => "Cannot {$action} a fraud alert in status {$result['invalid_from']}.",
+                'errors' => ['action' => ["Invalid transition: {$result['invalid_from']} -> {$newStatus}."]],
+            ], 422);
+        }
+
+        $result->load(['user:id,name,email', 'order', 'reviewer:id,name']);
+
+        // Organizer inbox: fraud review outcome for their event.
+        // No attendee preference toggle governs this category.
+        $organizerUserId = $result->event?->organizer?->user_id ?? $result->event?->user_id;
+        if ($organizerUserId) {
+            app(\App\Features\Notifications\Services\InboxNotificationService::class)->notify(
+                (string) $organizerUserId,
+                'fraud_review',
+                'Fraud review update',
+                'A flagged transaction for ' . ($result->event->title ?? 'your event')
+                    . ' was reviewed: ' . $newStatus . '.',
+                [
+                    'fraud_event_id' => $result->id,
+                    'event_id' => $result->event_id,
+                    'status' => $newStatus,
+                    'url' => $result->event_id ? '/organizer/events/' . $result->event_id : '/dashboard',
+                ],
+                dedupeKey: 'fraud_review:' . $result->id . ':' . $newStatus . ':'
+                    . ($result->reviewed_at?->timestamp ?? now()->timestamp),
+                category: 'fraud_review',
+                push: false,
+            );
+        }
+
+        return response()->json(['data' => $result->toAlertArray()]);
+    }
+
+    private function findAlert(string $id): ?FraudEvent
+    {
+        // Non-UUID ids are a 404, never a database type error (PG uuid).
+        if (! Str::isUuid($id)) {
+            return null;
+        }
+
+        return FraudEvent::with(['user:id,name,email', 'order', 'reviewer:id,name'])
+            ->whereKey($id)
+            ->first();
+    }
+
+    // ------------------------------------------------------------------
+    // Legacy endpoints (unchanged response shapes)
+    // ------------------------------------------------------------------
+
     /**
      * GET /api/admin/fraud/flagged-transactions
-     *
-     * Returns paginated list of fraud events, optionally filtered by
-     * risk_level, status, date range.
      */
     public function flaggedTransactions(Request $request)
     {
         $validated = $request->validate([
-            'risk_level' => ['nullable', 'string', 'in:low,medium,high'],
-            'status' => ['nullable', 'string', 'in:flagged,reviewed,approved,rejected,auto_blocked'],
+            'risk_level' => ['nullable', 'string', 'in:low,medium,high,critical'],
+            'status' => ['nullable', 'string', 'in:flagged,reviewed,approved,rejected,auto_blocked,pending,dismissed,escalated,confirmed_fraud'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
             'start_date' => ['nullable', 'date_format:Y-m-d'],
             'end_date' => ['nullable', 'date_format:Y-m-d'],
@@ -30,24 +277,31 @@ class AdminFraudController extends Controller
             ->with('user:id,name,email')
             ->orderByDesc('created_at');
 
-        if (!empty($validated['risk_level'])) {
-            $query->where('risk_level', $validated['risk_level']);
+        if (! empty($validated['risk_level'])) {
+            [$min, $max] = FraudEvent::scoreRangeForRiskLevel($validated['risk_level']);
+            $query->whereBetween('risk_score', [$min, $max]);
         }
 
-        if (!empty($validated['status'])) {
-            $query->where('status', $validated['status']);
+        if (! empty($validated['status'])) {
+            $canonical = FraudEvent::canonicalStatus($validated['status']);
+            $query->whereIn('status', FraudEvent::storedStatusesFor($canonical));
         }
 
-        if (!empty($validated['start_date'])) {
+        if (! empty($validated['start_date'])) {
             $query->whereDate('created_at', '>=', $validated['start_date']);
         }
 
-        if (!empty($validated['end_date'])) {
+        if (! empty($validated['end_date'])) {
             $query->whereDate('created_at', '<=', $validated['end_date']);
         }
 
+        $page = $query->paginate($perPage);
+        // risk_level is derived from score everywhere (one scale); legacy
+        // rows may store a stale level inconsistent with their score.
+        $page->getCollection()->each(fn (FraudEvent $e) => $e->risk_level = FraudEvent::riskLevelForScore((int) round((float) $e->risk_score)));
+
         return response()->json([
-            'data' => $query->paginate($perPage),
+            'data' => $page,
             'meta' => [
                 'filters' => [
                     'risk_level' => $validated['risk_level'] ?? null,
@@ -61,16 +315,18 @@ class AdminFraudController extends Controller
 
     /**
      * GET /api/admin/fraud/transaction-details/:fraudEventId
-     *
-     * Returns comprehensive fraud analysis for a single fraud event.
      */
     public function transactionDetails(string $fraudEventId)
     {
+        if (! Str::isUuid($fraudEventId)) {
+            return response()->json(['message' => 'Fraud event not found.'], 404);
+        }
+
         $fraudEvent = FraudEvent::with(['user:id,name,email', 'order:id,status,total_amount'])
             ->where('id', $fraudEventId)
             ->first();
 
-        if (!$fraudEvent) {
+        if (! $fraudEvent) {
             return response()->json(['message' => 'Fraud event not found.'], 404);
         }
 
@@ -80,7 +336,7 @@ class AdminFraudController extends Controller
                 'user_id' => $fraudEvent->user_id,
                 'user' => $fraudEvent->user,
                 'risk_score' => $fraudEvent->risk_score,
-                'risk_level' => $fraudEvent->risk_level,
+                'risk_level' => FraudEvent::riskLevelForScore((int) round((float) $fraudEvent->risk_score)),
                 'fraud_type' => $fraudEvent->fraud_type,
                 'fraud_factors' => $fraudEvent->fraud_factors,
                 'status' => $fraudEvent->status,

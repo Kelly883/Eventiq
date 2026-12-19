@@ -3,7 +3,7 @@ import { api, refreshCsrf, showToast } from '../../../lib/api';
 import { getUserRoles } from '../../../lib/authRoles';
 import { clearStoredDeviceToken } from '../../offline/services/deviceToken';
 import { getAuthToken, hasAuthToken, setAuthToken, clearAuthToken, isRememberedSession } from '../services/authTokenStorage';
-import { loadAndApplyUserPreferences } from '../../../lib/userPreferences';
+import { loadAndApplyUserPreferences, clearUserPreferencesCache } from '../../../lib/userPreferences';
 
 const AuthContext = createContext(null);
 
@@ -171,6 +171,20 @@ export const AuthProvider = ({ children }) => {
   }, [resolveOrganizerId]);
 
   const logout = useCallback(async () => {
+    // Unregister this device's push token first (while still
+    // authenticated) so the next user on this browser does not receive
+    // this account's pushes. Best-effort: never blocks logout.
+    try {
+      const pushToken = localStorage.getItem('fcm_token');
+      if (pushToken) {
+        await api.delete('/users/me/push-tokens', { data: { token: pushToken } });
+      }
+    } catch {
+      // ignore — logout proceeds regardless
+    } finally {
+      try { localStorage.removeItem('fcm_token'); } catch { /* ignore */ }
+    }
+
     try {
       const deviceToken = typeof window !== 'undefined' && window.EventiqDevice?.getDeviceToken
         ? window.EventiqDevice.getDeviceToken()
@@ -201,6 +215,8 @@ export const AuthProvider = ({ children }) => {
       clearAuthToken();
       // Next user on this browser must not inherit this cart.
       clearCartStorage();
+      // Nor this user's cached accessibility/language/date-format prefs.
+      clearUserPreferencesCache();
       setUser(null);
       setSessionExpired(false);
       setOrganizerId(null);
@@ -329,6 +345,7 @@ export const AuthProvider = ({ children }) => {
         if (!fromOtherTab) return;
         clearAuthToken();
         clearCartStorage();
+        clearUserPreferencesCache();
         setUser(null);
         setOrganizerId(null);
         showToast('Session ended', 'Your session was terminated in another tab.', 'info');
@@ -353,6 +370,7 @@ export const AuthProvider = ({ children }) => {
           } else if (eventData.type === 'session-ended') {
             clearAuthToken();
             clearCartStorage();
+            clearUserPreferencesCache();
             setUser(null);
             setOrganizerId(null);
             showToast('Session ended', 'Your session was terminated in another tab.', 'info');

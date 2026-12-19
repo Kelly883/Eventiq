@@ -87,3 +87,17 @@ Schedule::command('payouts:generate-settlements')
     ->dailyAt('04:00')
     ->name('payouts:generate-settlements')
     ->withoutOverlapping();
+
+// Event reminders for ticket holders (24h window, deduped per
+// user+event, so hourly runs never duplicate).
+Schedule::command('notifications:event-reminders --hours=24')
+    ->hourly()
+    ->name('notifications:event-reminders')
+    ->withoutOverlapping();
+
+// Favorites of deleted events are pruned on read too; this sweep
+// covers users who never open their favorites again.
+Schedule::command('favorites:prune-orphans')
+    ->dailyAt('03:30')
+    ->name('favorites:prune-orphans')
+    ->withoutOverlapping();

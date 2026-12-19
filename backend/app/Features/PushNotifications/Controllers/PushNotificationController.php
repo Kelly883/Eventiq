@@ -42,6 +42,17 @@ class PushNotificationController extends Controller
             'push_promotional_offers' => ['boolean'],
         ]);
 
+        // Master-switch trap fix: enabling a category re-enables
+        // the master switch unless the caller explicitly set the
+        // master in the same request.
+        if (! array_key_exists('push_notifications_enabled', $validated)) {
+            foreach (['push_order_confirmation', 'push_event_reminder', 'push_checkin_alert', 'push_promotional_offers'] as $column) {
+                if (! empty($validated[$column])) {
+                    $validated['push_notifications_enabled'] = true;
+                }
+            }
+        }
+
         $preferences->update($validated);
 
         // Same envelope as preferences() - see comment there.

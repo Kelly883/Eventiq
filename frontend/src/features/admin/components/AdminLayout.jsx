@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { NavLink, Outlet, useLocation, Link, useNavigate } from 'react-router-dom';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { getUserRoles } from '../../../lib/authRoles';
+import NotificationBell from '../../notifications/components/NotificationBell';
 
 const adminNavItems = [
   { to: '/admin', label: 'Dashboard', icon: '📊', description: 'Platform overview & delivery status', group: 'management' },
@@ -149,13 +150,16 @@ const AdminLayout = () => {
           )}
         </nav>
 
-        <div className="mb-8">
+        <div className="mb-8 flex items-start justify-between gap-4">
+          <div>
           <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">
             Admin Panel
           </h1>
           <p className="mt-2 text-sm text-slate-500">
             Manage platform settings, users, and security.
           </p>
+          </div>
+          <NotificationBell />
         </div>
 
         <div className="flex flex-col md:flex-row gap-8">

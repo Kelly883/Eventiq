@@ -13,7 +13,7 @@ use Illuminate\Support\Str;
 
 class MyTicketsController extends Controller
 {
-    private const NON_USABLE_STATUSES = ['void', 'purged', 'refunded', 'fraud_flagged', 'suspicious'];
+    private const NON_USABLE_STATUSES = ['void', 'purged', 'refunded', 'cancelled', 'fraud_flagged', 'suspicious'];
 
     public function index(Request $request)
     {
@@ -129,9 +129,20 @@ class MyTicketsController extends Controller
 
     private function usableTicketStatusesQuery($query, string $column = 'tickets.status')
     {
+        // Refunded tickets are status=void + refund_status=refunded in
+        // the refund flow, but exclude on refund_status too so a
+        // refunded/charged-back ticket never counts even if its
+        // status was not flipped.
+        $refundColumn = str_contains($column, '.')
+            ? substr($column, 0, strrpos($column, '.') + 1) . 'refund_status'
+            : 'refund_status';
+
         return $query->where(function ($q) use ($column) {
             $q->whereNull($column)
                 ->orWhereNotIn($column, self::NON_USABLE_STATUSES);
+        })->where(function ($q) use ($refundColumn) {
+            $q->whereNull($refundColumn)
+                ->orWhereNotIn($refundColumn, ['refunded', 'fully_refunded', 'charged_back', 'voided']);
         });
     }
 
@@ -175,7 +186,28 @@ class MyTicketsController extends Controller
                     'purchased_at' => $t->created_at?->toDateTimeString(),
                 ]);
 
+            $upcomingEvents = Ticket::where('tickets.user_id', $user->id)
+                ->join('events', 'events.id', '=', 'tickets.event_id')
+                ->whereNull('events.deleted_at')
+                ->where('events.start_datetime', '>', now())
+                ->groupBy('events.id', 'events.title', 'events.start_datetime', 'events.venue_name')
+                ->orderBy('events.start_datetime', 'asc')
+                ->limit(10)
+                ->selectRaw('events.id as id, events.title as title, events.start_datetime as start_datetime, events.venue_name as venue_name, COUNT(*) as ticket_count');
+            $upcomingEvents = $this->usableTicketStatusesQuery($upcomingEvents)
+                ->get()
+                ->map(fn ($row) => [
+                    'id' => $row->id,
+                    'title' => $row->title,
+                    'starts_at' => $row->start_datetime
+                        ? \Carbon\Carbon::parse($row->start_datetime)->toIso8601String()
+                        : null,
+                    'venue_name' => $row->venue_name,
+                    'ticket_count' => (int) $row->ticket_count,
+                ]);
+
             return [
+                'upcoming_events' => $upcomingEvents,
                 'totalTickets' => (int) ($stats->total ?? 0),
                 'upcomingTickets' => (int) ($stats->upcoming ?? 0),
                 'pastTickets' => (int) ($stats->past ?? 0),

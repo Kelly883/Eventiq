@@ -1,7 +1,7 @@
 import React from 'react';
 import { useOfflineSyncStore } from '../../offline/services/offlineSyncStore';
 
-export const CheckInStatsDisplay = ({ total = 120, checkedIn = 45 }) => {
+export const CheckInStatsDisplay = ({ total = 0, checkedIn = 0 }) => {
   const queue = useOfflineSyncStore((state) => state.queue);
   const history = useOfflineSyncStore((state) => state.history);
   
@@ -11,7 +11,7 @@ export const CheckInStatsDisplay = ({ total = 120, checkedIn = 45 }) => {
   
   // Adjusted live checked-in count based on scans
   const liveCheckedIn = checkedIn + syncedOfflineCount;
-  const percent = Math.min(Math.round((liveCheckedIn / total) * 100), 100);
+  const percent = total > 0 ? Math.min(Math.round((liveCheckedIn / total) * 100), 100) : 0;
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
@@ -61,15 +61,15 @@ export const CheckInStatsDisplay = ({ total = 120, checkedIn = 45 }) => {
         </div>
       </div>
 
-      {/* Speed Metrics Card */}
+      {/* Remaining Card — derived from the scoped event counts */}
       <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
         <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100 text-lg">
           ⏱️
         </div>
         <div>
-          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Average Scan Speed</span>
-          <span className="text-lg font-bold text-slate-800">1.4s / ticket</span>
-          <span className="text-[10px] text-emerald-600 font-semibold block mt-0.5">Optimized for on-site traffic</span>
+          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Still Expected</span>
+          <span className="text-lg font-bold text-slate-800">{Math.max(0, total - liveCheckedIn)}</span>
+          <span className="text-[10px] text-emerald-600 font-semibold block mt-0.5">Tickets sold, not yet checked in</span>
         </div>
       </div>
     </div>

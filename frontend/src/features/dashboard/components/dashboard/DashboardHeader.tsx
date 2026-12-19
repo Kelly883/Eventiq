@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import LiveIndicator from '@/features/analytics/components/LiveIndicator';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { ErrorBoundary } from '../ErrorBoundary';
 
 const useOnlineStatus = () => {
@@ -22,6 +23,13 @@ const useOnlineStatus = () => {
 
 interface DashboardHeaderProps {
   user?: { name?: string | null } | null;
+  /**
+   * 'organizer' (default): sales copy, Create Event, category/date
+   * filters. 'attendee': ticket copy and Browse/My Tickets actions —
+   * pure attendees must never see Create Event (it led straight to an
+   * Access Denied page) or organizer filters.
+   */
+  variant?: 'organizer' | 'attendee';
   onFilterChange?: (filter: string) => void;
   onDateRangeChange?: (range: { from: Date; to: Date }) => void;
   onCreateEvent?: () => void;
@@ -64,6 +72,7 @@ const rangeFor = (value: string): { from: Date; to: Date } => {
 
 export const DashboardHeader = ({
   user,
+  variant = 'organizer',
   onFilterChange,
   onDateRangeChange,
   onCreateEvent,
@@ -71,6 +80,8 @@ export const DashboardHeader = ({
   filterValue,
 }: DashboardHeaderProps) => {
   const navigate = useNavigate();
+  const { t } = useTranslation();
+  const isAttendee = variant === 'attendee';
   const { isOnline } = useOnlineStatus();
   const firstName = user?.name?.split(' ')[0] || 'there';
   const greeting = getGreeting();
@@ -137,7 +148,11 @@ export const DashboardHeader = ({
               {greeting}, {firstName}
             </h1>
             <p className="mt-1 text-sm text-slate-500 truncate">
-              Manage your events, track sales, and grow your audience.
+              {isAttendee
+                ? t('dashboard.attendeeSubtitle', {
+                    defaultValue: 'Your tickets, upcoming events, and account in one place.',
+                  })
+                : 'Manage your events, track sales, and grow your audience.'}
             </p>
           </div>
 
@@ -160,6 +175,23 @@ export const DashboardHeader = ({
               </span>
             )}
 
+            {isAttendee ? (
+              <>
+                <Link
+                  to="/events"
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+                >
+                  {t('nav.browseEvents', { defaultValue: 'Browse Events' })}
+                </Link>
+                <Link
+                  to="/my-tickets"
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+                >
+                  {t('nav.myTickets', { defaultValue: 'My Tickets' })}
+                </Link>
+              </>
+            ) : (
+              <>
             <button
               onClick={handleCreateEvent}
               className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
@@ -208,6 +240,8 @@ export const DashboardHeader = ({
                 </svg>
               </div>
             </div>
+              </>
+            )}
           </div>
         </div>
       </header>

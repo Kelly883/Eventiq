@@ -35,6 +35,14 @@ async function bootstrap() {
   // so useBlocker can intercept back/forward/link transitions reliably.
   const router = createBrowserRouter([{ path: '*', element: <App /> }])
 
+  // Start i18n before first render: init() runs synchronously inside
+  // (only the saved-language fetch is async), so translated nav /
+  // dashboard / settings strings render in the right language instead
+  // of flashing English defaults. Awaited below after mount.
+  const i18nReady = initAccessibilityLocalizationI18n().catch((e) => {
+    console.warn('[i18n] failed to initialise', e)
+  })
+
   // Create the root first so the UI appears immediately.
   const root = createRoot(document.getElementById('root'))
 
@@ -66,11 +74,7 @@ async function bootstrap() {
   }, 0)
 
   // --- Optional initialisation that must not prevent core rendering ---
-  try {
-    await initAccessibilityLocalizationI18n()
-  } catch (e) {
-    console.warn('[i18n] failed to initialise after mount', e)
-  }
+  await i18nReady
 
   try {
     initAnalytics()

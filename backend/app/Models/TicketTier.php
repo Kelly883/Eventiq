@@ -96,6 +96,11 @@ class TicketTier extends Model
         return $this->belongsTo(Event::class);
     }
 
+    public function tickets(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(\App\Features\Checkout\Models\Ticket::class, 'ticket_tier_id');
+    }
+
     public function creator()
     {
         return $this->belongsTo(User::class, 'created_by');

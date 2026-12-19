@@ -2,7 +2,6 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\AuthController;
-use App\Http\Controllers\OrganizerController;
 use App\Http\Controllers\Admin\RoleController;
 use App\Http\Controllers\Admin\PermissionController;
 use App\Http\Controllers\Organizer\EventController;
@@ -13,6 +12,7 @@ use App\Features\Pricing\Controllers\PricingWindowController;
 use App\Features\Pricing\Controllers\PricingController;
 use App\Features\Delivery\Controllers\DeliveryController;
 use App\Http\Controllers\FavoriteController;
+use App\Http\Controllers\AttendeeAccountController;
 
 // Include Push Notifications routes
 require base_path('app/Features/PushNotifications/Routes/api.php');
@@ -59,6 +59,9 @@ require base_path('app/Features/Compliance/Routes/api.php');
 // Include Fraud detection routes
 require base_path('app/Features/Fraud/Routes/api.php');
 
+// Include Notifications inbox routes
+require base_path('app/Features/Notifications/Routes/api.php');
+
 
 // Include Admin routes (platform management)
 require base_path('routes/admin.php');
@@ -103,16 +106,28 @@ Route::middleware('bearer')->group(function () {
     // Favorites/Wishlist routes
     Route::prefix('favorites')->group(function () {
         Route::get('/', [FavoriteController::class, 'index']);
+        Route::get('/ids', [FavoriteController::class, 'ids']);
         Route::post('/', [FavoriteController::class, 'store']);
-        Route::delete('/{eventId}', [FavoriteController::class, 'destroy']);
-        Route::get('/{eventId}/check', [FavoriteController::class, 'check']);
+        Route::delete('/{eventId}', [FavoriteController::class, 'destroy'])->whereNumber('eventId');
+        Route::get('/{eventId}/check', [FavoriteController::class, 'check'])->whereNumber('eventId');
+    });
+
+    // Venue door-staff routes (assigned/own/admin scoped; staff
+    // assignment managed by the event organizer or an admin).
+    Route::prefix('venue')->group(function () {
+        Route::get('/events', [\App\Http\Controllers\Venue\VenueStaffController::class, 'events']);
+        Route::get('/events/{eventId}', [\App\Http\Controllers\Venue\VenueStaffController::class, 'event'])->whereNumber('eventId');
+        Route::get('/events/{eventId}/staff', [\App\Http\Controllers\Venue\VenueStaffController::class, 'staff'])->whereNumber('eventId');
+        Route::post('/events/{eventId}/staff', [\App\Http\Controllers\Venue\VenueStaffController::class, 'assign'])->whereNumber('eventId');
+        Route::delete('/events/{eventId}/staff/{userId}', [\App\Http\Controllers\Venue\VenueStaffController::class, 'unassign'])->whereNumber('eventId');
     });
 
     // Organizer routes
     Route::prefix('organizer')->group(function () {
-        // Organizer profile
-        Route::get('/profile', [OrganizerController::class, 'edit']);
-        Route::put('/profile', [OrganizerController::class, 'update']);
+        // Organizer profile: served by OrganizerProfileController
+        // (app/Features/OrganizerProfile/Routes/api.php). The legacy
+        // empty OrganizerController stubs that used to be registered
+        // here shadowed it and returned empty 200s.
 
         // Organizer events — throttled per organizer (60/min) with stricter create (30/min) and banner (10/min)
         Route::middleware('throttle:organizer-events')->group(function () {
@@ -175,6 +190,24 @@ Route::middleware('bearer')->group(function () {
 
     // User dashboard routes
     Route::prefix('users/me')->group(function () {
+        // Attendee account / settings (canonical contract)
+        Route::get('/profile', [AttendeeAccountController::class, 'profile']);
+        Route::patch('/profile', [AttendeeAccountController::class, 'updateProfile']);
+        Route::post('/avatar', [AttendeeAccountController::class, 'uploadAvatar'])->middleware('throttle:organizer-avatar');
+        Route::post('/email/change', [AttendeeAccountController::class, 'changeEmail'])->middleware('throttle:auth');
+        Route::post('/email/verify', [AttendeeAccountController::class, 'verifyEmail'])->middleware('throttle:auth');
+        Route::post('/password', [AttendeeAccountController::class, 'changePassword'])->middleware('throttle:auth');
+        Route::get('/sessions', [AttendeeAccountController::class, 'sessions']);
+        Route::delete('/sessions/{id}', [AttendeeAccountController::class, 'destroySession']);
+        Route::get('/orders', [AttendeeAccountController::class, 'orders']);
+        Route::get('/export', [AttendeeAccountController::class, 'export']);
+        Route::get('/notification-preferences', [AttendeeAccountController::class, 'notificationPreferences']);
+        Route::patch('/notification-preferences', [AttendeeAccountController::class, 'updateNotificationPreferences']);
+        // Unregister ONLY this device's push token (logout path);
+        // other devices keep receiving pushes.
+        Route::delete('/push-tokens', [App\Features\PushNotifications\Controllers\DeviceTokenManagementController::class, 'destroy']);
+        Route::delete('/', [AttendeeAccountController::class, 'destroy'])->middleware('throttle:auth');
+
         Route::get('/dashboard-overview', [\App\Features\Checkout\Http\Controllers\MyTicketsController::class, 'dashboardOverview'])->middleware('throttle:dashboard-overview');
         Route::get('/dashboard-preferences', [\App\Features\Checkout\Http\Controllers\MyTicketsController::class, 'dashboardPreferences'])->middleware('throttle:dashboard-preferences');
         Route::patch('/dashboard-preferences', [\App\Features\Checkout\Http\Controllers\MyTicketsController::class, 'updateDashboardPreferences'])->middleware('throttle:dashboard-preferences-write');

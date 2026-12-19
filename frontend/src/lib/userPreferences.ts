@@ -41,6 +41,8 @@ export const ACCESSIBILITY_DEFAULTS: AccessibilityPreferences = {
 const A11Y_CACHE_KEY = 'eventiq-accessibility-preferences';
 const LANGUAGE_CACHE_KEY = 'language';
 const LOCALE_CACHE_KEY = 'eventiq-locale';
+const DATE_FORMAT_CACHE_KEY = 'eventiq-date-format';
+const TIME_FORMAT_CACHE_KEY = 'eventiq-time-format';
 
 const clamp = (value: unknown, min: number, max: number, fallback: number): number => {
   const num = typeof value === 'number' ? value : Number(value);
@@ -73,6 +75,7 @@ export function normalizeAccessibilityPreferences(
  */
 export function applyAccessibilityPreferences(
   raw: Partial<AccessibilityPreferences> | null | undefined,
+  options: { cache?: boolean } = {},
 ): AccessibilityPreferences {
   const prefs = normalizeAccessibilityPreferences(raw);
   if (typeof document !== 'undefined' && document.documentElement) {
@@ -93,7 +96,11 @@ export function applyAccessibilityPreferences(
     root.classList.toggle('a11y-reduced-motion', prefs.motionReduced);
   }
   try {
-    localStorage.setItem(A11Y_CACHE_KEY, JSON.stringify(prefs));
+    // Preview applies (settings page, before Save) must not write the
+    // boot cache: an unsaved preview used to survive reload as if saved.
+    if (options.cache !== false) {
+      localStorage.setItem(A11Y_CACHE_KEY, JSON.stringify(prefs));
+    }
   } catch {
     // Storage unavailable — prefs still applied for this session.
   }
@@ -174,6 +181,101 @@ export async function applyLanguagePreference(
   }
 }
 
+
+/** Saved date pattern (MM/DD/YYYY | DD/MM/YYYY | YYYY-MM-DD), if any. */
+export function getSavedDateFormat(): string | null {
+  try {
+    return localStorage.getItem(DATE_FORMAT_CACHE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function cacheDateTimeFormats(dateFormat?: string | null, timeFormat?: string | null): void {
+  try {
+    if (dateFormat) localStorage.setItem(DATE_FORMAT_CACHE_KEY, dateFormat);
+    if (timeFormat) localStorage.setItem(TIME_FORMAT_CACHE_KEY, timeFormat);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Format a date with the user's saved date pattern + locale. The
+ * Language & Region page saved dateFormat for a long time while every
+ * screen hardcoded en-US; dashboard/ticket dates now go through here.
+ * Without a saved pattern, falls back to a locale medium date.
+ */
+export function formatUserDate(
+  value: string | Date | null | undefined,
+  options: { withTime?: boolean } = {},
+): string {
+  if (!value) return '—';
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  const pattern = getSavedDateFormat();
+  let datePart: string;
+  if (pattern === 'MM/DD/YYYY' || pattern === 'DD/MM/YYYY' || pattern === 'YYYY-MM-DD') {
+    const dd = String(date.getDate()).padStart(2, '0');
+    const mm = String(date.getMonth() + 1).padStart(2, '0');
+    const yyyy = String(date.getFullYear());
+    datePart =
+      pattern === 'MM/DD/YYYY' ? `${mm}/${dd}/${yyyy}`
+      : pattern === 'DD/MM/YYYY' ? `${dd}/${mm}/${yyyy}`
+      : `${yyyy}-${mm}-${dd}`;
+  } else {
+    datePart = new Intl.DateTimeFormat(getCurrentLocale(), {
+      month: 'short', day: 'numeric', year: 'numeric',
+    }).format(date);
+  }
+  if (!options.withTime) return datePart;
+  let hour12: boolean | undefined;
+  try {
+    const tf = localStorage.getItem(TIME_FORMAT_CACHE_KEY);
+    if (tf === '24-hour') hour12 = false;
+    if (tf === '12-hour') hour12 = true;
+  } catch { /* ignore */ }
+  const timePart = new Intl.DateTimeFormat(getCurrentLocale(), {
+    hour: 'numeric', minute: '2-digit', hour12,
+  }).format(date);
+  return `${datePart}, ${timePart}`;
+}
+
+/**
+ * Logout: drop every cached preference and reset the document to
+ * defaults, so the next user on this browser does not inherit the
+ * previous user's font size / contrast / language / date format.
+ */
+export function clearUserPreferencesCache(): void {
+  try {
+    localStorage.removeItem(A11Y_CACHE_KEY);
+    localStorage.removeItem(LANGUAGE_CACHE_KEY);
+    localStorage.removeItem(LOCALE_CACHE_KEY);
+    localStorage.removeItem(DATE_FORMAT_CACHE_KEY);
+    localStorage.removeItem(TIME_FORMAT_CACHE_KEY);
+  } catch {
+    // ignore
+  }
+  if (typeof document !== 'undefined' && document.documentElement) {
+    const root = document.documentElement;
+    root.style.fontSize = '';
+    root.style.removeProperty('--a11y-font-size');
+    root.style.removeProperty('--font-size-base');
+    root.style.removeProperty('--a11y-line-height');
+    root.style.removeProperty('--line-height-normal');
+    root.style.removeProperty('--a11y-letter-spacing');
+    root.style.removeProperty('--a11y-word-spacing');
+    delete root.dataset.highContrast;
+    delete root.dataset.reducedMotion;
+    delete root.dataset.focusEnhanced;
+    delete root.dataset.screenReaderOptimized;
+    delete root.dataset.colorBlindness;
+    root.classList.remove('a11y-high-contrast', 'a11y-reduced-motion');
+    root.lang = 'en';
+    root.dir = 'ltr';
+  }
+}
+
 /**
  * Fetch + apply both preference sets for the authenticated user. The api
  * client attaches the Authorization bearer header, so this works for
@@ -191,6 +293,7 @@ export async function loadAndApplyUserPreferences(): Promise<void> {
   }
   if (language.status === 'fulfilled') {
     const data = language.value.data ?? {};
+    cacheDateTimeFormats(data.dateFormat, data.timeFormat);
     await applyLanguagePreference(data.language, data.region);
   }
 }

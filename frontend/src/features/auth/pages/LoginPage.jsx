@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuthContext } from '../context/AuthContext';
 import { showToast, clearToasts } from '../../../lib/api';
@@ -19,34 +19,42 @@ const LoginPage = () => {
   const location = useLocation();
   const { login, sessionExpired, setSessionExpired } = useAuthContext();
 
-  // Clear stale authentication UI state when entering the login page.
-  // This prevents session-expired toasts/modals from protected routes from
-  // persisting on the login page, while preserving login-form-specific errors.
-  useEffect(() => {
-    // Clear all visible toasts (e.g., "Session Expired" toast from ProtectedRoute)
-    clearToasts();
-
-    // Reset sessionExpired state - the login page should start clean.
-    // A failed login attempt will set its own error via the form's error state.
-    if (sessionExpired) {
-      setSessionExpired(false);
-    }
-
-    // Clear any stored session-expired-return flag
-    try {
-      sessionStorage.removeItem('session-expired-return');
-    } catch { /* ignore */ }
-  }, [sessionExpired, setSessionExpired]);
-
-  const sessionExpiredReturn = (() => {
+  // Snapshot the arrival state once. Whether the session had expired (or a
+  // checkout return was pending) must be captured before the reset below
+  // clears it, and the toast must fire exactly once — previously the clear
+  // effect depended on `sessionExpired`, so resetting it true→false
+  // re-ran clearToasts() and wiped the "Session expired" toast the next
+  // effect had just shown. That race made the toast unreliable.
+  const arrivedSessionExpiredRef = useRef(sessionExpired);
+  const sessionExpiredReturnRef = useRef((() => {
     try {
       return sessionStorage.getItem('session-expired-return');
     } catch {
       return null;
     }
-  })();
+  })());
 
+  // Clear stale authentication UI state when entering the login page —
+  // once, on mount only. This prevents session-expired toasts/modals from
+  // protected routes persisting here, without clearing toasts this page
+  // itself shows afterwards.
+  const clearedOnMountRef = useRef(false);
   useEffect(() => {
+    if (clearedOnMountRef.current) return;
+    clearedOnMountRef.current = true;
+    clearToasts();
+    if (arrivedSessionExpiredRef.current) {
+      setSessionExpired(false);
+    }
+    try {
+      sessionStorage.removeItem('session-expired-return');
+    } catch { /* ignore */ }
+  }, [setSessionExpired]);
+
+  const toastedOnMountRef = useRef(false);
+  useEffect(() => {
+    if (toastedOnMountRef.current) return;
+    toastedOnMountRef.current = true;
     if (location.state?.message) {
       const fromPath = location.state.from?.pathname || '';
       const isProtectedRoute = location.state.from && (
@@ -61,16 +69,16 @@ const LoginPage = () => {
       }
     }
 
-    if (sessionExpiredReturn) {
+    // Reliable session-expired toast: show it whenever the user landed
+    // here because their session expired, whichever redirect path
+    // (api interceptor, AuthContext, AdminLayout, ProtectedRoute,
+    // checkout return) brought them — not only the checkout flag.
+    if (arrivedSessionExpiredRef.current || sessionExpiredReturnRef.current) {
       showToast('Session expired', 'Please log in again to continue.', 'warning');
     }
-  }, [location.state?.message, location.state?.messageType, location.state?.from, sessionExpiredReturn]);
-
-  useEffect(() => {
-    if (sessionExpiredReturn) {
-      try { sessionStorage.removeItem('session-expired-return'); } catch { /* ignore */ }
-    }
-  }, [sessionExpiredReturn]);
+    // Mount-only: arrival state is snapshotted in refs above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Load Turnstile when challenged
   useEffect(() => {
@@ -102,7 +110,9 @@ const LoginPage = () => {
     try {
       const { user: authenticatedUser } = await login(email, password, rememberMe, captchaToken || undefined);
       window.dispatchEvent(new CustomEvent('session-extended'));
-      const fromPath = normalizeFromPath(location.state?.from) || sessionExpiredReturn || null;
+      // Ref snapshot: the mount effect already removed the stored flag,
+      // so reading sessionStorage here would always miss the return path.
+      const fromPath = normalizeFromPath(location.state?.from) || sessionExpiredReturnRef.current || null;
       const redirectTo = safeRedirectPath(
         fromPath,
         authenticatedUser,

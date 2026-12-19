@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { useAuthContext } from '../../auth/context/AuthContext';
-import { ticketKeys } from '../../../lib/queryKeys';
+import { getUserRoles } from '../../../lib/authRoles';
 import { api } from '../../../lib/api';
 import DashboardHeader from '../components/dashboard/DashboardHeader';
 import DashboardStats from '../components/dashboard/DashboardStats';
@@ -13,52 +14,102 @@ import GettingStarted from '../components/dashboard/GettingStarted';
 import Icon from '../components/dashboard/Icon';
 import '../dashboard.css';
 
+/**
+ * Attendee dashboard. All numbers and lists come from
+ * GET /users/me/dashboard-overview (counts + upcoming_events +
+ * recentActivity). This page used to fetch an unrelated /tickets
+ * endpoint, hardcode UpcomingEvents to [], render the organizer
+ * header (sales copy + Create Event → Access Denied for attendees),
+ * and show "0 tickets" when the request failed.
+ */
+export function normalizeOverview(raw) {
+  const data = raw?.data ?? raw ?? {};
+  const upcomingSource = Array.isArray(data.upcoming_events)
+    ? data.upcoming_events
+    : Array.isArray(data.upcomingEvents)
+      ? data.upcomingEvents
+      : data.nextUpcomingEvent
+        ? [data.nextUpcomingEvent]
+        : [];
+  const upcomingEvents = upcomingSource.map((item) => {
+    const event = item?.event ?? item ?? {};
+    return {
+      id: event.id ?? item?.event_id ?? item?.id,
+      title: event.title ?? event.name ?? 'Event',
+      start_datetime: event.start_datetime ?? event.startDatetime ?? event.starts_at ?? null,
+      location: event.venue_name ?? event.venue ?? event.location ?? null,
+      image: event.image ?? event.image_url ?? event.banner_url ?? null,
+    };
+  });
+  const recent = Array.isArray(data.recentActivity)
+    ? data.recentActivity
+    : Array.isArray(data.recent_activity)
+      ? data.recent_activity
+      : [];
+  return {
+    totalTickets: data.totalTickets ?? data.total_tickets ?? 0,
+    upcomingTickets: data.upcomingTickets ?? data.upcoming_tickets ?? upcomingEvents.length,
+    pastTickets: data.pastTickets ?? data.past_tickets ?? 0,
+    checkedIn: data.checkedIn ?? data.checked_in ?? 0,
+    upcomingEvents,
+    recentTickets: recent.map((ticket) => ({
+      id: ticket.id,
+      eventTitle: ticket.event_name ?? ticket.event?.title ?? 'Event',
+      eventDate: ticket.event?.start_datetime ?? ticket.purchased_at ?? null,
+      status: ticket.status ?? 'confirmed',
+      reference: ticket.ticket_id ?? ticket.reference ?? ticket.id,
+    })),
+  };
+}
+
 const UserDashboardPage = () => {
+  const { t } = useTranslation();
   const { user } = useAuthContext();
   const [showWelcome, setShowWelcome] = useState(true);
+  const [showGettingStarted, setShowGettingStarted] = useState(true);
+  const isOrganizer = getUserRoles(user).includes('organizer');
 
-  const { data: ticketsData, isLoading: ticketsLoading } = useQuery({
-    queryKey: ticketKeys.lists(),
+  const overviewQuery = useQuery({
+    queryKey: ['users', 'me', 'dashboard-overview'],
     queryFn: async () => {
-      const response = await api.get('/tickets');
-      return response.data;
+      const response = await api.get('/users/me/dashboard-overview');
+      return normalizeOverview(response.data);
     },
-    staleTime: 2 * 60 * 1000,
-    gcTime: 10 * 60 * 1000,
+    staleTime: 60 * 1000,
   });
 
-  const tickets = ticketsData?.data || ticketsData || [];
-  const hasTickets = Array.isArray(tickets) && tickets.length > 0;
+  const overview = overviewQuery.data;
+  const hasTickets = (overview?.totalTickets ?? 0) > 0;
 
   const quickActions = [
     {
       to: '/events',
       icon: 'browse',
-      title: 'Browse Events',
+      title: t('nav.browseEvents', { defaultValue: 'Browse Events' }),
       description: 'Discover upcoming events and book tickets',
     },
     {
       to: '/my-tickets',
       icon: 'ticket',
-      title: 'My Tickets',
+      title: t('nav.myTickets', { defaultValue: 'My Tickets' }),
       description: 'View and manage your purchased tickets',
     },
     {
-      to: '/my-tickets/status',
-      icon: 'search',
-      title: 'Check Ticket',
-      description: 'Look up ticket status by reference code',
+      to: '/settings/account',
+      icon: 'user',
+      title: t('settings.account', { defaultValue: 'Account' }),
+      description: 'Profile, password, sessions, orders and data',
     },
     {
       to: '/events/calendar',
       icon: 'calendar',
-      title: 'Calendar',
+      title: t('nav.calendar', { defaultValue: 'Calendar' }),
       description: 'View events by date',
     },
     {
       to: '/settings',
       icon: 'settings',
-      title: 'Settings',
+      title: t('settings.title', { defaultValue: 'Settings' }),
       description: 'Manage your account and preferences',
     },
   ];
@@ -67,7 +118,7 @@ const UserDashboardPage = () => {
     {
       title: 'Browse Events',
       description: 'Find events that interest you',
-      completed: false,
+      completed: hasTickets,
     },
     {
       title: 'Purchase Your First Ticket',
@@ -83,72 +134,115 @@ const UserDashboardPage = () => {
 
   return (
     <>
-      <DashboardHeader user={user} />
+      <DashboardHeader user={user} variant="attendee" />
 
-      {/* Welcome Banner */}
-      {showWelcome && (
-        <div className="welcome-banner">
-          <div className="welcome-banner-content">
-            <h2 className="welcome-title">
-              Welcome to EventIQ{user?.name ? `, ${user.name.split(' ')[0]}` : ''}!
-            </h2>
-            <p className="welcome-text">
-              Your personal dashboard is here to help you manage tickets, discover events, and stay organized.
-            </p>
-            <div className="welcome-actions">
-              <Link to="/events" className="btn-primary">
-                <Icon name="browse" size={18} />
-                Explore Events
-              </Link>
-              {hasTickets && (
-                <Link to="/my-tickets" className="btn-secondary">
-                  <Icon name="ticket" size={18} />
-                  My Tickets ({tickets.length})
-                </Link>
-              )}
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => setShowWelcome(false)}
-              >
-                Maybe Later
-              </button>
-            </div>
-          </div>
-          <button
-            type="button"
-            className="welcome-dismiss"
-            onClick={() => setShowWelcome(false)}
-            aria-label="Dismiss welcome banner"
-          >
-            <Icon name="close" size={20} />
-          </button>
+      {isOrganizer && (
+        <div className="dashboard-section">
+          <p className="text-sm text-slate-600">
+            You also organize events.{' '}
+            <Link to="/dashboard/organizer" className="font-semibold text-indigo-600 hover:underline">
+              Open the organizer dashboard
+            </Link>{' '}
+            to manage events and track sales.
+          </p>
         </div>
       )}
 
-      <DashboardStats
-        stats={[
-          { label: 'Tickets', value: String(tickets.length), icon: 'ticket' },
-        ]}
-        loading={ticketsLoading}
-      />
+      {overviewQuery.isError ? (
+        <section className="dashboard-section" aria-label="Dashboard">
+          <div className="empty-state" role="alert">
+            <Icon name="ticket" size={48} className="empty-state-icon" />
+            <h2 className="empty-state-title">
+              {t('dashboard.loadErrorTitle', { defaultValue: "Couldn't load your dashboard" })}
+            </h2>
+            <p className="empty-state-text">
+              {overviewQuery.error?.response?.data?.message ||
+                'Something went wrong loading your tickets and upcoming events. Your tickets are safe — try again.'}
+            </p>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => overviewQuery.refetch()}
+              disabled={overviewQuery.isFetching}
+            >
+              {overviewQuery.isFetching ? 'Retrying…' : 'Try again'}
+            </button>
+          </div>
+        </section>
+      ) : (
+        <>
+          {showWelcome && !overviewQuery.isLoading && !hasTickets && (
+            <div className="welcome-banner">
+              <div className="welcome-banner-content">
+                <h2 className="welcome-title">
+                  Welcome to EventIQ{user?.name ? `, ${user.name.split(' ')[0]}` : ''}!
+                </h2>
+                <p className="welcome-text">
+                  Your personal dashboard is here to help you manage tickets, discover events, and stay organized.
+                </p>
+                <div className="welcome-actions">
+                  <Link to="/events" className="btn-primary">
+                    <Icon name="browse" size={18} />
+                    Explore Events
+                  </Link>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={() => setShowWelcome(false)}
+                  >
+                    Maybe Later
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="welcome-dismiss"
+                onClick={() => setShowWelcome(false)}
+                aria-label="Dismiss welcome banner"
+              >
+                <Icon name="close" size={20} />
+              </button>
+            </div>
+          )}
 
-      <QuickActions actions={quickActions} />
+          <DashboardStats
+            stats={[
+              {
+                label: t('dashboard.upcomingEvents', { defaultValue: 'Upcoming Events' }),
+                value: String(overview?.upcomingTickets ?? 0),
+                icon: 'calendar',
+              },
+              {
+                label: t('nav.tickets', { defaultValue: 'Tickets' }),
+                value: String(overview?.totalTickets ?? 0),
+                icon: 'ticket',
+              },
+              { label: 'Past Events', value: String(overview?.pastTickets ?? 0), icon: 'browse' },
+              { label: 'Checked In', value: String(overview?.checkedIn ?? 0), icon: 'check-circle' },
+            ]}
+            loading={overviewQuery.isLoading}
+          />
 
-      <UpcomingEvents events={[]} loading={false} />
+          <QuickActions actions={quickActions} />
 
-      <RecentTickets
-        tickets={tickets.slice(0, 5).map((t) => ({
-          id: t.id,
-          eventTitle: t.event?.title || t.eventTitle || 'Event',
-          eventDate: t.event?.start_datetime || t.eventDate || t.createdAt,
-          status: t.status || 'confirmed',
-          reference: t.reference || t.id,
-        }))}
-        loading={ticketsLoading}
-      />
+          <UpcomingEvents
+            events={overview?.upcomingEvents ?? []}
+            loading={overviewQuery.isLoading}
+          />
 
-      <GettingStarted steps={gettingStartedSteps} onDismiss={() => {}} />
+          <RecentTickets
+            tickets={overview?.recentTickets ?? []}
+            loading={overviewQuery.isLoading}
+          />
+
+          {showGettingStarted && !hasTickets && !overviewQuery.isLoading && (
+            <GettingStarted
+              steps={gettingStartedSteps}
+              onDismiss={() => setShowGettingStarted(false)}
+            />
+          )}
+        </>
+      )}
     </>
   );
 };

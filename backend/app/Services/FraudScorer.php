@@ -2,100 +2,122 @@
 
 namespace App\Services;
 
+use App\Features\Fraud\Models\FraudEvent;
 use Illuminate\Support\Facades\Log;
 
+/**
+ * Local, rules-based checkout fraud scoring (0-100, higher = riskier).
+ *
+ * One coherent scale shared with the admin fraud API
+ * (FraudEvent::REVIEW_THRESHOLD / BLOCK_THRESHOLD): score -> risk_level
+ * (low <40, medium 40-69, high 70-89, critical >=90) -> action
+ * (approve / monitor=pending review / review=blocked). Signals are
+ * weighted so no single weak flag auto-blocks a checkout; blocking
+ * requires corroborating signals.
+ *
+ * SECURITY: $context comes from the caller (CheckoutController), which
+ * populates user_id/email/ip/amount from trusted sources. This method
+ * never reads $request directly.
+ */
 class FraudScorer
 {
-    /**
-     * Score a transaction for fraud risk (0-100, higher = more risky).
-     * Simple rules-based system for v1.
-     *
-     * SECURITY: This method receives $context from the caller. The caller
-     * (CheckoutController) is responsible for populating user_id, email,
-     * ip_address, and amount from trusted sources (authenticated user,
-     * server-side price computation, trusted proxy layer). This method
-     * does NOT read from $request directly to prevent input spoofing.
-     */
     public function score(array $context): array
     {
-        $score = 0;
-        $flags = [];
+        $factors = [];
+        $add = function (string $code, int $points) use (&$factors) {
+            $factors[] = ['code' => $code, 'label' => FraudEvent::factorLabel($code), 'points' => $points];
+        };
 
-        // Flag 1: User age < 24 hours
-        if (!empty($context['user_id'])) {
-            $user = \App\Models\User::find($context['user_id']);
+        $userId = $context['user_id'] ?? null;
+        $amount = (float) ($context['amount'] ?? 0);
+
+        // New account (< 24h): weak on its own.
+        if ($userId) {
+            $user = \App\Models\User::find($userId);
             if ($user && $user->created_at && $user->created_at->diffInHours(now()) < 24) {
-                $score += 30;
-                $flags[] = 'new_user';
+                $add('new_user', 25);
             }
         }
 
-        // Flag 2: High-value order (> $500)
-        if (!empty($context['amount']) && (float) $context['amount'] > 500) {
-            $score += 20;
-            $flags[] = 'high_value';
+        // Order value tiers.
+        if ($amount > 500) {
+            $add('high_value', 15);
+        }
+        if ($amount >= 100000) {
+            $add('very_high_value', 10);
         }
 
-        // Flag 3: Multiple orders in short time (> 3 in 1 hour)
-        if (!empty($context['user_id'])) {
-            $orderCount = \App\Features\Checkout\Models\Order::where('user_id', $context['user_id'])
+        if ($userId) {
+            $orders = \App\Features\Checkout\Models\Order::where('user_id', $userId)
+                ->whereNull('deleted_at');
+
+            // Velocity: > 3 orders in the last hour.
+            if ((clone $orders)->where('created_at', '>', now()->subHour())->count() > 3) {
+                $add('multiple_orders', 40);
+            }
+
+            // Card testing: repeated failed/pending attempts in an hour.
+            if ((clone $orders)->where('created_at', '>', now()->subHour())
+                ->whereIn('status', ['failed', 'pending'])->count() >= 5) {
+                $add('card_testing_suspected', 30);
+            }
+
+            // IP differs from the user's most recent order.
+            if (! empty($context['ip_address'])) {
+                $lastOrder = (clone $orders)->orderBy('created_at', 'desc')->first();
+                if ($lastOrder && $lastOrder->ip_address && $lastOrder->ip_address !== $context['ip_address']) {
+                    $add('ip_change', 10);
+                }
+            }
+        }
+
+        // IP velocity across accounts: > 10 orders from this IP in 24h.
+        if (! empty($context['ip_address'])) {
+            $ipOrders = \App\Features\Checkout\Models\Order::where('ip_address', $context['ip_address'])
                 ->whereNull('deleted_at')
-                ->where('created_at', '>', now()->subHour())
+                ->where('created_at', '>', now()->subDay())
                 ->count();
-            if ($orderCount > 3) {
-                $score += 40;
-                $flags[] = 'multiple_orders';
+            if ($ipOrders > 10) {
+                $add('ip_limit_exceeded', 20);
             }
         }
 
-        // Flag 4: Different IP from user history
-        if (!empty($context['user_id']) && !empty($context['ip_address'])) {
-            $lastOrder = \App\Features\Checkout\Models\Order::where('user_id', $context['user_id'])
-                ->whereNull('deleted_at')
-                ->orderBy('created_at', 'desc')
-                ->first();
-            if ($lastOrder && $lastOrder->ip_address !== $context['ip_address']) {
-                $score += 15;
-                $flags[] = 'ip_change';
-            }
-        }
-
-        // Flag 5: Suspicious email patterns
-        if (!empty($context['email'])) {
+        // Disposable email domains.
+        if (! empty($context['email'])) {
             $email = strtolower($context['email']);
-            $suspiciousDomains = ['tempmail', 'throwaway', 'guerrillamail', '10minutemail'];
-            foreach ($suspiciousDomains as $domain) {
+            foreach (['tempmail', 'throwaway', 'guerrillamail', '10minutemail'] as $domain) {
                 if (str_contains($email, $domain)) {
-                    $score += 25;
-                    $flags[] = 'suspicious_email_domain';
+                    $add('suspicious_email_domain', 20);
                     break;
                 }
             }
         }
 
-        $riskLevel = $score >= 70 ? 'high' : ($score >= 40 ? 'medium' : 'low');
+        $score = min(100, array_sum(array_column($factors, 'points')));
+        $riskLevel = FraudEvent::riskLevelForScore($score);
+        // Legacy action vocabulary kept for checkout callers:
+        // approve (low) / monitor (medium, pending review) / review (blocked).
+        $action = match (FraudEvent::decisionForScore($score)) {
+            'block' => 'review',
+            'review' => 'monitor',
+            default => 'approve',
+        };
 
         Log::info('FraudScorer: Scored transaction', [
-            'user_id' => $context['user_id'] ?? null,
+            'user_id' => $userId,
             'score' => $score,
             'risk_level' => $riskLevel,
-            'flags' => $flags,
+            'flags' => array_column($factors, 'code'),
         ]);
 
         return [
             'score' => $score,
             'risk_level' => $riskLevel,
-            'flags' => $flags,
-            'action' => $this->recommendAction($score, $riskLevel),
+            'flags' => array_column($factors, 'code'),
+            'factors' => $factors,
+            'action' => $action,
+            'decision' => FraudEvent::decisionForScore($score),
+            'status' => FraudEvent::statusForDecision(FraudEvent::decisionForScore($score)),
         ];
-    }
-
-    private function recommendAction(int $score, string $riskLevel): string
-    {
-        return match ($riskLevel) {
-            'high' => 'review',
-            'medium' => 'monitor',
-            'low' => 'approve',
-        };
     }
 }

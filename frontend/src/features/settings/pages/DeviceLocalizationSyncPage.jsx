@@ -13,7 +13,7 @@ const DeviceLocalizationSyncPage = () => {
   const handleRotate = async () => {
     setRotating(true);
     try {
-      const newToken = await rotateDeviceToken();
+      await rotateDeviceToken();
       await regenerateDeviceToken();
       showToast('Device token rotated', '', 'success');
     } catch (e) {
@@ -44,7 +44,11 @@ const DeviceLocalizationSyncPage = () => {
       <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4 space-y-2 text-sm text-slate-700">
         <div className="flex items-center justify-between">
           <span className="font-semibold">Device token</span>
-          <span className="font-mono text-xs text-slate-500 break-all">{deviceToken ?? '—'}</span>
+          {/* Never render the full token: it is a credential. The last
+              4 characters are enough to tell devices apart. */}
+          <span className="font-mono text-xs text-slate-500">
+            {deviceToken ? `••••••••${String(deviceToken).slice(-4)}` : '—'}
+          </span>
         </div>
         <div className="flex items-center justify-between">
           <span className="font-semibold">Last synced</span>

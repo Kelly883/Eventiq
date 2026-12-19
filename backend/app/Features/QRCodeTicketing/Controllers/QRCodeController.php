@@ -58,7 +58,7 @@ class QRCodeController extends Controller
         }
 
         // Fraud flag
-        if ($ticket->fraudEvents()->exists()) {
+        if ($ticket->fraudEvents()->whereIn('status', \App\Features\Fraud\Models\FraudEvent::BLOCKING_STATUSES)->exists()) {
             return response()->json(['message' => 'Ticket flagged for fraud.'], 403);
         }
 

@@ -4,7 +4,7 @@ import React from 'react';
  * DeliveryMethodCard – Shows a single delivery method (email, SMS, or dashboard)
  * with its current status.
  *
- * Used on DeliverySettingsPage and TicketStatusPage.
+ * Used on TicketStatusPage.
  */
 interface DeliveryMethodCardProps {
   method: 'email' | 'sms' | 'dashboard';

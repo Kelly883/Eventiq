@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { api, showToast } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
 import { applyAccessibilityPreferences } from '../../../lib/userPreferences';
@@ -106,6 +106,13 @@ const AccessibilitySettingsPage = () => {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [preferences, setPreferences] = useState(DEFAULTS);
+  // Last server-saved preferences. Edits are a live PREVIEW only:
+  // they are not cached and are reverted if the user leaves without
+  // saving (previously an unsaved preview persisted via the boot
+  // cache, making Save dishonest).
+  const savedRef = useRef(DEFAULTS);
+  const loadedRef = useRef(false);
+  const [isDirty, setIsDirty] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -128,6 +135,9 @@ const AccessibilitySettingsPage = () => {
           colorBlindnessMode: data.colorBlindnessMode ?? DEFAULTS.colorBlindnessMode,
         };
         setPreferences(loaded);
+        savedRef.current = loaded;
+        loadedRef.current = true;
+        setIsDirty(false);
         applyAccessibilityPreferences(loaded);
       })
       .catch(() => {
@@ -147,26 +157,50 @@ const AccessibilitySettingsPage = () => {
   const updatePreference = (key, value) => {
     setPreferences((prev) => {
       const next = { ...prev, [key]: value };
-      // Live preview app-wide; Save persists server-side.
-      applyAccessibilityPreferences(next);
+      // Live preview app-wide (not cached); Save persists server-side.
+      applyAccessibilityPreferences(next, { cache: false });
+      setIsDirty(JSON.stringify(next) !== JSON.stringify(savedRef.current));
       return next;
     });
   };
 
   const resetToDefaults = () => {
-    setPreferences(DEFAULTS);
-    applyAccessibilityPreferences(DEFAULTS);
-    showToast('Preferences reset to defaults', '', 'info');
+    // Keep the stored screenReaderOptimized value: its toggle was
+    // removed (it changed nothing), but saving must not silently
+    // reset a value the server holds.
+    const next = { ...DEFAULTS, screenReaderOptimized: savedRef.current.screenReaderOptimized };
+    setPreferences(next);
+    applyAccessibilityPreferences(next, { cache: false });
+    setIsDirty(JSON.stringify(next) !== JSON.stringify(savedRef.current));
+    showToast('Preview reset to defaults — Save to keep', '', 'info');
   };
+
+  const discardChanges = () => {
+    setPreferences(savedRef.current);
+    applyAccessibilityPreferences(savedRef.current);
+    setIsDirty(false);
+  };
+
+  // Leaving without saving discards the preview.
+  useEffect(() => {
+    return () => {
+      // Only revert a preview we actually loaded; on load failure the
+      // defaults in savedRef must not overwrite the user's real prefs.
+      if (loadedRef.current) applyAccessibilityPreferences(savedRef.current);
+    };
+  }, []);
 
   const save = async () => {
     setSaving(true);
     try {
       await api.patch('/users/me/accessibility-preferences/update', preferences);
+      savedRef.current = preferences;
+      setIsDirty(false);
       applyAccessibilityPreferences(preferences);
       showToast('Accessibility preferences saved', '', 'success');
     } catch {
-      showToast('Failed to save accessibility preferences', '', 'warning');
+      // Preview stays visible but remains unsaved — say so honestly.
+      showToast('Failed to save accessibility preferences', 'Your preview is not saved.', 'warning');
     } finally {
       setSaving(false);
     }
@@ -190,6 +224,12 @@ const AccessibilitySettingsPage = () => {
           <h2 className="text-2xl font-bold text-[#333333]">Accessibility</h2>
           <p className="text-sm text-[#666666] mt-1">
             Customize how Eventiq looks and behaves to match your accessibility needs.
+            Changes preview live and only apply permanently when you save.
+            {isDirty && (
+              <span role="status" className="ml-2 font-semibold text-amber-700">
+                Unsaved changes
+              </span>
+            )}
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -201,10 +241,20 @@ const AccessibilitySettingsPage = () => {
           >
             Reset to defaults
           </button>
+          {isDirty && (
+            <button
+              type="button"
+              onClick={discardChanges}
+              disabled={saving}
+              className="px-4 py-2 rounded-lg border border-[#E3E4E6] bg-white text-[#333333] text-sm font-medium hover:bg-[#F7F8FA] disabled:opacity-50 transition-colors"
+            >
+              Discard changes
+            </button>
+          )}
           <button
             type="button"
             onClick={save}
-            disabled={saving}
+            disabled={saving || !isDirty}
             className="px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545] disabled:opacity-50 transition-colors"
           >
             {saving ? 'Saving...' : 'Save preferences'}
@@ -291,7 +341,7 @@ const AccessibilitySettingsPage = () => {
         <div className="p-4 sm:p-6">
           <h3 className="text-base font-semibold text-[#333333]">Interaction Preferences</h3>
           <p className="text-xs text-[#999999] mt-1">
-            Control how you interact with Eventiq using keyboard, screen readers, and motion.
+            Control how you interact with Eventiq using keyboard and motion preferences.
           </p>
         </div>
         <div className="divide-y divide-[#E3E4E6]">
@@ -338,21 +388,6 @@ const AccessibilitySettingsPage = () => {
               onChange={(value) => updatePreference('motionReduced', value)}
               disabled={saving}
               label="Reduced motion"
-            />
-          </div>
-          <div className="flex items-center justify-between gap-4 px-4 sm:px-6 py-4">
-            <div>
-              <label htmlFor="screen-reader" className="text-sm font-semibold text-[#333333]">
-                Screen reader optimized
-              </label>
-              <p className="text-xs text-[#999999] mt-0.5">Improve compatibility with assistive technology.</p>
-            </div>
-            <Toggle
-              id="screen-reader"
-              checked={preferences.screenReaderOptimized}
-              onChange={(value) => updatePreference('screenReaderOptimized', value)}
-              disabled={saving}
-              label="Screen reader optimized"
             />
           </div>
         </div>

@@ -1,157 +1,109 @@
-import React, { useState, useEffect } from 'react';
-import { FraudAlertFilters } from '../types/fraud';
+import React from 'react';
+import {
+  FRAUD_ALERT_STATUSES,
+  FRAUD_RISK_LEVELS,
+  FRAUD_STATUS_LABELS,
+  FRAUD_RISK_LABELS,
+  type FraudAlertFilters,
+  type FraudAlertStatus,
+  type FraudRiskLevel,
+} from '../types/fraud';
 
 interface FilterBarProps {
-  onFilterChange: (filters: FraudAlertFilters) => void;
   filters: FraudAlertFilters;
-  paymentMethods?: { value: string; label: string }[];
+  onFilterChange: (filters: FraudAlertFilters) => void;
 }
 
-const FilterBar: React.FC<FilterBarProps> = ({
-  onFilterChange,
-  filters,
-  paymentMethods = [],
-}) => {
-  const [riskLevel, setRiskLevel] = useState<FraudAlertFilters['risk_level']>(filters.risk_level ?? undefined);
-  const [dateFrom, setDateFrom] = useState<string>(filters.date_from ?? '');
-  const [dateTo, setDateTo] = useState<string>(filters.date_to ?? '');
-  const [paymentMethod, setPaymentMethod] = useState<string | undefined>(filters.payment_method ?? undefined);
-  const [search, setSearch] = useState<string>(filters.search ?? '');
-  const [dateError, setDateError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (dateFrom && dateTo && dateFrom > dateTo) {
-      setDateError('End date must be on or after the start date');
-    } else {
-      setDateError(null);
-    }
-  }, [dateFrom, dateTo]);
-
-  const handleRiskChange = (value: string) => {
-    const risk_level = value === 'All' ? undefined : (value as FraudAlertFilters['risk_level']);
-    setRiskLevel(risk_level);
-    onFilterChange({ ...filters, risk_level });
-  };
-
-  const handleDateChange = (from: string, to: string) => {
-    setDateFrom(from);
-    setDateTo(to);
-    setDateError(null);
-    onFilterChange({
-      ...filters,
-      date_from: from || undefined,
-      date_to: to || undefined,
-    });
-  };
-
-  const handlePaymentChange = (value: string | undefined) => {
-    setPaymentMethod(value);
-    onFilterChange({
-      ...filters,
-      payment_method: value || undefined,
-    });
-  };
-
-  const handleSearchChange = (value: string) => {
-    setSearch(value);
-    onFilterChange({
-      ...filters,
-      search: value || undefined,
-    });
-  };
+/**
+ * Controlled filter bar for the fraud alerts list: search + status +
+ * risk level, exactly the filters the backend contract accepts.
+ */
+const FilterBar: React.FC<FilterBarProps> = ({ filters, onFilterChange }) => {
+  const hasActiveFilters = Boolean(filters.search || filters.status || filters.risk_level);
+  const selectClass =
+    'w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500';
 
   return (
     <div className="bg-white rounded-xl p-4 shadow-sm border mb-6" aria-label="Fraud filters">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {/* Risk Level Filter */}
-        <div>
-          <label className="block text-sm font-medium text-slate-600 mb-1">Risk Level</label>
-          <select
-            className="w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
-            value={riskLevel ?? 'All'}
-            onChange={(e) => handleRiskChange(e.target.value)}
-            aria-label="Filter by risk level"
-          >
-            <option value="All">All</option>
-            <option value="low">Low</option>
-            <option value="medium">Medium</option>
-            <option value="high">High</option>
-          </select>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="lg:col-span-2">
+          <label htmlFor="fraud-search" className="block text-sm font-medium text-slate-600 mb-1">
+            Search
+          </label>
+          <input
+            id="fraud-search"
+            type="search"
+            className={selectClass}
+            value={filters.search ?? ''}
+            onChange={(e) =>
+              onFilterChange({ ...filters, search: e.target.value || undefined })
+            }
+            placeholder="Search by user, email or reference…"
+            aria-label="Search fraud alerts"
+          />
         </div>
 
-        {/* Date Range Filter */}
         <div>
-          <label className="block text-sm font-medium text-slate-600 mb-1">Date Range</label>
-          {dateError && (
-            <p id="date-error" className="text-xs text-red-600 mb-1" role="alert">
-              {dateError}
-            </p>
-          )}
-          <div className="grid grid-cols-2 gap-2">
-            <input
-              type="date"
-              className="rounded border px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
-              value={dateFrom || ''}
-              onChange={(e) => handleDateChange(e.target.value, dateTo || '')}
-              placeholder="Start date"
-              aria-label="Start date"
-              aria-describedby={dateError ? 'date-error' : undefined}
-            />
-            <input
-              type="date"
-              className="rounded border px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
-              value={dateTo || ''}
-              onChange={(e) => handleDateChange(dateFrom || '', e.target.value)}
-              placeholder="End date"
-              aria-label="End date"
-              aria-describedby={dateError ? 'date-error' : undefined}
-            />
-          </div>
-        </div>
-
-        {/* Payment Method Filter */}
-        <div>
-          <label className="block text-sm font-medium text-slate-600 mb-1">Payment Method</label>
+          <label htmlFor="fraud-status" className="block text-sm font-medium text-slate-600 mb-1">
+            Status
+          </label>
           <select
-            className="w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
-            value={paymentMethod ?? ''}
-            onChange={(e) => handlePaymentChange(e.target.value as string | undefined)}
-            aria-label="Filter by payment method"
+            id="fraud-status"
+            className={selectClass}
+            value={filters.status ?? ''}
+            onChange={(e) =>
+              onFilterChange({
+                ...filters,
+                status: (e.target.value || undefined) as FraudAlertStatus | undefined,
+              })
+            }
+            aria-label="Filter by status"
           >
-            <option value="">All methods</option>
-            {paymentMethods.map((method) => (
-              <option key={method.value} value={method.value}>
-                {method.label}
+            <option value="">All statuses</option>
+            {FRAUD_ALERT_STATUSES.map((status) => (
+              <option key={status} value={status}>
+                {FRAUD_STATUS_LABELS[status]}
               </option>
             ))}
           </select>
         </div>
 
-        {/* Search Filter */}
-        <div className="sm:col-span-2">
-          <label className="block text-sm font-medium text-slate-600 mb-1">Search</label>
-          <input
-            type="text"
-            className="w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
-            value={search || ''}
-            onChange={(e) => handleSearchChange(e.target.value)}
-            placeholder="Search alerts..."
-            aria-label="Search fraud alerts"
-          />
-        </div>
-
-        {/* Clear Filters Button */}
-        <div className="sm:col-span-2">
-          <button
-            type="button"
-            onClick={() => onFilterChange({})}
-            className="w-full rounded border px-3 py-2 text-sm font-medium text-indigo-600 hover:text-indigo-800 transition-colors"
-            aria-label="Clear all filters"
+        <div>
+          <label htmlFor="fraud-risk" className="block text-sm font-medium text-slate-600 mb-1">
+            Risk Level
+          </label>
+          <select
+            id="fraud-risk"
+            className={selectClass}
+            value={filters.risk_level ?? ''}
+            onChange={(e) =>
+              onFilterChange({
+                ...filters,
+                risk_level: (e.target.value || undefined) as FraudRiskLevel | undefined,
+              })
+            }
+            aria-label="Filter by risk level"
           >
-            Clear all filters
-          </button>
+            <option value="">All risk levels</option>
+            {FRAUD_RISK_LEVELS.map((level) => (
+              <option key={level} value={level}>
+                {FRAUD_RISK_LABELS[level]}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
+
+      {hasActiveFilters && (
+        <button
+          type="button"
+          onClick={() => onFilterChange({})}
+          className="mt-3 text-sm font-medium text-indigo-600 hover:text-indigo-800 transition-colors"
+          aria-label="Clear all filters"
+        >
+          Clear all filters
+        </button>
+      )}
     </div>
   );
 };

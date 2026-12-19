@@ -1,2 +1,1 @@
-export { fraudService } from './fraudService';
-export { fraudApi } from './fraudApi';
+export { fraudApi, fraudErrorMessage } from './fraudApi';

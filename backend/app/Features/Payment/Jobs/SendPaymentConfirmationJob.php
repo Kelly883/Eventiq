@@ -34,6 +34,25 @@ class SendPaymentConfirmationJob implements ShouldQueue
             return;
         }
 
+        // Inbox row (deduped with the Order completion hook) is
+        // created even when the email below is preference-gated.
+        $inbox = app(\App\Features\Notifications\Services\InboxNotificationService::class);
+        $inbox->notify(
+            (string) $order->user_id,
+            'order_confirmation',
+            'Order confirmed',
+            'Your order for ' . ($order->event->title ?? 'your event') . ' is confirmed.',
+            ['order_id' => $order->id, 'event_id' => $order->event_id, 'url' => '/my-tickets'],
+            dedupeKey: 'order_confirmation:' . $order->id,
+            category: 'ticket_updates',
+        );
+
+        // Transactional, but respects email_ticket_updates: a user
+        // who turned ticket emails off still gets the inbox row.
+        if (! $inbox->emailAllowed((string) $order->user_id, 'ticket_updates')) {
+            return;
+        }
+
         $deliveryService->send('email', [
             'to' => $order->user->email,
             'subject' => 'Payment confirmed for ' . ($order->event->title ?? 'your event'),

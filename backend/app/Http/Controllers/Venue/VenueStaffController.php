@@ -1,0 +1,307 @@
+<?php
+
+namespace App\Http\Controllers\Venue;
+
+use App\Features\CheckIn\Policies\CheckInPolicy;
+use App\Http\Controllers\Controller;
+use App\Models\Event;
+use App\Models\Role;
+use App\Models\User;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Venue = door staff only (no marketplace). Organizers assign
+ * existing users by email to work check-in for one event; the
+ * assignment grants the venue_staff role. Admins may assign for
+ * any event. Staff see assigned events only — including private
+ * and draft ones they are assigned to.
+ */
+class VenueStaffController extends Controller
+{
+    public function __construct(private CheckInPolicy $policy)
+    {
+    }
+
+    // ------------------------------------------------------------ events
+
+    public function events(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'page' => ['sometimes', 'integer', 'min:1'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+        $user = $request->user();
+
+        $scoped = $this->policy->scopeEvents(Event::query()->withoutEagerLoads(), $user);
+        $summary = $this->summary(clone $scoped);
+
+        $page = (clone $scoped)
+            ->withCount([
+                'tickets as tickets_sold_count' => fn ($q) => $q->whereIn('status', ['valid', 'checked_in']),
+                'tickets as checked_in_count' => fn ($q) => $q->where(fn ($w) => $w->where('status', 'checked_in')->orWhere('checked_in', true)),
+            ])
+            ->orderBy('start_datetime')->orderBy('id')
+            ->paginate($validated['per_page'] ?? 20);
+
+        return response()->json([
+            'data' => $page->getCollection()->map(fn (Event $e) => $this->eventPayload($user, $e))->all(),
+            'meta' => [
+                'current_page' => $page->currentPage(),
+                'last_page' => $page->lastPage(),
+                'per_page' => $page->perPage(),
+                'total' => $page->total(),
+            ],
+            'summary' => $summary,
+        ]);
+    }
+
+    public function event(Request $request, string $eventId): JsonResponse
+    {
+        $event = $this->findEvent($eventId);
+        $user = $request->user();
+        // Unassigned staff get 404: private/draft events they are not
+        // assigned to must not leak existence.
+        if (! $event || ! $this->policy->canAccessEvent($user, $event)) {
+            return response()->json(['message' => 'Event not found.'], 404);
+        }
+
+        $event->loadCount([
+            'tickets as tickets_sold_count' => fn ($q) => $q->whereIn('status', ['valid', 'checked_in']),
+            'tickets as checked_in_count' => fn ($q) => $q->where(fn ($w) => $w->where('status', 'checked_in')->orWhere('checked_in', true)),
+        ]);
+
+        $tiers = $event->ticketTiers()->withoutEagerLoads()
+            ->withCount([
+                'tickets as expected_count' => fn ($q) => $q->whereIn('status', ['valid', 'checked_in']),
+                'tickets as checked_in_count' => fn ($q) => $q->where(fn ($w) => $w->where('status', 'checked_in')->orWhere('checked_in', true)),
+            ])
+            ->orderBy('tier_order')->orderBy('id')->get();
+
+        $payload = $this->eventPayload($user, $event);
+        $payload['description'] = $event->description;
+        $payload['venue_address'] = $event->venue_address;
+        $payload['banner_image_url'] = $event->banner_image_url;
+        $payload['capacity'] = $event->capacity;
+        $payload['ticket_tiers'] = $tiers->map(fn ($t) => [
+            'id' => $t->id,
+            'name' => $t->name,
+            'price' => (float) $t->price,
+            'currency' => $t->currency,
+            'status' => $t->status,
+            'quantity' => $t->quantity !== null ? (int) $t->quantity : null,
+            'expected' => (int) $t->expected_count,
+            'checked_in' => (int) $t->checked_in_count,
+        ])->all();
+
+        return response()->json(['data' => $payload]);
+    }
+
+    // ------------------------------------------------------------- staff
+
+    public function staff(Request $request, string $eventId): JsonResponse
+    {
+        $event = $this->manageableEvent($request->user(), $eventId);
+        if ($event instanceof JsonResponse) {
+            return $event;
+        }
+
+        $rows = DB::table('event_venue_staff')
+            ->join('users', 'users.id', '=', 'event_venue_staff.user_id')
+            ->where('event_venue_staff.event_id', $event->id)
+            ->orderBy('event_venue_staff.created_at')->orderBy('users.name')
+            ->get([
+                'event_venue_staff.id as assignment_id',
+                'event_venue_staff.created_at as assigned_at',
+                'users.id as user_id', 'users.name', 'users.email',
+            ]);
+
+        return response()->json([
+            'data' => $rows->map(fn ($r) => $this->assignmentPayload($event->id, $r))->all(),
+        ]);
+    }
+
+    public function assign(Request $request, string $eventId): JsonResponse
+    {
+        $event = $this->manageableEvent($request->user(), $eventId);
+        if ($event instanceof JsonResponse) {
+            return $event;
+        }
+
+        $validated = $request->validate(['email' => ['required', 'email', 'max:255']]);
+        $email = strtolower(trim($validated['email']));
+
+        $staff = User::whereRaw('LOWER(email) = ?', [$email])->first();
+        if (! $staff) {
+            throw ValidationException::withMessages([
+                'email' => ['No account exists for this email. Ask them to register first, then assign them.'],
+            ]);
+        }
+
+        $existing = DB::table('event_venue_staff')
+            ->where('event_id', $event->id)->where('user_id', $staff->id)->first();
+
+        if (! $existing) {
+            DB::table('event_venue_staff')->insertOrIgnore([
+                'event_id' => $event->id,
+                'user_id' => $staff->id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $existing = DB::table('event_venue_staff')
+                ->where('event_id', $event->id)->where('user_id', $staff->id)->first();
+        }
+
+        $this->grantVenueStaffRole($staff);
+
+        return response()->json([
+            'data' => [
+                'id' => $existing->id ?? ($event->id . ':' . $staff->id),
+                'user' => ['id' => $staff->id, 'name' => $staff->name, 'email' => $staff->email],
+                'event_id' => $event->id,
+                'role' => 'venue_staff',
+                'created_at' => isset($existing->created_at)
+                    ? \Illuminate\Support\Carbon::parse($existing->created_at)->toIso8601String()
+                    : null,
+            ],
+        ], 201);
+    }
+
+    public function unassign(Request $request, string $eventId, string $userId): JsonResponse
+    {
+        $event = $this->manageableEvent($request->user(), $eventId);
+        if ($event instanceof JsonResponse) {
+            return $event;
+        }
+
+        $deleted = DB::table('event_venue_staff')
+            ->where('event_id', $event->id)->where('user_id', $userId)->delete();
+        if (! $deleted) {
+            return response()->json(['message' => 'Staff assignment not found.'], 404);
+        }
+
+        // Drop the venue_staff role once no assignments remain —
+        // unless the user is an organizer/admin (their door access
+        // comes from that role, and removing venue_staff must not
+        // disturb a primary role they rely on).
+        $staff = User::find($userId);
+        if ($staff
+            && ! DB::table('event_venue_staff')->where('user_id', $userId)->exists()
+            && ! $staff->hasRole('organizer') && ! $staff->hasRole('admin')) {
+            $role = Role::where('name', 'venue_staff')->first();
+            if ($role) {
+                $staff->roles()->detach($role->id);
+                if ((string) $staff->role_id === (string) $role->id) {
+                    $staff->forceFill(['role_id' => null, 'role' => 'attendee'])->save();
+                }
+            }
+        }
+
+        return response()->json(['message' => 'Staff member removed from this event.']);
+    }
+
+    // ----------------------------------------------------------- helpers
+
+    private function findEvent(string $eventId): ?Event
+    {
+        if (! ctype_digit($eventId)) {
+            return null;
+        }
+
+        return Event::withoutEagerLoads()->find((int) $eventId);
+    }
+
+    /** Organizer-own or admin; 404 unknown, 403 known-but-not-yours. */
+    private function manageableEvent(User $user, string $eventId): Event|JsonResponse
+    {
+        $event = $this->findEvent($eventId);
+        if (! $event) {
+            return response()->json(['message' => 'Event not found.'], 404);
+        }
+        if (! $this->policy->isAdmin($user) && ! $this->policy->ownsEvent($user, $event)) {
+            return response()->json(['message' => 'Only the event organizer or an admin can manage door staff.'], 403);
+        }
+
+        return $event;
+    }
+
+    private function grantVenueStaffRole(User $staff): void
+    {
+        if (! Schema::hasTable('roles')) {
+            return;
+        }
+        $role = Role::firstOrCreate(
+            ['name' => 'venue_staff'],
+            array_filter([
+                'description' => Schema::hasColumn('roles', 'description') ? 'Venue door staff (check-in for assigned events)' : null,
+                'isSystemRole' => Schema::hasColumn('roles', 'isSystemRole') ? true : null,
+            ], fn ($v) => $v !== null)
+        );
+        if (! $staff->roles()->whereKey($role->id)->exists()) {
+            $staff->roles()->attach($role->id);
+        }
+        if (empty($staff->role_id)) {
+            $staff->forceFill(['role_id' => $role->id, 'role' => 'venue_staff'])->save();
+        }
+    }
+
+    private function assignmentPayload(int $eventId, object $row): array
+    {
+        return [
+            'id' => $row->assignment_id ?? ($eventId . ':' . $row->user_id),
+            'user' => ['id' => $row->user_id, 'name' => $row->name, 'email' => $row->email],
+            'event_id' => $eventId,
+            'role' => 'venue_staff',
+            'created_at' => $row->assigned_at
+                ? \Illuminate\Support\Carbon::parse($row->assigned_at)->toIso8601String()
+                : null,
+        ];
+    }
+
+    private function eventPayload(User $user, Event $event): array
+    {
+        return [
+            'id' => $event->id,
+            'title' => $event->title,
+            'slug' => $event->slug,
+            'starts_at' => $event->start_datetime?->toIso8601String(),
+            'ends_at' => $event->end_datetime?->toIso8601String(),
+            'start_datetime' => $event->start_datetime?->toIso8601String(),
+            'end_datetime' => $event->end_datetime?->toIso8601String(),
+            'venue_name' => $event->venue_name,
+            'status' => $event->status,
+            'visibility' => $event->is_public ? 'public' : 'private',
+            'is_public' => (bool) $event->is_public,
+            'tickets_sold' => (int) ($event->tickets_sold_count ?? 0),
+            'expected' => (int) ($event->tickets_sold_count ?? 0),
+            'checked_in' => (int) ($event->checked_in_count ?? 0),
+            'access' => $this->policy->accessLevel($user, $event),
+        ];
+    }
+
+    private function summary($scoped): array
+    {
+        $today = now()->startOfDay();
+        $tomorrow = $today->copy()->addDay();
+        $ids = (clone $scoped)->pluck('events.id');
+
+        $ticketCounts = DB::table('tickets')
+            ->whereIn('event_id', $ids)
+            ->selectRaw("SUM(CASE WHEN status IN ('valid','checked_in') THEN 1 ELSE 0 END) as expected")
+            ->selectRaw("SUM(CASE WHEN status = 'checked_in' OR checked_in THEN 1 ELSE 0 END) as checked_in")
+            ->first();
+
+        return [
+            'total_events' => (clone $scoped)->count(),
+            'upcoming_events' => (clone $scoped)->where('start_datetime', '>=', now())->count(),
+            'today_events' => (clone $scoped)
+                ->where('start_datetime', '<', $tomorrow)
+                ->where('end_datetime', '>=', $today)->count(),
+            'total_checked_in' => (int) ($ticketCounts->checked_in ?? 0),
+            'total_expected' => (int) ($ticketCounts->expected ?? 0),
+        ];
+    }
+}

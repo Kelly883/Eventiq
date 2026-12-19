@@ -1,184 +1,315 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { useAuthContext } from '../../auth/context/AuthContext';
-import { useNavigate } from 'react-router-dom';
-import { fraudService } from '../services/fraudService';
-import FraudTransactionReviewModal from '../pages/FraudTransactionReviewModal';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { showToast } from '../../../lib/api';
+import { fraudApi, fraudErrorMessage } from '../services/fraudApi';
+import {
+  FRAUD_ACTION_LABELS,
+  FRAUD_RISK_LABELS,
+  FRAUD_RISK_LEVELS,
+  fraudStatusLabel,
+} from '../types/fraud';
+import { formatFlaggedRate, formatRiskScore } from '../utils/fraudFormatters';
+import { FilterBar } from '../components/FilterBar';
+import { FraudAlertTable } from '../components/FraudAlertTable';
+import FraudAlertReviewModal from './FraudAlertReviewModal';
+
+const PER_PAGE = 15;
+const SEARCH_DEBOUNCE_MS = 300;
+
+function StatCard({ label, value, valueClass = 'text-slate-900' }) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
+      <p className={`mt-1 text-2xl font-bold ${valueClass}`}>{value}</p>
+    </div>
+  );
+}
+
+function StatsSkeleton() {
+  return (
+    <div
+      role="status"
+      aria-label="Loading fraud statistics"
+      className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5"
+    >
+      {Array.from({ length: 10 }).map((_, i) => (
+        <div key={i} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="h-3 w-1/2 animate-pulse rounded bg-slate-200" />
+          <div className="mt-2 h-7 w-1/3 animate-pulse rounded bg-slate-200" />
+        </div>
+      ))}
+    </div>
+  );
+}
 
 const FraudDetectionDashboardPage = () => {
-  const { user, loading } = useAuthContext();
-  const navigate = useNavigate();
+  const [filters, setFilters] = useState({});
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [page, setPage] = useState(1);
+
   const [alerts, setAlerts] = useState([]);
-  const [stats, setStats] = useState({
-    totalAlertsToday: 0,
-    pendingReview: 0,
-    criticalAlerts: 0,
-    resolvedToday: 0,
-    avgRiskScore: 0,
-    fraudPreventionRate: 0,
-    flaggedRevenue: 0,
-  });
-  const [resolvingAlert, setResolvingAlert] = useState(null);
-  const alertRefs = useRef({});
-  const setAlertRef = useCallback((id, el) => {
-    alertRefs.current[id] = el;
+  const [meta, setMeta] = useState({ current_page: 1, last_page: 1, per_page: PER_PAGE, total: 0 });
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState('');
+
+  const [stats, setStats] = useState(null);
+  const [statsLoading, setStatsLoading] = useState(true);
+  const [statsError, setStatsError] = useState('');
+
+  const [selected, setSelected] = useState(null); // { alert, rowElement }
+  const headingRef = useRef(null);
+  const listRequestRef = useRef(0);
+  const statsRequestRef = useRef(0);
+
+  // Debounce the search box; status/risk apply immediately. Any filter
+  // change returns to page 1.
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(filters.search ?? ''), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [filters.search]);
+
+  const handleFilterChange = useCallback((next) => {
+    setFilters(next);
+    setPage(1);
+  }, []);
+
+  const fetchAlerts = useCallback(async () => {
+    const requestId = ++listRequestRef.current;
+    setListLoading(true);
+    try {
+      const result = await fraudApi.listAlerts({
+        search: debouncedSearch || undefined,
+        status: filters.status,
+        risk_level: filters.risk_level,
+        page,
+        per_page: PER_PAGE,
+      });
+      if (requestId !== listRequestRef.current) return; // superseded
+      setAlerts(result.data);
+      setMeta(result.meta);
+      setListError('');
+    } catch (err) {
+      if (requestId !== listRequestRef.current) return;
+      // A failed load is an error state, never an empty "no alerts" list.
+      setListError(fraudErrorMessage(err, 'Failed to load fraud alerts. Please try again.'));
+    } finally {
+      if (requestId === listRequestRef.current) setListLoading(false);
+    }
+  }, [debouncedSearch, filters.status, filters.risk_level, page]);
+
+  const fetchStats = useCallback(async () => {
+    const requestId = ++statsRequestRef.current;
+    setStatsLoading(true);
+    try {
+      const result = await fraudApi.getStats();
+      if (requestId !== statsRequestRef.current) return;
+      setStats(result);
+      setStatsError('');
+    } catch (err) {
+      if (requestId !== statsRequestRef.current) return;
+      setStatsError(fraudErrorMessage(err, 'Failed to load fraud statistics.'));
+    } finally {
+      if (requestId === statsRequestRef.current) setStatsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchAlerts();
+  }, [fetchAlerts]);
+
+  useEffect(() => {
+    fetchStats();
+  }, [fetchStats]);
+
+  const restoreFocusToRow = useCallback((alertId, rowElement) => {
+    requestAnimationFrame(() => {
+      // After a refetch the row is a new DOM node — find it by id first,
+      // then fall back to the invoking element, then the page heading.
+      const freshRow = document.querySelector(`[data-fraud-alert-id="${alertId}"]`);
+      const target =
+        freshRow ||
+        (rowElement && document.contains(rowElement) ? rowElement : null) ||
+        headingRef.current;
+      target?.focus();
+    });
+  }, []);
+
+  const handleRowClick = useCallback((alert, rowElement) => {
+    setSelected({ alert, rowElement });
   }, []);
 
   const handleCloseModal = useCallback(() => {
-    const closedAlertId = resolvingAlert;
-    setResolvingAlert(null);
-    requestAnimationFrame(() => {
-      if (closedAlertId != null && alertRefs.current[closedAlertId]) {
-        alertRefs.current[closedAlertId]?.focus();
-      }
+    setSelected((current) => {
+      if (current) restoreFocusToRow(current.alert.id, current.rowElement);
+      return null;
     });
-  }, [resolvingAlert]);
+  }, [restoreFocusToRow]);
 
-  // Fetch alerts and stats on mount
-  useEffect(() => {
-    if (!user) return;
-    async function loadData() {
-      try {
-        const [alertsResult, statsResult] = await Promise.all([
-          fraudService.listAlerts(),
-          fraudService.getDashboardStats(),
-        ]);
-        setAlerts(alertsResult || []);
-        setStats(statsResult || {
-          totalAlertsToday: 0,
-          pendingReview: 0,
-          criticalAlerts: 0,
-          resolvedToday: 0,
-          avgRiskScore: 0,
-          fraudPreventionRate: 0,
-          flaggedRevenue: 0,
-        });
-      } catch (err) {
-        console.error('Failed to load fraud dashboard data', err);
-      }
-    }
-    loadData();
+  // Throws on failure so the modal stays open with the error; on success
+  // closes, refetches list AND stats, toasts, and restores focus.
+  const handleReview = useCallback(
+    async (action, note) => {
+      if (!selected) return;
+      const { alert, rowElement } = selected;
+      const updated = await fraudApi.reviewAlert(alert.id, action, note);
+      await Promise.all([fetchAlerts(), fetchStats()]);
+      setSelected(null);
+      showToast(
+        'Alert reviewed',
+        `Alert #${alert.id} ${fraudStatusLabel(updated?.status).toLowerCase()} (${FRAUD_ACTION_LABELS[action].toLowerCase()}).`,
+        'success',
+      );
+      restoreFocusToRow(alert.id, rowElement);
+    },
+    [selected, fetchAlerts, fetchStats, restoreFocusToRow],
+  );
 
-    // Listen for alert changes via BroadcastChannel or re-fetch periodically
-    const load = () => loadData();
-    const handleBroadcast = (e) => {
-      if (e.data && e.data.type === 'alert-update') {
-        loadData();
-      }
-    };
-    if (typeof window !== 'undefined') {
-      window.addEventListener('alert-update', handleBroadcast);
-    }
-    return () => window.removeEventListener('alert-update', handleBroadcast);
-  }, [user]);
-
-  // Handle alert resolution
-  const handleResolve = async (alertId, decision) => {
-    setResolvingAlert(alertId);
-    try {
-      await fraudService.resolveAlert(alertId, { decision });
-      setAlerts((prev) => prev.map((a) => a.id === alertId ? { ...a, status: decision === 'approve' ? 'resolved' : decision } : a));
-    } catch (err) {
-      console.error('Failed to resolve alert', err);
-    } finally {
-      setResolvingAlert(null);
-    }
-  };
+  const hasActiveFilters = Boolean(filters.search || filters.status || filters.risk_level);
+  const showListSkeleton = listLoading && alerts.length === 0 && !listError;
 
   return (
     <div className="min-h-screen bg-slate-50 p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
-        <div className="mb-8 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div>
-            <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">
+            <h1
+              ref={headingRef}
+              tabIndex={-1}
+              className="text-3xl font-extrabold tracking-tight text-slate-900 focus:outline-none"
+            >
               Fraud Detection Dashboard
             </h1>
             <p className="mt-2 text-sm text-slate-500">
               Monitor and review flagged transactions to ensure platform security.
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full border border-indigo-100 flex items-center gap-1.5">
-              <span className="h-2 w-2 bg-indigo-500 rounded-full" />
-              Admin view
-            </span>
-          </div>
+          <span className="flex items-center gap-1.5 self-start rounded-full border border-indigo-100 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-600">
+            <span className="h-2 w-2 rounded-full bg-indigo-500" />
+            Admin view
+          </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 mb-6">
-          {/* Left: Alerts List */}
-          <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
-            <h2 className="text-lg font-bold text-slate-800 mb-4">Flagged Alerts</h2>
-            {alerts.length === 0 ? (
-              <p className="text-sm text-slate-500 mb-4">No alerts at this time.</p>
-            ) : (
-              <div className="space-y-2">
-                {alerts.map((alert) => (
-                  <div
-                    key={alert.id}
-                    ref={(el) => setAlertRef(alert.id, el)}
-                    role="button"
-                    tabIndex={0}
-                    className="p-4 border-l-4 border-red-500 rounded bg-red-50 hover:bg-red-100 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-red-500"
-                    onClick={() => setResolvingAlert(alert.id)}
-                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setResolvingAlert(alert.id); } }}
-                  >
-                    <div className="flex items-start">
-                      <div className="w-8 rounded-xl bg-red-100 flex items-center justify-center text-sm font-medium text-red-600">
-                        {alert.riskLevel}
-                      </div>
-                      <div className="ml-3 flex-1">
-                        <p className="font-medium text-slate-800">{alert.event_type || 'Unknown event'}</p>
-                        <p className="text-xs text-slate-500">Risk: {alert.riskLevel} (${alert.risk_score})</p>
-                      </div>
-                    </div>
-                  </div>
-                ))}
+        {/* Stats */}
+        {statsLoading && !stats ? (
+          <StatsSkeleton />
+        ) : statsError && !stats ? (
+          <div
+            role="alert"
+            className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4"
+          >
+            <p className="text-sm font-medium text-red-700">{statsError}</p>
+            <button
+              type="button"
+              onClick={fetchStats}
+              className="rounded border border-red-300 bg-white px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-400"
+            >
+              Retry statistics
+            </button>
+          </div>
+        ) : stats ? (
+          <>
+            <div className="mb-4 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5" aria-label="Fraud statistics">
+              <StatCard label="Total checks" value={stats.total_checks} />
+              <StatCard label="Pending" value={stats.pending} valueClass="text-amber-600" />
+              <StatCard label="Approved" value={stats.approved} valueClass="text-green-600" />
+              <StatCard label="Rejected" value={stats.rejected} valueClass="text-red-600" />
+              <StatCard label="Dismissed" value={stats.dismissed} />
+              <StatCard label="Escalated" value={stats.escalated} valueClass="text-purple-600" />
+              <StatCard label="Auto-blocked" value={stats.auto_blocked} valueClass="text-rose-600" />
+              <StatCard label="Flagged rate" value={formatFlaggedRate(stats.flagged_rate)} />
+              <StatCard label="Avg risk score" value={formatRiskScore(stats.avg_risk_score)} />
+              <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                  By risk level
+                </p>
+                <ul className="mt-1 space-y-0.5 text-sm text-slate-700">
+                  {FRAUD_RISK_LEVELS.map((level) => (
+                    <li key={level} className="flex justify-between">
+                      <span>{FRAUD_RISK_LABELS[level]}</span>
+                      <span className="font-semibold">{stats.by_risk_level?.[level] ?? 0}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
+            </div>
+            {statsError && (
+              <p role="alert" className="mb-4 text-sm text-red-600">
+                {statsError} Showing the last loaded statistics.
+              </p>
             )}
+          </>
+        ) : null}
 
-            <div className="mt-4 p-4 bg-white rounded-xl border border-slate-200">
-              <h3 className="text-lg font-bold text-slate-800 mb-2">Quick Stats</h3>
-              <div className="grid grid-cols-2">
-                <div>
-                  <p className="text-xs text-slate-500 mb-1">Total Alerts Today</p>
-                  <p className="text-2xl font-bold text-slate-900">{stats.totalAlertsToday}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-slate-500 mb-1">Pending Review</p>
-                  <p className="text-2xl font-bold text-indigo-600">{stats.pendingReview}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-slate-500 mb-1">Critical Alerts</p>
-                  <p className="text-2xl font-bold text-red-600">{stats.criticalAlerts}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-slate-500 mb-1">Fraud Prevention Rate</p>
-                  <p className="text-2xl font-bold text-green-600">{stats.fraudPreventionRate}%</p>
-                </div>
-              </div>
-            </div>
+        <FilterBar filters={filters} onFilterChange={handleFilterChange} />
+
+        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm" aria-busy={listLoading}>
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-lg font-bold text-slate-800">Fraud Alerts</h2>
+            {listLoading && alerts.length > 0 && (
+              <span role="status" className="text-sm text-slate-500">
+                Updating…
+              </span>
+            )}
           </div>
 
-          {/* Right: Dashboard stats */}
-          <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
-            <h2 className="text-lg font-bold text-slate-800 mb-4">Dashboard Overview</h2>
-            <div>
-              <p className="text-xs text-slate-500 mb-1">Resolved Today</p>
-              <p className="text-2xl font-bold text-slate-900">{stats.resolvedToday}</p>
-              <p className="text-xs text-slate-500 mb-1">Flagged Revenue</p>
-              <p className="text-2xl font-bold text-green-600">{stats.flaggedRevenue}</p>
+          {showListSkeleton ? (
+            <div role="status" aria-label="Loading fraud alerts" className="space-y-3">
+              <p className="text-sm text-slate-500">Loading fraud alerts…</p>
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="h-12 animate-pulse rounded bg-slate-100" />
+              ))}
             </div>
-          </div>
+          ) : listError ? (
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-6 text-center">
+              <p className="font-medium text-red-700">Couldn’t load fraud alerts</p>
+              <p className="mt-1 text-sm text-red-600">{listError}</p>
+              <button
+                type="button"
+                onClick={fetchAlerts}
+                className="mt-4 rounded border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-400"
+              >
+                Retry
+              </button>
+            </div>
+          ) : alerts.length === 0 ? (
+            <div className="p-6 text-center" role="status">
+              <p className="font-medium text-slate-700">
+                {hasActiveFilters ? 'No fraud alerts match these filters' : 'No fraud alerts'}
+              </p>
+              <p className="mt-1 text-sm text-slate-500">
+                {hasActiveFilters
+                  ? 'Try a different search, status or risk level.'
+                  : 'Flagged transactions will appear here for review.'}
+              </p>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={() => handleFilterChange({})}
+                  className="mt-4 rounded border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
+          ) : (
+            <FraudAlertTable
+              alerts={alerts}
+              page={meta.current_page}
+              lastPage={meta.last_page}
+              total={meta.total}
+              onPageChange={setPage}
+              onRowClick={handleRowClick}
+            />
+          )}
         </div>
 
-        {/* Fraud Transaction Review Modal */}
-        {resolvingAlert !== null ? (
-          <FraudTransactionReviewModal
-            alertId={resolvingAlert}
+        {selected && (
+          <FraudAlertReviewModal
+            alertId={selected.alert.id}
+            initialAlert={selected.alert}
             onClose={handleCloseModal}
-            onResolve={handleResolve}
+            onReview={handleReview}
           />
-        ) : null}
+        )}
       </div>
     </div>
   );

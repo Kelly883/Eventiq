@@ -31,6 +31,7 @@ class AuthController extends Controller
             'password' => ['required'],
             'captcha_token' => ['nullable', 'string'],
             'remember_me' => ['nullable', 'boolean'],
+            'device_name' => ['nullable', 'string', 'max:255'],
         ]);
 
         // CAPTCHA after 2 failures in 15m (per IP or per email) when enabled.
@@ -103,6 +104,9 @@ class AuthController extends Controller
             'expiresAt' => now()->addMinutes($lifetimeMinutes),
             'lastActivityAt' => now(),
             'rememberMe' => $rememberMe,
+            'ip_address' => $request->ip(),
+            'user_agent' => substr((string) $request->userAgent(), 0, 512),
+            'device_name' => $validated['device_name'] ?? null,
         ]);
 
         $user->update(['lastLoginAt' => now()]);
@@ -256,9 +260,20 @@ class AuthController extends Controller
                 'password_changed_at' => now(),
             ]);
             $user->invalidateAllSessions();
-            // Also revoke Sanctum personal access tokens (if any)
-            if (method_exists($user, 'tokens')) {
-                $user->tokens()->delete();
+            // Also revoke Sanctum personal access tokens (if any).
+            // PG: tokenable_id is bigint vs uuid users.id, so none can
+            // exist and the delete raises 22P02 — tolerate that only.
+            if (method_exists($user, 'tokens')
+                && ! (DB::getDriverName() === 'pgsql'
+                    && \Illuminate\Support\Facades\Schema::hasTable('personal_access_tokens')
+                    && in_array(\Illuminate\Support\Facades\Schema::getColumnType('personal_access_tokens', 'tokenable_id'), ['bigint', 'integer', 'int8', 'int4'], true))) {
+                try {
+                    $user->tokens()->delete();
+                } catch (\Illuminate\Database\QueryException $e) {
+                    if ((string) $e->getCode() !== '22P02') {
+                        throw $e;
+                    }
+                }
             }
 
             return $token;
@@ -305,12 +320,22 @@ class AuthController extends Controller
         $user = $request->user();
 
         if ($user) {
-            $tokens = PushNotificationDevice::where('user_id', $user->id)->pluck('token')->all();
-            PushNotificationDevice::where('user_id', $user->id)->delete();
-
-            // The device token rows are gone, so any offline operations they
-            // had queued are orphaned too — purge them.
-            (new OfflineSyncEngine())->purgeDeviceOperations($tokens);
+            // Unregister ONLY this device's push token when the
+            // client sends it ({push_token|device_token|token});
+            // other devices keep pushes + offline queues. Clients
+            // may also DELETE /api/users/me/push-tokens {token}.
+            $deviceToken = $request->input('push_token')
+                ?? $request->input('device_token')
+                ?? $request->input('token');
+            if (is_string($deviceToken) && $deviceToken !== '') {
+                $device = PushNotificationDevice::where('user_id', $user->id)
+                    ->where('token_hash', hash('sha256', $deviceToken))
+                    ->first();
+                if ($device) {
+                    $device->delete();
+                    (new OfflineSyncEngine())->purgeDeviceOperations([$deviceToken]);
+                }
+            }
 
             // Revoke the current Bearer session if one was used.
             $header = $request->header('Authorization', '');

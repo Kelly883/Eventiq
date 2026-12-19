@@ -1,11 +1,18 @@
 import React from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import Icon from './Icon';
+import { formatUserDate } from '../../../../lib/userPreferences';
 
 const UpcomingEvents = ({ events = [], loading = false, onBrowseEvents }) => {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const heading = t('dashboard.upcomingEvents', { defaultValue: 'Upcoming Events' });
+  const handleBrowse = onBrowseEvents ?? (() => navigate('/events'));
   if (loading) {
     return (
       <section className="dashboard-section" aria-label="Upcoming events">
-        <h2 className="section-heading">Upcoming Events</h2>
+        <h2 className="section-heading">{heading}</h2>
         <div className="events-list">
           {[1, 2, 3].map((i) => (
             <div key={i} className="event-card-skeleton" aria-hidden="true" />
@@ -18,15 +25,15 @@ const UpcomingEvents = ({ events = [], loading = false, onBrowseEvents }) => {
   if (!events || events.length === 0) {
     return (
       <section className="dashboard-section" aria-label="Upcoming events">
-        <h2 className="section-heading">Upcoming Events</h2>
+        <h2 className="section-heading">{heading}</h2>
         <div className="empty-state">
           <Icon name="calendar" size={48} className="empty-state-icon" />
           <h3 className="empty-state-title">No upcoming events</h3>
           <p className="empty-state-text">
             Discover events that match your interests and book your spot.
           </p>
-          <button type="button" className="btn-primary" onClick={onBrowseEvents}>
-            Browse Events
+          <button type="button" className="btn-primary" onClick={handleBrowse}>
+            {t('nav.browseEvents', { defaultValue: 'Browse Events' })}
           </button>
         </div>
       </section>
@@ -35,7 +42,7 @@ const UpcomingEvents = ({ events = [], loading = false, onBrowseEvents }) => {
 
   return (
     <section className="dashboard-section" aria-label="Upcoming events">
-      <h2 className="section-heading">Upcoming Events</h2>
+      <h2 className="section-heading">{heading}</h2>
       <div className="events-list">
         {events.map((event) => (
           <article key={event.id} className="event-card">
@@ -50,19 +57,15 @@ const UpcomingEvents = ({ events = [], loading = false, onBrowseEvents }) => {
               <h3 className="event-card-title">{event.title}</h3>
               <div className="event-card-meta">
                 <Icon name="calendar" size={14} />
-                <time dateTime={event.start_datetime}>
-                  {new Date(event.start_datetime).toLocaleDateString('en-US', {
-                    month: 'short',
-                    day: 'numeric',
-                    year: 'numeric',
-                  })}
+                <time dateTime={event.start_datetime ?? undefined}>
+                  {formatUserDate(event.start_datetime, { withTime: true })}
                 </time>
               </div>
               <p className="event-card-location">{event.location || 'Location TBA'}</p>
             </div>
-            <button type="button" className="btn-secondary event-card-cta">
+            <Link to={`/events/${event.id}`} className="btn-secondary event-card-cta">
               View Details
-            </button>
+            </Link>
           </article>
         ))}
       </div>

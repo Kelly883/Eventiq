@@ -1,0 +1,61 @@
+import React from 'react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const logout = vi.fn(async () => {});
+vi.mock('../../auth/context/AuthContext', () => ({
+  useAuthContext: () => ({
+    user: { name: 'Ada Attendee', email: 'ada@example.com', roles: [{ name: 'attendee' }] },
+    logout,
+  }),
+}));
+
+import SettingsLayout from '../components/SettingsLayout';
+
+const renderLayout = (path = '/settings/account') =>
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/settings" element={<SettingsLayout />}>
+          <Route path="account" element={<div>Account page</div>} />
+          <Route path="notifications" element={<div>Notifications page</div>} />
+        </Route>
+        <Route path="/login" element={<div>Login page</div>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+describe('SettingsLayout', () => {
+  beforeEach(() => logout.mockClear());
+
+  it('renders nav for every settings section with correct hrefs', () => {
+    renderLayout();
+    const expected: Array<[RegExp, string]> = [
+      [/^Account/, '/settings/account'],
+      [/^Notifications/, '/settings/notifications'],
+      [/^Accessibility/, '/settings/accessibility'],
+      [/^Language & region/, '/settings/language'],
+      [/^Payment Methods/, '/settings/payment-methods'],
+      [/^Permissions/, '/settings/permissions'],
+      [/^Device Sync/, '/settings/device-localization'],
+    ];
+    for (const [name, href] of expected) {
+      expect(screen.getByRole('link', { name })).toHaveAttribute('href', href);
+    }
+  });
+
+  it('marks the active section', () => {
+    renderLayout('/settings/notifications');
+    expect(screen.getByRole('link', { name: /^Notifications/ })).toHaveClass('bg-indigo-600');
+    expect(screen.getByRole('link', { name: /^Account/ })).not.toHaveClass('bg-indigo-600');
+  });
+
+  it('signs out from settings', async () => {
+    renderLayout();
+    const buttons = screen.getAllByRole('button', { name: /sign out|log out/i });
+    fireEvent.click(buttons[0]);
+    await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('Login page')).toBeInTheDocument();
+  });
+});

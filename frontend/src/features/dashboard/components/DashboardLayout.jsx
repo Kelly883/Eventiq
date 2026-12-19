@@ -7,6 +7,7 @@ import AccountDropdown from './dashboard/AccountDropdown';
 import BottomNav from './dashboard/BottomNav';
 import BrandLogo from '../../common/components/BrandLogo';
 import { getUserRoles } from '../../../lib/authRoles';
+import NotificationBell from '../../notifications/components/NotificationBell';
 import '../dashboard.css';
 
 const DashboardLayout = () => {
@@ -68,6 +69,18 @@ const DashboardLayout = () => {
   }
 
   sidebarNavItems.push({
+    to: '/favorites',
+    label: 'Favorites',
+    icon: 'browse',
+    description: 'Saved events',
+  });
+  sidebarNavItems.push({
+    to: '/notifications',
+    label: 'Notifications',
+    icon: 'settings',
+    description: 'Updates and reminders',
+  });
+  sidebarNavItems.push({
     to: '/dashboard',
     label: 'My Dashboard',
     icon: 'layout',
@@ -111,6 +124,12 @@ const DashboardLayout = () => {
   if (isAdmin) {
     mobileNavItems.push({ to: '/admin', label: 'Admin', icon: 'settings' });
   }
+  mobileNavItems.push({ to: '/favorites', label: 'Favorites', icon: 'browse' });
+  mobileNavItems.push({ to: '/notifications', label: 'Notifications', icon: 'settings' });
+  if (isVenueStaff || isOrganizer || isAdmin) {
+    mobileNavItems.push({ to: '/venue/dashboard', label: 'Venue Dashboard', icon: 'ticket' });
+    mobileNavItems.push({ to: '/venue/events', label: 'Check-In Events', icon: 'calendar' });
+  }
 
   const getPageTitle = () => {
     if (location.pathname === '/dashboard/organizer') return 'Organizer Dashboard';
@@ -131,6 +150,7 @@ const DashboardLayout = () => {
           <BrandLogo variant="light" />
         </NavLink>
         <div className="dashboard-mobile-header-actions">
+          <NotificationBell />
           <button
             type="button"
             className="dashboard-icon-btn"
@@ -176,6 +196,7 @@ const DashboardLayout = () => {
           </nav>
         </div>
         <div className="dashboard-top-header-right">
+          <NotificationBell />
           <AccountDropdown />
         </div>
       </header>

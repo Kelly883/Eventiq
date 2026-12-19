@@ -1,5 +1,7 @@
 {
-  "app": { "name": "EventIQ" },
+  "app": {
+    "name": "EventIQ"
+  },
   "common": {
     "welcome": "Bienvenido",
     "loading": "Cargando...",
@@ -13,5 +15,31 @@
     "search": "Buscar",
     "login": "Iniciar sesión",
     "logout": "Cerrar sesión"
+  },
+  "nav": {
+    "home": "Inicio",
+    "browse": "Explorar",
+    "tickets": "Entradas",
+    "dashboard": "Panel",
+    "browseEvents": "Explorar eventos",
+    "calendar": "Calendario",
+    "myTickets": "Mis entradas"
+  },
+  "settings": {
+    "title": "Configuración",
+    "subtitle": "Gestiona la configuración y preferencias de tu cuenta.",
+    "account": "Cuenta",
+    "notifications": "Notificaciones",
+    "accessibility": "Accesibilidad",
+    "language": "Idioma y región",
+    "paymentMethods": "Métodos de pago",
+    "permissions": "Permisos",
+    "deviceSync": "Sincronización del dispositivo"
+  },
+  "dashboard": {
+    "upcomingEvents": "Próximos eventos",
+    "recentTickets": "Entradas recientes",
+    "attendeeSubtitle": "Tus entradas, próximos eventos y cuenta en un solo lugar.",
+    "loadErrorTitle": "No se pudo cargar tu panel"
   }
 }

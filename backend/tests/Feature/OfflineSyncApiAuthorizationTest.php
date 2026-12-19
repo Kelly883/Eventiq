@@ -165,17 +165,25 @@ class OfflineSyncApiAuthorizationTest extends TestCase
         $this->assertContains($ticket->id, collect($response->json('data.tickets'))->pluck('id')->all());
     }
 
-    public function test_logout_deletes_user_device_tokens(): void
+    public function test_logout_deletes_only_current_device_token(): void
     {
+        // Contract change: logout revokes the current device only,
+        // never every device (other devices keep pushes/offline).
         $user = $this->makeUserWithRole('organizer');
-        $device = $this->makeDevice($user);
+        $device = $this->makeDevice($user, ['token' => 'current-device-token']);
+        $other = $this->makeDevice($user, ['token' => 'other-device-token']);
 
         $this->assertDatabaseHas('push_notification_devices', ['id' => $device->id]);
 
+        // No device token sent: nothing is unregistered.
+        $this->actingAs($user, 'sanctum')->postJson('/api/auth/logout')->assertOk();
+        $this->assertNotSoftDeleted('push_notification_devices', ['id' => $device->id]);
+
         $response = $this->actingAs($user, 'sanctum')
-            ->postJson('/api/auth/logout');
+            ->postJson('/api/auth/logout', ['push_token' => 'current-device-token']);
 
         $response->assertOk();
         $this->assertSoftDeleted('push_notification_devices', ['id' => $device->id]);
+        $this->assertNotSoftDeleted('push_notification_devices', ['id' => $other->id]);
     }
 }

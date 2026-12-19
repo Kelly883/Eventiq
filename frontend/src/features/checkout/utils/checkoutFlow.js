@@ -11,6 +11,8 @@
  * camelCase. Assumptions are noted at each function.
  */
 
+import { formatUserDate, getSavedDateFormat } from '../../../lib/userPreferences';
+
 export const IDEMPOTENCY_STORAGE_KEY = 'eventiq-checkout-idempotency';
 export const CART_STORAGE_KEY = 'cart';
 
@@ -335,6 +337,9 @@ export function formatEventDate(value) {
   if (!value) return null;
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return null;
+  // Honour the saved Language & region date pattern when the user set
+  // one; otherwise keep the friendly locale default.
+  if (getSavedDateFormat()) return formatUserDate(d, { withTime: true });
   return d.toLocaleString(undefined, {
     weekday: 'short', year: 'numeric', month: 'short', day: 'numeric',
     hour: 'numeric', minute: '2-digit',

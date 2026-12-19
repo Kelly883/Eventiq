@@ -123,15 +123,14 @@ const EventBrowsePage = () => {
       return undefined;
     }
     let isActive = true;
+    // ids endpoint returns every favorite, so hearts stay correct
+    // beyond the first page of GET /favorites.
     api
-      .get('/favorites')
+      .get('/favorites/ids')
       .then((res) => {
         if (!isActive) return;
-        const ids = extractRows(res.data)
-          .map((row) => row.event_id ?? row.event?.id ?? row.id)
-          .filter((id) => id != null)
-          .map(Number);
-        setFavoriteIds(new Set(ids));
+        const ids = res.data?.data?.ids ?? res.data?.ids ?? [];
+        setFavoriteIds(new Set((Array.isArray(ids) ? ids : []).map(Number)));
       })
       .catch(() => {
         if (isActive) setFavoriteIds(new Set());

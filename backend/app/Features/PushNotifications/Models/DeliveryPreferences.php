@@ -49,6 +49,9 @@ class DeliveryPreferences extends Model
         'push_event_reminder',
         'push_checkin_alert',
         'push_promotional_offers',
+        'email_ticket_updates',
+        'email_event_reminders',
+        'email_marketing',
         // Columns that already exist on delivery_preferences but were
         // never wired into this model (quiet hours / daily cap).
         'quiet_hours_start',
@@ -63,6 +66,9 @@ class DeliveryPreferences extends Model
         'push_event_reminder' => 'boolean',
         'push_checkin_alert' => 'boolean',
         'push_promotional_offers' => 'boolean',
+        'email_ticket_updates' => 'boolean',
+        'email_event_reminders' => 'boolean',
+        'email_marketing' => 'boolean',
         'max_daily_notifications' => 'integer',
     ];
 
@@ -236,7 +242,23 @@ class DeliveryPreferences extends Model
         }
 
         try {
-            return static::create(['user_id' => $userId]);
+            $defaults = [
+                'user_id' => $userId,
+                'push_notifications_enabled' => true,
+                'push_order_confirmation' => true,
+                'push_event_reminder' => true,
+                'push_checkin_alert' => true,
+                'push_promotional_offers' => false,
+            ];
+            // Email toggles arrive with 2026_12_18_000005; only set
+            // them when the columns exist.
+            foreach (['email_ticket_updates' => true, 'email_event_reminders' => true, 'email_marketing' => false] as $col => $val) {
+                if (\Illuminate\Support\Facades\Schema::hasColumn('delivery_preferences', $col)) {
+                    $defaults[$col] = $val;
+                }
+            }
+
+            return static::create($defaults);
         } catch (UniqueConstraintViolationException) {
             // Concurrent create won the race; reuse (restoring if needed).
             $preferences = static::withTrashed()->where('user_id', $userId)->firstOrFail();

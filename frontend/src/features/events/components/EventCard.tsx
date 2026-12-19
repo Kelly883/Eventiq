@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import type { Event } from '../types/shared';
-import { api } from '../../../lib/api';
+import { api, showToast } from '../../../lib/api';
 import AvailabilityIndicator from '../../events-calendar/components/events/AvailabilityIndicator';
 
 const fallbackImage =
@@ -92,7 +92,7 @@ const EventCard = ({
       onFavoriteToggle?.(event.id);
     } catch (error) {
       setFavoriteState(previous); // Revert on error
-      console.error('Failed to toggle favorite:', error);
+      showToast?.('Could not update your favorites', 'Please try again.', 'error');
     } finally {
       setIsToggling(false);
     }

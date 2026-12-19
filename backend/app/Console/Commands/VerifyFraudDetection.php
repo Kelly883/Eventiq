@@ -85,7 +85,7 @@ class VerifyFraudDetection extends Command
         
         // A. checkVelocity
         $this->info("\n[A] Velocity Check:");
-        $velocityResult = $fraudService->checkVelocity(42, 1500);
+        $velocityResult = $fraudService->checkVelocity('00000000-0000-4000-8000-000000000042', 1500);
         $this->line("Velocity Exceeded: " . ($velocityResult['exceeded'] ? 'Yes' : 'No'));
         $this->line("Details: Checked: " . ($velocityResult['checked'] ? 'Yes' : 'No') . ", 1h: " . ($velocityResult['count_1h'] ?? 'N/A') . ", 24h: " . ($velocityResult['count_24h'] ?? 'N/A'));
 

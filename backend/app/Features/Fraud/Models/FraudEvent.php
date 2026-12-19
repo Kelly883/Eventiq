@@ -65,6 +65,183 @@ class FraudEvent extends Model
 
     protected $table = 'fraud_events';
 
+    /** Canonical review statuses exposed by the admin fraud API. */
+    public const STATUSES = ['pending', 'approved', 'rejected', 'dismissed', 'escalated', 'auto_blocked'];
+
+    /** Legacy stored statuses and their canonical equivalents. */
+    public const LEGACY_STATUS_MAP = [
+        'flagged' => 'pending',
+        'reviewed' => 'pending',
+        'confirmed_fraud' => 'rejected',
+    ];
+
+    /**
+     * Stored statuses that hold check-in / delivery / payout / refund.
+     * Approved and dismissed clear the hold; everything awaiting or
+     * sustaining a fraud decision blocks.
+     */
+    public const BLOCKING_STATUSES = [
+        'pending', 'flagged', 'reviewed', 'escalated', 'auto_blocked', 'rejected', 'confirmed_fraud',
+    ];
+
+    /** Score thresholds: one coherent score -> risk_level -> decision scale. */
+    public const REVIEW_THRESHOLD = 40;   // >= : pending review (checkout proceeds, holds apply)
+    public const BLOCK_THRESHOLD = 70;    // >= : auto_blocked (checkout refused)
+
+    public static function canonicalStatus(?string $status): string
+    {
+        return self::LEGACY_STATUS_MAP[$status] ?? ($status ?: 'pending');
+    }
+
+    /** Stored values that read as the given canonical status. */
+    public static function storedStatusesFor(string $canonical): array
+    {
+        $stored = [$canonical];
+        foreach (self::LEGACY_STATUS_MAP as $legacy => $mapped) {
+            if ($mapped === $canonical) {
+                $stored[] = $legacy;
+            }
+        }
+
+        return $stored;
+    }
+
+    public static function riskLevelForScore(int $score): string
+    {
+        return match (true) {
+            $score >= 90 => 'critical',
+            $score >= self::BLOCK_THRESHOLD => 'high',
+            $score >= self::REVIEW_THRESHOLD => 'medium',
+            default => 'low',
+        };
+    }
+
+    /** Inclusive [min, max] score range for a risk level (for filtering). */
+    public static function scoreRangeForRiskLevel(string $level): array
+    {
+        return match ($level) {
+            'critical' => [90, 100],
+            'high' => [self::BLOCK_THRESHOLD, 89],
+            'medium' => [self::REVIEW_THRESHOLD, self::BLOCK_THRESHOLD - 1],
+            default => [0, self::REVIEW_THRESHOLD - 1],
+        };
+    }
+
+    /** Decision for a score: approve | review (pending) | block (auto_blocked). */
+    public static function decisionForScore(int $score): string
+    {
+        return match (true) {
+            $score >= self::BLOCK_THRESHOLD => 'block',
+            $score >= self::REVIEW_THRESHOLD => 'review',
+            default => 'approve',
+        };
+    }
+
+    public static function statusForDecision(string $decision): string
+    {
+        return match ($decision) {
+            'block' => 'auto_blocked',
+            'review' => 'pending',
+            default => 'approved',
+        };
+    }
+
+    public function canonicalStatusValue(): string
+    {
+        return self::canonicalStatus($this->status);
+    }
+
+    public function isBlocking(): bool
+    {
+        return in_array($this->status, self::BLOCKING_STATUSES, true);
+    }
+
+    public function scopeBlocking($query)
+    {
+        return $query->whereIn('status', self::BLOCKING_STATUSES);
+    }
+
+    /**
+     * Normalize stored fraud_factors (legacy string codes or factor
+     * objects) to the canonical shape: [{code, label, points}].
+     */
+    public function normalizedFactors(): array
+    {
+        $factors = is_array($this->fraud_factors) ? $this->fraud_factors : [];
+
+        return array_values(array_map(function ($factor) {
+            if (is_array($factor)) {
+                $code = (string) ($factor['code'] ?? 'unknown');
+
+                return [
+                    'code' => $code,
+                    'label' => (string) ($factor['label'] ?? self::factorLabel($code)),
+                    'points' => isset($factor['points']) ? (int) $factor['points'] : null,
+                ];
+            }
+            $code = (string) $factor;
+
+            return ['code' => $code, 'label' => self::factorLabel($code), 'points' => null];
+        }, $factors));
+    }
+
+    public static function factorLabel(string $code): string
+    {
+        return match ($code) {
+            'new_user' => 'New account (< 24h)',
+            'high_value' => 'High-value order',
+            'very_high_value' => 'Very high-value order',
+            'multiple_orders' => 'Multiple orders in a short window',
+            'velocity_exceeded' => 'Order velocity exceeded',
+            'card_testing_suspected' => 'Card-testing pattern suspected',
+            'ip_change' => 'IP differs from order history',
+            'ip_limit_exceeded' => 'IP transaction limit exceeded',
+            'device_limit_exceeded' => 'Device transaction limit exceeded',
+            'suspicious_email_domain' => 'Suspicious email domain',
+            'max_tickets_limit_exceeded' => 'Ticket count limit exceeded',
+            'duplicate_ticket_detected' => 'Duplicate ticket QR detected',
+            'sift_risk' => 'Sift risk score',
+            default => ucfirst(str_replace('_', ' ', $code)),
+        };
+    }
+
+    /**
+     * Canonical admin alert shape. Relations user/order/reviewer should
+     * be eager-loaded by the caller.
+     */
+    public function toAlertArray(): array
+    {
+        $score = (int) round((float) $this->risk_score);
+        $order = $this->relationLoaded('order') ? $this->order : $this->order()->first();
+        $user = $this->relationLoaded('user') ? $this->user : $this->user()->first();
+        $reviewer = $this->relationLoaded('reviewer') ? $this->reviewer : $this->reviewer()->first();
+
+        return [
+            'id' => $this->id,
+            'status' => $this->canonicalStatusValue(),
+            'risk_level' => self::riskLevelForScore($score),
+            'risk_score' => $score,
+            'factors' => $this->normalizedFactors(),
+            'user' => $user ? ['id' => $user->id, 'name' => $user->name, 'email' => $user->email] : null,
+            'order' => $order ? [
+                'id' => $order->id,
+                'total' => (float) $order->total_amount,
+                'currency' => $order->currency,
+                'status' => $order->status,
+                'reference' => $order->payment_intent_id,
+            ] : null,
+            'amount' => $this->amount !== null ? (float) $this->amount : null,
+            'currency' => $this->currency,
+            'gateway' => $this->payment_gateway,
+            'transaction_reference' => $this->payment_intent_id,
+            'event_type' => $this->fraud_type,
+            'created_at' => $this->created_at?->toISOString(),
+            'reviewed_by' => $reviewer ? ['id' => $reviewer->id, 'name' => $reviewer->name] : null,
+            'reviewed_at' => $this->reviewed_at?->toISOString(),
+            'review_note' => $this->review_notes,
+        ];
+    }
+
     protected $fillable = [
         'order_id',
         'user_id',
@@ -87,8 +264,6 @@ class FraudEvent extends Model
         'second_check_in_by',
         'status',
         'reviewed_by',
-        'reviewed_by_id',
-        'reviewed_by_type',
         'review_notes',
         'reviewed_at',
         'notes',
@@ -197,10 +372,10 @@ class FraudEvent extends Model
 
     public function getRiskLevelBadgeColor(): string
     {
-        return match ($this->risk_level) {
+        return match (self::riskLevelForScore((int) round((float) $this->risk_score))) {
             'low' => 'green',
             'medium' => 'amber',
-            'high' => 'red',
+            'high', 'critical' => 'red',
             default => 'gray',
         };
     }
@@ -229,12 +404,11 @@ class FraudEvent extends Model
 
     public function getStatusBadgeColor(): string
     {
-        return match ($this->status) {
+        return match ($this->canonicalStatusValue()) {
             'approved' => 'green',
-            'flagged' => 'red',
-            'reviewed' => 'blue',
-            'rejected' => 'gray',
-            'auto_blocked' => 'red',
+            'dismissed' => 'gray',
+            'pending', 'escalated' => 'amber',
+            'rejected', 'auto_blocked' => 'red',
             default => 'gray',
         };
     }
@@ -250,19 +424,20 @@ class FraudEvent extends Model
 
     public function getStatusLabel(): string
     {
-        return match ($this->status) {
+        return match ($this->canonicalStatusValue()) {
             'approved' => 'Approved',
-            'flagged' => 'Flagged',
-            'reviewed' => 'Reviewed',
+            'pending' => 'Pending Review',
+            'dismissed' => 'Dismissed',
+            'escalated' => 'Escalated',
             'rejected' => 'Rejected',
             'auto_blocked' => 'Auto Blocked',
-            default => ucfirst($this->status),
+            default => ucfirst($this->canonicalStatusValue()),
         };
     }
 
     public function scopeFlagged($query)
     {
-        return $query->where('status', 'flagged');
+        return $query->whereIn('status', self::storedStatusesFor('pending'));
     }
 
     public function scopeReviewed($query)

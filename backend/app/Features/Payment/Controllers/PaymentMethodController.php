@@ -7,6 +7,7 @@ use App\Features\Payment\Resources\PaymentMethodResource;
 use App\Features\Payment\Requests\StorePaymentMethodRequest;
 use App\Features\Payment\Requests\UpdatePaymentMethodRequest;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
 
 class PaymentMethodController
@@ -56,8 +57,15 @@ class PaymentMethodController
         });
     }
 
+    /** Non-UUID ids are 404, never a Postgres uuid type error (500). */
+    private function guardUuid(string $id): void
+    {
+        abort_unless(Str::isUuid($id), 404);
+    }
+
     public function show(Request $request, string $id)
     {
+        $this->guardUuid($id);
         $method = PaymentMethod::forUser($request->user()->id)
             ->where('id', $id)
             ->firstOrFail();
@@ -67,6 +75,7 @@ class PaymentMethodController
 
     public function update(UpdatePaymentMethodRequest $request, string $id)
     {
+        $this->guardUuid($id);
         $method = PaymentMethod::forUser($request->user()->id)
             ->where('id', $id)
             ->firstOrFail();
@@ -87,6 +96,7 @@ class PaymentMethodController
 
     public function destroy(Request $request, string $id)
     {
+        $this->guardUuid($id);
         $method = PaymentMethod::forUser($request->user()->id)
             ->where('id', $id)
             ->firstOrFail();
@@ -98,6 +108,7 @@ class PaymentMethodController
 
     public function setDefault(Request $request, string $id)
     {
+        $this->guardUuid($id);
         $method = PaymentMethod::forUser($request->user()->id)
             ->where('id', $id)
             ->whereNull('deleted_at')

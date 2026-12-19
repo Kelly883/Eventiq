@@ -105,7 +105,7 @@ class DeliveryController extends Controller
                 $q->where('ticket_id', $ticket->id)
                   ->orWhere('order_id', $ticket->order_id);
             })
-            ->whereIn('status', ['flagged', 'auto_blocked'])
+            ->whereIn('status', FraudEvent::BLOCKING_STATUSES)
             ->exists();
 
         if ($hasFraudEvent) {

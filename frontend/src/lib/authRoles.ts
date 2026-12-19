@@ -13,7 +13,10 @@ export function getUserRoles(user: any): string[] {
     addRole(user.roleRelation.name);
   }
   (user.roles || []).forEach((r: any) => {
-    if (r?.name) addRole(r.name);
+    // Roles arrive as objects ({name}) from /auth/me and as plain
+    // strings from the /users/me/profile contract; accept both.
+    if (typeof r === 'string') addRole(r);
+    else if (r?.name) addRole(r.name);
   });
 
   return Array.from(roles);

@@ -34,9 +34,10 @@ export function safeRedirectPath(from, user, fallback = '/dashboard') {
     return '/access-denied';
   }
   if (
-    pathname.startsWith('/venue/') &&
+    (pathname.startsWith('/venue/') || pathname.startsWith('/check-in')) &&
     !roles.includes('venue_staff') &&
-    !roles.includes('organizer')
+    !roles.includes('organizer') &&
+    !roles.includes('admin')
   ) {
     return '/dashboard';
   }

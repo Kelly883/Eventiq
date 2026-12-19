@@ -52,7 +52,7 @@ class FraudController extends Controller
     public function velocity(Request $request)
     {
         $validated = $request->validate([
-            'user_id' => ['required', 'string'],
+            'user_id' => ['required', 'uuid'],
             'amount' => ['required', 'numeric', 'min:0'],
         ]);
 

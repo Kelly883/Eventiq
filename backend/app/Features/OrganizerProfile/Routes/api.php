@@ -28,9 +28,13 @@ Route::middleware(['bearer.optional', 'throttle:organizer-public-events'])->grou
 Route::middleware('bearer')->group(function () {
     Route::get('/organizer/profile/audit-log', [OrganizerProfileController::class, 'auditLog']);
 });
-Route::middleware('auth:sanctum')->group(function () {
+// 'bearer' accepts both the custom login token and a Sanctum
+// session, so legacy /organizer/profile reaches the real controller
+// for the same clients as /organizers/me.
+Route::middleware('bearer')->group(function () {
     Route::prefix('organizer')->group(function () {
         Route::get('/profile', [OrganizerProfileController::class, 'edit']);
         Route::put('/profile', [OrganizerProfileController::class, 'update']);
+        Route::patch('/profile', [OrganizerProfileController::class, 'update']);
     });
 });

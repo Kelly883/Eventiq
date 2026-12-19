@@ -165,7 +165,7 @@ class QRVerificationController extends Controller
 
             // Check for fraud flags
             $hasFraud = \App\Features\Fraud\Models\FraudEvent::where('ticket_id', $ticket->id)
-                ->whereIn('status', ['flagged', 'auto_blocked'])
+                ->whereIn('status', \App\Features\Fraud\Models\FraudEvent::BLOCKING_STATUSES)
                 ->exists();
 
             if ($hasFraud) {
@@ -360,7 +360,7 @@ class QRVerificationController extends Controller
 
             // Check for fraud flags
             $hasFraud = \App\Features\Fraud\Models\FraudEvent::where('ticket_id', $ticket->id)
-                ->whereIn('status', ['flagged', 'auto_blocked'])
+                ->whereIn('status', \App\Features\Fraud\Models\FraudEvent::BLOCKING_STATUSES)
                 ->exists();
 
             if ($hasFraud) {

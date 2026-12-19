@@ -78,7 +78,7 @@ class RefundService
 
         $fraudEvent = FraudEvent::where(function ($q) use ($ticketId, $ticket) {
             $q->where('ticket_id', $ticketId)->orWhere('order_id', $ticket->order_id);
-        })->where('status', 'auto_blocked')
+        })->whereIn('status', FraudEvent::BLOCKING_STATUSES)
             ->where('created_at', '>', now()->subDays(30))
             ->first();
 
@@ -174,8 +174,10 @@ class RefundService
                     ProcessRefundJob::dispatch($refundRequest->id);
                 }
 
+                $this->notifyRefundInbox($refundRequest, 'requested');
+
                 $recipientEmail = $ticket->attendee_email ?? $guestEmail ?? $ticket->user?->email;
-                if ($recipientEmail) {
+                if ($recipientEmail && $this->refundEmailAllowed($refundRequest)) {
                     try {
                         Mail::to($recipientEmail)->queue(new RefundRequested($refundRequest));
                     } catch (\Throwable $e) {
@@ -347,6 +349,9 @@ class RefundService
             'processing_queued' => true,
         ], $adminUserId);
 
+        $this->notifyRefundInbox($refundRequest, 'approved');
+        $this->sendStatusEmail($refundRequest);
+
         return $refundRequest->fresh();
     }
 
@@ -380,6 +385,7 @@ class RefundService
             'status' => RefundStatusEnum::REJECTED->value,
         ], $adminUserId);
 
+        $this->notifyRefundInbox($refundRequest, 'rejected');
         $this->sendStatusEmail($refundRequest);
 
         return $refundRequest->fresh();
@@ -499,11 +505,48 @@ class RefundService
         try {
             $ticket = $refundRequest->ticket;
             $email = $ticket?->attendee_email ?? $refundRequest->guest_email ?? $refundRequest->user?->email;
-            if ($email) {
+            if ($email && $this->refundEmailAllowed($refundRequest)) {
                 Mail::to($email)->queue(new RefundStatusUpdated($refundRequest));
             }
         } catch (\Throwable $e) {
             Log::warning('Failed to queue refund status email: ' . $e->getMessage());
         }
+    }
+
+    /** Attendee refund emails respect email_ticket_updates (guests: always). */
+    private function refundEmailAllowed(RefundRequest $refundRequest): bool
+    {
+        if (! $refundRequest->user_id) {
+            return true;
+        }
+
+        return app(\App\Features\Notifications\Services\InboxNotificationService::class)
+            ->emailAllowed((string) $refundRequest->user_id, 'ticket_updates');
+    }
+
+    private function notifyRefundInbox(RefundRequest $refundRequest, string $outcome): void
+    {
+        if (! $refundRequest->user_id) {
+            return; // guest refund: email only, no account inbox
+        }
+        $titles = [
+            'requested' => 'Refund requested',
+            'approved' => 'Refund approved',
+            'rejected' => 'Refund update',
+        ];
+        app(\App\Features\Notifications\Services\InboxNotificationService::class)->notify(
+            (string) $refundRequest->user_id,
+            'refund_status',
+            $titles[$outcome] ?? 'Refund update',
+            'Your refund request is ' . $outcome . '.',
+            [
+                'refund_request_id' => $refundRequest->id,
+                'status' => $refundRequest->status instanceof \BackedEnum
+                    ? $refundRequest->status->value : (string) $refundRequest->status,
+                'url' => '/my-tickets',
+            ],
+            dedupeKey: 'refund:' . $refundRequest->id . ':' . $outcome,
+            category: 'ticket_updates',
+        );
     }
 }
