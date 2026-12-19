@@ -30,6 +30,12 @@ export function safeRedirectPath(from, user, fallback = '/dashboard') {
   if ((pathname === '/admin' || pathname.startsWith('/admin/')) && !roles.includes('admin')) {
     return '/access-denied';
   }
+  if (
+    (pathname === '/developer' || pathname.startsWith('/developer/')) &&
+    !roles.includes('organizer')
+  ) {
+    return '/access-denied';
+  }
   if (pathname.startsWith('/organizer/') && !roles.includes('organizer')) {
     return '/access-denied';
   }

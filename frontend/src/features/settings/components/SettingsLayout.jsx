@@ -1,5 +1,5 @@
-import React from 'react';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import React, { useEffect, useRef } from 'react';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuthContext } from '../../auth/context/AuthContext';
 
@@ -19,7 +19,17 @@ export const settingsNavItems = [
 const SettingsLayout = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
+  const navRef = useRef(null);
   const { user, logout } = useAuthContext();
+
+  // On mobile the sections are a horizontal scroll row; later items
+  // (e.g. Device Sync) start off-screen. Bring the active item into
+  // view on mount and on every route change.
+  useEffect(() => {
+    const active = navRef.current?.querySelector('a[aria-current="page"]');
+    active?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+  }, [location.pathname]);
 
   const handleSignOut = async () => {
     await logout();
@@ -43,6 +53,7 @@ const SettingsLayout = () => {
 
         <div className="flex flex-col md:flex-row gap-6 md:gap-8 items-start">
           <nav
+            ref={navRef}
             aria-label={t('settings.title', { defaultValue: 'Settings' })}
             className="w-full md:w-64 flex-shrink-0 md:sticky md:top-6"
           >

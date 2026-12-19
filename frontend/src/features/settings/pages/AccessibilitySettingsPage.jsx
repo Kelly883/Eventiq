@@ -113,6 +113,7 @@ const AccessibilitySettingsPage = () => {
   const savedRef = useRef(DEFAULTS);
   const loadedRef = useRef(false);
   const [isDirty, setIsDirty] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -152,7 +153,7 @@ const AccessibilitySettingsPage = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
 
   const updatePreference = (key, value) => {
     setPreferences((prev) => {
@@ -191,6 +192,9 @@ const AccessibilitySettingsPage = () => {
   }, []);
 
   const save = async () => {
+    // Never save over preferences that failed to load: the form would
+    // be showing defaults, not the user's saved values.
+    if (!loadedRef.current) return;
     setSaving(true);
     try {
       await api.patch('/users/me/accessibility-preferences/update', preferences);
@@ -205,6 +209,25 @@ const AccessibilitySettingsPage = () => {
       setSaving(false);
     }
   };
+
+  if (error && !loadedRef.current) {
+    // Mirror the Language page: block the form entirely on load
+    // failure instead of rendering defaults that Save would persist
+    // over the user's real preferences.
+    return (
+      <div className="bg-white border border-red-200 rounded-xl shadow-sm p-6" role="alert">
+        <h2 className="text-2xl font-bold text-[#333333]">Accessibility</h2>
+        <p className="mt-2 text-sm text-[#dc2626]">{error}</p>
+        <button
+          type="button"
+          onClick={() => setReloadKey((k) => k + 1)}
+          className="mt-4 px-4 py-2 rounded-lg border border-[#E3E4E6] bg-white text-sm font-semibold text-[#333333] hover:bg-[#F7F8FA]"
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
 
   if (loading) {
     return (

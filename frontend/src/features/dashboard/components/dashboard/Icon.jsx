@@ -134,6 +134,12 @@ const Icon = ({ name, size = 20, strokeWidth = 2, className = '', ...props }) =>
         <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
       </>
     ),
+    code: (
+      <>
+        <polyline points="16 18 22 12 16 6" />
+        <polyline points="8 6 2 12 8 18" />
+      </>
+    ),
     credit: (
       <>
         <rect x="2" y="5" width="20" height="14" rx="2" />

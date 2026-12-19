@@ -12,6 +12,7 @@ vi.mock('../../auth/context/AuthContext', () => ({
 }));
 
 import SettingsLayout from '../components/SettingsLayout';
+import SettingsNotFoundPage from '../pages/SettingsNotFoundPage';
 
 const renderLayout = (path = '/settings/account') =>
   render(
@@ -20,6 +21,8 @@ const renderLayout = (path = '/settings/account') =>
         <Route path="/settings" element={<SettingsLayout />}>
           <Route path="account" element={<div>Account page</div>} />
           <Route path="notifications" element={<div>Notifications page</div>} />
+          <Route path="device-localization" element={<div>Device sync page</div>} />
+          <Route path="*" element={<SettingsNotFoundPage />} />
         </Route>
         <Route path="/login" element={<div>Login page</div>} />
       </Routes>
@@ -49,6 +52,27 @@ describe('SettingsLayout', () => {
     renderLayout('/settings/notifications');
     expect(screen.getByRole('link', { name: /^Notifications/ })).toHaveClass('bg-indigo-600');
     expect(screen.getByRole('link', { name: /^Account/ })).not.toHaveClass('bg-indigo-600');
+  });
+
+  it('scrolls the active (off-screen on mobile) item into view', () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    renderLayout('/settings/device-localization');
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'center' });
+    const active = screen.getByRole('link', { name: /^Device Sync/ });
+    expect(active).toHaveAttribute('aria-current', 'page');
+    expect(scrollIntoView.mock.instances).toContain(active);
+  });
+
+  it('shows a not-found notice for an unknown settings URL instead of bouncing to Account', () => {
+    renderLayout('/settings/bogus');
+    expect(screen.getByRole('alert')).toHaveTextContent(/Settings page not found/);
+    expect(screen.getByRole('alert')).toHaveTextContent('/settings/bogus');
+    expect(screen.queryByText('Account page')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to Account settings' })).toHaveAttribute(
+      'href',
+      '/settings/account',
+    );
   });
 
   it('signs out from settings', async () => {

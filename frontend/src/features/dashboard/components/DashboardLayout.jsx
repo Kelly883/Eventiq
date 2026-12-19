@@ -46,6 +46,18 @@ const DashboardLayout = () => {
       description: 'Earnings and payout history',
     });
     sidebarNavItems.push({
+      to: '/developer',
+      label: 'Developer',
+      icon: 'code',
+      description: 'API keys and developer portal',
+    });
+    sidebarNavItems.push({
+      to: '/organizer/settings',
+      label: 'Organizer Settings',
+      icon: 'settings',
+      description: 'Payments and payout bank account',
+    });
+    sidebarNavItems.push({
       to: '/my/profile',
       label: 'My Profile',
       icon: 'user',
@@ -119,6 +131,9 @@ const DashboardLayout = () => {
   ];
   if (isOrganizer) {
     mobileNavItems.push({ to: '/dashboard/organizer', label: 'Organizer', icon: 'dashboard' });
+    mobileNavItems.push({ to: '/organizer/payouts', label: 'Payouts', icon: 'credit' });
+    mobileNavItems.push({ to: '/developer', label: 'Developer', icon: 'code' });
+    mobileNavItems.push({ to: '/organizer/settings', label: 'Organizer Settings', icon: 'settings' });
     mobileNavItems.push({ to: '/my/profile', label: 'My Profile', icon: 'user' });
   }
   if (isAdmin) {

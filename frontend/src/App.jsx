@@ -85,6 +85,7 @@ const SettingsLayout = lazy(() => import('./features/settings/components/Setting
 const AccessibilitySettingsPage = lazy(() => import('./features/settings/pages/AccessibilitySettingsPage'));
 const LanguagePreferencePage = lazy(() => import('./features/settings/pages/LanguagePreferencePage'));
 const DeviceLocalizationSyncPage = lazy(() => import('./features/settings/pages/DeviceLocalizationSyncPage'));
+const SettingsNotFoundPage = lazy(() => import('./features/settings/pages/SettingsNotFoundPage'));
 const AccountSettingsPage = lazy(() => import('./features/settings/pages/AccountSettingsPage'));
 const NotificationPreferencesPage = lazy(() => import('./features/settings/pages/NotificationPreferencesPage'));
 const EmailVerifyPage = lazy(() => import('./features/settings/pages/EmailVerifyPage'));
@@ -235,6 +236,16 @@ const NAV_ITEMS = [
   {
     to: '/organizer/payouts',
     label: 'Payouts',
+    visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer'),
+  },
+  {
+    to: '/developer',
+    label: 'Developer',
+    visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer'),
+  },
+  {
+    to: '/organizer/settings',
+    label: 'Organizer Settings',
     visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer'),
   },
 ];
@@ -513,7 +524,7 @@ function App() {
                <Route path="language" element={<LanguagePreferencePage />} />
                <Route path="device-localization" element={<DeviceLocalizationSyncPage />} />
                <Route path="payment-methods" element={<PaymentMethodsPage />} />
-               <Route path="*" element={<Navigate to="/settings" replace />} />
+               <Route path="*" element={<SettingsNotFoundPage />} />
              </Route>
             <Route path="/events/category/:categoryId" element={<AttendeeLayout><CategoryBrowsePage /></AttendeeLayout>} />
             <Route path="/events/:eventId" element={<AttendeeLayout><EventDetailPage /></AttendeeLayout>} />
