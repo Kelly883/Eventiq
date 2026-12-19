@@ -8,6 +8,7 @@ use App\Features\Compliance\Enums\AuditLogTargetType;
 use App\Features\Compliance\Enums\ComplianceClassification;
 use App\Features\Compliance\Models\AuditLog as ComplianceAuditLog;
 use App\Models\User;
+use App\Support\AuditClassification;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 
@@ -71,10 +72,7 @@ class AuditLogger
             'ip_address' => $metadata['ip'] ?? null,
             'user_agent' => $metadata['user_agent'] ?? null,
             'metadata' => $metadata,
-            'compliance_classification' => $classification !== null
-                && ComplianceClassification::tryFrom($classification) !== null
-                ? $classification
-                : 'internal',
+            'compliance_classification' => AuditClassification::resolve($actionValue, $classification),
             'status' => $status !== null && AuditLogStatus::tryFrom($status) !== null
                 ? $status
                 : 'success',

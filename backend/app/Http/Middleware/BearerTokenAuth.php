@@ -67,6 +67,10 @@ class BearerTokenAuth
                     }
                 }
 
+                if ($blocked = $this->accountGuard($request, $sanctumUser)) {
+                    return $blocked;
+                }
+
                 $request->setUserResolver(fn () => $sanctumUser);
 
                 // Gate/policies resolve the user from the auth manager's default
@@ -126,6 +130,10 @@ class BearerTokenAuth
                     }
                 }
 
+                if ($blocked = $this->accountGuard($request, $user)) {
+                    return $blocked;
+                }
+
                 // Record activity on successful auth (sliding expiration)
                 $session->recordActivity();
 
@@ -141,5 +149,40 @@ class BearerTokenAuth
         }
 
         return response()->json(['message' => 'Unauthorized'], 401);
+    }
+
+    /**
+     * Account-state gate for every bearer-authenticated request.
+     * Previously a suspended/pending account's existing token kept
+     * working indefinitely (only login checked status), and a
+     * creator-set admin password was never forced to rotate.
+     */
+    private function accountGuard(Request $request, $user): ?Response
+    {
+        if (! $user) {
+            return response()->json(['message' => 'Unauthorized'], 401);
+        }
+
+        if (method_exists($user, 'isActiveAccount') && ! $user->isActiveAccount()) {
+            return response()->json(['message' => 'Account is not active'], 403);
+        }
+
+        if (! empty($user->must_change_password)) {
+            // Only the endpoints needed to rotate the password (and
+            // sign out / read own profile) stay reachable.
+            $allowed = [
+                'api/users/me/password',
+                'api/auth/me',
+                'api/auth/logout',
+            ];
+            if (! in_array(trim($request->path(), '/'), $allowed, true)) {
+                return response()->json([
+                    'message' => 'Password change required before continuing.',
+                    'password_change_required' => true,
+                ], 403);
+            }
+        }
+
+        return null;
     }
 }

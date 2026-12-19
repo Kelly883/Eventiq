@@ -2,7 +2,7 @@ import React from 'react';
 import { StatusBadge } from '../common/StatusBadge';
 
 export const PaymentTable = ({ loading, payments, onRowClick }) => {
-  if (loading) return <div className="animate-pulse h-48 bg-gray-100 rounded" />;
+  if (loading && !(payments || []).length) return <div className="animate-pulse h-48 bg-gray-100 rounded" />;
   return (
     <table className="w-full text-sm">
       <thead>

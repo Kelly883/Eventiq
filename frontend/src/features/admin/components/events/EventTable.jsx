@@ -2,7 +2,7 @@ import React from 'react';
 import { StatusBadge } from '../common/StatusBadge';
 
 export const EventTable = ({ loading, events, onRowClick }) => {
-  if (loading) return <div className="animate-pulse h-48 bg-gray-100 rounded" />;
+  if (loading && !(events || []).length) return <div className="animate-pulse h-48 bg-gray-100 rounded" />;
   return (
     <table className="w-full text-sm">
       <thead>

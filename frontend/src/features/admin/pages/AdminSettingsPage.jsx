@@ -3,46 +3,56 @@ import { Link, Route, Routes } from 'react-router-dom';
 import AdminEmailTemplateManagementPage from '../../email-notifications/pages/AdminEmailTemplateManagementPage';
 import AdminPushTemplateManagementPage from '../../push-notifications/components/AdminPushTemplateManagementPage';
 import { adminApi } from '../services/apiClient';
+import { useUrlListState } from '../hooks/useUrlListState';
+import { PaginationControls } from '../components/common/PaginationControls';
+import { ConfirmDialog } from '../components/common/ConfirmDialog';
+import { validateSetting, validateFraudThresholdPair, settingHint } from '../utils/settingValidation';
+import { normalizePagination } from '../utils/pagination';
 
 const CATEGORIES = ['platform', 'fraud', 'payments', 'notifications', 'system'];
 
-const SettingRow = ({ setting, onSaved }) => {
-  const [draft, setDraft] = React.useState(() =>
-    setting.valueType === 'json'
-      ? JSON.stringify(setting.settingValue ?? {}, null, 2)
-      : String(setting.settingValue ?? '')
-  );
+const draftOf = (setting) =>
+  setting.valueType === 'json'
+    ? JSON.stringify(setting.settingValue ?? {}, null, 2)
+    : String(setting.settingValue ?? '');
+
+const SettingRow = ({ setting, allSettings, onSaved }) => {
+  const [draft, setDraft] = React.useState(() => draftOf(setting));
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState('');
   const [saved, setSaved] = React.useState(false);
+  const [confirming, setConfirming] = React.useState(false);
+  const [pendingNotice, setPendingNotice] = React.useState('');
 
   React.useEffect(() => {
-    setDraft(
-      setting.valueType === 'json'
-        ? JSON.stringify(setting.settingValue ?? {}, null, 2)
-        : String(setting.settingValue ?? '')
-    );
+    setDraft(draftOf(setting));
   }, [setting]);
 
+  const validation = validateSetting(setting, draft);
+  const pairError = validation.error
+    ? undefined
+    : validateFraudThresholdPair(setting, validation.value, allSettings ?? []);
+  const fieldError = error || validation.error || pairError;
+  const hint = settingHint(setting);
+  const unchanged = draft === draftOf(setting);
+  const isMaintenance = setting.settingKey === 'platform.maintenance_mode';
+  const enablingMaintenance = isMaintenance && validation.value === true && setting.settingValue !== true;
+
   const save = async () => {
+    if (fieldError) return;
+    setSaving(true);
     setError('');
     setSaved(false);
-    let value;
     try {
-      if (setting.valueType === 'boolean') value = draft === 'true';
-      else if (setting.valueType === 'number') {
-        value = Number(draft);
-        if (Number.isNaN(value)) throw new Error('Value must be a number.');
-      } else if (setting.valueType === 'json') value = JSON.parse(draft);
-      else value = draft;
-    } catch (e) {
-      setError(e.message || 'Invalid value.');
-      return;
-    }
-    if (!window.confirm(`Update ${setting.settingKey}?`)) return;
-    setSaving(true);
-    try {
-      const updated = await adminApi.updateSetting(setting.settingKey, value);
+      const updated = await adminApi.updateSetting(setting.settingKey, validation.value);
+      setConfirming(false);
+      if (updated?.pendingApproval) {
+        setPendingNotice(
+          `${updated.message} A second admin can approve it in Pending Approvals; the current value is unchanged.`,
+        );
+        setDraft(draftOf(setting));
+        return;
+      }
       setSaved(true);
       onSaved?.(updated);
     } catch (e) {
@@ -52,6 +62,11 @@ const SettingRow = ({ setting, onSaved }) => {
     }
   };
 
+  const fieldId = `setting-${setting.settingKey.replace(/[^a-z0-9]+/gi, '-')}`;
+  const describedBy = [hint && `${fieldId}-hint`, fieldError && `${fieldId}-error`]
+    .filter(Boolean)
+    .join(' ') || undefined;
+
   return (
     <div className="py-4 border-b border-slate-100">
       <div className="flex flex-wrap items-baseline gap-2">
@@ -60,78 +75,137 @@ const SettingRow = ({ setting, onSaved }) => {
           {setting.category} · {setting.valueType}
           {!setting.isEditable && ' · read-only'}
         </span>
+        {isMaintenance && setting.settingValue === true && (
+          <span className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded px-2 py-0.5">
+            Maintenance mode is ON — non-admin traffic is blocked
+          </span>
+        )}
       </div>
       {setting.description && <p className="mt-1 text-sm text-slate-500">{setting.description}</p>}
       <div className="mt-2 flex gap-2 items-start">
         {setting.valueType === 'boolean' ? (
           <select
+            id={fieldId}
             className="border rounded px-3 py-2 text-sm"
             value={draft}
             disabled={!setting.isEditable || saving}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => { setDraft(e.target.value); setSaved(false); }}
             aria-label={setting.settingKey}
+            aria-describedby={describedBy}
           >
             <option value="true">true</option>
             <option value="false">false</option>
           </select>
         ) : setting.valueType === 'json' ? (
           <textarea
+            id={fieldId}
             className="flex-1 border rounded px-3 py-2 text-sm font-mono"
             rows={3}
             value={draft}
             disabled={!setting.isEditable || saving}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => { setDraft(e.target.value); setSaved(false); }}
             aria-label={setting.settingKey}
+            aria-invalid={Boolean(fieldError)}
+            aria-describedby={describedBy}
           />
         ) : (
           <input
+            id={fieldId}
             className="flex-1 border rounded px-3 py-2 text-sm"
             type={setting.valueType === 'number' ? 'number' : 'text'}
             value={draft}
             disabled={!setting.isEditable || saving}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => { setDraft(e.target.value); setSaved(false); }}
             aria-label={setting.settingKey}
+            aria-invalid={Boolean(fieldError)}
+            aria-describedby={describedBy}
           />
         )}
         <button
           type="button"
-          disabled={!setting.isEditable || saving}
-          onClick={save}
+          disabled={!setting.isEditable || saving || unchanged || Boolean(fieldError)}
+          onClick={() => setConfirming(true)}
           className="px-3 py-2 rounded bg-slate-900 text-white text-sm disabled:opacity-50"
         >
           {saving ? 'Saving…' : 'Save'}
         </button>
       </div>
+      {hint && <p id={`${fieldId}-hint`} className="mt-1 text-xs text-slate-400">{hint}</p>}
+      {enablingMaintenance && (
+        <p className="mt-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2" role="alert">
+          Warning: turning maintenance mode on blocks all non-admin traffic (organizers, attendees and
+          ticket sales) until it is turned off again.
+        </p>
+      )}
       {setting.lastModifiedByName && (
         <p className="mt-1 text-xs text-slate-400">
           Last modified by {setting.lastModifiedByName}
           {setting.lastModifiedAt ? ` on ${new Date(setting.lastModifiedAt).toLocaleString()}` : ''}
         </p>
       )}
-      {error && <p className="mt-1 text-sm text-red-700" role="alert">{error}</p>}
+      {fieldError && !unchanged && (
+        <p id={`${fieldId}-error`} className="mt-1 text-sm text-red-700" role="alert">{fieldError}</p>
+      )}
       {saved && <p className="mt-1 text-sm text-green-700" role="status">Saved.</p>}
+      {pendingNotice && (
+        <p className="mt-2 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded px-3 py-2" role="status">
+          {pendingNotice}
+        </p>
+      )}
+      <ConfirmDialog
+        open={confirming}
+        title={enablingMaintenance ? 'Turn maintenance mode ON?' : `Update ${setting.settingKey}?`}
+        description={
+          enablingMaintenance
+            ? 'All non-admin traffic will be blocked immediately — organizers and attendees cannot use the platform and ticket sales stop — until an admin turns maintenance mode off. Admins keep access.'
+            : `Change ${setting.settingKey} from ${JSON.stringify(setting.settingValue)} to ${JSON.stringify(validation.value)}? This takes effect immediately and is recorded in the audit log.`
+        }
+        confirmLabel={enablingMaintenance ? 'Turn on maintenance mode' : 'Save setting'}
+        destructive={enablingMaintenance}
+        reasonLabel={null}
+        busy={saving}
+        error={error}
+        onConfirm={save}
+        onCancel={() => setConfirming(false)}
+      />
     </div>
   );
 };
 
 const PlatformSettings = () => {
+  const { values, setValues, setPage, setPerPage } = useUrlListState({
+    page: 1,
+    perPage: 20,
+    category: '',
+  });
   const [settings, setSettings] = React.useState([]);
-  const [category, setCategory] = React.useState('');
+  const [pagination, setPagination] = React.useState({ total: 0, perPage: 20, currentPage: 1, lastPage: 1 });
   const [loading, setLoading] = React.useState(true);
+  const [isRefetching, setIsRefetching] = React.useState(false);
   const [error, setError] = React.useState('');
+  const hasDataRef = React.useRef(false);
+  const { page, perPage, category } = values;
 
   const load = React.useCallback(async () => {
-    setLoading(true);
+    if (hasDataRef.current) setIsRefetching(true);
+    else setLoading(true);
     setError('');
     try {
-      const response = await adminApi.listSettings({ category: category || undefined, perPage: 100 });
-      setSettings(response.data);
+      const response = await adminApi.listSettings({
+        category: category || undefined,
+        page,
+        perPage,
+      });
+      setSettings(response.data ?? []);
+      setPagination(normalizePagination(response, { page, perPage }));
+      hasDataRef.current = true;
     } catch (e) {
       setError(e?.response?.data?.message || e?.message || 'Failed to load settings.');
     } finally {
       setLoading(false);
+      setIsRefetching(false);
     }
-  }, [category]);
+  }, [category, page, perPage]);
 
   React.useEffect(() => {
     void load();
@@ -146,7 +220,7 @@ const PlatformSettings = () => {
         <select
           className="border rounded px-3 py-2 text-sm"
           value={category}
-          onChange={(e) => setCategory(e.target.value)}
+          onChange={(e) => setValues({ category: e.target.value })}
           aria-label="Setting category"
         >
           <option value="">All categories</option>
@@ -155,7 +229,7 @@ const PlatformSettings = () => {
           ))}
         </select>
       </div>
-      {loading && <div className="animate-pulse h-32 bg-gray-100 rounded mt-4" />}
+      {loading && <div className="animate-pulse h-32 bg-gray-100 rounded mt-4" aria-busy="true" />}
       {error && <p className="mt-4 text-sm text-red-700" role="alert">{error}</p>}
       {!loading && !error && settings.length === 0 && (
         <p className="mt-4 text-sm text-slate-500">
@@ -168,11 +242,22 @@ const PlatformSettings = () => {
           <SettingRow
             key={setting.id}
             setting={setting}
+            allSettings={settings}
             onSaved={(updated) =>
               setSettings((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))
             }
           />
         ))}
+      <PaginationControls
+        page={pagination.currentPage}
+        lastPage={pagination.lastPage}
+        perPage={pagination.perPage}
+        total={pagination.total}
+        disabled={isRefetching}
+        onPageChange={setPage}
+        onPerPageChange={setPerPage}
+        label="Settings pagination"
+      />
     </section>
   );
 };

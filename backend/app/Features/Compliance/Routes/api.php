@@ -8,10 +8,10 @@ Route::middleware(['bearer', 'role:admin', 'throttle:compliance-list'])->prefix(
     Route::get('/audit-logs', [AuditLogController::class, 'index']);
     Route::get('/audit-logs/summary', [AuditLogController::class, 'summary']);
     Route::get('/audit-logs/export', [AuditLogController::class, 'export'])->middleware('throttle:compliance-export');
-    Route::get('/audit-logs/{logId}', [AuditLogController::class, 'show']);
+    Route::get('/audit-logs/{logId}', [AuditLogController::class, 'show'])->whereUuid('logId');
     Route::post('/audit-logs/bulk-tag', [AuditLogController::class, 'bulkTag'])->middleware('throttle:compliance-bulk-tag');
     Route::get('/reports', [ComplianceReportController::class, 'index']);
     Route::post('/reports/generate', [ComplianceReportController::class, 'generate'])->middleware('throttle:compliance-report-generate');
-    Route::get('/reports/{reportId}/download', [ComplianceReportController::class, 'download']);
+    Route::get('/reports/{reportId}/download', [ComplianceReportController::class, 'download'])->whereUuid('reportId');
     Route::get('/checklist', [ComplianceReportController::class, 'checklist']);
 });

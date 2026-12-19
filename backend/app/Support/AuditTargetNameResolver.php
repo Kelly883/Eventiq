@@ -15,18 +15,18 @@ use Illuminate\Support\Facades\DB;
  */
 final class AuditTargetNameResolver
 {
-    /** target_type => [table, name column] */
+    /** target_type => [table, name column, id kind] */
     private const MAP = [
-        'user' => ['users', 'name'],
-        'event' => ['events', 'title'],
-        'order' => ['orders', 'id'],
-        'payment' => ['payments', 'gateway_reference'],
-        'payout' => ['payouts', 'id'],
-        'refund' => ['refund_requests', 'reference_number'],
-        'refund_request' => ['refund_requests', 'reference_number'],
-        'ticket' => ['tickets', 'ticket_id'],
-        'setting' => ['admin_settings', 'setting_key'],
-        'organizer' => ['organizers', 'displayName'],
+        'user' => ['users', 'name', 'uuid'],
+        'event' => ['events', 'title', 'bigint'],
+        'order' => ['orders', 'id', 'uuid'],
+        'payment' => ['payments', 'gateway_reference', 'uuid'],
+        'payout' => ['payouts', 'id', 'uuid'],
+        'refund' => ['refund_requests', 'reference_number', 'uuid'],
+        'refund_request' => ['refund_requests', 'reference_number', 'uuid'],
+        'ticket' => ['tickets', 'ticket_id', 'uuid'],
+        'setting' => ['admin_settings', 'setting_key', 'uuid'],
+        'organizer' => ['organizers', 'displayName', 'bigint'],
     ];
 
     public static function resolve(?string $targetType, mixed $targetId): ?string
@@ -56,10 +56,22 @@ final class AuditTargetNameResolver
 
         $out = [];
         foreach ($byType as $type => $ids) {
-            [$table, $column] = self::MAP[$type];
+            [$table, $column, $kind] = self::MAP[$type];
+            // Never cast-compare junk on Postgres: a caught
+            // invalid-uuid error still poisons the surrounding
+            // transaction (25P02). Filter ids to the column kind.
+            $validIds = array_values(array_filter(
+                array_keys($ids),
+                fn ($id) => $kind === 'uuid'
+                    ? \Illuminate\Support\Str::isUuid($id)
+                    : ctype_digit($id)
+            ));
+            if ($validIds === []) {
+                continue;
+            }
             try {
                 $rows = DB::table($table)
-                    ->whereIn('id', array_keys($ids))
+                    ->whereIn('id', $validIds)
                     ->pluck($column, 'id');
             } catch (\Throwable) {
                 continue; // table/column absent on this schema

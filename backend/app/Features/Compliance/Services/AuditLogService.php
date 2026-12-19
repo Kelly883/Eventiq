@@ -9,6 +9,7 @@ use App\Features\Compliance\Enums\ComplianceClassification;
 use App\Features\Compliance\Models\AuditLog;
 use App\Features\Compliance\Models\AuditLogTag;
 use App\Models\User;
+use App\Support\AuditClassification;
 use App\Support\AuditTargetNameResolver;
 use Carbon\Carbon;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -53,10 +54,12 @@ class AuditLogService
             Log::channel('audit')->error('audit_log_invalid_status', ['status' => $status, 'action' => $action]);
         }
 
-        $classificationValue = $classification !== null && ComplianceClassification::tryFrom($classification) !== null
-            ? $classification
-            : 'internal';
-        if ($classification !== null && $classificationValue !== $classification) {
+        // Classification is derived from the action (privilege,
+        // purge, export, PII, money decisions); an explicit value
+        // may only raise it, never lower it below the derived level.
+        $canonicalForClassification = AuditLogAction::normalize($action)?->value ?? $action;
+        $classificationValue = AuditClassification::resolve($canonicalForClassification, $classification);
+        if ($classification !== null && ComplianceClassification::tryFrom($classification) === null) {
             Log::channel('audit')->error('audit_log_invalid_classification', [
                 'classification' => $classification,
                 'action' => $action,

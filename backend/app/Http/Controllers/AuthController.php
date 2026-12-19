@@ -118,6 +118,7 @@ class AuthController extends Controller
 
         return response()->json([
             'token' => $plainToken,
+            'must_change_password' => (bool) ($user->must_change_password ?? false),
             'remember_me' => $rememberMe,
             'expires_at' => $session->expiresAt->toIso8601String(),
             'user' => [
@@ -255,10 +256,14 @@ class AuthController extends Controller
                 return null;
             }
 
-            $user->update([
+            $fill = [
                 'passwordHash' => Hash::make($validated['newPassword']),
                 'password_changed_at' => now(),
-            ]);
+            ];
+            if (\Illuminate\Support\Facades\Schema::hasColumn('users', 'must_change_password')) {
+                $fill['must_change_password'] = false;
+            }
+            $user->forceFill($fill)->save();
             $user->invalidateAllSessions();
             // Also revoke Sanctum personal access tokens (if any).
             // PG: tokenable_id is bigint vs uuid users.id, so none can

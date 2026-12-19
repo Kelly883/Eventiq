@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { api, refreshCsrf, showToast } from '../../../lib/api';
-import { getUserRoles } from '../../../lib/authRoles';
+import { isAdminUser } from '../../../lib/authRoles';
 import { clearStoredDeviceToken } from '../../offline/services/deviceToken';
 import { getAuthToken, hasAuthToken, setAuthToken, clearAuthToken, isRememberedSession } from '../services/authTokenStorage';
 import { loadAndApplyUserPreferences, clearUserPreferencesCache } from '../../../lib/userPreferences';
@@ -544,7 +544,7 @@ export const AuthProvider = ({ children }) => {
     // `roleRelation.name`, and the `roles` pivot (lowercased, deduped).
     // Matches defaultRedirect()/safeRedirectPath() used at login time, so
     // an admin whose pivot row was missing can't get bounced to /dashboard.
-    return getUserRoles(user).includes('admin');
+    return isAdminUser(user);
   }, [user]);
 
   return (

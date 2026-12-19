@@ -8,10 +8,12 @@ import {
  * plus search for reference/user when the backend supports it). Approve/reject/retry hit
  * the real endpoints and refetch so the list reflects server state.
  */
-export function useRefunds({ status = '', eventId = '', search = '', page = 1, enabled = true } = {}) {
+export function useRefunds({ status = '', eventId = '', search = '', page = 1, perPage, enabled = true } = {}) {
   const [refunds, setRefunds] = useState([]);
   const [meta, setMeta] = useState(null);
   const [loading, setLoading] = useState(enabled);
+  const [isRefetching, setIsRefetching] = useState(false);
+  const hasDataRef = useRef(false);
   const [error, setError] = useState(null);
   const [actingId, setActingId] = useState(null);
   const requestSeq = useRef(0);
@@ -19,22 +21,31 @@ export function useRefunds({ status = '', eventId = '', search = '', page = 1, e
   const refetch = useCallback(async () => {
     if (!enabled) return;
     const seq = ++requestSeq.current;
-    setLoading(true);
+    // Keep previous rows on screen while refetching (no skeleton flash,
+    // filter focus preserved); loading is only the first load.
+    if (hasDataRef.current) setIsRefetching(true);
+    else setLoading(true);
     setError(null);
     try {
-      const result = await listAdminRefunds({ status, eventId, search, page });
+      const result = await listAdminRefunds({ status, eventId, search, page, perPage });
       if (seq !== requestSeq.current) return;
       setRefunds(result.refunds);
       setMeta(result.meta);
+      hasDataRef.current = true;
     } catch (err) {
       if (seq !== requestSeq.current) return;
-      setRefunds([]);
-      setMeta(null);
+      if (!hasDataRef.current) {
+        setRefunds([]);
+        setMeta(null);
+      }
       setError(refundApiError(err, 'Failed to load refund requests.'));
     } finally {
-      if (seq === requestSeq.current) setLoading(false);
+      if (seq === requestSeq.current) {
+        setLoading(false);
+        setIsRefetching(false);
+      }
     }
-  }, [enabled, status, eventId, search, page]);
+  }, [enabled, status, eventId, search, page, perPage]);
 
   useEffect(() => { refetch(); }, [refetch]);
 
@@ -53,7 +64,7 @@ export function useRefunds({ status = '', eventId = '', search = '', page = 1, e
   const reject = useCallback((id, options) => act(id, () => rejectRefund(id, options)), [act]);
   const retry = useCallback((id) => act(id, () => retryRefund(id)), [act]);
 
-  return { refunds, meta, loading, error, actingId, refetch, approve, reject, retry };
+  return { refunds, meta, loading, isRefetching, error, actingId, refetch, approve, reject, retry };
 }
 
 export default useRefunds;

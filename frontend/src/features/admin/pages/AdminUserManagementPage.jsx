@@ -1,25 +1,76 @@
 import React from 'react';
 import { useUserManagement } from '../hooks/useUserManagement';
 import { UserTable, UserDetailsPanel, BulkActionBar, UserFilters } from '../components/users';
-import { api } from '../../../lib/api';
+import { api, showToast } from '../../../lib/api';
+import { useUrlListState } from '../hooks/useUrlListState';
+import { PaginationControls } from '../components/common/PaginationControls';
+import { adminApi } from '../services/apiClient';
+import { exportAdminList } from '../utils/exportList';
+import { datedFilename } from '../utils/csv';
 import '../../../styles/shared-pages.css';
 
 const AdminUserManagementPage = () => {
+  const { values: filters, setValues, setPage, setPerPage } = useUrlListState({
+    page: 1,
+    perPage: 20,
+    search: '',
+    role: '',
+    status: '',
+  });
   const {
     loading,
+    isRefetching,
     error,
     users,
     selectedUser,
-    filters,
-    setFilters,
     total,
+    pagination,
     setSelectedUser,
     auditLogs,
     suspendUser,
     unsuspendUser,
     actionError,
     refetch,
-  } = useUserManagement();
+  } = useUserManagement(filters);
+  const [exporting, setExporting] = React.useState(false);
+
+  const handleFiltersChange = (next) => {
+    const { page: _page, perPage: _perPage, ...rest } = next;
+    setValues(rest, { replace: rest.search !== filters.search });
+  };
+
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      const result = await exportAdminList({
+        resource: 'users',
+        filters,
+        listFn: (f) => adminApi.listUsers(f),
+        filename: datedFilename('admin-users'),
+        columns: [
+          { key: 'id', label: 'id' },
+          { key: 'name', label: 'name' },
+          { key: 'email', label: 'email' },
+          { key: 'role', label: 'role' },
+          { key: 'status', label: 'status' },
+          { key: 'registeredAt', label: 'registeredAt' },
+          { key: 'lastLoginAt', label: 'lastLoginAt' },
+          { key: 'emailVerified', label: 'emailVerified' },
+        ],
+      });
+      showToast(
+        'Export downloaded',
+        result.truncated
+          ? `CSV downloaded but truncated at ${result.rows} rows — narrow the filters for a complete export.`
+          : 'Users CSV downloaded.',
+        result.truncated ? 'warning' : 'success',
+      );
+    } catch (e) {
+      showToast('Export failed', e?.response?.data?.message || e?.message || 'Could not export users.', 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
   const [adminForm, setAdminForm] = React.useState({
     name: '',
     email: '',
@@ -48,7 +99,13 @@ const AdminUserManagementPage = () => {
         password: adminForm.password,
         password_confirmation: adminForm.passwordConfirmation,
       });
-      setAdminFormSuccess(`Administrator account created for ${response.data.user.email}.`);
+      if (response.data?.requires_second_approval || response.status === 202) {
+        setAdminFormSuccess(
+          'Administrator account creation requires second admin approval. A second admin can approve it in Pending Approvals; the account is not created yet.',
+        );
+      } else {
+        setAdminFormSuccess(`Administrator account created for ${response.data.user.email}.`);
+      }
       setAdminForm({ name: '', email: '', password: '', passwordConfirmation: '' });
     } catch (error) {
       setAdminFormError(
@@ -145,7 +202,7 @@ const AdminUserManagementPage = () => {
           </form>
         </section>
 
-        <UserFilters filters={filters} onFiltersChange={setFilters} />
+        <UserFilters filters={filters} onFiltersChange={handleFiltersChange} />
 
         {error && (
           <div className="spa-alert spa-alert--error">{error}</div>
@@ -153,7 +210,10 @@ const AdminUserManagementPage = () => {
 
         <div className="spa-card">
           <div style={{ padding: '16px', borderBottom: '1px solid #E3E4E6' }}>
-            <BulkActionBar loading={loading} total={total} onRefresh={refetch} />
+            <BulkActionBar loading={loading || isRefetching} total={total} onRefresh={refetch} />
+            <button type="button" className="spa-btn" onClick={handleExport} disabled={exporting} style={{ marginLeft: '8px' }}>
+              {exporting ? 'Exporting…' : 'Export CSV'}
+            </button>
           </div>
 
           <div className="spa-grid spa-grid--3" style={{ padding: '16px' }}>
@@ -170,10 +230,22 @@ const AdminUserManagementPage = () => {
                 auditLogs={auditLogs}
                 loading={loading}
                 actionError={actionError}
-                onSuspend={(id, reason) => suspendUser(id, reason).catch(() => {})}
-                onUnsuspend={(id) => unsuspendUser(id).catch(() => {})}
+                onSuspend={suspendUser}
+                onUnsuspend={unsuspendUser}
               />
             </div>
+          </div>
+          <div style={{ padding: '0 16px' }}>
+            <PaginationControls
+              page={pagination.currentPage}
+              lastPage={pagination.lastPage}
+              perPage={pagination.perPage}
+              total={pagination.total}
+              disabled={isRefetching}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+              label="Users pagination"
+            />
           </div>
         </div>
       </div>

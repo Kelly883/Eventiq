@@ -249,10 +249,14 @@ class AttendeeAccountController extends Controller
 
         $currentSession = $this->currentSession($request);
 
-        $user->forceFill([
+        $fill = [
             'passwordHash' => Hash::make($validated['password']),
             'password_changed_at' => now(),
-        ])->save();
+        ];
+        if (\Illuminate\Support\Facades\Schema::hasColumn('users', 'must_change_password')) {
+            $fill['must_change_password'] = false;
+        }
+        $user->forceFill($fill)->save();
 
         // Revoke every OTHER session; the current one stays logged in.
         // Note: BearerTokenAuth also rejects sessions created before

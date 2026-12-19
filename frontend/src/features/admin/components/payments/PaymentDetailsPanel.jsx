@@ -1,7 +1,7 @@
 import React from 'react';
 
 export const PaymentDetailsPanel = ({ payment, loading }) => {
-  if (loading) return <div className="animate-pulse h-40 bg-gray-100 rounded" />;
+  if (loading && !payment) return <div className="animate-pulse h-40 bg-gray-100 rounded" />;
   if (!payment) return <div className="text-sm text-gray-500">Select a payment</div>;
   const rows = [
     ['Reference', payment.gatewayReference ?? payment.id],

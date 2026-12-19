@@ -1,59 +1,150 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { api, showToast } from '../../../lib/api';
+import { showToast } from '../../../lib/api';
 import { LoadingSpinner } from '../../common';
+import { useAuthContext } from '../../auth/context/AuthContext';
+import { isSuperAdminUser } from '../../../lib/authRoles';
+import { roleService } from '../services/roleService';
+import { ApprovalsInbox } from '../components/ApprovalsInbox';
+import { ConfirmDialog } from '../../admin/components/common/ConfirmDialog';
 import '../../../styles/shared-pages.css';
 
+const errText = (e, fallback) =>
+  e?.response?.data?.errors
+    ? Object.values(e.response.data.errors).flat()[0]
+    : e?.response?.data?.message || e?.message || fallback;
+
+const ROLE_NAME_RE = /^[a-z][a-z0-9_-]*$/;
+
+/**
+ * Role management. Viewing is open to admins; creating/editing roles,
+ * changing role permissions and assigning roles are superadmin-only
+ * (mirrors backend isSuperAdmin: superadmin role or the
+ * superadmin role). Granting the admin role itself
+ * always goes through maker-checker: a second admin approves it in
+ * the approvals inbox below / at /admin/approvals.
+ */
 const AdminRoleManagementPage = () => {
+  const { user } = useAuthContext();
+  const isSuperAdmin = isSuperAdminUser(user);
   const [roles, setRoles] = useState([]);
+  const [permissions, setPermissions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  useEffect(() => {
-    const fetchRoles = async () => {
-      try {
-        const res = await api.get('/admin/roles');
-        setRoles(res.data.data || res.data || []);
-        setError(null);
-      } catch (err) {
-        const status = err?.response?.status;
-        if (status === 401) {
-          showToast('Session expired', 'Please log in again to continue.', 'warning');
-        } else if (status === 403) {
-          showToast('Access Denied', 'You do not have admin permissions.', 'error');
-        } else {
-          setError('Failed to load roles. Please try again later.');
-          showToast('Error', 'Could not load roles. Please try again later.', 'error');
-        }
-      } finally {
-        setLoading(false);
-      }
-    };
+  const [newRole, setNewRole] = useState({ name: '', description: '' });
+  const [editing, setEditing] = useState(null); // role being edited
+  const [editForm, setEditForm] = useState({ name: '', description: '' });
+  const [editPermissionIds, setEditPermissionIds] = useState([]);
+  const [assign, setAssign] = useState({ search: '', user: null, roleId: '', reason: '' });
+  const [userResults, setUserResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [confirm, setConfirm] = useState(null); // {kind, ...}
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const [notice, setNotice] = useState('');
 
-    fetchRoles();
+  const load = useCallback(async () => {
+    try {
+      const [rolesData, permissionsData] = await Promise.all([
+        roleService.getRoles(),
+        roleService.getPermissions().catch(() => []),
+      ]);
+      setRoles(rolesData);
+      setPermissions(permissionsData);
+      setError(null);
+    } catch (err) {
+      const status = err?.response?.status;
+      if (status === 401) showToast('Session expired', 'Please log in again to continue.', 'warning');
+      else if (status === 403) showToast('Access Denied', 'You do not have admin permissions.', 'error');
+      setError(errText(err, 'Failed to load roles. Please try again later.'));
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  if (loading) {
-    return <LoadingSpinner message="Loading roles..." />;
-  }
+  useEffect(() => {
+    void load();
+  }, [load]);
 
-  if (error) {
+  const startEdit = (role) => {
+    setEditing(role);
+    setEditForm({ name: role.name, description: role.description ?? '' });
+    setEditPermissionIds(
+      permissions.filter((p) => role.permissions.includes(p.name)).map((p) => p.id),
+    );
+    setActionError('');
+  };
+
+  const searchUsers = async () => {
+    setSearching(true);
+    try {
+      setUserResults(await roleService.searchUsers(assign.search.trim()));
+    } catch (e) {
+      showToast('Search failed', errText(e, 'Could not search users.'), 'error');
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const runConfirm = async (reason) => {
+    if (!confirm) return;
+    setBusy(true);
+    setActionError('');
+    setNotice('');
+    try {
+      if (confirm.kind === 'create') {
+        await roleService.createRole(newRole);
+        setNewRole({ name: '', description: '' });
+        setNotice(`Role "${newRole.name}" created.`);
+      } else if (confirm.kind === 'edit') {
+        await roleService.updateRole(editing.id, editForm);
+        await roleService.updateRolePermissions(editing.id, editPermissionIds);
+        setNotice(`Role "${editForm.name}" updated.`);
+        setEditing(null);
+      } else if (confirm.kind === 'delete') {
+        const result = await roleService.deleteRole(confirm.role.id);
+        setNotice(
+          result?.requires_second_approval
+            ? `Role deletion requested for "${confirm.role.name}" — a second admin must approve it in Pending Approvals before the role is deleted.`
+            : `Role "${confirm.role.name}" deleted.`,
+        );
+        if (editing?.id === confirm.role.id) setEditing(null);
+      } else if (confirm.kind === 'assign') {
+        const result = await roleService.assignRole({
+          userIds: [assign.user.id],
+          roleId: assign.roleId,
+          reason: reason || assign.reason,
+        });
+        setNotice(
+          result.requiresSecondApproval
+            ? 'Admin role assignment requested — a second admin must approve it in Pending Approvals before it takes effect.'
+            : `Role assigned to ${assign.user.email}. Their sessions were invalidated; they must sign in again.`,
+        );
+        setAssign({ search: '', user: null, roleId: '', reason: '' });
+        setUserResults([]);
+      }
+      setConfirm(null);
+      await load();
+    } catch (e) {
+      setActionError(errText(e, 'Action failed.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loading) return <LoadingSpinner message="Loading roles..." />;
+
+  if (error && roles.length === 0) {
     return (
       <div className="spa-page">
         <div className="spa-container" style={{ maxWidth: '768px' }}>
-          <div
-            className="spa-card"
-            style={{ padding: '24px', textAlign: 'center', background: '#fef2f2', borderColor: '#fecaca' }}
-          >
+          <div className="spa-card" style={{ padding: '24px', textAlign: 'center', background: '#fef2f2', borderColor: '#fecaca' }}>
             <h2 style={{ fontSize: '1.25rem', fontWeight: 600, color: '#991b1b', marginBottom: '8px' }}>
               Something went wrong
             </h2>
             <p style={{ color: '#b91c1c' }}>{error}</p>
-            <button
-              onClick={() => window.location.reload()}
-              className="spa-btn"
-              style={{ background: '#dc2626', color: '#fff', marginTop: '16px' }}
-            >
+            <button onClick={() => void load()} className="spa-btn" style={{ background: '#dc2626', color: '#fff', marginTop: '16px' }}>
               Retry
             </button>
           </div>
@@ -62,66 +153,87 @@ const AdminRoleManagementPage = () => {
     );
   }
 
+  const assignRole = roles.find((r) => String(r.id) === String(assign.roleId));
+  const newRoleNameInvalid = newRole.name !== '' && !ROLE_NAME_RE.test(newRole.name);
+
+  const confirmCopy = () => {
+    if (!confirm) return {};
+    switch (confirm.kind) {
+      case 'create':
+        return {
+          title: `Create role "${newRole.name}"?`,
+          description: 'The role starts with no permissions. Assign permissions after creating it.',
+          confirmLabel: 'Create role',
+        };
+      case 'edit':
+        return {
+          title: `Save changes to "${editing?.name}"?`,
+          description:
+            'Name, description and the selected permissions will be applied to every user with this role immediately.',
+          confirmLabel: 'Save role',
+        };
+      case 'delete':
+        return {
+          title: `Delete role "${confirm.role.name}"?`,
+          description: `This permanently deletes the role and detaches it from ${confirm.role.usersCount} user(s). Users keep their accounts but lose this role's permissions. A second admin must approve before the deletion takes effect.`,
+          confirmLabel: 'Delete role',
+          destructive: true,
+        };
+      case 'assign':
+        return {
+          title: `Assign ${assignRole?.name ?? 'role'} to ${assign.user?.email}?`,
+          description:
+            assignRole?.name === 'admin'
+              ? 'Granting admin requires a second admin to approve (maker-checker). This creates a pending request; the role is not applied until approved. You cannot assign roles to yourself.'
+              : `This replaces the user's current role and invalidates their sessions — they will need to sign in again. The reason is recorded in the audit log.`,
+          confirmLabel: assignRole?.name === 'admin' ? 'Request approval' : 'Assign role',
+          requireReason: true,
+        };
+      default:
+        return {};
+    }
+  };
+
   return (
     <div className="spa-page">
       <div className="spa-container" style={{ maxWidth: '1024px' }}>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: '32px',
-            flexWrap: 'wrap',
-            gap: '16px',
-          }}
-        >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '24px', flexWrap: 'wrap', gap: '16px' }}>
           <div>
-            <h1 className="spa-page__title" style={{ fontSize: '1.875rem' }}>
-              Role Management
-            </h1>
-            <p className="spa-page__subtitle">
-              Manage user roles and permissions across the platform.
-            </p>
+            <h1 className="spa-page__title" style={{ fontSize: '1.875rem' }}>Role Management</h1>
+            <p className="spa-page__subtitle">Manage user roles and permissions across the platform.</p>
           </div>
-          <Link to="/settings/permissions" className="spa-btn spa-btn--secondary">
-            ← Back to Permissions
-          </Link>
+          <div className="flex gap-2">
+            <Link to="/admin/approvals" className="spa-btn spa-btn--secondary">Pending approvals</Link>
+            <Link to="/settings/permissions" className="spa-btn spa-btn--secondary">← Back to Permissions</Link>
+          </div>
         </div>
+
+        {!isSuperAdmin && (
+          <div className="spa-alert spa-alert--warning" role="note" style={{ marginBottom: '16px' }}>
+            You have read-only access to roles. Creating, editing, deleting and assigning roles
+            requires a superadmin.
+            You can still approve or reject pending requests below as the second admin.
+          </div>
+        )}
+        {notice && <div className="spa-alert spa-alert--success" role="status" style={{ marginBottom: '16px' }}>{notice}</div>}
+        {error && <div className="spa-alert spa-alert--error" role="alert" style={{ marginBottom: '16px' }}>{error}</div>}
 
         {roles.length === 0 ? (
           <div className="spa-card spa-empty">
-            <div
-              className="spa-empty__icon"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: '48px',
-                height: '48px',
-                borderRadius: '50%',
-                background: '#eef2ff',
-                color: '#4f46e5',
-              }}
-            >
-              <svg style={{ width: '24px', height: '24px' }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 8c-2.21 0-4-1.79-4-4s1.79-4 4-4 4 1.79 4 4-1.79 4-4 4z" />
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 12c-2.21 0-4-1.79-4-4s1.79-4 4-4 4 1.79 4 4-1.79 4-4 4z" />
-              </svg>
-            </div>
             <h2 className="spa-empty__title">No roles configured</h2>
             <p className="spa-empty__text">
-              Role management is ready for configuration. Contact your system administrator
-              to set up organizational roles and permission schemes.
+              No roles exist yet.{isSuperAdmin ? ' Create the first role below.' : ' A superadmin can create roles here.'}
             </p>
           </div>
         ) : (
-          <div className="spa-card" style={{ overflow: 'hidden', padding: 0 }}>
+          <div className="spa-card" style={{ overflow: 'hidden', padding: 0, marginBottom: '24px' }}>
             <table className="spa-table">
               <thead>
                 <tr>
                   <th>Role</th>
                   <th>Permissions</th>
                   <th>Users</th>
+                  {isSuperAdmin && <th>Actions</th>}
                 </tr>
               </thead>
               <tbody>
@@ -129,21 +241,234 @@ const AdminRoleManagementPage = () => {
                   <tr key={role.id}>
                     <td>
                       <span style={{ fontWeight: 600, color: '#333' }}>{role.name}</span>
+                      {role.isSystemRole && (
+                        <span className="ml-2 text-xs text-gray-500 border border-gray-300 rounded px-1.5 py-0.5">system</span>
+                      )}
+                      {role.description && <div className="text-xs text-gray-500">{role.description}</div>}
                     </td>
                     <td style={{ color: '#666', fontSize: '14px' }}>
-                      {role.permissions?.length > 0
-                        ? role.permissions.map((p) => p.name).join(', ')
-                        : 'No permissions assigned'}
+                      {role.permissions.length > 0 ? role.permissions.join(', ') : 'No permissions assigned'}
                     </td>
-                    <td style={{ color: '#666', fontSize: '14px' }}>
-                      {role.users_count || 0}
-                    </td>
+                    <td style={{ color: '#666', fontSize: '14px' }}>{role.usersCount}</td>
+                    {isSuperAdmin && (
+                      <td>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            className="px-2.5 py-1 rounded bg-white border text-sm text-gray-900 hover:bg-gray-50 disabled:opacity-50"
+                            disabled={Boolean(role.isSystemRole)}
+                            title={role.isSystemRole ? 'System roles cannot be modified' : ''}
+                            onClick={() => startEdit(role)}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="px-2.5 py-1 rounded bg-white border border-red-300 text-sm text-red-700 hover:bg-red-50 disabled:opacity-50"
+                            disabled={Boolean(role.isSystemRole)}
+                            title={role.isSystemRole ? 'System roles cannot be deleted' : ''}
+                            onClick={() => { setActionError(''); setConfirm({ kind: 'delete', role }); }}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
+
+        {isSuperAdmin && editing && (
+          <section className="spa-card" style={{ padding: '20px', marginBottom: '24px' }} aria-labelledby="edit-role-heading">
+            <h2 id="edit-role-heading" className="text-lg font-semibold text-gray-900">
+              Edit role: {editing.name}
+            </h2>
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="text-sm text-gray-700">
+                Name
+                <input
+                  className="mt-1 w-full border rounded px-3 py-2 text-sm"
+                  value={editForm.name}
+                  onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                />
+              </label>
+              <label className="text-sm text-gray-700">
+                Description
+                <input
+                  className="mt-1 w-full border rounded px-3 py-2 text-sm"
+                  value={editForm.description}
+                  onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+                />
+              </label>
+            </div>
+            <fieldset className="mt-4">
+              <legend className="text-sm font-medium text-gray-700">Permissions</legend>
+              {permissions.length === 0 ? (
+                <p className="mt-1 text-sm text-gray-500">No permissions are defined on the platform yet.</p>
+              ) : (
+                <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {permissions.map((permission) => (
+                    <label key={permission.id} className="flex items-start gap-2 text-sm text-gray-700">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={editPermissionIds.includes(permission.id)}
+                        onChange={(e) =>
+                          setEditPermissionIds((prev) =>
+                            e.target.checked
+                              ? [...prev, permission.id]
+                              : prev.filter((id) => id !== permission.id),
+                          )
+                        }
+                      />
+                      <span>
+                        {permission.name}
+                        {permission.description && (
+                          <span className="block text-xs text-gray-500">{permission.description}</span>
+                        )}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </fieldset>
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                className="px-3 py-1.5 rounded bg-gray-900 text-white text-sm disabled:opacity-50"
+                disabled={!ROLE_NAME_RE.test(editForm.name)}
+                onClick={() => { setActionError(''); setConfirm({ kind: 'edit' }); }}
+              >
+                Save role
+              </button>
+              <button
+                type="button"
+                className="px-3 py-1.5 rounded bg-white border text-sm text-gray-900"
+                onClick={() => setEditing(null)}
+              >
+                Cancel editing
+              </button>
+            </div>
+          </section>
+        )}
+
+        {isSuperAdmin && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6" style={{ marginBottom: '32px' }}>
+            <section className="spa-card" style={{ padding: '20px' }} aria-labelledby="create-role-heading">
+              <h2 id="create-role-heading" className="text-lg font-semibold text-gray-900">Create role</h2>
+              <label className="mt-3 block text-sm text-gray-700">
+                Name (lowercase letters, numbers, - and _)
+                <input
+                  className="mt-1 w-full border rounded px-3 py-2 text-sm"
+                  value={newRole.name}
+                  placeholder="e.g. moderator"
+                  aria-invalid={newRoleNameInvalid}
+                  onChange={(e) => setNewRole({ ...newRole, name: e.target.value.trim().toLowerCase() })}
+                />
+              </label>
+              {newRoleNameInvalid && (
+                <p className="mt-1 text-sm text-red-700" role="alert">
+                  Role names must start with a lowercase letter and contain only lowercase letters, numbers, - or _.
+                </p>
+              )}
+              <label className="mt-3 block text-sm text-gray-700">
+                Description
+                <input
+                  className="mt-1 w-full border rounded px-3 py-2 text-sm"
+                  value={newRole.description}
+                  onChange={(e) => setNewRole({ ...newRole, description: e.target.value })}
+                />
+              </label>
+              <button
+                type="button"
+                className="mt-4 px-3 py-1.5 rounded bg-gray-900 text-white text-sm disabled:opacity-50"
+                disabled={!ROLE_NAME_RE.test(newRole.name)}
+                onClick={() => { setActionError(''); setConfirm({ kind: 'create' }); }}
+              >
+                Create role
+              </button>
+            </section>
+
+            <section className="spa-card" style={{ padding: '20px' }} aria-labelledby="assign-role-heading">
+              <h2 id="assign-role-heading" className="text-lg font-semibold text-gray-900">Assign role to user</h2>
+              <div className="mt-3 flex gap-2">
+                <input
+                  className="flex-1 border rounded px-3 py-2 text-sm"
+                  placeholder="Search user by name or email"
+                  aria-label="Search user by name or email"
+                  value={assign.search}
+                  onChange={(e) => setAssign({ ...assign, search: e.target.value })}
+                  onKeyDown={(e) => { if (e.key === 'Enter') void searchUsers(); }}
+                />
+                <button
+                  type="button"
+                  className="px-3 py-1.5 rounded bg-white border text-sm text-gray-900 disabled:opacity-50"
+                  disabled={searching}
+                  onClick={() => void searchUsers()}
+                >
+                  {searching ? 'Searching…' : 'Search'}
+                </button>
+              </div>
+              {userResults.length > 0 && (
+                <ul className="mt-2 divide-y divide-gray-100 border border-gray-200 rounded">
+                  {userResults.map((candidate) => (
+                    <li key={candidate.id}>
+                      <label className="flex items-center gap-2 px-3 py-2 text-sm cursor-pointer hover:bg-gray-50">
+                        <input
+                          type="radio"
+                          name="assign-user"
+                          checked={assign.user?.id === candidate.id}
+                          onChange={() => setAssign({ ...assign, user: candidate })}
+                        />
+                        <span className="font-medium text-gray-900">{candidate.name}</span>
+                        <span className="text-gray-500">{candidate.email} · current role: {candidate.role ?? '—'}</span>
+                        {candidate.id === user?.id && <span className="text-xs text-amber-700">(you — cannot assign to yourself)</span>}
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <label className="mt-3 block text-sm text-gray-700">
+                New role
+                <select
+                  className="mt-1 w-full border rounded px-3 py-2 text-sm bg-white"
+                  value={assign.roleId}
+                  onChange={(e) => setAssign({ ...assign, roleId: e.target.value })}
+                >
+                  <option value="">Select a role…</option>
+                  {roles.map((role) => (
+                    <option key={role.id} value={role.id}>
+                      {role.name}{role.name === 'admin' ? ' (requires second-admin approval)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="mt-4 px-3 py-1.5 rounded bg-gray-900 text-white text-sm disabled:opacity-50"
+                disabled={!assign.user || !assign.roleId || assign.user.id === user?.id}
+                onClick={() => { setActionError(''); setConfirm({ kind: 'assign' }); }}
+              >
+                Assign role
+              </button>
+            </section>
+          </div>
+        )}
+
+        <ApprovalsInbox currentUserId={user?.id} />
+
+        <ConfirmDialog
+          open={Boolean(confirm)}
+          {...confirmCopy()}
+          reasonLabel={confirm?.kind === 'assign' ? 'Reason (recorded in the audit log)' : null}
+          busy={busy}
+          error={actionError}
+          onConfirm={runConfirm}
+          onCancel={() => setConfirm(null)}
+        />
       </div>
     </div>
   );

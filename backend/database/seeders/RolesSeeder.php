@@ -16,6 +16,7 @@ class RolesSeeder extends Seeder
     public function run(): void
     {
         $roles = [
+            'superadmin' => 'Super Administrator',
             'admin' => 'Administrator',
             'organizer' => 'Organizer',
             'attendee' => 'Attendee',
@@ -31,6 +32,20 @@ class RolesSeeder extends Seeder
                 $attributes['isSystemRole'] = true;
             }
             Role::firstOrCreate(['name' => $name], $attributes);
+        }
+
+        // Restricted-audit permission: held by superadmin role;
+        // grantable to others by a superadmin without making them
+        // admin/superadmin.
+        if (\Illuminate\Support\Facades\Schema::hasTable('permissions')) {
+            $permission = \App\Models\Permission::firstOrCreate(
+                ['name' => 'audit.view_restricted'],
+                ['description' => 'View confidential/restricted audit log rows', 'group' => 'audit', 'riskLevel' => 'high']
+            );
+            $superadmin = Role::where('name', 'superadmin')->first();
+            if ($superadmin) {
+                $superadmin->permissions()->syncWithoutDetaching([$permission->id]);
+            }
         }
     }
 }

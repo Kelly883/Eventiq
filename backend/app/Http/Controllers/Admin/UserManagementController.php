@@ -8,7 +8,11 @@ use App\Models\AuditLog;
 use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
+use App\Features\admin\Support\AdminApprovalService;
+use App\Features\admin\Support\AdminGuard;
 use App\Features\Compliance\Services\AuditLogService;
+use App\Models\AdminApprovalRequest;
+use App\Support\LikeSearch;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -78,28 +82,22 @@ class UserManagementController extends Controller
         $search = $validated['search'] ?? null;
 
         try {
-            // Escape LIKE wildcards to prevent wildcard injection, but keep
-            // literal '_' searches working (e.g., 'john_search'). Use ESCAPE '\'
-            // so DB treats '\%' and '\_' as literals. Fallback to plain LIKE if
-            // DB driver does not support ESCAPE.
-            $escapedSearch = $search !== null ? str_replace(['\\', '%', '_'], ['\\\\', '\%', '\_'], $search) : null;
-
+            // ESCAPE '!' — ESCAPE '\\' breaks PDO-pgsql placeholder
+            // parsing, turning admin search into a Postgres 500.
             $query = User::query()
                 ->with(['roles', 'permissions', 'roleRelation'])
                 ->when($roleFilter, function ($q) use ($roleFilter) {
-                    // Filter by role name via pivot or legacy string column
                     $q->where(function ($qq) use ($roleFilter) {
                         $qq->where('role', $roleFilter)
                             ->orWhereHas('roles', fn($r) => $r->where('name', $roleFilter))
                             ->orWhereHas('roleRelation', fn($r) => $r->where('name', $roleFilter));
                     });
                 })
-                ->when($escapedSearch, function ($q) use ($escapedSearch) {
-                    $q->where(function ($qq) use ($escapedSearch) {
-                        // Use raw with ESCAPE so '\%' and '\_' are treated correctly in SQLite/Postgres/MySQL
-                        $like = "%{$escapedSearch}%";
-                        $qq->whereRaw("email LIKE ? ESCAPE '\\'", [$like])
-                            ->orWhereRaw("name LIKE ? ESCAPE '\\'", [$like]);
+                ->when($search, function ($q) use ($search) {
+                    $q->where(function ($qq) use ($search) {
+                        $like = LikeSearch::pattern($search);
+                        $qq->whereRaw(LikeSearch::clause('email'), [$like])
+                            ->orWhereRaw(LikeSearch::clause('name'), [$like]);
                     });
                 })
                 ->orderByDesc('created_at')->orderByDesc('id');
@@ -152,6 +150,13 @@ class UserManagementController extends Controller
         if (!$request->user() || !$request->user()->isAdmin()) {
             return response()->json(['message' => 'Forbidden — admin access required'], 403);
         }
+        // Granting admin is a superadmin power, and maker-checker:
+        // the account is created only when a second admin (also a
+        // superadmin) approves. The creator-chosen password must be
+        // rotated on first use (must_change_password).
+        if (!$request->user()->isSuperAdmin()) {
+            return response()->json(['message' => 'Only a superadmin can create administrator accounts'], 403);
+        }
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'min:2', 'max:255'],
@@ -159,47 +164,30 @@ class UserManagementController extends Controller
             'password' => ['required', 'string', 'min:8', 'confirmed'],
         ]);
 
-        $user = DB::transaction(function () use ($validated) {
-            $role = Role::firstOrCreate(
-                ['name' => 'admin'],
-                ['description' => 'Administrator', 'isSystemRole' => true]
-            );
-
-            if (!$role->isSystemRole) {
-                $role->forceFill(['isSystemRole' => true])->save();
-            }
-
-            $user = User::unguarded(fn () => User::create([
+        $approval = app(AdminApprovalService::class)->request(
+            AdminApprovalRequest::TYPE_ADMIN_ACCOUNT_CREATE,
+            $request->user(),
+            'user',
+            strtolower($validated['email']),
+            [
                 'name' => $validated['name'],
                 'email' => $validated['email'],
-                'passwordHash' => Hash::make($validated['password']),
-                'role' => 'admin',
-                'role_id' => $role->id,
-                'emailVerified' => true,
-                'status' => 'active',
-            ]));
-            $user->roles()->sync([$role->id]);
-
-            return $user;
-        });
-
-        $this->auditLogService->log(
-            'admin_account_created',
-            'user',
-            $user->id,
-            ['email' => $user->email, 'role' => 'admin'],
-            $request->user()->id
+                // Hash only — never store the plain password.
+                'password_hash' => Hash::make($validated['password']),
+            ],
+            'Create administrator account',
         );
 
         return response()->json([
-            'message' => 'Administrator account created successfully.',
+            'message' => 'Administrator account creation requires second admin approval.',
+            'requires_second_approval' => true,
+            'approval' => $approval->toPublicArray(),
             'user' => [
-                'id' => $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'role' => $user->role,
+                'name' => $validated['name'],
+                'email' => $validated['email'],
+                'role' => 'admin',
             ],
-        ], 201);
+        ], 202);
     }
 
     /**
@@ -217,9 +205,9 @@ class UserManagementController extends Controller
         }
 
         $validator = Validator::make($request->all(), [
-            'userIds' => ['required', 'array', 'min:1'],
-            'userIds.*' => ['required', 'string'],
-            'roleId' => ['required', 'exists:roles,id'],
+            'userIds' => ['required', 'array', 'min:1', 'max:100'],
+            'userIds.*' => ['required', 'uuid'],
+            'roleId' => ['required', 'integer', 'exists:roles,id'],
             'reason' => ['nullable', 'string', 'max:1000'],
         ]);
 
@@ -252,34 +240,43 @@ class UserManagementController extends Controller
             return response()->json(['message' => 'Cannot modify own role — requires second admin'], 403);
         }
 
-        // Second-admin approval for admin role elevation (four-eyes)
-        // Single admin can no longer directly grant admin — must be approved by a different admin
-        $isAdminRole = strtolower($role->name) === 'admin';
-        if ($isAdminRole) {
-            $needsApprovalUsers = [];
-            foreach ($users as $u) {
-                if (!$u->hasRole('admin')) {
-                    $needsApprovalUsers[] = $u;
+        // Privilege grants AND demotions are maker-checker, and
+        // only a superadmin may even request them. A plain admin
+        // previously could assign a minted 'superadmin' role or
+        // demote the last admin directly.
+        $grantingPrivilege = $role->isPrivileged();
+        $demotingPrivilege = ! $grantingPrivilege
+            && $users->contains(fn (User $u) => $u->isAdmin());
+        if ($grantingPrivilege || $demotingPrivilege) {
+            if (! $admin->isSuperAdmin()) {
+                return response()->json([
+                    'message' => 'Only a superadmin can grant or remove admin/superadmin access',
+                ], 403);
+            }
+            foreach ($users as $targetUser) {
+                if ($demotingPrivilege && $targetUser->isAdmin()
+                    && ($error = AdminGuard::lockoutError($targetUser))) {
+                    return response()->json(['message' => $error], 422);
                 }
             }
-            if (!empty($needsApprovalUsers)) {
+
+            $needsApprovalUsers = $users->filter(
+                fn (User $u) => ! $u->hasRoleRaw($role->name) || $u->role !== $role->name
+            );
+            if ($needsApprovalUsers->isNotEmpty()) {
                 $created = [];
                 foreach ($needsApprovalUsers as $targetUser) {
-                    $existing = AdminRoleRequest::where('target_user_id', $targetUser->id)
-                        ->where('role_id', $role->id)
-                        ->where('status', AdminRoleRequest::STATUS_PENDING)
-                        ->first();
-                    if ($existing) {
-                        $created[] = $existing;
-                        continue;
-                    }
-                    $req = AdminRoleRequest::create([
-                        'requester_id' => $admin->id,
-                        'target_user_id' => $targetUser->id,
-                        'role_id' => $role->id,
-                        'reason' => $reason,
-                        'status' => AdminRoleRequest::STATUS_PENDING,
-                    ]);
+                    $req = AdminRoleRequest::firstOrCreate(
+                        [
+                            'target_user_id' => $targetUser->id,
+                            'role_id' => $role->id,
+                            'status' => AdminRoleRequest::STATUS_PENDING,
+                        ],
+                        [
+                            'requester_id' => $admin->id,
+                            'reason' => $reason,
+                        ]
+                    );
                     $created[] = $req;
                     $this->auditLogService->log('admin_role_requested', 'user', $targetUser->id, [
                         'role_id' => $role->id,
@@ -290,7 +287,7 @@ class UserManagementController extends Controller
                 }
 
                 return response()->json([
-                    'message' => 'Admin role assignment requires second admin approval',
+                    'message' => 'Role assignment requires second admin approval',
                     'requires_second_approval' => true,
                     'requests' => collect($created)->map(fn($r) => [
                         'id' => $r->id,
@@ -299,6 +296,8 @@ class UserManagementController extends Controller
                     ]),
                 ], 202);
             }
+
+            return response()->json(['updated' => 0, 'message' => 'Role already assigned']);
         }
 
         try {
@@ -376,9 +375,9 @@ class UserManagementController extends Controller
         }
 
         $validator = Validator::make($request->all(), [
-            'userId' => ['required', 'string'],
-            'permissionIds' => ['required', 'array', 'min:1'],
-            'permissionIds.*' => ['required'],
+            'userId' => ['required', 'uuid'],
+            'permissionIds' => ['required', 'array', 'min:1', 'max:100'],
+            'permissionIds.*' => ['required', 'integer'],
             'action' => ['required', Rule::in(['grant', 'revoke'])],
             'reason' => ['nullable', 'string', 'max:1000'],
             'confirmHighRisk' => ['nullable', 'boolean'],
@@ -406,6 +405,15 @@ class UserManagementController extends Controller
             $foundIds = $permissions->pluck('id')->map(fn($v) => (string) $v)->all();
             $missing = array_diff(array_map('strval', $permissionIds), $foundIds);
             return response()->json(['message' => 'Some permissions not found', 'missing' => array_values($missing)], 404);
+        }
+
+        // audit.view_restricted widens audit visibility: only a
+        // superadmin may grant/revoke it (plain admins previously
+        // granted it to themselves/others and became 'superadmin').
+        if ($permissions->contains('name', 'audit.view_restricted') && ! $admin->isSuperAdmin()) {
+            return response()->json([
+                'message' => 'Only a superadmin can grant or revoke audit.view_restricted',
+            ], 403);
         }
 
         // High-risk check: if any permission is high-risk, require confirmation
@@ -523,6 +531,7 @@ class UserManagementController extends Controller
 
         try {
             $query = AuditLog::query()
+                ->visibleTo($request->user())
                 ->with(['user:id,name,email'])
                 ->when($targetUserId, fn($q) => $q->where('target_id', $targetUserId)->where('target_type', 'user'))
                 ->when($action, fn($q) => $q->where('action', $action))
@@ -596,10 +605,14 @@ class UserManagementController extends Controller
             return response()->json(['message' => 'Forbidden — admin access required'], 403);
         }
 
+        $validated = $request->validate([
+            'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
         $requests = AdminRoleRequest::with(['requester:id,name,email', 'targetUser:id,name,email', 'role:id,name'])
             ->where('status', AdminRoleRequest::STATUS_PENDING)
             ->orderByDesc('created_at')
-            ->paginate($request->integer('limit', 20));
+            ->paginate($validated['limit'] ?? 20);
 
         return response()->json([
             'requests' => $requests->items(),
@@ -625,29 +638,41 @@ class UserManagementController extends Controller
         if (!$req->isPending()) {
             return response()->json(['message' => 'Request already resolved'], 409);
         }
-        if ($req->requester_id === $request->user()->id) {
+        if ((string) $req->requester_id === (string) $request->user()->id) {
             return response()->json(['message' => 'Cannot approve own request — requires second admin'], 403);
+        }
+        if ((string) $req->target_user_id === (string) $request->user()->id) {
+            return response()->json(['message' => 'Cannot approve a role change for your own account'], 403);
+        }
+        // Privilege grants/demotions: checker must be a superadmin.
+        $role = Role::find($req->role_id);
+        $target = User::find($req->target_user_id);
+        if ($role && $target && ($role->isPrivileged() || $target->isAdmin())
+            && ! $request->user()->isSuperAdmin()) {
+            return response()->json(['message' => 'Only a superadmin can approve admin/superadmin role changes'], 403);
         }
 
         try {
             DB::transaction(function () use ($req, $request) {
-                $req->lockForUpdate();
-                if (!$req->isPending()) {
-                    throw new \RuntimeException('Already resolved');
+                $locked = AdminRoleRequest::whereKey($req->id)->lockForUpdate()->firstOrFail();
+                if (!$locked->isPending()) {
+                    throw new \RuntimeException('Already resolved', 409);
                 }
 
-                $target = User::where('id', $req->target_user_id)->lockForUpdate()->firstOrFail();
-                $role = Role::findOrFail($req->role_id);
+                $target = User::where('id', $locked->target_user_id)->lockForUpdate()->firstOrFail();
+                $role = Role::findOrFail($locked->role_id);
+
+                if (! $role->isPrivileged() && $target->isAdmin()
+                    && ($error = AdminGuard::lockoutError($target))) {
+                    throw new \RuntimeException($error, 422);
+                }
 
                 $oldRoleId = $target->role_id ?? $target->role ?? null;
                 $target->forceFill(['role_id' => $role->id, 'role' => $role->name])->save();
                 $target->roles()->sync([$role->id]);
-                $target->invalidateAllSessions();
-                if (method_exists($target, 'tokens')) {
-                    $target->tokens()->delete();
-                }
+                $target->revokeAllCredentials();
 
-                $req->update([
+                $locked->update([
                     'status' => AdminRoleRequest::STATUS_APPROVED,
                     'approved_by' => $request->user()->id,
                     'resolved_at' => now(),
@@ -656,12 +681,17 @@ class UserManagementController extends Controller
                 $this->auditLogService->log('role_assigned', 'user', $target->id, [
                     'old_role' => $oldRoleId,
                     'new_role' => $role->id,
-                    'request_id' => $req->id,
+                    'new_role_name' => $role->name,
+                    'request_id' => $locked->id,
                     'approved_by' => $request->user()->id,
+                    'requested_by' => $locked->requester_id,
                 ], $request->user()->id);
             });
 
             return response()->json(['message' => 'Role assignment approved', 'request' => $req->fresh()]);
+        } catch (\RuntimeException $e) {
+            $code = $e->getCode();
+            return response()->json(['message' => $e->getMessage()], $code >= 400 && $code < 600 ? $code : 422);
         } catch (\Throwable $e) {
             \Log::error('approve role request failed', ['error' => $e->getMessage()]);
             return response()->json(['message' => 'Database error'], 500);
@@ -683,6 +713,9 @@ class UserManagementController extends Controller
         }
         if (!$req->isPending()) {
             return response()->json(['message' => 'Request already resolved'], 409);
+        }
+        if ((string) $req->requester_id === (string) $request->user()->id) {
+            return response()->json(['message' => 'Cannot reject own request — requires second admin'], 403);
         }
 
         $req->update([

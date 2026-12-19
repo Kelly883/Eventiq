@@ -1,7 +1,7 @@
 import React from 'react';
 
 const ComplianceChecklist = ({ loading, checklist }) => {
-  if (loading) return <div className="animate-pulse h-40 bg-gray-100 rounded" />;
+  if (loading && !(checklist || []).length) return <div className="animate-pulse h-40 bg-gray-100 rounded" />;
 
   const items = checklist || [];
   return (

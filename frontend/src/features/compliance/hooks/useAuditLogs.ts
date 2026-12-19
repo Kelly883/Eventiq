@@ -1,6 +1,8 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { complianceService } from '../services/complianceService';
 import type { AuditLog, AuditLogMetrics } from '../types/audit';
+import { normalizePagination, type AdminPagination } from '../../admin/utils/pagination';
+import { downloadCsv, downloadBlobResponse, datedFilename } from '../../admin/utils/csv';
 
 export interface AuditLogUiFilters {
   query: string;
@@ -10,96 +12,164 @@ export interface AuditLogUiFilters {
   targetType: string;
   status: string;
   classification: string;
+  page: number;
+  perPage: number;
 }
 
-const EMPTY_FILTERS: AuditLogUiFilters = {
-  query: '',
-  start: '',
-  end: '',
-  action: '',
-  targetType: '',
-  status: '',
-  classification: '',
-};
+const toQueryParams = (filters: AuditLogUiFilters) => ({
+  page: filters.page,
+  per_page: filters.perPage,
+  ...(filters.action && { action: filters.action }),
+  ...(filters.targetType && { targetType: filters.targetType }),
+  ...(filters.status && { status: filters.status }),
+  ...(filters.classification && { classification: filters.classification }),
+  ...(filters.start && { from: filters.start }),
+  ...(filters.end && { to: filters.end }),
+  ...(filters.query && { search: filters.query }),
+});
 
-export const useAuditLogs = () => {
-  const [loading, setLoading] = useState(false);
+const CSV_COLUMNS = [
+  { key: 'id', label: 'id' },
+  { key: 'createdAt', label: 'createdAt' },
+  { key: 'action', label: 'action' },
+  { key: 'targetType', label: 'targetType' },
+  { key: 'targetId', label: 'targetId' },
+  { key: 'performedByName', label: 'performedByName' },
+  { key: 'status', label: 'status' },
+  { key: 'complianceClassification', label: 'complianceClassification' },
+  { key: 'description', label: 'description' },
+  { key: 'ipAddress', label: 'ipAddress' },
+];
+
+/**
+ * Audit log list. Filters/page/perPage are owned by the page via URL
+ * state. Previous rows stay visible while refetching (loading is only
+ * the first load). Export downloads a real CSV file: server export
+ * endpoint first, client-built CSV from paged list rows as fallback.
+ */
+export const useAuditLogs = (filters: AuditLogUiFilters) => {
+  const [loading, setLoading] = useState(true);
+  const [isRefetching, setIsRefetching] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [summary, setSummary] = useState<AuditLogMetrics | null>(null);
-  const [filters, setFilters] = useState<AuditLogUiFilters>(EMPTY_FILTERS);
+  const [pagination, setPagination] = useState<AdminPagination>({
+    total: 0,
+    perPage: filters.perPage,
+    currentPage: filters.page,
+    lastPage: 1,
+  });
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const hasDataRef = useRef(false);
+  const requestSeq = useRef(0);
+  const filtersKey = JSON.stringify(filters);
 
   const fetchLogs = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+    const seq = ++requestSeq.current;
+    if (hasDataRef.current) setIsRefetching(true);
     try {
-      const response = await complianceService.getAuditLogs({
-        per_page: 20,
-        ...(filters.action && { action: filters.action }),
-        ...(filters.targetType && { targetType: filters.targetType }),
-        ...(filters.status && { status: filters.status }),
-        ...(filters.classification && { classification: filters.classification }),
-        ...(filters.start && { from: filters.start }),
-        ...(filters.end && { to: filters.end }),
-        ...(filters.query && { search: filters.query }),
-      });
+      const parsed = JSON.parse(filtersKey) as AuditLogUiFilters;
+      const response = await complianceService.getAuditLogs(toQueryParams(parsed));
+      if (seq !== requestSeq.current) return;
       setLogs(response.data ?? []);
       setSummary(response.summary ?? null);
-      setSelectedIds([]);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load audit logs');
+      setPagination(
+        normalizePagination(response as unknown as Record<string, unknown>, {
+          page: parsed.page,
+          perPage: parsed.perPage,
+        }),
+      );
+      setError(null);
+      hasDataRef.current = true;
+    } catch (e: any) {
+      if (seq !== requestSeq.current) return;
+      setError(e?.response?.data?.message ?? e?.message ?? 'Failed to load audit logs');
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) {
+        setLoading(false);
+        setIsRefetching(false);
+      }
     }
-  }, [filters]);
-
-  const filtersString = useMemo(() => JSON.stringify(filters), [filters]);
+  }, [filtersKey]);
 
   useEffect(() => {
-    fetchLogs();
-  }, [filtersString, fetchLogs]);
+    void fetchLogs();
+  }, [fetchLogs]);
+
+  /** Download CSV for the current filters (all matching rows). */
+  const exportCsv = useCallback(async (): Promise<{ source: string; rows: number | null; truncated: boolean }> => {
+    const parsed = JSON.parse(filtersKey) as AuditLogUiFilters;
+    setExporting(true);
+    try {
+      try {
+        const response = await complianceService.exportAuditLogs(toQueryParams(parsed));
+        const result = await downloadBlobResponse(response, datedFilename('audit-logs'));
+        if (result.ok) return { source: 'server', rows: null, truncated: false };
+      } catch (e: any) {
+        if (![404, 405, 501].includes(e?.response?.status)) throw e;
+      }
+      // Fallback: page the list endpoint and build CSV client-side.
+      const rows: AuditLog[] = [];
+      let page = 1;
+      let lastPage = 1;
+      let total = 0;
+      do {
+        const response = await complianceService.getAuditLogs({
+          ...toQueryParams(parsed),
+          page,
+          per_page: 100,
+        });
+        rows.push(...(response.data ?? []));
+        const meta = normalizePagination(response as unknown as Record<string, unknown>, {
+          page,
+          perPage: 100,
+        });
+        total = meta.total;
+        lastPage = meta.lastPage;
+        page += 1;
+        if ((response.data ?? []).length === 0) break;
+      } while (page <= lastPage && rows.length < 5000);
+      downloadCsv(datedFilename('audit-logs'), CSV_COLUMNS, rows.slice(0, 5000));
+      return { source: 'client', rows: Math.min(rows.length, 5000), truncated: total > rows.length };
+    } finally {
+      setExporting(false);
+    }
+  }, [filtersKey]);
 
   const bulkAction = async (action: string): Promise<void> => {
     if (!selectedIds.length) return;
-    setLoading(true);
     setError(null);
     try {
       if (action === 'tag') {
         const tag = prompt('Enter tag name:');
         if (tag) {
           await complianceService.bulkTagAuditLogs(selectedIds, tag);
+          setSelectedIds([]);
           await fetchLogs();
         }
       } else if (action === 'export') {
-        await complianceService.exportAuditLogs({
-          per_page: 100,
-          ...(filters.action && { action: filters.action }),
-          ...(filters.targetType && { targetType: filters.targetType }),
-          ...(filters.status && { status: filters.status }),
-          ...(filters.classification && { classification: filters.classification }),
-          ...(filters.start && { from: filters.start }),
-          ...(filters.end && { to: filters.end }),
-          ...(filters.query && { search: filters.query }),
-        });
+        // Real download of the selected rows (current page selection).
+        const selected = logs.filter((log) => selectedIds.includes(log.id));
+        downloadCsv(datedFilename('audit-logs-selected'), CSV_COLUMNS, selected);
       }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Bulk action failed');
-    } finally {
-      setLoading(false);
+    } catch (e: any) {
+      setError(e?.response?.data?.message ?? e?.message ?? 'Bulk action failed');
     }
   };
 
   return {
     loading,
+    isRefetching,
+    exporting,
     error,
     logs,
     summary,
-    filters,
-    setFilters,
+    pagination,
     selectedIds,
     setSelectedIds,
     bulkAction,
+    exportCsv,
     refetch: fetchLogs,
   };
 };

@@ -1,78 +1,113 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminApi, type AdminListFilters } from '../services/apiClient';
 import type { AdminEvent } from '../types/admin.types';
+import { normalizePagination, type AdminPagination } from '../utils/pagination';
 
 const errorMessage = (e: unknown, fallback: string): string => {
   const err = e as { response?: { data?: { message?: string } }; message?: string };
   return err?.response?.data?.message ?? err?.message ?? fallback;
 };
 
-export const useEventModeration = () => {
+/** Filters (incl. page/perPage) owned by the page via URL state; previous rows kept while refetching. */
+export const useEventModeration = (filters: AdminListFilters = {}) => {
   const [loading, setLoading] = useState(true);
+  const [isRefetching, setIsRefetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [events, setEvents] = useState<AdminEvent[]>([]);
-  const [total, setTotal] = useState(0);
+  const [pagination, setPagination] = useState<AdminPagination>({
+    total: 0,
+    perPage: filters.perPage ?? 20,
+    currentPage: filters.page ?? 1,
+    lastPage: 1,
+  });
   const [selectedEvent, setSelectedEvent] = useState<AdminEvent | null>(null);
-  const [filters, setFilters] = useState<AdminListFilters>({});
   const [moderationNotes, setModerationNotes] = useState('');
+  const hasDataRef = useRef(false);
+  const requestSeq = useRef(0);
+  const filtersKey = JSON.stringify(filters);
 
   const fetchEvents = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+    const seq = ++requestSeq.current;
+    if (hasDataRef.current) setIsRefetching(true);
     try {
-      const response = await adminApi.listEvents(filters);
-      setEvents(response.data);
-      setTotal(response.total);
+      const parsed = JSON.parse(filtersKey) as AdminListFilters;
+      const response = await adminApi.listEvents(parsed);
+      if (seq !== requestSeq.current) return;
+      setEvents(response.data ?? []);
+      setPagination(normalizePagination(response, { page: parsed.page, perPage: parsed.perPage }));
+      setError(null);
+      hasDataRef.current = true;
     } catch (e) {
+      if (seq !== requestSeq.current) return;
       setError(errorMessage(e, 'Failed to load events'));
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) {
+        setLoading(false);
+        setIsRefetching(false);
+      }
     }
-  }, [filters]);
+  }, [filtersKey]);
 
   useEffect(() => {
     void fetchEvents();
   }, [fetchEvents]);
 
-  const runAction = useCallback(async (action: () => Promise<AdminEvent>) => {
-    setActionError(null);
-    try {
-      const updated = await action();
-      setEvents((prev) => prev.map((ev) => (ev.id === updated.id ? updated : ev)));
-      setSelectedEvent((prev) => (prev?.id === updated.id ? updated : prev));
-      return updated;
-    } catch (e) {
-      setActionError(errorMessage(e, 'Action failed'));
-      throw e;
-    }
-  }, []);
+  const runAction = useCallback(
+    async (action: () => Promise<AdminEvent | { pendingApproval: true; message: string }>) => {
+      setActionError(null);
+      setActionNotice(null);
+      try {
+        const updated = await action();
+        if ('pendingApproval' in updated) {
+          setActionNotice(
+            `${updated.message} A second admin can approve it in Pending Approvals; nothing has changed yet.`,
+          );
+          return updated;
+        }
+        setEvents((prev) => prev.map((ev) => (ev.id === updated.id ? updated : ev)));
+        setSelectedEvent((prev) => (prev?.id === updated.id ? updated : prev));
+        return updated;
+      } catch (e) {
+        setActionError(errorMessage(e, 'Action failed'));
+        throw e;
+      }
+    },
+    [],
+  );
 
+  const approveEvent = useCallback(
+    (id: number, reason?: string) => runAction(() => adminApi.approveEvent(id, reason)),
+    [runAction],
+  );
   const flagEvent = useCallback(
     (id: number, reason: string) => runAction(() => adminApi.flagEvent(id, { reason })),
-    [runAction]
+    [runAction],
   );
   const unflagEvent = useCallback(
     (id: number, reason?: string) => runAction(() => adminApi.unflagEvent(id, reason)),
-    [runAction]
+    [runAction],
   );
   const cancelEvent = useCallback(
     (id: number, reason: string) => runAction(() => adminApi.cancelEvent(id, { reason })),
-    [runAction]
+    [runAction],
   );
 
   return {
     loading,
+    isRefetching,
     error,
     actionError,
+    actionNotice,
     events,
-    total,
+    total: pagination.total,
+    pagination,
     selectedEvent,
-    filters,
-    setFilters,
     moderationNotes,
     setModerationNotes,
     setSelectedEvent,
+    approveEvent,
     flagEvent,
     unflagEvent,
     cancelEvent,

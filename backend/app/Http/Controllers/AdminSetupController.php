@@ -99,6 +99,14 @@ class AdminSetupController extends Controller
             // Postgres even if their cache stores differ.
             $user = Cache::lock(self::BOOTSTRAP_LOCK, 10)->block(3, function () use ($validated) {
                 return DB::transaction(function () use ($validated) {
+                    // First account is the superadmin: only
+                    // superadmins can grant admin access, so a
+                    // plain-admin bootstrap would lock the platform
+                    // out of ever creating another admin.
+                    $superAdminRole = Role::firstOrCreate(
+                        ['name' => 'superadmin'],
+                        ['description' => 'Super Administrator', 'isSystemRole' => true]
+                    );
                     $adminRole = Role::firstOrCreate(
                         ['name' => 'admin'],
                         ['description' => 'Administrator', 'isSystemRole' => true]
@@ -119,7 +127,7 @@ class AdminSetupController extends Controller
                         'status' => 'active',
                     ]));
 
-                    $user->roles()->syncWithoutDetaching([$adminRole->id]);
+                    $user->roles()->syncWithoutDetaching([$adminRole->id, $superAdminRole->id]);
 
                     return $user;
                 });

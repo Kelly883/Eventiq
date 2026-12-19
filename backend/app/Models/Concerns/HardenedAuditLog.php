@@ -102,7 +102,10 @@ trait HardenedAuditLog
      */
     public function scopeVisibleTo($query, ?User $viewer)
     {
-        if ($viewer !== null && $viewer->isSuperAdmin()) {
+        // Superadmins and explicit audit.view_restricted holders
+        // see confidential/restricted rows. The permission alone
+        // grants no admin access — only this visibility.
+        if ($viewer !== null && $viewer->canViewRestrictedAudit()) {
             return $query;
         }
 
@@ -198,15 +201,15 @@ trait HardenedAuditLog
 
     public function scopeSearch($query, string $term)
     {
-        $like = '%'.addcslashes($term, '%_\\').'%';
+        $like = \App\Support\LikeSearch::pattern($term);
 
         return $query->where(function ($q) use ($like) {
-            $q->where('description', 'like', $like)
-                ->orWhere('action', 'like', $like)
-                ->when(self::auditHasTargetNameColumn(), fn ($w) => $w->orWhere('target_name', 'like', $like))
-                ->orWhere('target_id', 'like', $like)
-                ->orWhereHas('user', fn ($u) => $u->where('name', 'like', $like)
-                    ->orWhere('email', 'like', $like));
+            $q->whereRaw(\App\Support\LikeSearch::clause('description'), [$like])
+                ->orWhereRaw(\App\Support\LikeSearch::clause('action'), [$like])
+                ->when(self::auditHasTargetNameColumn(), fn ($w) => $w->orWhereRaw(\App\Support\LikeSearch::clause('target_name'), [$like]))
+                ->orWhereRaw(\App\Support\LikeSearch::clause('target_id'), [$like])
+                ->orWhereHas('user', fn ($u) => $u->whereRaw(\App\Support\LikeSearch::clause('name'), [$like])
+                    ->orWhereRaw(\App\Support\LikeSearch::clause('email'), [$like]));
         });
     }
 

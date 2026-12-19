@@ -8,6 +8,8 @@ use App\Models\PermissionRequest;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use App\Features\Compliance\Services\AuditLogService;
+use App\Models\Role;
 use Illuminate\Validation\Rule;
 
 class PermissionController extends Controller
@@ -22,50 +24,113 @@ class PermissionController extends Controller
         'organizer-access' => 'Requests organizer capabilities for event management',
     ];
 
-    public function __construct()
+    public function __construct(private AuditLogService $auditLogService)
     {
-        // Admin-only access for most methods
+        // Admin-only access for most methods (route middleware)
     }
 
-    public function index()
+    public function index(Request $request)
     {
-        // List all permissions
+        $validated = $request->validate([
+            'limit' => ['nullable', 'integer', 'min:1', 'max:500'],
+        ]);
+
         return response()->json([
-            'data' => Permission::orderBy('name')->get(),
+            'data' => Permission::orderBy('name')->limit($validated['limit'] ?? 500)->get(),
         ]);
     }
 
     public function updateRolePermissions(Request $request, $roleId)
     {
-        $role = \App\Models\Role::findOrFail($roleId);
+        if (! ctype_digit((string) $roleId)) {
+            return response()->json(['message' => 'Role not found.'], 404);
+        }
+        $role = Role::findOrFail($roleId);
 
         $validated = $request->validate([
-            'permissions' => ['required', 'array'],
+            'permissions' => ['required', 'array', 'max:200'],
             'permissions.*' => ['integer', 'exists:permissions,id'],
         ]);
 
+        $actor = $request->user();
+        $permissions = Permission::whereIn('id', $validated['permissions'])->get();
+
+        // Privilege boundary: editing a privileged role's
+        // permissions, or granting audit.view_restricted to any
+        // role, is superadmin-only. A plain admin previously added
+        // audit.view_restricted to their own role and became
+        // 'superadmin' under the old definition.
+        if (($role->isPrivileged() || $permissions->contains('name', 'audit.view_restricted'))
+            && ! $actor->isSuperAdmin()) {
+            return response()->json([
+                'message' => 'Only a superadmin can modify privileged role permissions or grant audit.view_restricted.',
+            ], 403);
+        }
+        // No self-escalation through a role the actor holds.
+        if (! $actor->isSuperAdmin() && $actor->roles()->where('roles.id', $role->id)->exists()) {
+            return response()->json([
+                'message' => 'Cannot modify permissions of a role you hold — requires another admin.',
+            ], 403);
+        }
+
+        $old = $role->permissions()->pluck('permissions.name')->all();
         $role->permissions()->sync($validated['permissions']);
+        $new = $permissions->pluck('name')->all();
+
+        // Permission changes revoke affected users' credentials.
+        foreach ($role->users()->get() as $user) {
+            $user->revokeAllCredentials();
+        }
+
+        $this->auditLogService->log('role_permissions_updated', 'role', $role->id, [
+            'role_name' => $role->name,
+            'old_permissions' => $old,
+            'new_permissions' => $new,
+        ], $actor->id);
 
         return response()->json(['message' => 'Role permissions updated successfully.']);
     }
 
-    public function auditLog()
+    public function auditLog(Request $request)
     {
-        // Get audit log
-        return response()->json(['data' => []]);
+        // Real, visibility-scoped audit rows (was a hardcoded []).
+        $validated = $request->validate([
+            'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $logs = \App\Models\AuditLog::query()
+            ->visibleTo($request->user())
+            ->with('user:id,name')
+            ->orderByDesc('created_at')
+            ->paginate($validated['limit'] ?? 50);
+
+        return response()->json([
+            'data' => $logs->items(),
+            'total' => $logs->total(),
+            'page' => $logs->currentPage(),
+            'limit' => $logs->perPage(),
+        ]);
     }
 
-    public function getPermissionRequests()
+    public function getPermissionRequests(Request $request)
     {
+        $validated = $request->validate([
+            'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
         $requests = PermissionRequest::with(['user:id,name,email', 'permission:id,name'])
             ->latest()
-            ->limit(200)
-            ->get();
+            ->paginate($validated['limit'] ?? 50);
 
-        return response()->json(['data' => $requests]);
+        return response()->json([
+            'data' => $requests->items(),
+            'total' => $requests->total(),
+            'page' => $requests->currentPage(),
+            'limit' => $requests->perPage(),
+        ]);
     }
 
-    public function approvePermissionRequest(PermissionRequest $request)
+    public function approvePermissionRequest(Request $httpRequest, PermissionRequest $request)
     {
         return $this->resolveRequest($request, PermissionRequest::STATUS_APPROVED);
     }
@@ -87,12 +152,47 @@ class PermissionController extends Controller
             ], 409);
         }
 
-        $request->update([
-            'status' => $status,
-            'approvedBy' => auth()->id(),
-            'approvalReason' => $reason,
-            'resolvedAt' => now(),
-        ]);
+        // Maker-checker: nobody approves/rejects their own request.
+        if ((string) $request->userId === (string) auth()->id()) {
+            return response()->json([
+                'message' => 'Cannot resolve your own permission request — requires another admin.',
+            ], 403);
+        }
+
+        DB::transaction(function () use ($request, $status, $reason) {
+            $request->update([
+                'status' => $status,
+                'approvedBy' => auth()->id(),
+                'approvalReason' => $reason,
+                'resolvedAt' => now(),
+            ]);
+
+            if ($status === PermissionRequest::STATUS_APPROVED) {
+                // Actually grant the permission (previously approval
+                // was a no-op status flip). Note: 'admin-access' is
+                // a permission only — it does not make anyone an
+                // admin; admin/superadmin come from roles alone.
+                $user = User::find($request->userId);
+                if ($user && $request->permissionId) {
+                    $user->permissions()->syncWithoutDetaching([$request->permissionId]);
+                    $user->revokeAllCredentials();
+                }
+            }
+        });
+
+        $this->auditLogService->log(
+            $status === PermissionRequest::STATUS_APPROVED
+                ? 'permission_request_approved'
+                : 'permission_request_rejected',
+            'user',
+            $request->userId,
+            [
+                'permission_request_id' => $request->id,
+                'permission_id' => $request->permissionId,
+                'reason' => $reason,
+            ],
+            auth()->id()
+        );
 
         return response()->json([
             'message' => "Permission request {$status}.",

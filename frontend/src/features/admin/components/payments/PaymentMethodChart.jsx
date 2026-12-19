@@ -3,7 +3,7 @@ import React from 'react';
 // Bar visualization of gross by payment method (from report.byMethod),
 // plus the daily chart series as a compact table. No chart lib needed.
 export const PaymentMethodChart = ({ loading, report, chart }) => {
-  if (loading) return <div className="animate-pulse h-32 bg-gray-100 rounded" />;
+  if (loading && !report && !(chart || []).length) return <div className="animate-pulse h-32 bg-gray-100 rounded" />;
   const byMethod = report?.byMethod ?? [];
   const maxGross = Math.max(0, ...byMethod.map((row) => Number(row.gross) || 0));
   return (

@@ -43,6 +43,7 @@ const AdminSettingsPage = lazy(() => import('./features/admin/pages/AdminSetting
 const AdminUserManagementPage = lazy(() => import('./features/admin/pages/AdminUserManagementPage'));
 const AdminEventModerationPage = lazy(() => import('./features/admin/pages/AdminEventModerationPage'));
 const AdminRoleManagementPage = lazy(() => import('./features/roles/pages/AdminRoleManagementPage'));
+const AdminApprovalsPage = lazy(() => import('./features/admin/pages/AdminApprovalsPage'));
 const FraudDetectionDashboardPage = lazy(() => import('./features/fraud/pages/FraudDetectionDashboardPage'));
 const AdminDeliveryDashboardPage = lazy(() => import('./features/ticket-delivery/pages/AdminDeliveryDashboardPage'));
 const AdminAnalyticsPage = lazy(() => import('./features/analytics/pages/AdminAnalyticsPage'));
@@ -481,6 +482,7 @@ function App() {
                 <Route path="users" element={<AdminUserManagementPage />} />
                 <Route path="events" element={<AdminEventModerationPage />} />
                 <Route path="roles" element={<AdminRoleManagementPage />} />
+                <Route path="approvals" element={<AdminApprovalsPage />} />
                 <Route path="fraud/dashboard" element={<FraudDetectionDashboardPage />} />
                 <Route path="delivery/dashboard" element={<AdminDeliveryDashboardPage />} />
                 <Route path="analytics" element={<AdminAnalyticsPage />} />

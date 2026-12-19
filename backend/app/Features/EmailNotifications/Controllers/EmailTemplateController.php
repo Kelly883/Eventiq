@@ -25,6 +25,14 @@ class EmailTemplateController extends Controller
         return new EmailTemplatePolicy();
     }
 
+    /** Bigint id: junk ids are a 404, never a Postgres cast 500. */
+    private function findTemplate(mixed $templateId): ?EmailTemplate
+    {
+        return $templateId !== null && ctype_digit((string) $templateId)
+            ? EmailTemplate::query()->find($templateId)
+            : null;
+    }
+
     private function notFound(): JsonResponse
     {
         return response()->json(['success' => false, 'message' => 'Email template not found.'], 404);
@@ -80,7 +88,7 @@ class EmailTemplateController extends Controller
 
     public function show(Request $request, string $templateId): JsonResponse
     {
-        $template = EmailTemplate::query()->find($templateId);
+        $template = $this->findTemplate($templateId);
         if (! $template) {
             return $this->notFound();
         }
@@ -94,7 +102,7 @@ class EmailTemplateController extends Controller
     /** Sanitized preview for a sandboxed iframe (srcdoc). */
     public function preview(Request $request, string $templateId): JsonResponse
     {
-        $template = EmailTemplate::query()->find($templateId);
+        $template = $this->findTemplate($templateId);
         if (! $template) {
             return $this->notFound();
         }
@@ -144,7 +152,7 @@ class EmailTemplateController extends Controller
 
     public function update(UpdateEmailTemplateRequest $request, string $templateId): JsonResponse
     {
-        $template = EmailTemplate::query()->find($templateId);
+        $template = $this->findTemplate($templateId);
         if (! $template) {
             return $this->notFound();
         }
@@ -183,7 +191,7 @@ class EmailTemplateController extends Controller
     /** PATCH /{id}/toggle-active {is_active?} — flips when omitted. */
     public function toggleActive(Request $request, string $templateId): JsonResponse
     {
-        $template = EmailTemplate::query()->find($templateId);
+        $template = $this->findTemplate($templateId);
         if (! $template) {
             return $this->notFound();
         }
@@ -205,7 +213,7 @@ class EmailTemplateController extends Controller
 
     public function destroy(Request $request, string $templateId): JsonResponse
     {
-        $template = EmailTemplate::query()->find($templateId);
+        $template = $this->findTemplate($templateId);
         if (! $template) {
             return $this->notFound();
         }
@@ -239,7 +247,7 @@ class EmailTemplateController extends Controller
             'idempotency_key' => ['sometimes', 'nullable', 'string', 'max:128'],
             'variables' => ['sometimes', 'nullable', 'array'],
         ]);
-        $template = EmailTemplate::query()->find($templateId ?? $validated['template_id']);
+        $template = $this->findTemplate($templateId ?? $validated['template_id']);
         if (! $template) {
             return $this->notFound();
         }

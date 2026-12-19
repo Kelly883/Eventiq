@@ -23,6 +23,18 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // notifications.email_enabled master switch: cancels every
+        // outgoing mail (queued mailables included — the event
+        // fires in the worker at send time) while disabled.
+        \Illuminate\Support\Facades\Event::listen(
+            \Illuminate\Mail\Events\MessageSending::class,
+            function () {
+                return \App\Features\admin\Support\PlatformSettings::emailEnabled()
+                    ? null
+                    : false;
+            }
+        );
+
         RateLimiter::for('api', function ($request) {
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });

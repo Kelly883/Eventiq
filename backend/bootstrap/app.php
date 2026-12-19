@@ -48,7 +48,17 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->api(append: [
             \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class,
             \Illuminate\Session\Middleware\StartSession::class,
+            // platform.maintenance_mode: 503 for non-admins when on.
+            App\Http\Middleware\MaintenanceMode::class,
         ]);
+
+        // Bearer auth must resolve the user before throttling, or
+        // per-user rate limiters key by IP instead (throttle is in
+        // the framework priority list; custom middleware is not).
+        $middleware->prependToPriorityList(
+            \Illuminate\Routing\Middleware\ThrottleRequests::class,
+            App\Http\Middleware\BearerTokenAuth::class
+        );
 
         $middleware->alias([
             'role' => App\Http\Middleware\CheckRole::class,

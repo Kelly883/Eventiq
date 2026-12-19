@@ -53,16 +53,31 @@ class TicketPurgeTest extends TestCase
         ]);
         $checkIn->save();
 
+        // Maker-checker: purge is pending until a second admin approves.
         $response = $this->actingAs($user, 'sanctum')
             ->postJson("/api/admin/tickets/{$ticket->id}/purge", [
                 'reason' => 'GDPR request',
             ]);
 
-        $response->assertStatus(200)
-            ->assertJson([
-                'success' => true,
-                'check_ins_preserved' => 1,
-            ]);
+        $response->assertStatus(202)
+            ->assertJsonPath('requires_second_approval', true);
+        $this->assertDatabaseHas('tickets', [
+            'id' => $ticket->id,
+            'status' => 'valid',
+            'attendee_email' => 'john@example.com',
+        ]);
+
+        $approvalId = $response->json('approval.id');
+        $this->actingAs($user, 'sanctum')
+            ->postJson("/api/admin/approvals/{$approvalId}/approve")
+            ->assertForbidden();
+
+        $checker = \App\Models\User::factory()->create(['status' => 'active']);
+        $checker->roles()->attach($adminRole);
+        $this->actingAs($checker, 'sanctum')
+            ->postJson("/api/admin/approvals/{$approvalId}/approve")
+            ->assertOk()
+            ->assertJsonPath('result.check_ins_preserved', 1);
 
         $this->assertDatabaseHas('tickets', [
             'id' => $ticket->id,
@@ -140,7 +155,36 @@ class TicketPurgeTest extends TestCase
 
     private function ensureSchema(): void
     {
+        // Maker-checker approvals table (added by the admin-console
+        // hardening migration; hand-built schemas need it too).
+        if (! Schema::hasTable('admin_approval_requests')) {
+            Schema::create('admin_approval_requests', function (Blueprint $table) {
+                $table->uuid('id')->primary();
+                $table->string('type', 50)->index();
+                $table->uuid('requester_id')->index();
+                $table->string('target_type', 50)->nullable();
+                $table->string('target_id')->nullable()->index();
+                $table->json('payload')->nullable();
+                $table->text('reason')->nullable();
+                $table->string('status', 20)->default('pending')->index();
+                $table->uuid('approved_by')->nullable()->index();
+                $table->timestamp('resolved_at')->nullable();
+                $table->timestamp('expires_at')->nullable();
+                $table->timestamps();
+            });
+        }
+
         if (Schema::hasTable('users')) {
+            foreach (['status' => 'active', 'must_change_password' => false] as $col => $default) {
+                if (! Schema::hasColumn('users', $col)) {
+                    Schema::table('users', function (Blueprint $table) use ($col, $default) {
+                        is_bool($default)
+                            ? $table->boolean($col)->default($default)
+                            : $table->string($col)->default($default);
+                    });
+                }
+            }
+
             return;
         }
 
@@ -152,6 +196,8 @@ class TicketPurgeTest extends TestCase
             $table->string('role')->default('attendee');
             $table->unsignedBigInteger('role_id')->nullable();
             $table->boolean('emailVerified')->default(false);
+            $table->string('status')->default('active');
+            $table->boolean('must_change_password')->default(false);
             $table->timestamps();
         });
 

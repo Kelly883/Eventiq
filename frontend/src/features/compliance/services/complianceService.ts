@@ -48,11 +48,21 @@ export const complianceService = {
     return normalizeAuditLog(response.data.data);
   },
 
-  exportAuditLogs: async (params: AuditLogQueryParams = {}): Promise<unknown> => {
+  /**
+   * Real CSV export: GET /admin/compliance/audit-logs/export?format=csv
+   * returns a text/csv attachment. Returns the raw blob response so the
+   * caller can save it with the server-provided filename. If the server
+   * answers JSON instead, downloadBlobResponse surfaces it and the
+   * caller falls back to building CSV from list rows.
+   */
+  exportAuditLogs: async (
+    params: AuditLogQueryParams = {},
+  ): Promise<{ data: Blob; headers: Record<string, string> }> => {
     const response = await api.get('/admin/compliance/audit-logs/export', {
-      params: toParams(params),
+      params: { ...toParams(params), format: 'csv' },
+      responseType: 'blob',
     });
-    return response.data;
+    return response as { data: Blob; headers: Record<string, string> };
   },
 
   bulkTagAuditLogs: async (
@@ -66,11 +76,11 @@ export const complianceService = {
     return response.data;
   },
 
-  getComplianceReports: async (): Promise<unknown[]> => {
-    const response = await api.get<{ reports?: unknown[] }>(
+  getComplianceReports: async (): Promise<any[]> => {
+    const response = await api.get<{ reports?: any[]; data?: any[] }>(
       '/admin/compliance/reports',
     );
-    return response.data?.reports ?? [];
+    return response.data?.reports ?? response.data?.data ?? [];
   },
 
   generateComplianceReport: async (
@@ -84,17 +94,20 @@ export const complianceService = {
     return response.data;
   },
 
-  downloadComplianceReport: async (reportId: string): Promise<unknown> => {
+  downloadComplianceReport: async (
+    reportId: string,
+  ): Promise<{ data: Blob; headers: Record<string, string> }> => {
     const response = await api.get(
-      `/admin/compliance/reports/${reportId}/download`,
+      `/admin/compliance/reports/${encodeURIComponent(reportId)}/download`,
+      { responseType: 'blob' },
     );
-    return response.data;
+    return response as { data: Blob; headers: Record<string, string> };
   },
 
-  getComplianceChecklist: async (): Promise<unknown[]> => {
-    const response = await api.get<{ checklist?: unknown[] }>(
+  getComplianceChecklist: async (): Promise<any[]> => {
+    const response = await api.get<{ checklist?: any[]; data?: any[] }>(
       '/admin/compliance/checklist',
     );
-    return response.data?.checklist ?? [];
+    return response.data?.checklist ?? response.data?.data ?? [];
   },
 };

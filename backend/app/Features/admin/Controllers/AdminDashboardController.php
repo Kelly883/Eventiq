@@ -7,7 +7,9 @@ use App\Features\Checkout\Models\Payment;
 use App\Features\Checkout\Models\Ticket;
 use App\Features\Compliance\Services\AuditLogService;
 use App\Features\Fraud\Models\FraudEvent;
+use App\Features\admin\Support\PlatformSettings;
 use App\Features\Payouts\Models\Payout;
+use App\Features\Refunds\Models\RefundAppeal;
 use App\Models\AuditLog;
 use App\Models\Event;
 use App\Models\User;
@@ -81,32 +83,61 @@ class AdminDashboardController extends Controller
     public function index(Request $request)
     {
         $now = now();
+        $defaultCurrency = PlatformSettings::defaultCurrency();
 
         $analytics = app(SalesAnalyticsService::class);
+        $revenueByCurrency = $analytics->totalsAcrossEvents(
+            $analytics->aggregate(null, $analytics->allTimeRange())
+        );
         $metrics = [
-            // Legacy scalar kept for existing clients; it sums across
-            // currencies. revenue_by_currency is the orders-based,
-            // currency-separated figure (gross/refunds/net).
-            'total_revenue' => (float) Payment::where('status', 'success')->whereNotNull('paid_at')->sum('amount'),
-            'revenue_by_currency' => $analytics->totalsAcrossEvents(
-                $analytics->aggregate(null, $analytics->allTimeRange())
-            ),
+            // Net (gross minus refunds) in the platform default
+            // currency. The old scalar summed successful payments
+            // across currencies with no refund deduction.
+            'total_revenue' => $this->netForCurrency($revenueByCurrency, $defaultCurrency),
+            'revenue_currency' => $defaultCurrency,
+            'revenue_by_currency' => $revenueByCurrency,
             'total_events' => Event::count(),
             'total_users' => User::count(),
-            'total_tickets_sold' => Ticket::count(),
+            // Void/purged/cancelled tickets are not sold tickets.
+            'total_tickets_sold' => Ticket::whereNotIn('status', ['void', 'purged', 'cancelled'])->count(),
             'payments_today' => (int) Payment::whereDate('created_at', $now->toDateString())->count(),
             'events_today' => (int) Event::whereDate('created_at', $now->toDateString())->count(),
             'users_today' => (int) User::whereDate('created_at', $now->toDateString())->count(),
         ];
 
+        // Real pending payouts per currency (was hardcoded 0.0);
+        // scalar is the default-currency figure.
+        $pendingByCurrency = Payout::query()
+            ->whereIn('status', ['pending', 'calculated', 'approved', 'processing'])
+            ->selectRaw('currency, COALESCE(SUM(payout_amount),0) as total, COUNT(*) as count')
+            ->groupBy('currency')
+            ->get()
+            ->mapWithKeys(fn ($row) => [
+                strtoupper((string) ($row->currency ?: $defaultCurrency)) => [
+                    'total' => number_format((float) $row->total, 2, '.', ''),
+                    'count' => (int) $row->count,
+                ],
+            ])
+            ->all();
+
+        // Open disputes: charged-back payments + pending refund
+        // appeals (there is no disputes table; was hardcoded 0).
+        $openDisputes = (int) Payment::where('status', 'charged_back')->count()
+            + (int) (\Illuminate\Support\Facades\Schema::hasTable('refund_appeals')
+                ? RefundAppeal::where('status', 'pending')->count()
+                : 0);
+
         $quickStats = [
-            'pending_payouts' => 0.0,
-            'open_disputes' => 0,
+            'pending_payouts' => (float) ($pendingByCurrency[$defaultCurrency]['total'] ?? 0),
+            'pending_payouts_by_currency' => $pendingByCurrency,
+            'open_disputes' => $openDisputes,
             'active_events' => (int) Event::where('status', 'published')->where('start_datetime', '>=', $now)->count(),
             'completed_events' => (int) Event::where('status', 'published')->where('end_datetime', '<', $now)->count(),
         ];
 
-        $activity = Payment::whereDate('created_at', '>=', $now->subDays(7)->toDateString())
+        // Exact trailing-7-days window (whereDate >= subDays(7)
+        // stretched to ~8 calendar days).
+        $activity = Payment::where('created_at', '>=', $now->copy()->subDays(7))
             ->orderByDesc('created_at')
             ->limit(30)
             ->get()
@@ -115,13 +146,16 @@ class AdminDashboardController extends Controller
                 'type' => 'payment',
                 'status' => $p->status->value ?? $p->status,
                 'amount' => (float) $p->amount,
-                'currency' => $p->currency ?? 'usd',
+                'currency' => $p->currency ?? $defaultCurrency,
                 'user_id' => $p->user_id,
                 'created_at' => $p->created_at->toDateTimeString(),
             ]);
 
         $alerts = [];
-        $recentFailed = Payment::where('status', 'failed')->whereDate('created_at', '>=', $now->subDays(1)->toDateString())->count();
+        // Exact trailing 24 hours, not "since yesterday's date".
+        $recentFailed = Payment::where('status', 'failed')
+            ->where('created_at', '>=', $now->copy()->subDay())
+            ->count();
         if ($recentFailed > 0) {
             $alerts[] = ['type' => 'payment_failures', 'message' => "{$recentFailed} failed payments in the last 24 hours", 'severity' => 'warning'];
         }
@@ -157,26 +191,35 @@ class AdminDashboardController extends Controller
         $periodLength = max(1, $startDate->diffInSeconds($endDate));
         $prevStart = (clone $startDate)->subSeconds($periodLength);
         $prevEnd = (clone $startDate)->subSecond();
+        $defaultCurrency = PlatformSettings::defaultCurrency();
+        $analytics = app(SalesAnalyticsService::class);
 
-        $revenue = fn ($from, $to) => (float) Payment::where('status', 'success')
-            ->whereBetween('created_at', [$from, $to])->sum('amount');
+        // Net revenue (gross minus refunds) per currency; the
+        // scalar is the default currency only, never a
+        // cross-currency sum.
+        $netRevenue = function ($from, $to) use ($analytics, $defaultCurrency) {
+            $totals = $analytics->totalsAcrossEvents($analytics->aggregate(
+                null,
+                $analytics->rangeBetween(
+                    $from->copy()->setTimezone('UTC'),
+                    $to->copy()->addSecond()->setTimezone('UTC')
+                )
+            ));
+
+            return [$this->netForCurrency($totals, $defaultCurrency), $totals];
+        };
+        [$revenue, $revenueByCurrency] = $netRevenue($startDate, $endDate);
+        [$prevRevenue] = $netRevenue($prevStart, $prevEnd);
+
         $eventsCreated = fn ($from, $to) => Event::whereBetween('created_at', [$from, $to])->count();
         $transactions = fn ($from, $to) => Payment::whereBetween('created_at', [$from, $to])->count();
-
         $direction = fn (float $current, float $previous) => $current > $previous ? 'up' : ($current < $previous ? 'down' : 'flat');
-
-        $analytics = app(SalesAnalyticsService::class);
-        $periodRange = $analytics->rangeBetween(
-            $startDate->copy()->setTimezone('UTC'),
-            $endDate->copy()->addSecond()->setTimezone('UTC')
-        );
 
         return response()->json(['data' => [
             'period' => $period,
-            'totalRevenue' => number_format($revenue($startDate, $endDate), 2, '.', ''),
-            'revenue_by_currency' => $analytics->totalsAcrossEvents(
-                $analytics->aggregate(null, $periodRange)
-            ),
+            'totalRevenue' => number_format($revenue, 2, '.', ''),
+            'revenueCurrency' => $defaultCurrency,
+            'revenue_by_currency' => $revenueByCurrency,
             'activeEvents' => (int) Event::where('status', 'published')
                 ->where('end_datetime', '>=', now())->count(),
             'pendingApprovals' => (int) Event::where('status', 'draft')->count()
@@ -185,7 +228,7 @@ class AdminDashboardController extends Controller
                 + (int) FraudEvent::whereIn('status', FraudEvent::BLOCKING_STATUSES)->count(),
             'failedPayouts' => (int) Payout::where('status', 'failed')
                 ->whereBetween('created_at', [$startDate, $endDate])->count(),
-            'revenueTrend' => $direction($revenue($startDate, $endDate), $revenue($prevStart, $prevEnd)),
+            'revenueTrend' => $direction($revenue, $prevRevenue),
             'eventsTrend' => $direction($eventsCreated($startDate, $endDate), $eventsCreated($prevStart, $prevEnd)),
             'transactionsTrend' => $direction($transactions($startDate, $endDate), $transactions($prevStart, $prevEnd)),
         ]]);
@@ -251,9 +294,7 @@ class AdminDashboardController extends Controller
         $query = AuditLog::query()
             ->visibleTo($request->user())
             ->with('user:id,name')
-            ->orderByDesc('created_at')
-            ->offset($offset)
-            ->limit($limit);
+            ->orderByDesc('created_at');
 
         if (!empty($validated['action'])) {
             $query->where('action', $validated['action']);
@@ -264,6 +305,7 @@ class AdminDashboardController extends Controller
         }
 
         $total = (clone $query)->count();
+        $query->offset($offset)->limit($limit);
         $activities = $query->get()->map(fn (AuditLog $log) => [
             'id' => $log->id,
             'action' => $log->action,
@@ -307,7 +349,7 @@ class AdminDashboardController extends Controller
         $offset = $validated['offset'] ?? 0;
         $severityFilter = $validated['severity'] ?? null;
 
-        $alerts = $this->buildAlerts($severityFilter, $limit, $offset);
+        $alerts = $this->buildAlerts($severityFilter, $limit, $offset, $request->user());
 
         $this->auditLogService->log('admin.dashboard.alerts', 'dashboard', 'alerts', ['severity' => $severityFilter], auth()->id());
 
@@ -320,6 +362,18 @@ class AdminDashboardController extends Controller
                 'offset' => $offset,
             ],
         ]);
+    }
+
+    /** Net figure for one currency from totalsAcrossEvents() list rows. */
+    private function netForCurrency(array $totals, string $currency): float
+    {
+        foreach ($totals as $row) {
+            if (strtoupper((string) ($row['currency'] ?? '')) === $currency) {
+                return (float) ($row['net'] ?? 0);
+            }
+        }
+
+        return 0.0;
     }
 
     private function resolvePeriod(string $period): array
@@ -337,19 +391,34 @@ class AdminDashboardController extends Controller
 
     private function computeMetrics(Carbon $start, Carbon $end): array
     {
-        $revenue = (float) Payment::where('status', 'success')
-            ->whereBetween('created_at', [$start, $end])
-            ->sum('amount');
+        $defaultCurrency = PlatformSettings::defaultCurrency();
+        $analytics = app(SalesAnalyticsService::class);
+        $revenueByCurrency = $analytics->totalsAcrossEvents($analytics->aggregate(
+            null,
+            $analytics->rangeBetween(
+                $start->copy()->setTimezone('UTC'),
+                $end->copy()->addSecond()->setTimezone('UTC')
+            )
+        ));
+        // Net of refunds, default currency (was gross successful
+        // payments summed across currencies).
+        $revenue = $this->netForCurrency($revenueByCurrency, $defaultCurrency);
 
-        $eventsQuery = Event::whereBetween('created_at', [$start, $end])->whereNull('deleted_at');
-        $eventsCreated = $eventsQuery->count();
-
+        $eventsCreated = Event::whereBetween('created_at', [$start, $end])->whereNull('deleted_at')->count();
         $usersRegistered = User::whereBetween('created_at', [$start, $end])->count();
-        $ticketsSold = Ticket::whereBetween('created_at', [$start, $end])->count();
+        $ticketsSold = Ticket::whereBetween('created_at', [$start, $end])
+            ->whereNotIn('status', ['void', 'purged', 'cancelled'])
+            ->count();
 
-        $completedPayouts = Payout::where('status', Payout::STATUS_COMPLETED)
+        $completedPayoutsByCurrency = Payout::where('status', Payout::STATUS_COMPLETED)
             ->whereBetween('created_at', [$start, $end])
-            ->sum('payout_amount');
+            ->selectRaw('currency, COALESCE(SUM(payout_amount),0) as total')
+            ->groupBy('currency')
+            ->get()
+            ->mapWithKeys(fn ($row) => [
+                strtoupper((string) ($row->currency ?: $defaultCurrency)) => number_format((float) $row->total, 2, '.', ''),
+            ])
+            ->all();
 
         $failedPayouts = Payout::where('status', Payout::STATUS_FAILED)
             ->whereBetween('created_at', [$start, $end])
@@ -359,21 +428,15 @@ class AdminDashboardController extends Controller
             ->whereBetween('created_at', [$start, $end])
             ->count();
 
-        $analytics = app(SalesAnalyticsService::class);
-
         return [
             'revenue' => $revenue,
-            'revenue_by_currency' => $analytics->totalsAcrossEvents($analytics->aggregate(
-                null,
-                $analytics->rangeBetween(
-                    $start->copy()->setTimezone('UTC'),
-                    $end->copy()->addSecond()->setTimezone('UTC')
-                )
-            )),
+            'revenueCurrency' => $defaultCurrency,
+            'revenue_by_currency' => $revenueByCurrency,
             'eventsCreated' => (int) $eventsCreated,
             'usersRegistered' => (int) $usersRegistered,
             'ticketsSold' => (int) $ticketsSold,
-            'completedPayouts' => (float) $completedPayouts,
+            'completedPayouts' => (float) ($completedPayoutsByCurrency[$defaultCurrency] ?? 0),
+            'completedPayoutsByCurrency' => $completedPayoutsByCurrency,
             'failedPayouts' => (int) $failedPayouts,
             'failedPayments' => (int) $failedPayments,
         ];
@@ -413,7 +476,7 @@ class AdminDashboardController extends Controller
         ];
     }
 
-    private function buildAlerts(?string $severityFilter, int $limit, int $offset): array
+    private function buildAlerts(?string $severityFilter, int $limit, int $offset, $viewer = null): array
     {
         $sql = "
             SELECT 
@@ -439,7 +502,7 @@ class AdminDashboardController extends Controller
                 error_message
             FROM (
                 SELECT 
-                    id,
+                    CAST(id AS TEXT) as id,
                     'fraud' as type,
                     CASE risk_level WHEN 'high' THEN 'critical' WHEN 'medium' THEN 'warning' ELSE 'info' END as severity,
                     created_at,
@@ -465,7 +528,7 @@ class AdminDashboardController extends Controller
                 UNION ALL
                 
                 SELECT 
-                    id,
+                    CAST(id AS TEXT) as id,
                     'payout_failure' as type,
                     'critical' as severity,
                     created_at,
@@ -477,7 +540,7 @@ class AdminDashboardController extends Controller
                     currency,
                     failure_reason,
                     retry_count,
-                    organizer_id,
+                    CAST(organizer_id AS TEXT) as organizer_id,
                     NULL as action,
                     NULL as target_type,
                     NULL as target_id,
@@ -491,7 +554,7 @@ class AdminDashboardController extends Controller
                 UNION ALL
                 
                 SELECT 
-                    id,
+                    CAST(id AS TEXT) as id,
                     'audit_failure' as type,
                     CASE status WHEN 'failure' THEN 'critical' WHEN 'warning' THEN 'warning' ELSE 'info' END as severity,
                     created_at,
@@ -506,18 +569,21 @@ class AdminDashboardController extends Controller
                     NULL as organizer_id,
                     action,
                     target_type,
-                    target_id,
+                    CAST(target_id AS TEXT) as target_id,
                     error_code,
-                    user_id,
+                    CAST(user_id AS TEXT) as user_id,
                     description,
                     error_message
                 FROM audit_logs
                 WHERE status IN ('failure', 'warning')
                   AND deleted_at IS NULL
+                  AND (? = 1 OR compliance_classification IN ('public', 'internal'))
             ) as alerts
         ";
 
-        $bindings = [];
+        // Restricted/confidential audit failures only surface to
+        // viewers allowed to see those rows (visibleTo parity).
+        $bindings = [($viewer && $viewer->canViewRestrictedAudit()) ? 1 : 0];
 
         if ($severityFilter) {
             $sql .= " WHERE severity = ?";
@@ -605,10 +671,11 @@ class AdminDashboardController extends Controller
                 SELECT 1 FROM payouts WHERE status = 'failed'
                 UNION ALL
                 SELECT 1 FROM audit_logs WHERE status IN ('failure', 'warning') AND deleted_at IS NULL
+                  AND (? = 1 OR compliance_classification IN ('public', 'internal'))
             ) as count_alerts
         ";
 
-        $countBindings = [];
+        $countBindings = [($viewer && $viewer->canViewRestrictedAudit()) ? 1 : 0];
         if ($severityFilter) {
             // Re-run the count with the same severity filter logic
             $countSql = "
@@ -631,6 +698,7 @@ class AdminDashboardController extends Controller
                     FROM audit_logs
                     WHERE status IN ('failure', 'warning')
                       AND deleted_at IS NULL
+                      AND (? = 1 OR compliance_classification IN ('public', 'internal'))
                 ) as count_alerts
                 WHERE severity = ?
             ";

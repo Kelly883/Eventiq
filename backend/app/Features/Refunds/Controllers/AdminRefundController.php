@@ -42,11 +42,12 @@ class AdminRefundController extends Controller
         if (! empty($validated['search'])) {
             $search = $validated['search'];
             $query->where(function ($q) use ($search) {
-                $q->where('reference_number', 'LIKE', "%{$search}%")
-                    ->orWhere('guest_email', 'LIKE', "%{$search}%")
+                $like = \App\Support\LikeSearch::pattern($search);
+                $q->whereRaw(\App\Support\LikeSearch::clause('reference_number'), [$like])
+                    ->orWhereRaw(\App\Support\LikeSearch::clause('guest_email'), [$like])
                     ->orWhereHas('user', fn ($u) => $u
-                        ->where('name', 'LIKE', "%{$search}%")
-                        ->orWhere('email', 'LIKE', "%{$search}%"));
+                        ->whereRaw(\App\Support\LikeSearch::clause('name'), [$like])
+                        ->orWhereRaw(\App\Support\LikeSearch::clause('email'), [$like]));
                 if (\Illuminate\Support\Str::isUuid($search)) {
                     $q->orWhere('id', $search)->orWhere('ticket_id', $search);
                 }

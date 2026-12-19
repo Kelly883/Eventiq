@@ -3,6 +3,7 @@
 namespace App\Features\Compliance\Services;
 
 use App\Support\AuditSanitizer;
+use App\Support\CsvCell;
 use Illuminate\Support\Facades\DB;
 
 class ExportService
@@ -96,13 +97,9 @@ class ExportService
 
     private function escapeCsvValue(mixed $value): string
     {
-        $string = (string) $value;
-
-        if (str_contains($string, ',') || str_contains($string, '"') || str_contains($string, "\n")) {
-            return '"' . str_replace('"', '""', $string) . '"';
-        }
-
-        return $string;
+        // RFC 4180 quoting + spreadsheet formula-injection guard
+        // (target_name is attacker-controlled via event/user names).
+        return CsvCell::encode($value);
     }
 
     public function streamExport($query, string $format): \Symfony\Component\HttpFoundation\StreamedResponse

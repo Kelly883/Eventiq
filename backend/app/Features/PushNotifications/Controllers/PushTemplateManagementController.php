@@ -15,6 +15,7 @@ use App\Http\Controllers\Controller;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Cache;
 
 class PushTemplateManagementController extends Controller
@@ -76,7 +77,7 @@ class PushTemplateManagementController extends Controller
 
     public function show(Request $request, string $templateId): JsonResponse
     {
-        $template = PushNotificationTemplate::find($templateId);
+        $template = $this->findTemplate($templateId);
         if (! $template) {
             return response()->json(['success' => false, 'message' => 'Push template not found.'], 404);
         }
@@ -110,7 +111,7 @@ class PushTemplateManagementController extends Controller
 
     public function update(UpdatePushTemplateRequest $request, string $templateId): JsonResponse
     {
-        $template = PushNotificationTemplate::find($templateId);
+        $template = $this->findTemplate($templateId);
         if (! $template) {
             return response()->json(['success' => false, 'message' => 'Push template not found.'], 404);
         }
@@ -136,7 +137,7 @@ class PushTemplateManagementController extends Controller
     /** PATCH /{id}/toggle-active {is_active?|isActive?} — flips when omitted. */
     public function toggleActive(Request $request, string $templateId): JsonResponse
     {
-        $template = PushNotificationTemplate::find($templateId);
+        $template = $this->findTemplate($templateId);
         if (! $template) {
             return response()->json(['success' => false, 'message' => 'Push template not found.'], 404);
         }
@@ -158,7 +159,7 @@ class PushTemplateManagementController extends Controller
 
     public function destroy(Request $request, string $templateId)
     {
-        $template = PushNotificationTemplate::find($templateId);
+        $template = $this->findTemplate($templateId);
         if (! $template) {
             return response()->json(['success' => false, 'message' => 'Push template not found.'], 404);
         }
@@ -205,7 +206,7 @@ class PushTemplateManagementController extends Controller
         $template = null;
         $resolvedId = $templateId ?? ($validated['template_id'] ?? null);
         if ($resolvedId) {
-            $template = PushNotificationTemplate::find($resolvedId);
+            $template = $this->findTemplate($resolvedId);
             if (! $template) {
                 return response()->json(['success' => false, 'message' => 'Push template not found.'], 404);
             }
@@ -256,5 +257,13 @@ class PushTemplateManagementController extends Controller
             'message' => 'Test notifications queued for '.$deviceCount.' device(s).',
             'data' => ['status' => 'queued', 'devices' => $deviceCount, 'title' => $title, 'body' => $body],
         ], 202);
+    }
+
+    /** UUID id: junk ids are a 404, never a Postgres cast 500. */
+    private function findTemplate(mixed $templateId): ?PushNotificationTemplate
+    {
+        return $templateId !== null && Str::isUuid((string) $templateId)
+            ? PushNotificationTemplate::find($templateId)
+            : null;
     }
 }

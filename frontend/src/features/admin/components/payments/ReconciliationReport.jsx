@@ -1,7 +1,7 @@
 import React from 'react';
 
 export const ReconciliationReport = ({ loading, report }) => {
-  if (loading) return <div className="animate-pulse h-20 bg-gray-100 rounded" />;
+  if (loading && !report) return <div className="animate-pulse h-20 bg-gray-100 rounded" />;
   const byStatus = report?.byStatus ?? {};
   const statuses = Object.entries(byStatus);
   return (

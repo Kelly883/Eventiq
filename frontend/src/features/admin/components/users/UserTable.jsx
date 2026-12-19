@@ -3,7 +3,7 @@ import { RoleBadge } from '../common/RoleBadge';
 import { StatusBadge } from '../common/StatusBadge';
 
 export const UserTable = ({ loading, users, onRowClick }) => {
-  if (loading) return <div className="animate-pulse h-48 bg-gray-100 rounded" />;
+  if (loading && !(users || []).length) return <div className="animate-pulse h-48 bg-gray-100 rounded" />;
   return (
     <table className="w-full text-sm">
       <thead>

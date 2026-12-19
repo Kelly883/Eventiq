@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { NavLink, Outlet, useLocation, Link, useNavigate } from 'react-router-dom';
 import { useAuthContext } from '../../auth/context/AuthContext';
-import { getUserRoles } from '../../../lib/authRoles';
+import { isAdminUser } from '../../../lib/authRoles';
 import NotificationBell from '../../notifications/components/NotificationBell';
 
 const adminNavItems = [
@@ -10,6 +10,7 @@ const adminNavItems = [
   { to: '/admin/events', label: 'Events', icon: '📅', description: 'Platform event moderation and management', group: 'management' },
   { to: '/admin/payments', label: 'Payments', icon: '💳', description: 'Payment reconciliation', group: 'management' },
   { to: '/admin/roles', label: 'Roles', icon: '🛡️', description: 'Manage admin roles and permissions', group: 'management' },
+  { to: '/admin/approvals', label: 'Pending Approvals', icon: '✅', description: 'Second-admin approval for role and access requests', group: 'management' },
   { to: '/admin/fraud/dashboard', label: 'Fraud Detection', icon: '🕵️', description: 'Monitor flagged transactions', group: 'management' },
   { to: '/admin/delivery/dashboard', label: 'Delivery', icon: '📦', description: 'Ticket delivery management', group: 'management' },
   { to: '/admin/analytics', label: 'Analytics', icon: '📈', description: 'Platform-wide analytics', group: 'management' },
@@ -48,7 +49,7 @@ const AdminLayout = () => {
   const navigate = useNavigate();
   const { user, sessionExpired } = useAuthContext();
 
-  const isAdmin = getUserRoles(user).includes('admin');
+  const isAdmin = isAdminUser(user);
 
   if (!isAdmin) {
     return (
@@ -104,7 +105,7 @@ const AdminLayout = () => {
   // away from admin-only pages immediately — not just on next navigation.
   useEffect(() => {
     const handleRoleChange = () => {
-      const isAdmin = getUserRoles(user).includes('admin');
+      const isAdmin = isAdminUser(user);
       if (!isAdmin) {
         navigate('/access-denied', { replace: true, state: { deniedByRole: 'admin', attemptedPath: location.pathname, message: 'Your administrator access has been revoked.', messageType: 'warning' } });
       }

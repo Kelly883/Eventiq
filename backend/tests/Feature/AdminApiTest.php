@@ -40,7 +40,7 @@ class AdminApiTest extends TestCase
 
     private function asAdmin()
     {
-        return $this->withHeader('Authorization', 'Bearer '.$this->adminToken);
+        return $this->actingAs($this->admin, 'sanctum');
     }
 
     // ── Users ──────────────────────────────────────────────────────────
@@ -158,10 +158,22 @@ class AdminApiTest extends TestCase
             ->assertJsonPath('data.lastModifiedBy', $this->admin->id);
         $this->assertDatabaseHas('audit_logs', ['action' => 'admin_setting_changed']);
 
-        // Wrong type for a number setting -> 422
+        // Wrong type / out-of-range for a number setting -> 422
         $this->asAdmin()->putJson('/api/admin/settings/payments.platform_commission_percentage', ['settingValue' => 'lots'])
             ->assertStatus(422);
-        $this->asAdmin()->putJson('/api/admin/settings/payments.platform_commission_percentage', ['settingValue' => 12.5])
+        $this->asAdmin()->putJson('/api/admin/settings/payments.platform_commission_percentage', ['settingValue' => -1000])
+            ->assertStatus(422);
+        // Commission change is destructive: maker-checker (202),
+        // applied only after a second admin approves.
+        $pending = $this->asAdmin()->putJson('/api/admin/settings/payments.platform_commission_percentage', ['settingValue' => 12.5])
+            ->assertStatus(202)
+            ->assertJsonPath('requires_second_approval', true)
+            ->assertJsonPath('data.settingValue', 10);
+        $checker = User::factory()->create(['role' => 'admin', 'status' => 'active']);
+        $this->actingAs($checker, 'sanctum')
+            ->postJson('/api/admin/approvals/'.$pending->json('approval.id').'/approve')
+            ->assertOk();
+        $this->asAdmin()->getJson('/api/admin/settings/payments.platform_commission_percentage')
             ->assertOk()->assertJsonPath('data.settingValue', 12.5);
 
         // Non-editable setting -> 422
@@ -257,7 +269,13 @@ class AdminApiTest extends TestCase
             'end_datetime' => now()->addDays(2),
         ]);
         Event::factory()->create(['status' => 'draft']);
-        Payment::factory()->create(['status' => 'success', 'amount' => 9999]);
+        $order = Order::factory()->create([
+            'event_id' => Event::factory()->create(['status' => 'published'])->id,
+            'status' => 'completed',
+            'total_amount' => 9999,
+            'currency' => 'NGN',
+        ]);
+        Payment::factory()->create(['status' => 'success', 'amount' => 9999, 'order_id' => $order->id]);
 
         $this->asAdmin()->getJson('/api/admin/dashboard/metrics?period=30d')
             ->assertOk()
@@ -274,7 +292,13 @@ class AdminApiTest extends TestCase
     {
         app(AuditLogService::class)->log('user_suspended', 'user', $this->admin->id, ['reason' => 'test'], $this->admin->id);
 
+        // user_suspended is confidential: hidden from a plain admin,
+        // visible to a superadmin (fail-closed classification).
         $this->asAdmin()->getJson('/api/admin/audit-logs?action=user_suspended')
+            ->assertOk()->assertJsonPath('total', 0);
+
+        $superAdmin = User::factory()->create(['role' => 'superadmin', 'status' => 'active']);
+        $this->actingAs($superAdmin, 'sanctum')->getJson('/api/admin/audit-logs?action=user_suspended')
             ->assertOk()
             ->assertJsonStructure(['data', 'currentPage', 'total'])
             ->assertJsonPath('data.0.action', 'user_suspended')

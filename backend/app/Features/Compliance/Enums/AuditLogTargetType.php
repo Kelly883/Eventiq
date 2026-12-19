@@ -23,6 +23,8 @@ enum AuditLogTargetType: string
     case ORGANIZER = 'organizer';
     case ORGANIZER_PAYOUT_METHOD = 'organizer_payout_method';
     case TICKET_INVENTORY = 'ticket_inventory';
+    case ROLE = 'role';
+    case ADMIN_APPROVAL = 'admin_approval';
 
     public static function normalize(string $targetType): ?self
     {

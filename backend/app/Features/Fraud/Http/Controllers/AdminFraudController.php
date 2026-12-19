@@ -62,17 +62,17 @@ class AdminFraudController extends Controller
 
         if (! empty($validated['search'])) {
             $search = trim($validated['search']);
-            $like = '%' . mb_strtolower($search) . '%';
+            $like = \App\Support\LikeSearch::pattern(mb_strtolower($search));
             $query->where(function ($q) use ($search, $like) {
                 // Case-insensitive substring match portable across PG/SQLite.
-                $q->whereRaw('LOWER(payment_intent_id) LIKE ?', [$like])
-                    ->orWhereRaw('LOWER(user_email) LIKE ?', [$like])
+                $q->whereRaw("LOWER(payment_intent_id) LIKE ? ESCAPE '!'", [$like])
+                    ->orWhereRaw("LOWER(user_email) LIKE ? ESCAPE '!'", [$like])
                     ->orWhereHas('user', function ($u) use ($like) {
-                        $u->whereRaw('LOWER(email) LIKE ?', [$like])
-                            ->orWhereRaw('LOWER(name) LIKE ?', [$like]);
+                        $u->whereRaw("LOWER(email) LIKE ? ESCAPE '!'", [$like])
+                            ->orWhereRaw("LOWER(name) LIKE ? ESCAPE '!'", [$like]);
                     })
                     ->orWhereHas('order', function ($o) use ($like) {
-                        $o->whereRaw('LOWER(payment_intent_id) LIKE ?', [$like]);
+                        $o->whereRaw("LOWER(payment_intent_id) LIKE ? ESCAPE '!'", [$like]);
                     });
                 if (Str::isUuid($search)) {
                     $q->orWhere('order_id', $search)->orWhere('id', $search);

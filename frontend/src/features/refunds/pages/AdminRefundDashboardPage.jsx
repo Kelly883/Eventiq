@@ -8,22 +8,35 @@ import { formatRefundReason } from '../utils/statusFormatter';
 import RefundStatusBadge from '../components/RefundStatusBadge';
 import RefundFilterBar from '../components/RefundFilterBar';
 import RefundTable from '../components/RefundTable';
+import { ConfirmDialog } from '../../admin/components/common/ConfirmDialog';
+import { PaginationControls } from '../../admin/components/common/PaginationControls';
+import { useUrlListState } from '../../admin/hooks/useUrlListState';
+import { normalizePagination } from '../../admin/utils/pagination';
 
 const AdminRefundDashboardPage = () => {
   const { loading: authLoading, checkAdminAccess } = useAuthContext();
   const isAdmin = checkAdminAccess();
-  const [filters, setFilters] = useState({ status: '', eventId: '', search: '' });
+  const { values: filters, setValues, setPage, setPerPage } = useUrlListState({
+    page: 1,
+    perPage: 20,
+    status: '',
+    eventId: '',
+    search: '',
+  });
   const [selected, setSelected] = useState(null);
   const filterErrors = validateAdminRefundFilters(filters);
   const filtersValid = Object.keys(filterErrors).length === 0;
-  const [page, setPage] = useState(1);
   const [adminNotes, setAdminNotes] = useState('');
+  const [pendingAction, setPendingAction] = useState(null); // {kind, refund}
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
 
-  const { refunds, meta, loading, error, actingId, refetch, approve, reject, retry } = useRefunds({
+  const { refunds, meta, loading, isRefetching, error, actingId, refetch, approve, reject, retry } = useRefunds({
     status: filters.status,
     eventId: filters.eventId,
     search: filters.search,
-    page,
+    page: filters.page,
+    perPage: filters.perPage,
     enabled: isAdmin && !authLoading && filtersValid,
   });
 
@@ -53,14 +66,56 @@ const AdminRefundDashboardPage = () => {
     };
   }, [refunds]);
 
-  const run = async (label, fn) => {
+  const confirmAction = async (reason) => {
+    if (!pendingAction) return;
+    const { kind, refund } = pendingAction;
+    const notes = reason || adminNotes;
+    setActionBusy(true);
+    setActionError('');
     try {
-      await fn();
-      showToast('Success', label, 'success');
+      if (kind === 'approve') await approve(refund.refundRequestId, { adminNotes: notes });
+      else if (kind === 'reject') await reject(refund.refundRequestId, { adminNotes: notes });
+      else await retry(refund.refundRequestId);
+      showToast(
+        'Success',
+        kind === 'approve' ? 'Refund approved.' : kind === 'reject' ? 'Refund rejected.' : 'Refund processing retried.',
+        'success',
+      );
       setAdminNotes('');
+      setPendingAction(null);
     } catch (err) {
-      showToast('Error', refundApiError(err, 'Failed to update refund status.'), 'error');
+      setActionError(refundApiError(err, 'Failed to update refund status.'));
+    } finally {
+      setActionBusy(false);
     }
+  };
+
+  const actionCopy = () => {
+    if (!pendingAction) return {};
+    const { kind, refund } = pendingAction;
+    const amount = refund.formattedRefundAmount || `${refund.currency ?? 'NGN'} ${refund.refundAmount}`;
+    const who = refund.user?.name ?? refund.userName ?? refund.user?.email ?? refund.guestEmail ?? 'the buyer';
+    if (kind === 'approve') {
+      return {
+        title: `Approve refund of ${amount}?`,
+        description: `This approves the refund to ${who} and starts payout processing to the original payment method. Money movement cannot be undone from this console.`,
+        confirmLabel: 'Approve refund',
+      };
+    }
+    if (kind === 'reject') {
+      return {
+        title: `Reject refund of ${amount}?`,
+        description: `This rejects ${who}'s refund request. They may appeal. The reason is sent with the decision and recorded in the audit log.`,
+        confirmLabel: 'Reject refund',
+        destructive: true,
+        requireReason: true,
+      };
+    }
+    return {
+      title: `Retry refund of ${amount}?`,
+      description: `This re-attempts processing the failed refund to ${who} through the payment gateway.`,
+      confirmLabel: 'Retry refund',
+    };
   };
 
   if (authLoading) return <LoadingSpinner message="Loading admin refund dashboard..." />;
@@ -68,7 +123,10 @@ const AdminRefundDashboardPage = () => {
     return <div className="p-6 text-center"><h3>Access Denied - Only administrators can view the refund dashboard</h3></div>;
   }
 
-  const lastPage = meta?.last_page ?? 1;
+  const pagination = normalizePagination(
+    { meta },
+    { page: filters.page, perPage: filters.perPage },
+  );
 
   return (
     <div className="mx-auto max-w-7xl p-6">
@@ -101,7 +159,10 @@ const AdminRefundDashboardPage = () => {
       <RefundFilterBar
         filters={filters}
         errors={filterErrors}
-        setFilters={(next) => { setFilters(next); setPage(1); }}
+        setFilters={(next) => {
+          const { page: _page, perPage: _perPage, ...rest } = next;
+          setValues(rest, { replace: rest.search !== filters.search });
+        }}
       />
       {!filtersValid && (
         <p className="mb-4 text-sm text-red-600" role="alert">
@@ -119,9 +180,9 @@ const AdminRefundDashboardPage = () => {
           className="w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
       </div>
 
-      {loading ? (
+      {loading && refunds.length === 0 ? (
         <LoadingSpinner message="Loading refund requests..." />
-      ) : error ? (
+      ) : error && refunds.length === 0 ? (
         <div className="rounded-lg border border-red-200 bg-red-50 p-5" role="alert">
           <p className="text-sm font-medium text-red-800">{error}</p>
           <button type="button" onClick={refetch}
@@ -131,13 +192,18 @@ const AdminRefundDashboardPage = () => {
         </div>
       ) : (
         <>
+          {error && (
+            <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">
+              Couldn't refresh refunds ({error}). Showing the last loaded page.
+            </div>
+          )}
           <RefundTable
             refunds={refunds}
             actingId={actingId}
             onView={viewRefund}
-            onApprove={(r) => run('Refund approved.', () => approve(r.refundRequestId, { adminNotes }))}
-            onReject={(r) => run('Refund rejected.', () => reject(r.refundRequestId, { adminNotes }))}
-            onRetry={(r) => run('Refund processing retried.', () => retry(r.refundRequestId))}
+            onApprove={(r) => { setActionError(''); setPendingAction({ kind: 'approve', refund: r }); }}
+            onReject={(r) => { setActionError(''); setPendingAction({ kind: 'reject', refund: r }); }}
+            onRetry={(r) => { setActionError(''); setPendingAction({ kind: 'retry', refund: r }); }}
           />
           {selected && (
             <section aria-label="Refund detail" className="mt-4 rounded-lg border border-slate-200 p-5">
@@ -176,19 +242,28 @@ const AdminRefundDashboardPage = () => {
               </dl>
             </section>
           )}
-          {lastPage > 1 && (
-            <div className="mt-4 flex items-center justify-between text-sm text-slate-600">
-              <span>Page {meta?.current_page ?? page} of {lastPage}</span>
-              <div className="flex gap-2">
-                <button type="button" disabled={page <= 1 || loading} onClick={() => setPage((p) => p - 1)}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 font-medium disabled:opacity-50">Previous</button>
-                <button type="button" disabled={page >= lastPage || loading} onClick={() => setPage((p) => p + 1)}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 font-medium disabled:opacity-50">Next</button>
-              </div>
-            </div>
-          )}
+          <PaginationControls
+            page={pagination.currentPage}
+            lastPage={pagination.lastPage}
+            perPage={pagination.perPage}
+            total={pagination.total}
+            disabled={isRefetching}
+            onPageChange={setPage}
+            onPerPageChange={setPerPage}
+            label="Refunds pagination"
+          />
         </>
       )}
+      <ConfirmDialog
+        open={Boolean(pendingAction)}
+        {...actionCopy()}
+        reasonLabel="Admin notes / reason (sent with the decision, recorded in the audit log)"
+        initialReason={adminNotes}
+        busy={actionBusy}
+        error={actionError}
+        onConfirm={confirmAction}
+        onCancel={() => setPendingAction(null)}
+      />
     </div>
   );
 };

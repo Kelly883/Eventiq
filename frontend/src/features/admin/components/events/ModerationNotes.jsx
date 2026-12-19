@@ -1,7 +1,6 @@
 import React from 'react';
 
-export const ModerationNotes = ({ loading, notes, onChange }) => {
-  if (loading) return <div className="animate-pulse h-32 bg-gray-100 rounded" />;
+export const ModerationNotes = ({ notes, onChange }) => {
   return (
     <div className="p-4 border rounded mt-4">
       <div className="text-sm font-semibold text-gray-900">Moderation Notes</div>

@@ -134,10 +134,26 @@ class SettlementPolicy extends Model
         return Money::compare(Money::normalize($amount), (string) $this->auto_approve_threshold) <= 0;
     }
 
+    /**
+     * Effective commission %: the policy's own rate when set, else
+     * the admin-managed platform setting
+     * (payments.platform_commission_percentage). The column is
+     * NOT NULL DEFAULT 0, so 0 is the "unset" sentinel — a policy
+     * left at 0 inherits the platform rate the admin console sets.
+     */
+    public function effectiveCommissionPercentage(): float
+    {
+        $own = (float) ($this->platform_commission_percentage ?? 0);
+
+        return $own > 0
+            ? $own
+            : \App\Features\admin\Support\PlatformSettings::commissionPercentage();
+    }
+
     /** Decimal-string platform fee, rounded half-up to 2dp. */
     public function calculatePlatformFee(string|int|float $amount): string
     {
-        return Money::percent(Money::normalize($amount), $this->platform_commission_percentage ?? 0);
+        return Money::percent(Money::normalize($amount), $this->effectiveCommissionPercentage());
     }
 
     public function meetsMinimumPayout(string|int|float $amount): bool
@@ -150,7 +166,7 @@ class SettlementPolicy extends Model
         return [
             'settlement_policy_id' => $this->id,
             'organizer_tier' => $this->organizer_tier,
-            'platform_commission_percentage' => (string) $this->platform_commission_percentage,
+            'platform_commission_percentage' => (string) $this->effectiveCommissionPercentage(),
             'processing_fee_percentage' => (string) $this->processing_fee_percentage,
             'tax_withholding_percentage' => $this->tax_withholding_percentage !== null
                 ? (string) $this->tax_withholding_percentage : null,

@@ -88,7 +88,20 @@ export type AuditLogAction =
   | 'payout_method.deleted'
   | 'compliance.audit_logs.viewed'
   | 'inventory.adjust'
-  | 'inventory.adjust_window';
+  | 'inventory.adjust_window'
+  | 'admin_approval_requested'
+  | 'admin_approval_approved'
+  | 'admin_approval_rejected'
+  | 'role_created'
+  | 'role_updated'
+  | 'role_deleted'
+  | 'role_permissions_updated'
+  | 'permission_request_approved'
+  | 'permission_request_rejected'
+  | 'admin_users_viewed'
+  | 'admin_user_viewed'
+  | 'admin_tickets_viewed'
+  | 'admin_ticket_viewed';
 
 export type AuditLogTargetType =
   | 'user'
@@ -109,7 +122,9 @@ export type AuditLogTargetType =
   | 'language_preference'
   | 'organizer'
   | 'organizer_payout_method'
-  | 'ticket_inventory';
+  | 'ticket_inventory'
+  | 'role'
+  | 'admin_approval';
 
 export type AuditLogStatus =
   | 'success'
@@ -192,6 +207,19 @@ export const AUDIT_LOG_ACTIONS: readonly AuditLogAction[] = [
   'compliance.audit_logs.viewed',
   'inventory.adjust',
   'inventory.adjust_window',
+  'admin_approval_requested',
+  'admin_approval_approved',
+  'admin_approval_rejected',
+  'role_created',
+  'role_updated',
+  'role_deleted',
+  'role_permissions_updated',
+  'permission_request_approved',
+  'permission_request_rejected',
+  'admin_users_viewed',
+  'admin_user_viewed',
+  'admin_tickets_viewed',
+  'admin_ticket_viewed',
 ];
 
 export const AUDIT_LOG_TARGET_TYPES: readonly AuditLogTargetType[] = [
@@ -214,6 +242,8 @@ export const AUDIT_LOG_TARGET_TYPES: readonly AuditLogTargetType[] = [
   'organizer',
   'organizer_payout_method',
   'ticket_inventory',
+  'role',
+  'admin_approval',
 ];
 
 export const AUDIT_LOG_STATUSES: readonly AuditLogStatus[] = [

@@ -2,13 +2,15 @@
 
 namespace App\Features\admin\Controllers;
 
-use App\Features\admin\Enums\UserRole;
 use App\Features\admin\Enums\UserStatus;
+use App\Features\admin\Support\AdminGuard;
 use App\Features\admin\Resources\AdminUserResource;
 use App\Features\admin\Support\AdminPagination;
 use App\Features\Compliance\Services\AuditLogService;
 use App\Http\Controllers\Controller;
+use App\Models\AdminRoleRequest;
 use App\Models\Role;
+use App\Support\LikeSearch;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -35,10 +37,10 @@ class AdminUserController extends Controller
         $users = User::query()
             ->with(['roles', 'roleRelation', 'permissions'])
             ->when($validated['search'] ?? null, function ($q, $search) {
-                $like = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search).'%';
+                $like = LikeSearch::pattern($search);
                 $q->where(fn ($sub) => $sub
-                    ->whereRaw("email LIKE ? ESCAPE '\\'", [$like])
-                    ->orWhereRaw("name LIKE ? ESCAPE '\\'", [$like]));
+                    ->whereRaw(LikeSearch::clause('email'), [$like])
+                    ->orWhereRaw(LikeSearch::clause('name'), [$like]));
             })
             ->when($validated['role'] ?? null, function ($q, $role) {
                 $q->where(fn ($sub) => $sub
@@ -49,6 +51,14 @@ class AdminUserController extends Controller
             ->when($validated['status'] ?? null, fn ($q, $status) => $q->byStatus($status))
             ->orderByDesc('created_at')->orderByDesc('id')
             ->paginate(AdminPagination::perPage($validated['perPage'] ?? $validated['per_page'] ?? null));
+
+        // PII access audit (confidential): who listed/searched users.
+        $this->auditLogService->log('admin_users_viewed', 'user', $request->user()->id, [
+            'search' => $validated['search'] ?? null,
+            'role' => $validated['role'] ?? null,
+            'status' => $validated['status'] ?? null,
+            'result_count' => $users->total(),
+        ], $request->user()->id);
 
         return AdminPagination::response(
             $users,
@@ -61,14 +71,24 @@ class AdminUserController extends Controller
     {
         $user = User::with(['roles', 'roleRelation', 'permissions'])->findOrFail($id);
 
+        $this->auditLogService->log('admin_user_viewed', 'user', $user->id, [], $request->user()->id);
+
         return response()->json(['data' => (new AdminUserResource($user))->toArray($request)]);
     }
 
-    /** PATCH /api/admin/users/{id} — AdminUserUpdate shape. */
+    /**
+     * PATCH /api/admin/users/{id} — AdminUserUpdate shape.
+     *
+     * Privilege changes are maker-checker: granting admin/superadmin
+     * or demoting an admin/superadmin requires a superadmin maker
+     * and a second admin checker (AdminRoleRequest, 202). A plain
+     * admin can no longer PATCH role=admin into existence. Status
+     * changes revoke sessions + tokens immediately.
+     */
     public function update(Request $request, string $id): JsonResponse
     {
         $validated = $request->validate([
-            'role' => ['sometimes', Rule::enum(UserRole::class)],
+            'role' => ['sometimes', Rule::in(['admin', 'superadmin', 'organizer', 'attendee', 'venue_staff'])],
             'status' => ['sometimes', Rule::enum(UserStatus::class)],
             'suspensionReason' => ['sometimes', 'nullable', 'string', 'max:1000'],
             'suspensionDate' => ['sometimes', 'nullable', 'date'],
@@ -83,13 +103,67 @@ class AdminUserController extends Controller
                 return $guard;
             }
         }
-        if ($user->id === $actor->id && isset($validated['role']) && $validated['role'] !== UserRole::Admin->value) {
-            return response()->json(['message' => 'You cannot demote your own admin account.'], 422);
+        if (isset($validated['status']) && $validated['status'] !== UserStatus::Active->value
+            && $user->id === $actor->id) {
+            return response()->json(['message' => 'You cannot deactivate your own account.'], 422);
+        }
+
+        $roleChange = isset($validated['role']) && $validated['role'] !== $user->role;
+        if ($roleChange) {
+            if ($user->id === $actor->id) {
+                return response()->json(['message' => 'You cannot change your own role — a second admin must do it.'], 422);
+            }
+
+            $grantingPrivilege = Role::isPrivilegedName($validated['role']);
+            $demotingPrivilege = $user->isAdmin() && ! $grantingPrivilege;
+
+            if ($grantingPrivilege || $demotingPrivilege) {
+                if (! $actor->isSuperAdmin()) {
+                    return response()->json([
+                        'message' => 'Only a superadmin can grant or remove admin/superadmin access.',
+                    ], 403);
+                }
+                if ($demotingPrivilege && ($error = AdminGuard::lockoutError($user))) {
+                    return response()->json(['message' => $error], 422);
+                }
+
+                $role = Role::firstOrCreate(
+                    ['name' => $validated['role']],
+                    ['description' => ucfirst($validated['role']), 'isSystemRole' => true]
+                );
+                $approval = AdminRoleRequest::firstOrCreate(
+                    [
+                        'target_user_id' => $user->id,
+                        'role_id' => $role->id,
+                        'status' => AdminRoleRequest::STATUS_PENDING,
+                    ],
+                    [
+                        'requester_id' => $actor->id,
+                        'reason' => 'PATCH /admin/users role change to '.$validated['role'],
+                    ]
+                );
+                $this->auditLogService->log('admin_role_requested', 'user', $user->id, [
+                    'role_id' => $role->id,
+                    'role_name' => $role->name,
+                    'request_id' => $approval->id,
+                ], $actor->id);
+
+                return response()->json([
+                    'message' => 'Role change requires second admin approval',
+                    'requires_second_approval' => true,
+                    'requests' => [[
+                        'id' => $approval->id,
+                        'target_user_id' => $user->id,
+                        'status' => $approval->status,
+                    ]],
+                    'data' => (new AdminUserResource($user->load(['roles', 'roleRelation', 'permissions'])))->toArray($request),
+                ], 202);
+            }
         }
 
         $old = ['role' => $user->role, 'status' => $user->status];
 
-        DB::transaction(function () use ($user, $validated) {
+        DB::transaction(function () use ($user, $validated, $roleChange) {
             $fill = [];
             if (isset($validated['status'])) {
                 $fill['status'] = $validated['status'];
@@ -113,15 +187,19 @@ class AdminUserController extends Controller
                 $user->forceFill($fill)->save();
             }
 
-            if (isset($validated['role'])) {
+            if ($roleChange) {
                 $role = Role::firstOrCreate(
                     ['name' => $validated['role']],
                     ['description' => ucfirst($validated['role']), 'isSystemRole' => true]
                 );
                 $user->forceFill(['role' => $role->name, 'role_id' => $role->id])->save();
                 $user->roles()->sync([$role->id]);
-                $user->invalidateAllSessions();
-                $user->tokens()->delete();
+            }
+
+            // Any status or role change kills existing credentials:
+            // a suspended/demoted account must not keep a live token.
+            if (isset($validated['status']) || $roleChange) {
+                $user->revokeAllCredentials();
             }
         });
 
@@ -196,6 +274,9 @@ class AdminUserController extends Controller
         }
         if ($target->isAdmin()) {
             return response()->json(['message' => 'Admin accounts cannot be suspended through this endpoint.'], 422);
+        }
+        if ($error = AdminGuard::lockoutError($target)) {
+            return response()->json(['message' => $error], 422);
         }
 
         return null;

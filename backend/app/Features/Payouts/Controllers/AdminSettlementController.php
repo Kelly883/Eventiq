@@ -229,7 +229,7 @@ class AdminSettlementController extends Controller
         }
 
         $net = Money::sub($gross, $refundsDeducted);
-        $commission = Money::percent($net, $policy->platform_commission_percentage ?? 0);
+        $commission = Money::percent($net, $policy->effectiveCommissionPercentage());
         $processing = Money::percent($gross, $policy->processing_fee_percentage ?? 0);
         $tax = Money::percent($net, $policy->tax_withholding_percentage ?? 0);
         $rawAmount = Money::sub(Money::sub(Money::sub($net, $commission), $processing), $tax);
@@ -264,7 +264,7 @@ class AdminSettlementController extends Controller
                 'gross_revenue' => $gross,
                 'refunds_deducted' => $refundsDeducted,
                 'net_revenue' => $net,
-                'platform_commission_percentage' => $policy->platform_commission_percentage,
+                'platform_commission_percentage' => $policy->effectiveCommissionPercentage(),
                 'platform_commission_amount' => $commission,
                 'processing_fee_percentage' => $policy->processing_fee_percentage,
                 'processing_fee_amount' => $processing,

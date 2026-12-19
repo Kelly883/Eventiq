@@ -55,6 +55,15 @@ class PushNotificationService
     ): bool {
         $this->lastSkipReason = null;
 
+        // Platform master switch (notifications.push_enabled):
+        // gates every send, including preference-bypassing tests.
+        if (! \App\Features\admin\Support\PlatformSettings::pushEnabled()) {
+            $this->lastSkipReason = 'platform_disabled';
+            Log::info('PushNotificationService::sendToToken skipped - push disabled platform-wide');
+
+            return false;
+        }
+
         $device = PushNotificationDevice::where('token_hash', hash('sha256', $token))
             ->first();
 
@@ -140,6 +149,13 @@ class PushNotificationService
             'skip_reason' => null,
             'total_devices' => $devices->count(),
         ];
+
+        if (! \App\Features\admin\Support\PlatformSettings::pushEnabled()) {
+            $result['skipped'] = $devices->count();
+            $result['skip_reason'] = 'platform_disabled';
+
+            return $result;
+        }
 
         $remainingAllowance = null;
         if (! $bypassPreferences) {

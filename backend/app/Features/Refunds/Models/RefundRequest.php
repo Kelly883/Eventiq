@@ -33,6 +33,7 @@ class RefundRequest extends Model
         'payment_gateway_response', 'appeal_count', 'last_appeal_at', 'reference_number',
         'expected_processing_days', 'idempotency_key', 'policy_version_id', 'requested_amount',
         'currency', 'guest_email', 'policy_snapshot', 'processing_attempts',
+        'approved_amount', 'reviewed_at', 'reviewed_by', 'admin_notes',
     ];
 
     protected $casts = [

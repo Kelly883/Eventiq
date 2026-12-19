@@ -4,9 +4,11 @@ namespace App\Features\admin\Controllers;
 
 use App\Features\admin\Resources\AdminPaymentResource;
 use App\Features\admin\Support\AdminPagination;
+use App\Features\admin\Support\PlatformSettings;
 use App\Features\Checkout\Models\Payment;
 use App\Features\Payment\Enums\PaymentStatus;
 use App\Http\Controllers\Controller;
+use App\Support\LikeSearch;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -29,8 +31,11 @@ class AdminPaymentController extends Controller
      * GET /api/admin/payments/reconciliation
      *
      * Paginated AdminPayment list (standard envelope) + report + chart.
-     * Previously 500'd whenever a payment existed: the enum-cast status
-     * was used as an array key in mapWithKeys.
+     * Report/chart honour the SAME filters as the list (status,
+     * method, search, dates) and are grouped per currency —
+     * amounts in different currencies are never summed together.
+     * Legacy byStatus gross/net/fees report the platform default
+     * currency; byCurrency carries every currency.
      */
     public function index(Request $request): JsonResponse
     {
@@ -38,44 +43,59 @@ class AdminPaymentController extends Controller
             ->orderByDesc('created_at')
             ->paginate(AdminPagination::perPage($request->input('perPage', $request->input('per_page'))));
 
-        $byStatus = Payment::query()
-            ->selectRaw('status, count(*) as count, COALESCE(sum(amount),0) as gross, COALESCE(sum(net_amount),0) as net, COALESCE(sum(fees),0) as fees')
-            ->when($request->filled('date_from'), fn ($q) => $q->whereDate('created_at', '>=', $request->date('date_from')))
-            ->when($request->filled('date_to'), fn ($q) => $q->whereDate('created_at', '<=', $request->date('date_to')))
-            ->groupBy('status')
-            ->get()
-            ->mapWithKeys(fn ($row) => [
-                ($row->status instanceof PaymentStatus ? $row->status->value : (string) $row->status) => [
-                    'count' => (int) $row->count,
-                    'gross' => number_format((float) $row->gross, 2, '.', ''),
-                    'net' => number_format((float) $row->net, 2, '.', ''),
-                    'fees' => number_format((float) $row->fees, 2, '.', ''),
-                ],
-            ]);
+        $defaultCurrency = PlatformSettings::defaultCurrency();
 
-        $byMethod = Payment::query()
-            ->selectRaw('payment_method, count(*) as count, COALESCE(sum(amount),0) as gross')
-            ->when($request->filled('date_from'), fn ($q) => $q->whereDate('created_at', '>=', $request->date('date_from')))
-            ->when($request->filled('date_to'), fn ($q) => $q->whereDate('created_at', '<=', $request->date('date_to')))
-            ->groupBy('payment_method')
+        $statusRows = $this->filteredQuery($request)
+            ->selectRaw('status, currency, count(*) as count, COALESCE(sum(amount),0) as gross, COALESCE(sum(net_amount),0) as net, COALESCE(sum(fees),0) as fees, COALESCE(sum(refunded_amount),0) as refunded')
+            ->groupBy('status', 'currency')
+            ->get();
+
+        $byStatus = [];
+        $byCurrency = [];
+        foreach ($statusRows as $row) {
+            $status = $row->status instanceof PaymentStatus ? $row->status->value : (string) $row->status;
+            $currency = strtoupper((string) ($row->currency ?: $defaultCurrency));
+            $entry = [
+                'count' => (int) $row->count,
+                'gross' => number_format((float) $row->gross, 2, '.', ''),
+                'net' => number_format((float) $row->net, 2, '.', ''),
+                'fees' => number_format((float) $row->fees, 2, '.', ''),
+                'refunded' => number_format((float) $row->refunded, 2, '.', ''),
+            ];
+            $byCurrency[$currency][$status] = $entry;
+            if ($currency === $defaultCurrency) {
+                $byStatus[$status] = $entry;
+            }
+        }
+        // Statuses present only in other currencies still appear,
+        // with zeroed default-currency figures rather than a
+        // cross-currency sum.
+        foreach ($statusRows as $row) {
+            $status = $row->status instanceof PaymentStatus ? $row->status->value : (string) $row->status;
+            $byStatus[$status] ??= ['count' => 0, 'gross' => '0.00', 'net' => '0.00', 'fees' => '0.00', 'refunded' => '0.00'];
+        }
+
+        $byMethod = $this->filteredQuery($request)
+            ->selectRaw('payment_method, currency, count(*) as count, COALESCE(sum(amount),0) as gross')
+            ->groupBy('payment_method', 'currency')
             ->get()
             ->map(fn ($row) => [
                 'paymentMethod' => $row->payment_method,
+                'currency' => strtoupper((string) ($row->currency ?: $defaultCurrency)),
                 'count' => (int) $row->count,
                 'gross' => number_format((float) $row->gross, 2, '.', ''),
             ])
             ->values();
 
-        $chart = Payment::query()
-            ->when($request->filled('date_from'), fn ($q) => $q->whereDate('created_at', '>=', $request->date('date_from')))
-            ->when($request->filled('date_to'), fn ($q) => $q->whereDate('created_at', '<=', $request->date('date_to')))
-            ->selectRaw('DATE(created_at) as day, status, count(*) as count, COALESCE(sum(amount),0) as gross')
-            ->groupBy('day', 'status')
+        $chart = $this->filteredQuery($request)
+            ->selectRaw('DATE(created_at) as day, status, currency, count(*) as count, COALESCE(sum(amount),0) as gross')
+            ->groupBy('day', 'status', 'currency')
             ->orderBy('day')
             ->get()
             ->map(fn ($row) => [
                 'day' => (string) $row->day,
                 'status' => $row->status instanceof PaymentStatus ? $row->status->value : (string) $row->status,
+                'currency' => strtoupper((string) ($row->currency ?: $defaultCurrency)),
                 'count' => (int) $row->count,
                 'gross' => number_format((float) $row->gross, 2, '.', ''),
             ])
@@ -86,7 +106,9 @@ class AdminPaymentController extends Controller
             fn (Payment $payment) => (new AdminPaymentResource($payment))->toArray($request),
             [
                 'report' => [
+                    'currency' => $defaultCurrency,
                     'byStatus' => $byStatus,
+                    'byCurrency' => $byCurrency,
                     'byMethod' => $byMethod,
                 ],
                 'chart' => $chart,
@@ -103,6 +125,8 @@ class AdminPaymentController extends Controller
             'search' => ['nullable', 'string', 'max:255'],
             'date_from' => ['nullable', 'date'],
             'date_to' => ['nullable', 'date'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'perPage' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
         return Payment::query()
@@ -110,10 +134,10 @@ class AdminPaymentController extends Controller
             ->when($request->filled('payment_method'), fn ($q) => $q->byPaymentMethod((string) $request->string('payment_method')))
             ->when($request->filled('paymentMethod'), fn ($q) => $q->byPaymentMethod((string) $request->string('paymentMethod')))
             ->when($request->filled('search'), function ($q) use ($request) {
-                $like = '%'.$request->string('search').'%';
+                $like = LikeSearch::pattern((string) $request->string('search'));
                 $q->where(fn ($sub) => $sub
-                    ->where('gateway_reference', 'like', $like)
-                    ->orWhere('customer_email', 'like', $like));
+                    ->whereRaw(LikeSearch::clause('gateway_reference'), [$like])
+                    ->orWhereRaw(LikeSearch::clause('customer_email'), [$like]));
             })
             ->when($request->filled('date_from'), fn ($q) => $q->whereDate('created_at', '>=', $request->date('date_from')))
             ->when($request->filled('date_to'), fn ($q) => $q->whereDate('created_at', '<=', $request->date('date_to')));

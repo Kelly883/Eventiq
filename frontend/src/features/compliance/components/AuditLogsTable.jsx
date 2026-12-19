@@ -1,7 +1,7 @@
 import React from 'react';
 
 const AuditLogsTable = ({ loading, logs, selectedIds, setSelectedIds }) => {
-  if (loading) return <div className="animate-pulse h-64 bg-gray-100" />;
+  if (loading && !(logs || []).length) return <div className="animate-pulse h-64 bg-gray-100" />;
 
   const rows = logs || [];
   const isChecked = (id) => (selectedIds || []).includes(id);
@@ -13,13 +13,15 @@ const AuditLogsTable = ({ loading, logs, selectedIds, setSelectedIds }) => {
           <th className="py-3 px-2 w-12">Sel</th>
           <th className="py-3 px-2">Action</th>
           <th className="py-3 px-2">Entity</th>
+          <th className="py-3 px-2">Performed by</th>
+          <th className="py-3 px-2">Status</th>
           <th className="py-3 px-2">When</th>
         </tr>
       </thead>
       <tbody>
         {rows.length === 0 ? (
           <tr>
-            <td colSpan={4} className="py-10 px-2 text-center text-gray-500">No audit logs</td>
+            <td colSpan={6} className="py-10 px-2 text-center text-gray-500">No audit logs match these filters</td>
           </tr>
         ) : (
           rows.map((l) => (
@@ -38,7 +40,9 @@ const AuditLogsTable = ({ loading, logs, selectedIds, setSelectedIds }) => {
               </td>
               <td className="py-2 px-2 font-medium text-gray-900">{l.action ?? '—'}</td>
                <td className="py-2 px-2 text-gray-600">{l.targetType ?? '—'}</td>
-               <td className="py-2 px-2 text-gray-500">{l.createdAt ?? '—'}</td>
+               <td className="py-2 px-2 text-gray-600">{l.performedByName ?? '—'}</td>
+               <td className="py-2 px-2 text-gray-600">{l.status ?? '—'}</td>
+               <td className="py-2 px-2 text-gray-500">{l.createdAt ? new Date(l.createdAt).toLocaleString() : '—'}</td>
             </tr>
           ))
         )}

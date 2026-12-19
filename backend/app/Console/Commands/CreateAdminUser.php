@@ -22,6 +22,12 @@ class CreateAdminUser extends Command
         $email = $this->argument('email');
         $password = $this->argument('password');
 
+        // CLI operator is root-trusted: create a superadmin so the
+        // platform always has an account that can grant admin.
+        $superAdminRole = Role::firstOrCreate(
+            ['name' => 'superadmin'],
+            ['description' => 'Super Administrator', 'isSystemRole' => true]
+        );
         $adminRole = Role::firstOrCreate(
             ['name' => 'admin'],
             ['description' => 'Administrator', 'isSystemRole' => true]
@@ -39,7 +45,7 @@ class CreateAdminUser extends Command
             ]
         ));
 
-        $user->roles()->syncWithoutDetaching([$adminRole->id]);
+        $user->roles()->syncWithoutDetaching([$adminRole->id, $superAdminRole->id]);
 
         $token = $user->createToken('admin-cli')->plainTextToken;
 

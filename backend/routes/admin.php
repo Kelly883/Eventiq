@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use App\Features\admin\Controllers\AdminApprovalController;
 use App\Features\admin\Controllers\AdminDashboardController;
 use App\Features\admin\Controllers\AdminUserController;
 use App\Features\admin\Controllers\AdminEventController;
@@ -9,7 +10,12 @@ use App\Features\admin\Controllers\AdminTicketController;
 use App\Features\admin\Controllers\AdminSettingController;
 use App\Features\admin\Controllers\AdminAuditLogController;
 
-Route::middleware(['auth:sanctum', 'role:admin', 'throttle:admin'])->prefix('admin')->group(function () {
+// Main admin console. Auth is `bearer` — the custom session token
+// issued by POST /auth/login (Sanctum tokens/cookies also pass).
+// This group previously used auth:sanctum only, so a real login
+// token got 401 on every console endpoint while tests minting
+// Sanctum tokens stayed green.
+Route::middleware(['bearer', 'role:admin', 'throttle:admin'])->prefix('admin')->group(function () {
     Route::get('/dashboard', [AdminDashboardController::class, 'index']);
     Route::get('/dashboard/overview', [AdminDashboardController::class, 'overview'])->middleware('throttle:admin-dashboard');
     Route::get('/dashboard/activity-feed', [AdminDashboardController::class, 'activityFeed'])->middleware('throttle:admin-activity-feed');
@@ -24,6 +30,7 @@ Route::middleware(['auth:sanctum', 'role:admin', 'throttle:admin'])->prefix('adm
     Route::get('/events/{id}', [AdminEventController::class, 'show'])->whereNumber('id');
     Route::post('/events/{id}/flag', [AdminEventController::class, 'flag'])->whereNumber('id');
     Route::post('/events/{id}/unflag', [AdminEventController::class, 'unflag'])->whereNumber('id');
+    Route::post('/events/{id}/approve', [AdminEventController::class, 'approve'])->whereNumber('id');
     Route::post('/events/{id}/cancel', [AdminEventController::class, 'cancel'])->whereNumber('id');
     Route::get('/payments', [AdminPaymentController::class, 'list']);
     Route::get('/payments/reconciliation', [AdminPaymentController::class, 'index']);
@@ -32,8 +39,14 @@ Route::middleware(['auth:sanctum', 'role:admin', 'throttle:admin'])->prefix('adm
     Route::put('/settings/{key}', [AdminSettingController::class, 'update']);
     Route::get('/audit-logs', [AdminAuditLogController::class, 'index']);
     Route::get('/tickets', [AdminTicketController::class, 'index']);
-    Route::get('/tickets/{id}', [AdminTicketController::class, 'show']);
-    Route::post('/tickets/{id}/purge', [AdminTicketController::class, 'purge']);
+    Route::get('/tickets/{id}', [AdminTicketController::class, 'show'])->whereUuid('id');
+    Route::post('/tickets/{id}/purge', [AdminTicketController::class, 'purge'])->whereUuid('id');
+
+    // Maker-checker approvals (admin creation, purge, destructive
+    // settings, role deletion, event cancel with sales).
+    Route::get('/approvals', [AdminApprovalController::class, 'index']);
+    Route::post('/approvals/{id}/approve', [AdminApprovalController::class, 'approve'])->whereUuid('id');
+    Route::post('/approvals/{id}/reject', [AdminApprovalController::class, 'reject'])->whereUuid('id');
 });
 
 // Step 137: User Role & Permission Management — 4 admin endpoints (spec)
@@ -67,7 +80,7 @@ Route::middleware(['throttle:api', 'bearer'])->prefix('admin')->group(function (
     // Admin role second-approval flow (four-eyes) — also 10/min per admin
     Route::middleware(['throttle:admin-roles-assign', 'isAdmin'])->group(function () {
         Route::get('/roles/requests', [\App\Http\Controllers\Admin\UserManagementController::class, 'listRoleRequests']);
-        Route::post('/roles/requests/{id}/approve', [\App\Http\Controllers\Admin\UserManagementController::class, 'approveRoleRequest']);
-        Route::post('/roles/requests/{id}/reject', [\App\Http\Controllers\Admin\UserManagementController::class, 'rejectRoleRequest']);
+        Route::post('/roles/requests/{id}/approve', [\App\Http\Controllers\Admin\UserManagementController::class, 'approveRoleRequest'])->whereUuid('id');
+        Route::post('/roles/requests/{id}/reject', [\App\Http\Controllers\Admin\UserManagementController::class, 'rejectRoleRequest'])->whereUuid('id');
     });
 });

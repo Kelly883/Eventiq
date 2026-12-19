@@ -20,8 +20,8 @@ Route::middleware(['bearer', 'role:admin', 'throttle:discovery'])->prefix('fraud
 // Admin fraud management — canonical alerts contract + legacy endpoints
 Route::middleware(['bearer', 'role:admin'])->prefix('admin/fraud')->group(function () {
     Route::get('/alerts', [AdminFraudController::class, 'alerts']);
-    Route::get('/alerts/{id}', [AdminFraudController::class, 'alert']);
-    Route::patch('/alerts/{id}/review', [AdminFraudController::class, 'review']);
+    Route::get('/alerts/{id}', [AdminFraudController::class, 'alert'])->whereUuid('id');
+    Route::patch('/alerts/{id}/review', [AdminFraudController::class, 'review'])->whereUuid('id');
     Route::get('/stats', [AdminFraudController::class, 'stats']);
     // Legacy (kept working for older dashboard builds)
     Route::get('/flagged-transactions', [AdminFraudController::class, 'flaggedTransactions']);

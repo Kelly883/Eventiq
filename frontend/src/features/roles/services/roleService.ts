@@ -1,72 +1,204 @@
-const _rawBase = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api').replace(/\/+$/, '');
-const _normalizedBase = _rawBase.endsWith('/api') ? _rawBase : `${_rawBase}/api`;
-const API_BASE_URL = `${_normalizedBase}/admin`;
+/** TypeScript twin of roleService.js (vite resolves .js, tsc .ts); keep in sync. */
+import { api } from '../../../lib/api';
 
-export interface RoleData {
-  name: string;
-  description: string;
-  permissions: string[];
+/**
+ * Admin roles / permissions / maker-checker API.
+ * Existing backend contracts:
+ *   GET    /admin/roles                       -> [{id,name,description,isSystemRole,permissions:[name],users_count}]
+ *   POST   /admin/roles                       {name, description?} -> {role}
+ *   PUT    /admin/roles/{id}                  {name?, description?} (403 system roles)
+ *   DELETE /admin/roles/{id}                  (403 system roles)
+ *   GET    /admin/permissions                 -> {data:[{id,name,description}]}
+ *   PUT    /admin/roles/{id}/permissions      {permissions:[permissionId]}
+ *   POST   /admin/roles/assign                {userIds, roleId, reason?}
+ *          -> 200 {updated} or 202 {requires_second_approval, requests}
+ *             when granting admin (maker-checker: second admin approves)
+ *   GET    /admin/roles/requests?page&limit   -> {requests,total,page,limit}
+ *   POST   /admin/roles/requests/{id}/approve (403 if requester == approver)
+ *   POST   /admin/roles/requests/{id}/reject
+ *   GET    /admin/permission-requests         -> {data:[...]} (all, latest 200)
+ *   POST   /admin/permission-requests/{id}/approve
+ *   POST   /admin/permission-requests/{id}/reject {approvalReason?}
+ * Defensive normalization also accepts {data, meta} envelopes in case
+ * the parallel backend unifies pending approvals under one shape.
+ */
+
+const asArray = (payload: any, keys: string[] = ['data']): any[] => {
+  if (Array.isArray(payload)) return payload;
+  for (const key of keys) {
+    if (Array.isArray(payload?.[key])) return payload[key];
+  }
+  return [];
+};
+
+export function normalizeRole(role: any): any {
+  return {
+    ...role,
+    permissions: (role?.permissions ?? []).map((p: any) => (typeof p === 'string' ? p : p?.name)).filter(Boolean),
+    usersCount: role?.users_count ?? role?.usersCount ?? 0,
+  };
+}
+
+export function normalizeRoleRequest(req: any): any {
+  return {
+    id: req.id,
+    status: req.status ?? 'pending',
+    reason: req.reason ?? null,
+    createdAt: req.created_at ?? req.createdAt ?? null,
+    requester: req.requester ?? (req.requester_id ? { id: req.requester_id } : null),
+    requesterId: req.requester?.id ?? req.requester_id ?? req.requesterId ?? null,
+    targetUser: req.targetUser ?? req.target_user ?? (req.target_user_id ? { id: req.target_user_id } : null),
+    role: req.role ?? (req.role_id ? { id: req.role_id } : null),
+  };
+}
+
+export function normalizePermissionRequest(req: any): any {
+  return {
+    id: req.id,
+    status: req.status ?? 'pending',
+    reason: req.reason ?? null,
+    createdAt: req.created_at ?? req.createdAt ?? null,
+    user: req.user ?? (req.userId ? { id: req.userId } : null),
+    permission: req.permission ?? (req.permissionId ? { id: req.permissionId } : null),
+  };
 }
 
 export const roleService = {
-  getRoles: async (): Promise<unknown> => {
-    // Implementation here
-    return undefined;
+  getRoles: async () => asArray((await api.get('/admin/roles')).data).map(normalizeRole),
+
+  createRole: async ({ name, description }: { name: string; description?: string }) => {
+    const res = await api.post('/admin/roles', { name, description: description || undefined });
+    return normalizeRole(res.data?.role ?? res.data?.data ?? res.data);
   },
-  createRole: async (roleData: RoleData): Promise<unknown> => {
-    // Implementation here
-    return undefined;
+
+  updateRole: async (roleId: string | number, { name, description }: { name?: string; description?: string }) => {
+    const res = await api.put(`/admin/roles/${encodeURIComponent(roleId)}`, { name, description });
+    return normalizeRole(res.data?.role ?? res.data?.data ?? res.data);
   },
-  updateRole: async (roleId: string, roleData: Partial<RoleData>): Promise<unknown> => {
-    // Implementation here
-    return undefined;
+
+  deleteRole: async (roleId: string | number) => {
+    const res = await api.delete(`/admin/roles/${encodeURIComponent(roleId)}`);
+    return res.data;
   },
-  deleteRole: async (roleId: string): Promise<unknown> => {
-    // Implementation here
-    return undefined;
+
+  getPermissions: async () => asArray((await api.get('/admin/permissions')).data),
+
+  updateRolePermissions: async (roleId: string | number, permissionIds: Array<string | number>) => {
+    const res = await api.put(`/admin/roles/${encodeURIComponent(roleId)}/permissions`, {
+      permissions: permissionIds,
+    });
+    return res.data;
   },
-  assignRoleToUser: async (roleId: string, userId: string): Promise<unknown> => {
-    // Implementation here
-    return undefined;
+
+  /**
+   * Assign a role. Returns { requiresSecondApproval, requests, updated,
+   * message } — granting admin creates pending requests instead of
+   * applying immediately (202).
+   */
+  assignRole: async ({ userIds, roleId, reason }: { userIds: string[]; roleId: string | number; reason?: string }) => {
+    const res = await api.post('/admin/roles/assign', {
+      userIds,
+      roleId,
+      reason: reason || undefined,
+    });
+    return {
+      requiresSecondApproval: Boolean(res.data?.requires_second_approval ?? res.status === 202),
+      requests: res.data?.requests ?? [],
+      updated: res.data?.updated ?? 0,
+      message: res.data?.message ?? '',
+    };
   },
-  removeRoleFromUser: async (roleId: string, userId: string): Promise<unknown> => {
-    // Implementation here
-    return undefined;
+
+  listRoleRequests: async ({ page = 1, limit = 20 }: { page?: number; limit?: number } = {}) => {
+    const res = await api.get('/admin/roles/requests', { params: { page, limit } });
+    const payload = res.data ?? {};
+    return {
+      requests: asArray(payload, ['requests', 'data']).map(normalizeRoleRequest),
+      total: payload.total ?? payload.meta?.total ?? asArray(payload, ['requests', 'data']).length,
+      page: payload.page ?? payload.meta?.current_page ?? page,
+      limit: payload.limit ?? payload.meta?.per_page ?? limit,
+    };
+  },
+
+  approveRoleRequest: async (requestId: string, reason?: string) => {
+    const res = await api.post(`/admin/roles/requests/${encodeURIComponent(requestId)}/approve`, {
+      reason: reason || undefined,
+    });
+    return res.data;
+  },
+
+  rejectRoleRequest: async (requestId: string, reason?: string) => {
+    const res = await api.post(`/admin/roles/requests/${encodeURIComponent(requestId)}/reject`, {
+      reason: reason || undefined,
+    });
+    return res.data;
+  },
+
+  listPermissionRequests: async () => {
+    const res = await api.get('/admin/permission-requests');
+    return asArray(res.data).map(normalizePermissionRequest);
+  },
+
+  approvePermissionRequest: async (requestId: string) => {
+    const res = await api.post(`/admin/permission-requests/${encodeURIComponent(requestId)}/approve`);
+    return res.data;
+  },
+
+  rejectPermissionRequest: async (requestId: string, reason?: string) => {
+    const res = await api.post(`/admin/permission-requests/${encodeURIComponent(requestId)}/reject`, {
+      approvalReason: reason || undefined,
+    });
+    return res.data;
+  },
+
+
+  /**
+   * Generic maker-checker queue (admin creation, ticket purge,
+   * destructive settings, role deletion, event cancel with sales):
+   *   GET  /admin/approvals?status=pending&page&perPage
+   *        -> {data:[{id,type,status,requesterId,targetType,targetId,
+   *                   payload,reason,expiresAt,createdAt,requester,canApprove}],
+   *            currentPage,lastPage,perPage,total}
+   *   POST /admin/approvals/{id}/approve
+   *   POST /admin/approvals/{id}/reject {reason?}
+   * Requester can neither approve nor reject their own request.
+   */
+  listApprovals: async ({ page = 1, perPage = 20, status = 'pending' }: { page?: number; perPage?: number; status?: string } = {}) => {
+    const res = await api.get('/admin/approvals', { params: { page, perPage, status } });
+    const payload = res.data ?? {};
+    return {
+      approvals: asArray(payload, ['data', 'approvals']),
+      total: payload.total ?? payload.meta?.total ?? asArray(payload, ['data', 'approvals']).length,
+      page: payload.currentPage ?? payload.meta?.current_page ?? page,
+      perPage: payload.perPage ?? payload.meta?.per_page ?? perPage,
+      lastPage: payload.lastPage ?? payload.meta?.last_page ?? 1,
+    };
+  },
+
+  approveApproval: async (approvalId: string) => {
+    const res = await api.post(`/admin/approvals/${encodeURIComponent(approvalId)}/approve`);
+    return res.data;
+  },
+
+  rejectApproval: async (approvalId: string, reason?: string) => {
+    const res = await api.post(`/admin/approvals/${encodeURIComponent(approvalId)}/reject`, {
+      reason: reason || undefined,
+    });
+    return res.data;
+  },
+
+  /** User picker for assignment (admin users list, search). */
+  searchUsers: async (search?: string) => {
+    const res = await api.get('/admin/users', { params: { search: search || undefined, perPage: 20 } });
+    return res.data?.data ?? [];
   },
 };
 
-export interface PermissionData {
-  roleId: string;
-  permissionIds: string[];
-}
-
+// Back-compat aliases for older imports.
 export const permissionService = {
-  getPermissions: async (): Promise<unknown> => {
-    // Implementation here
-    return undefined;
-  },
-  updateRolePermissions: async (roleId: string, permissionIds: string[]): Promise<unknown> => {
-    // Implementation here
-    return undefined;
-  },
-  getAuditLog: async (): Promise<unknown> => {
-    // Implementation here
-    return undefined;
-  },
-  getPermissionRequests: async (): Promise<unknown> => {
-    // Implementation here
-    return undefined;
-  },
-  approvePermissionRequest: async (requestId: string): Promise<unknown> => {
-    // Implementation here
-    return undefined;
-  },
-  rejectPermissionRequest: async (requestId: string): Promise<unknown> => {
-    // Implementation here
-    return undefined;
-  },
-  submitPermissionRequest: async (permissionId: string, reason?: string): Promise<unknown> => {
-    // Implementation here
-    return undefined;
-  },
+  getPermissions: roleService.getPermissions,
+  updateRolePermissions: roleService.updateRolePermissions,
+  getPermissionRequests: roleService.listPermissionRequests,
+  approvePermissionRequest: roleService.approvePermissionRequest,
+  rejectPermissionRequest: roleService.rejectPermissionRequest,
 };

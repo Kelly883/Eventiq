@@ -107,12 +107,22 @@ class RoleControllerTest extends TestCase
 
     public function test_admin_can_delete_role(): void
     {
+        // Maker-checker: deletion executes only after a second
+        // admin approves.
         $role = Role::factory()->create();
+        $maker = $this->makeAdmin();
 
-        $response = $this->actingAs($this->makeAdmin(), 'sanctum')
+        $response = $this->actingAs($maker, 'sanctum')
             ->deleteJson("/api/admin/roles/{$role->id}");
 
-        $response->assertOk();
+        $response->assertStatus(202)
+            ->assertJsonPath('requires_second_approval', true);
+        $this->assertDatabaseHas('roles', ['id' => $role->id]);
+
+        $checker = $this->makeAdmin();
+        $this->actingAs($checker, 'sanctum')
+            ->postJson('/api/admin/approvals/'.$response->json('approval.id').'/approve')
+            ->assertOk();
         $this->assertDatabaseMissing('roles', ['id' => $role->id]);
     }
 

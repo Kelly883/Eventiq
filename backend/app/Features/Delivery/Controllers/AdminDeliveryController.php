@@ -61,18 +61,22 @@ class AdminDeliveryController extends Controller
             $ticket = Ticket::resolveByCode($validated['ticket_id']);
             $query->where('ticket_id', $ticket?->id ?? '00000000-0000-0000-0000-000000000000');
         }
-        foreach (['user_id', 'event_id'] as $field) {
-            if (! empty($validated[$field])) {
-                if (Str::isUuid($validated[$field]) || is_numeric($validated[$field])) {
-                    $query->where($field, $validated[$field]);
-                } else {
-                    $query->whereRaw('1 = 0');
-                }
-            }
+        // Type-safe filters: user_id is a UUID column, event_id a
+        // bigint — comparing either with the wrong shape is a PG
+        // invalid-input 500, so mismatches match nothing.
+        if (! empty($validated['user_id'])) {
+            Str::isUuid($validated['user_id'])
+                ? $query->where('user_id', $validated['user_id'])
+                : $query->whereRaw('1 = 0');
+        }
+        if (! empty($validated['event_id'])) {
+            ctype_digit((string) $validated['event_id'])
+                ? $query->where('event_id', $validated['event_id'])
+                : $query->whereRaw('1 = 0');
         }
         if (! empty($validated['search'])) {
-            $pattern = '%' . addcslashes(Str::lower($validated['search']), '\\%_') . '%';
-            $query->whereRaw("LOWER(ticket_reference) LIKE ? ESCAPE '\\'", [$pattern]);
+            $pattern = \App\Support\LikeSearch::pattern(Str::lower($validated['search']));
+            $query->whereRaw("LOWER(ticket_reference) LIKE ? ESCAPE '!'", [$pattern]);
         }
 
         $events = $query->paginate(min((int) ($validated['per_page'] ?? 25), 100));

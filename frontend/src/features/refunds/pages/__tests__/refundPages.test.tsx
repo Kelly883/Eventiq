@@ -126,7 +126,7 @@ describe('AdminRefundDashboardPage search / detail / filter validation', () => {
 
     fireEvent.change(screen.getByLabelText(/Search reference/i), { target: { value: 'amina' } });
     await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/admin/refunds', {
-      params: { search: 'amina', page: 1 },
+      params: { search: 'amina', page: 1, per_page: 20 },
     }));
 
     fireEvent.click(screen.getByRole('button', { name: 'View' }));

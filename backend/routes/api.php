@@ -249,16 +249,18 @@ Route::middleware('bearer')->group(function () {
 
 // Admin routes
 Route::middleware(['bearer', 'role:admin', 'throttle:admin'])->prefix('admin')->group(function () {
-    Route::apiResource('roles', RoleController::class);
-    Route::post('roles/{role}/assign', [RoleController::class, 'assignRole']);
-    Route::post('roles/{role}/remove', [RoleController::class, 'removeRole']);
-    
+    // whereNumber: a non-numeric id is a routing 404, never a
+    // Postgres invalid-input 500 from implicit binding.
+    Route::apiResource('roles', RoleController::class)->whereNumber('role');
+    Route::post('roles/{role}/assign', [RoleController::class, 'assignRole'])->whereNumber('role');
+    Route::post('roles/{role}/remove', [RoleController::class, 'removeRole'])->whereNumber('role');
+
     Route::get('permissions', [PermissionController::class, 'index']);
-    Route::put('roles/{roleId}/permissions', [PermissionController::class, 'updateRolePermissions']);
+    Route::put('roles/{roleId}/permissions', [PermissionController::class, 'updateRolePermissions'])->whereNumber('roleId');
     Route::get('audit-log', [PermissionController::class, 'auditLog']);
     Route::get('permission-requests', [PermissionController::class, 'getPermissionRequests']);
-    Route::post('permission-requests/{request}/approve', [PermissionController::class, 'approvePermissionRequest']);
-    Route::post('permission-requests/{request}/reject', [PermissionController::class, 'rejectPermissionRequest']);
+    Route::post('permission-requests/{request}/approve', [PermissionController::class, 'approvePermissionRequest'])->whereNumber('request');
+    Route::post('permission-requests/{request}/reject', [PermissionController::class, 'rejectPermissionRequest'])->whereNumber('request');
 });
 
 // Offline sync routes

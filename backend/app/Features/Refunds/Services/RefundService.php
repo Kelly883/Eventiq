@@ -454,6 +454,17 @@ class RefundService
         $refundRequest = DB::transaction(function () use ($refundRequestId, $adminUserId, $approvedAmount, $adminNotes) {
             $refundRequest = RefundRequest::where('id', $refundRequestId)->lockForUpdate()->firstOrFail();
 
+            // Maker-checker: the requester never approves their
+            // own refund (an admin buying a ticket then refunding
+            // themselves was a single-actor money path).
+            if ($refundRequest->user_id !== null
+                && (string) $refundRequest->user_id === (string) $adminUserId) {
+                throw new \RuntimeException(
+                    'Cannot approve your own refund request — a second admin must review it.',
+                    403
+                );
+            }
+
             if ($refundRequest->status !== RefundStatusEnum::PENDING) {
                 throw new \RuntimeException(
                     "Only pending refund requests can be approved (current status: {$refundRequest->status->value}).",
@@ -504,6 +515,14 @@ class RefundService
     {
         $refundRequest = DB::transaction(function () use ($refundRequestId, $adminUserId, $adminNotes) {
             $refundRequest = RefundRequest::where('id', $refundRequestId)->lockForUpdate()->firstOrFail();
+
+            if ($refundRequest->user_id !== null
+                && (string) $refundRequest->user_id === (string) $adminUserId) {
+                throw new \RuntimeException(
+                    'Cannot reject your own refund request — a second admin must review it.',
+                    403
+                );
+            }
 
             if ($refundRequest->status !== RefundStatusEnum::PENDING) {
                 throw new \RuntimeException(
@@ -618,6 +637,14 @@ class RefundService
     public function retryProcessing(string $refundRequestId, string $adminUserId): RefundRequest
     {
         $refundRequest = RefundRequest::findOrFail($refundRequestId);
+
+        if ($refundRequest->user_id !== null
+            && (string) $refundRequest->user_id === (string) $adminUserId) {
+            throw new \RuntimeException(
+                'Cannot retry your own refund request — a second admin must review it.',
+                403
+            );
+        }
 
         if ($refundRequest->status !== RefundStatusEnum::FAILED) {
             throw new \RuntimeException(

@@ -88,6 +88,29 @@ class FraudEvent extends Model
     public const REVIEW_THRESHOLD = 40;   // >= : pending review (checkout proceeds, holds apply)
     public const BLOCK_THRESHOLD = 70;    // >= : auto_blocked (checkout refused)
 
+    /**
+     * Effective thresholds: admin settings fraud.review_threshold /
+     * fraud.auto_block_threshold when set, else the constants.
+     * Misconfiguration (review >= block, out of 0-100) falls back
+     * to the constants — settings must never silently disable
+     * fraud defence.
+     *
+     * @return array{review:int, block:int}
+     */
+    public static function thresholds(): array
+    {
+        $review = \App\Features\admin\Support\PlatformSettings::number(
+            'fraud.review_threshold', self::REVIEW_THRESHOLD);
+        $block = \App\Features\admin\Support\PlatformSettings::number(
+            'fraud.auto_block_threshold', self::BLOCK_THRESHOLD);
+
+        if ($review < 0 || $block > 100 || $review >= $block) {
+            return ['review' => self::REVIEW_THRESHOLD, 'block' => self::BLOCK_THRESHOLD];
+        }
+
+        return ['review' => (int) round($review), 'block' => (int) round($block)];
+    }
+
     public static function canonicalStatus(?string $status): string
     {
         return self::LEGACY_STATUS_MAP[$status] ?? ($status ?: 'pending');
@@ -108,10 +131,12 @@ class FraudEvent extends Model
 
     public static function riskLevelForScore(int $score): string
     {
+        $t = self::thresholds();
+
         return match (true) {
             $score >= 90 => 'critical',
-            $score >= self::BLOCK_THRESHOLD => 'high',
-            $score >= self::REVIEW_THRESHOLD => 'medium',
+            $score >= $t['block'] => 'high',
+            $score >= $t['review'] => 'medium',
             default => 'low',
         };
     }
@@ -119,20 +144,24 @@ class FraudEvent extends Model
     /** Inclusive [min, max] score range for a risk level (for filtering). */
     public static function scoreRangeForRiskLevel(string $level): array
     {
+        $t = self::thresholds();
+
         return match ($level) {
             'critical' => [90, 100],
-            'high' => [self::BLOCK_THRESHOLD, 89],
-            'medium' => [self::REVIEW_THRESHOLD, self::BLOCK_THRESHOLD - 1],
-            default => [0, self::REVIEW_THRESHOLD - 1],
+            'high' => [$t['block'], 89],
+            'medium' => [$t['review'], $t['block'] - 1],
+            default => [0, $t['review'] - 1],
         };
     }
 
     /** Decision for a score: approve | review (pending) | block (auto_blocked). */
     public static function decisionForScore(int $score): string
     {
+        $t = self::thresholds();
+
         return match (true) {
-            $score >= self::BLOCK_THRESHOLD => 'block',
-            $score >= self::REVIEW_THRESHOLD => 'review',
+            $score >= $t['block'] => 'block',
+            $score >= $t['review'] => 'review',
             default => 'approve',
         };
     }

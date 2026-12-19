@@ -105,7 +105,7 @@ export function validateAdminRefundFilters({ status = '', eventId = '', search =
   return errors;
 }
 
-export async function listAdminRefunds({ status, eventId, search, page } = {}) {
+export async function listAdminRefunds({ status, eventId, search, page, perPage } = {}) {
   const errors = validateAdminRefundFilters({ status, eventId, search, page });
   if (Object.keys(errors).length) {
     const err = new Error(Object.values(errors)[0]);
@@ -117,6 +117,7 @@ export async function listAdminRefunds({ status, eventId, search, page } = {}) {
   if (eventId !== '' && eventId != null) params.event_id = Number(eventId);
   if (search?.trim()) params.search = search.trim();
   if (page) params.page = page;
+  if (perPage) params.per_page = perPage;
   const res = await api.get('/admin/refunds', { params });
   return {
     refunds: Array.isArray(res?.data?.data) ? res.data.data : [],

@@ -1,27 +1,84 @@
 import React from 'react';
 import { useAuditLogs } from '../hooks/useAuditLogs';
 import { AuditLogsTable, FilterPanel, ExportButton, BulkActionBar } from '../components';
+import { useUrlListState } from '../../admin/hooks/useUrlListState';
+import { PaginationControls } from '../../admin/components/common/PaginationControls';
+import { showToast } from '../../../lib/api';
 import '../../../styles/shared-pages.css';
 
 const AuditLogsViewerPage = () => {
-  const { loading, error, logs, filters, setFilters, bulkAction, selectedIds, setSelectedIds, refetch } = useAuditLogs();
+  const { values: filters, setValues, setPage, setPerPage } = useUrlListState({
+    page: 1,
+    perPage: 20,
+    query: '',
+    start: '',
+    end: '',
+    action: '',
+    targetType: '',
+    status: '',
+    classification: '',
+  });
+  const {
+    loading,
+    isRefetching,
+    exporting,
+    error,
+    logs,
+    pagination,
+    bulkAction,
+    selectedIds,
+    setSelectedIds,
+    exportCsv,
+    refetch,
+  } = useAuditLogs(filters);
+
+  const handleFiltersChange = (next) => {
+    const { page: _page, perPage: _perPage, ...rest } = next;
+    setValues(rest, { replace: rest.query !== filters.query });
+    setSelectedIds([]);
+  };
+
+  const handleExport = async () => {
+    try {
+      const result = await exportCsv();
+      showToast(
+        'Export downloaded',
+        result.truncated
+          ? `Audit log CSV downloaded but truncated at ${result.rows} rows — narrow the filters for a complete export.`
+          : 'Audit log CSV downloaded.',
+        result.truncated ? 'warning' : 'success',
+      );
+    } catch (e) {
+      showToast('Export failed', e?.response?.data?.message || e?.message || 'Could not export audit logs.', 'error');
+    }
+  };
 
   return (
     <div className="spa-page">
       <div className="spa-container">
-        <div className="spa-page__header">
+        <div className="spa-page__header" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
           <h1 className="spa-page__title">Audit Logs</h1>
-          <ExportButton filters={filters} onExport={refetch} />
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="px-3 py-2 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
+              onClick={() => refetch()}
+              disabled={isRefetching}
+            >
+              {isRefetching ? 'Refreshing…' : 'Refresh'}
+            </button>
+            <ExportButton onExport={handleExport} loading={exporting} label="Export CSV" />
+          </div>
         </div>
 
-        <FilterPanel filters={filters} onFiltersChange={setFilters} />
+        <FilterPanel filters={filters} onFiltersChange={handleFiltersChange} />
 
-        {error && <div className="spa-alert spa-alert--error">{error}</div>}
+        {error && <div className="spa-alert spa-alert--error" role="alert">{error}</div>}
 
         <div className="spa-card">
           <div style={{ padding: 16, borderBottom: '1px solid #E3E4E6' }}>
             <BulkActionBar
-              loading={loading}
+              loading={loading || isRefetching}
               selectedCount={selectedIds?.length ?? 0}
               onAction={(action) => bulkAction(action)}
             />
@@ -33,6 +90,18 @@ const AuditLogsViewerPage = () => {
             selectedIds={selectedIds}
             setSelectedIds={setSelectedIds}
           />
+          <div style={{ padding: '0 16px' }}>
+            <PaginationControls
+              page={pagination.currentPage}
+              lastPage={pagination.lastPage}
+              perPage={pagination.perPage}
+              total={pagination.total}
+              disabled={isRefetching}
+              onPageChange={(page) => { setSelectedIds([]); setPage(page); }}
+              onPerPageChange={setPerPage}
+              label="Audit logs pagination"
+            />
+          </div>
         </div>
       </div>
     </div>

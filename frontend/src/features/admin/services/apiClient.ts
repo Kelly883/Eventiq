@@ -53,10 +53,26 @@ const cleanParams = (filters: AdminListFilters = {}): Record<string, string | nu
 export const adminApi = {
   // Dashboard
   getMetrics: async (period = '30d'): Promise<DashboardMetrics> => {
-    const response = await api.get<ApiResponse<DashboardMetrics>>('/admin/dashboard/metrics', {
-      params: { period },
-    });
-    return response.data.data;
+    const response = await api.get<ApiResponse<DashboardMetrics & { revenue_by_currency?: unknown }>>(
+      '/admin/dashboard/metrics',
+      { params: { period } },
+    );
+    const data = response.data.data;
+    // Backend sends revenue_by_currency (snake) alongside camelCase
+    // fields; normalize so the UI never sums across currencies.
+    const rawByCurrency = (data.revenueByCurrency ?? data.revenue_by_currency ?? []) as Array<
+      Record<string, unknown>
+    >;
+    return {
+      ...data,
+      revenueByCurrency: rawByCurrency.map((row) => ({
+        currency: String(row.currency ?? 'NGN'),
+        gross: String(row.gross ?? row.total ?? '0.00'),
+        refunds: row.refunds !== undefined ? String(row.refunds) : undefined,
+        net: row.net !== undefined ? String(row.net) : undefined,
+        orders: row.orders !== undefined ? Number(row.orders) : undefined,
+      })),
+    };
   },
   getAlerts: async (limit = 20): Promise<DashboardAlert[]> => {
     const response = await api.get<{ data: DashboardAlert[] }>('/admin/dashboard/alerts', {
@@ -98,6 +114,15 @@ export const adminApi = {
     const response = await api.get<AdminEventsResponse>('/admin/events', { params: cleanParams(filters) });
     return response.data;
   },
+  /**
+   * Approve a pending (draft) event for publication.
+   * Assumed contract (parallel backend): POST /admin/events/{id}/approve
+   * { reason? } -> { data: AdminEvent }, mirroring flag/unflag/cancel.
+   */
+  approveEvent: async (id: number, reason?: string): Promise<AdminEvent> => {
+    const response = await api.post<ApiResponse<AdminEvent>>(`/admin/events/${id}/approve`, { reason });
+    return response.data.data;
+  },
   flagEvent: async (id: number, payload: AdminEventFlagRequest): Promise<AdminEvent> => {
     const response = await api.post<ApiResponse<AdminEvent>>(`/admin/events/${id}/flag`, payload);
     return response.data.data;
@@ -106,8 +131,20 @@ export const adminApi = {
     const response = await api.post<ApiResponse<AdminEvent>>(`/admin/events/${id}/unflag`, { reason });
     return response.data.data;
   },
-  cancelEvent: async (id: number, payload: AdminEventCancelRequest): Promise<AdminEvent> => {
-    const response = await api.post<ApiResponse<AdminEvent>>(`/admin/events/${id}/cancel`, payload);
+  /**
+   * Cancelling an event with paid sales is maker-checker: the API
+   * answers 202 {requires_second_approval, approval} and the event is
+   * NOT cancelled until a second admin approves. That shape is
+   * returned as { pendingApproval: true, message }.
+   */
+  cancelEvent: async (
+    id: number,
+    payload: AdminEventCancelRequest,
+  ): Promise<AdminEvent | { pendingApproval: true; message: string }> => {
+    const response = await api.post<any>(`/admin/events/${id}/cancel`, payload);
+    if (response.data?.requires_second_approval) {
+      return { pendingApproval: true, message: response.data.message ?? 'Cancellation requires second admin approval.' };
+    }
     return response.data.data;
   },
 
@@ -128,10 +165,21 @@ export const adminApi = {
     const response = await api.get<AdminSettingsResponse>('/admin/settings', { params: cleanParams(filters) });
     return response.data;
   },
-  updateSetting: async (key: string, settingValue: AdminSettings['settingValue']): Promise<AdminSettings> => {
-    const response = await api.put<ApiResponse<AdminSettings>>(`/admin/settings/${encodeURIComponent(key)}`, {
+  /**
+   * Destructive setting changes (e.g. maintenance mode on) are
+   * maker-checker: 202 {requires_second_approval, approval}, value
+   * unchanged until approved. Returned as { pendingApproval, message }.
+   */
+  updateSetting: async (
+    key: string,
+    settingValue: AdminSettings['settingValue'],
+  ): Promise<AdminSettings | { pendingApproval: true; message: string }> => {
+    const response = await api.put<any>(`/admin/settings/${encodeURIComponent(key)}`, {
       settingValue,
     });
+    if (response.data?.requires_second_approval) {
+      return { pendingApproval: true, message: response.data.message ?? 'This setting change requires second admin approval.' };
+    }
     return response.data.data;
   },
 
@@ -139,6 +187,25 @@ export const adminApi = {
   listAuditLogs: async (filters: AdminListFilters & { action?: string; targetType?: string } = {}): Promise<AuditLogsResponse> => {
     const response = await api.get<AuditLogsResponse>('/admin/audit-logs', { params: cleanParams(filters) });
     return response.data;
+  },
+
+  /**
+   * Server-side CSV export. Assumed contract (parallel backend):
+   * GET /admin/{users|events|payments}/export?format=csv&<filters>
+   * -> text/csv attachment. Callers fall back to paging the list
+   * endpoint and building CSV client-side on 404/405/501, so export
+   * works whether or not the endpoint has landed.
+   */
+  exportCsv: async (
+    resource: 'users' | 'events' | 'payments',
+    filters: AdminListFilters = {},
+  ): Promise<{ data: Blob; headers: Record<string, string> }> => {
+    const { page: _page, perPage: _perPage, ...rest } = filters;
+    const response = await api.get(`/admin/${resource}/export`, {
+      params: { ...cleanParams(rest), format: 'csv' },
+      responseType: 'blob',
+    });
+    return response as { data: Blob; headers: Record<string, string> };
   },
 };
 

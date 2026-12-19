@@ -62,7 +62,9 @@ export type TargetType =
   | 'language_preference'
   | 'organizer'
   | 'organizer_payout_method'
-  | 'ticket_inventory';
+  | 'ticket_inventory'
+  | 'role'
+  | 'admin_approval';
 
 export type TrendDirection = 'up' | 'down' | 'flat';
 
@@ -172,10 +174,23 @@ export interface AuditLog {
   readonly performedByName: string | null;
 }
 
+export interface RevenueByCurrency {
+  readonly currency: string;
+  /** Decimal strings; gross is successful-payment revenue for the period. */
+  readonly gross: string;
+  readonly refunds?: string;
+  readonly net?: string;
+  readonly orders?: number;
+}
+
 export interface DashboardMetrics {
   readonly period: string;
-  /** Decimal string. */
+  /**
+   * Decimal string summed across ALL currencies by the API — do not
+   * present as a single-currency total; use revenueByCurrency.
+   */
   readonly totalRevenue: string;
+  readonly revenueByCurrency?: RevenueByCurrency[];
   readonly activeEvents: number;
   readonly pendingApprovals: number;
   readonly flaggedTransactions: number;

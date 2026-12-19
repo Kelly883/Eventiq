@@ -5,13 +5,18 @@ namespace App\Features\admin\Controllers;
 use App\Features\admin\Enums\EventStatus;
 use App\Features\Analytics\Services\SalesAnalyticsService;
 use App\Features\admin\Resources\AdminEventResource;
+use App\Features\admin\Support\AdminApprovalService;
 use App\Features\admin\Support\AdminPagination;
+use App\Features\admin\Support\EventCancellationService;
+use App\Features\Notifications\Services\InboxNotificationService;
+use App\Models\AdminApprovalRequest;
 use App\Features\Compliance\Services\AuditLogService;
 use App\Http\Controllers\Controller;
 use App\Models\Event;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class AdminEventController extends Controller
 {
@@ -58,7 +63,13 @@ class AdminEventController extends Controller
         return response()->json(['data' => (new AdminEventResource($event))->toArray($request)]);
     }
 
-    /** POST /api/admin/events/{id}/flag — AdminEventFlagRequest */
+    /**
+     * POST /api/admin/events/{id}/flag — moderation hold.
+     * Flagged events are not published, so checkout/cart validation
+     * refuses new sales while flagged. The prior status is stored
+     * so unflag restores exactly it (a flagged draft must not come
+     * back published).
+     */
     public function flag(Request $request, int $id): JsonResponse
     {
         $validated = $request->validate(['reason' => ['required', 'string', 'max:1000']]);
@@ -67,24 +78,34 @@ class AdminEventController extends Controller
         if ($event->status === EventStatus::Cancelled->value) {
             return response()->json(['message' => 'A cancelled event cannot be flagged.'], 422);
         }
+        if ($event->status === EventStatus::Flagged->value) {
+            return response()->json(['message' => 'Event is already flagged.'], 422);
+        }
 
-        $event->forceFill([
+        $fill = [
             'status' => EventStatus::Flagged->value,
             'flag_reason' => $validated['reason'],
             'flag_date' => now(),
             'moderated_by' => $request->user()->id,
             'moderated_at' => now(),
             'moderation_reason' => $validated['reason'],
-        ])->save();
+        ];
+        if (Schema::hasColumn('events', 'status_before_flag')) {
+            $fill['status_before_flag'] = $event->status;
+        }
+        $event->forceFill($fill)->save();
 
         $this->auditLogService->log('event_flagged', 'event', $event->id, [
             'reason' => $validated['reason'],
+            'prior_status' => $fill['status_before_flag'] ?? null,
         ], $request->user()->id);
+        $this->notifyOrganizer($event, 'event_flagged', 'Your event was flagged: '.$event->title,
+            'Sales are on hold while an administrator reviews this event. Reason: '.$validated['reason']);
 
         return $this->show($request, $id);
     }
 
-    /** POST /api/admin/events/{id}/unflag */
+    /** POST /api/admin/events/{id}/unflag — restores the pre-flag status. */
     public function unflag(Request $request, int $id): JsonResponse
     {
         $validated = $request->validate(['reason' => ['nullable', 'string', 'max:1000']]);
@@ -94,23 +115,77 @@ class AdminEventController extends Controller
             return response()->json(['message' => 'Only flagged events can be unflagged.'], 422);
         }
 
-        $event->forceFill([
+        // Fail safe: unknown prior status restores to draft, never
+        // straight to published.
+        $prior = Schema::hasColumn('events', 'status_before_flag')
+            ? $event->status_before_flag
+            : null;
+        $restored = in_array($prior, [EventStatus::Published->value, EventStatus::Draft->value], true)
+            ? $prior
+            : EventStatus::Draft->value;
+
+        $fill = [
+            'status' => $restored,
+            'flag_reason' => null,
+            'flag_date' => null,
+            'moderated_by' => $request->user()->id,
+            'moderated_at' => now(),
+            'moderation_reason' => $validated['reason'] ?? null,
+        ];
+        if (Schema::hasColumn('events', 'status_before_flag')) {
+            $fill['status_before_flag'] = null;
+        }
+        $event->forceFill($fill)->save();
+
+        $this->auditLogService->log('event_unflagged', 'event', $event->id, [
+            'reason' => $validated['reason'] ?? null,
+            'restored_status' => $restored,
+        ], $request->user()->id);
+        $this->notifyOrganizer($event, 'event_unflagged', 'Your event was cleared: '.$event->title,
+            'The moderation hold was lifted; the event is back to '.$restored.'.');
+
+        return $this->show($request, $id);
+    }
+
+    /** POST /api/admin/events/{id}/approve — publish a draft/flagged event. */
+    public function approve(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate(['reason' => ['nullable', 'string', 'max:1000']]);
+        $event = Event::findOrFail($id);
+
+        if (! in_array($event->status, [EventStatus::Draft->value, EventStatus::Flagged->value], true)) {
+            return response()->json(['message' => 'Only draft or flagged events can be approved.'], 422);
+        }
+
+        $fill = [
             'status' => EventStatus::Published->value,
             'flag_reason' => null,
             'flag_date' => null,
             'moderated_by' => $request->user()->id,
             'moderated_at' => now(),
             'moderation_reason' => $validated['reason'] ?? null,
-        ])->save();
+        ];
+        if (Schema::hasColumn('events', 'status_before_flag')) {
+            $fill['status_before_flag'] = null;
+        }
+        $event->forceFill($fill)->save();
 
-        $this->auditLogService->log('event_unflagged', 'event', $event->id, [
+        $this->auditLogService->log('event_approved', 'event', $event->id, [
             'reason' => $validated['reason'] ?? null,
         ], $request->user()->id);
+        $this->notifyOrganizer($event, 'event_approved', 'Your event was approved: '.$event->title,
+            'An administrator approved and published this event.');
 
         return $this->show($request, $id);
     }
 
-    /** POST /api/admin/events/{id}/cancel — AdminEventCancelRequest */
+    /**
+     * POST /api/admin/events/{id}/cancel — AdminEventCancelRequest.
+     * With paid sales this moves money (void + auto-refund), so it
+     * is maker-checker: 202 pending a second admin. Without sales
+     * it executes immediately. Either way tickets are voided,
+     * refunds queued, and attendees/organizer notified.
+     */
     public function cancel(Request $request, int $id): JsonResponse
     {
         $validated = $request->validate(['reason' => ['required', 'string', 'max:1000']]);
@@ -120,18 +195,46 @@ class AdminEventController extends Controller
             return response()->json(['message' => 'Event is already cancelled.'], 422);
         }
 
-        $event->forceFill([
-            'status' => EventStatus::Cancelled->value,
-            'moderated_by' => $request->user()->id,
-            'moderated_at' => now(),
-            'moderation_reason' => $validated['reason'],
-        ])->save();
+        $cancellation = app(EventCancellationService::class);
+        if ($cancellation->hasPaidSales($event)) {
+            $approval = app(AdminApprovalService::class)->request(
+                AdminApprovalRequest::TYPE_EVENT_CANCEL,
+                $request->user(),
+                'event',
+                (string) $event->id,
+                ['reason' => $validated['reason']],
+                $validated['reason'],
+            );
 
-        $this->auditLogService->log('event_cancelled', 'event', $event->id, [
-            'reason' => $validated['reason'],
-        ], $request->user()->id);
+            return response()->json([
+                'message' => 'Cancelling an event with paid sales requires second admin approval',
+                'requires_second_approval' => true,
+                'approval' => $approval->toPublicArray(),
+            ], 202);
+        }
 
-        return $this->show($request, $id);
+        $result = $cancellation->cancel($event, $validated['reason'], $request->user());
+
+        $response = $this->show($request, $id);
+        $payload = $response->getData(true);
+        $payload['cancellation'] = $result;
+
+        return response()->json($payload);
+    }
+
+    private function notifyOrganizer(Event $event, string $type, string $title, string $body): void
+    {
+        $organizerUserId = $event->organizer?->user_id ?? $event->user_id;
+        if ($organizerUserId) {
+            app(InboxNotificationService::class)->notify(
+                (string) $organizerUserId,
+                $type,
+                $title,
+                $body,
+                ['event_id' => (string) $event->id],
+                $type.':'.$event->id.':'.now()->timestamp,
+            );
+        }
     }
 
     /**
@@ -177,7 +280,7 @@ class AdminEventController extends Controller
 
         return Event::query()
             ->without('organizer')
-            ->with(['organizer:id,displayName,business_name'])
+            ->with(['organizer:id,displayName'])
             ->leftJoinSub($tickets, 'ticket_agg', 'ticket_agg.event_id', '=', 'events.id')
             ->leftJoinSub($revenue, 'revenue_agg', 'revenue_agg.event_id', '=', 'events.id')
             ->select('events.*')

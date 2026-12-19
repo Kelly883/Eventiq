@@ -1,12 +1,27 @@
 import React, { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAdminDashboard } from '../hooks/useAdminDashboard';
 import { MetricCard, ActivityFeed, AlertsSection, QuickStatsSection, NavigationTiles } from '../components/dashboard';
 import { requestNotificationPermissionAndToken } from '../../../config/firebase';
 import { showToast } from '../../../lib/api';
+import { downloadCsv, datedFilename } from '../utils/csv';
+import { formatMoney, periodLabel } from '../utils/metrics';
 import '../../../styles/shared-pages.css';
 
+const PERIODS = [
+  { value: '24h', label: 'Last 24 hours' },
+  { value: '7d', label: 'Last 7 days' },
+  { value: '30d', label: 'Last 30 days' },
+  { value: 'all_time', label: 'All time' },
+];
+
 const AdminDashboardPage = () => {
-  const { loading, error, metrics, activity, alerts, refetch } = useAdminDashboard();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const period = PERIODS.some((p) => p.value === searchParams.get('period'))
+    ? searchParams.get('period')
+    : '30d';
+  const { loading, isRefetching, error, refreshError, metrics, activity, alerts, lastUpdatedAt, refetch } =
+    useAdminDashboard(period);
   const [notificationStatus, setNotificationStatus] = useState(() => {
     if (typeof Notification === 'undefined') return 'unsupported';
     return Notification.permission;
@@ -35,32 +50,22 @@ const AdminDashboardPage = () => {
     }
   };
 
-  const handleFilterChange = (e) => {
-    setFilter(e.target.value);
-    showToast('Filter updated', 'Activity feed filter has been updated.', 'info');
-  };
-
-  const handleClearFilter = () => {
-    setFilter('');
-    showToast('Filter cleared', 'Activity feed filter has been cleared.', 'info');
-  };
-
-  const exportActivities = async () => {
+  const exportActivities = () => {
     try {
-      const rows = activity ?? [];
-      const escape = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
-      const csv = [
-        ['id', 'action', 'targetType', 'targetId', 'performedByName', 'status', 'createdAt'].join(','),
-        ...rows.map((row) => [row.id, row.action, row.targetType, row.targetId, row.performedByName, row.status, row.createdAt].map(escape).join(',')),
-      ].join('\n');
-      const blob = new Blob([csv], { type: 'text/csv' });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'activity-feed-' + new Date().toISOString().slice(0, 10) + '.csv';
-      a.click();
-      window.URL.revokeObjectURL(url);
-      showToast('Export started', 'Activity feed export initiated.', 'success');
+      downloadCsv(
+        datedFilename('activity-feed'),
+        [
+          { key: 'id', label: 'id' },
+          { key: 'action', label: 'action' },
+          { key: 'targetType', label: 'targetType' },
+          { key: 'targetId', label: 'targetId' },
+          { key: 'performedByName', label: 'performedByName' },
+          { key: 'status', label: 'status' },
+          { key: 'createdAt', label: 'createdAt' },
+        ],
+        activity ?? [],
+      );
+      showToast('Export downloaded', 'Activity feed CSV downloaded.', 'success');
     } catch (err) {
       console.error('CSV export error:', err);
       showToast('Export failed', 'Could not export activity feed.', 'error');
@@ -69,7 +74,6 @@ const AdminDashboardPage = () => {
 
   const renderNotificationCard = () => {
     if (notificationStatus === 'granted') return null;
-
     if (notificationStatus === 'denied') {
       return (
         <div className="spa-alert spa-alert--warning" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -79,17 +83,12 @@ const AdminDashboardPage = () => {
               You previously dismissed the permission prompt. To re-enable notifications, click the lock icon in your browser's address bar and update the notification permission for this site.
             </p>
           </div>
-          <button
-            onClick={handleEnableNotifications}
-            disabled={enabling}
-            className="spa-btn spa-btn--primary"
-          >
+          <button onClick={handleEnableNotifications} disabled={enabling} className="spa-btn spa-btn--primary">
             {enabling ? 'Checking...' : 'Try Again'}
           </button>
         </div>
       );
     }
-
     if (notificationStatus === 'unsupported') {
       return (
         <div className="spa-alert spa-alert--info">
@@ -98,59 +97,137 @@ const AdminDashboardPage = () => {
         </div>
       );
     }
-
-    // 'default' — never asked yet
     return (
       <div className="spa-alert spa-alert--info" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div>
           <h3 style={{ fontSize: '14px', fontWeight: 600, margin: 0 }}>Enable push notifications</h3>
           <p style={{ fontSize: '12px', margin: '4px 0 0' }}>Stay alerted on new events, refunds, and security events.</p>
         </div>
-        <button
-          onClick={handleEnableNotifications}
-          disabled={enabling}
-          className="spa-btn spa-btn--primary"
-        >
+        <button onClick={handleEnableNotifications} disabled={enabling} className="spa-btn spa-btn--primary">
           {enabling ? 'Enabling...' : 'Enable'}
         </button>
       </div>
     );
   };
 
-  if (error) {
+  if (error && !metrics) {
     return (
-      <div className="spa-alert spa-alert--error">
-        {error}
+      <div className="spa-alert spa-alert--error" role="alert">
+        {error}{' '}
+        <button type="button" className="spa-btn" onClick={() => refetch()}>Retry</button>
       </div>
     );
   }
 
+  const periodText = periodLabel(metrics?.period ?? period);
+  const revenueByCurrency = metrics?.revenueByCurrency ?? [];
+
   return (
     <div className="spa-page">
       <div className="spa-container">
-        <div className="spa-page__header">
+        <div className="spa-page__header" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
           <h1 className="spa-page__title">Admin Dashboard</h1>
+          <label className="text-sm text-gray-600">
+            Period{' '}
+            <select
+              className="border rounded px-2 py-1.5 text-sm bg-white"
+              value={period}
+              aria-label="Metrics period"
+              onChange={(e) => {
+                const next = new URLSearchParams(searchParams);
+                if (e.target.value === '30d') next.delete('period');
+                else next.set('period', e.target.value);
+                setSearchParams(next);
+              }}
+            >
+              {PERIODS.map((p) => (
+                <option key={p.value} value={p.value}>{p.label}</option>
+              ))}
+            </select>
+          </label>
         </div>
 
         {renderNotificationCard()}
+        {refreshError && (
+          <div className="spa-alert spa-alert--warning" role="alert">
+            Couldn't refresh dashboard data ({refreshError}). Showing data from{' '}
+            {lastUpdatedAt ? lastUpdatedAt.toLocaleTimeString() : 'the last successful load'}.
+          </div>
+        )}
 
         <NavigationTiles />
 
         <QuickStatsSection loading={loading} data={metrics} />
 
-        <div className="spa-grid spa-grid--3">
-          <MetricCard loading={loading} title="Total revenue" value={metrics?.totalRevenue} trend={metrics?.revenueTrend} />
-          <MetricCard loading={loading} title="Active events" value={metrics?.activeEvents} trend={metrics?.eventsTrend} />
-          <MetricCard loading={loading} title="Flagged" value={metrics?.flaggedTransactions} trend={metrics?.transactionsTrend} />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <MetricCard
+            loading={loading}
+            title={`Revenue (${periodText})`}
+            subtitle="Successful payments, by currency"
+            trend={metrics?.revenueTrend}
+            trendLabel={metrics ? `Revenue ${metrics.revenueTrend} vs previous ${periodText.replace('last ', '')}` : undefined}
+          >
+            {revenueByCurrency.length > 0 ? (
+              <ul className="mt-2 space-y-1">
+                {revenueByCurrency.map((row) => (
+                  <li key={row.currency} className="text-xl font-bold text-gray-900">
+                    {formatMoney(row.gross, row.currency)}
+                    {row.orders !== undefined && (
+                      <span className="ml-2 text-xs font-normal text-gray-500">{row.orders} orders</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="mt-2">
+                <span className="text-2xl font-bold text-gray-900">{metrics?.totalRevenue ?? '—'}</span>
+                <span className="block text-xs text-gray-500">All currencies combined (API total)</span>
+              </div>
+            )}
+          </MetricCard>
+          <MetricCard
+            loading={loading}
+            title="Active events"
+            subtitle="Published and not yet ended (current)"
+            value={metrics?.activeEvents}
+            trend={metrics?.eventsTrend}
+            trendLabel={metrics ? `Events created ${metrics.eventsTrend} vs previous ${periodText.replace('last ', '')}` : undefined}
+          />
+          <MetricCard
+            loading={loading}
+            title="Flagged events & blocking fraud"
+            subtitle="Current count"
+            value={metrics?.flaggedTransactions}
+          />
+          <MetricCard
+            loading={loading}
+            title={`Payment volume (${periodText})`}
+            subtitle="Number of payments, trend only"
+            value={metrics ? { up: '▲ Up', down: '▼ Down', flat: '● Flat' }[metrics.transactionsTrend] : undefined}
+            trendLabel={metrics ? `vs previous ${periodText.replace('last ', '')}` : undefined}
+          />
         </div>
-        <div style={{ margin: '12px 0' }}>
-          <button type="button" className="spa-btn" onClick={() => refetch()}>Refresh</button>{' '}
+        <div style={{ margin: '12px 0' }} className="flex flex-wrap items-center gap-2">
+          <button type="button" className="spa-btn" onClick={() => refetch()} disabled={isRefetching}>
+            {isRefetching ? 'Refreshing…' : 'Refresh'}
+          </button>
           <button type="button" className="spa-btn" onClick={exportActivities}>Export activity CSV</button>
+          {lastUpdatedAt && (
+            <span className="text-xs text-gray-500" aria-live="polite">
+              Updated {lastUpdatedAt.toLocaleTimeString()} · auto-refreshes every 30 seconds
+            </span>
+          )}
         </div>
 
         <div className="spa-grid spa-grid--3">
           <div style={{ gridColumn: 'span 2' }}>
-            <ActivityFeed loading={loading} data={activity} filter={filter} onFilterChange={handleFilterChange} onClearFilter={handleClearFilter} />
+            <ActivityFeed
+              loading={loading}
+              data={activity}
+              filter={filter}
+              onFilterChange={(e) => setFilter(e.target.value)}
+              onClearFilter={() => setFilter('')}
+            />
           </div>
           <div>
             <AlertsSection loading={loading} data={alerts} />

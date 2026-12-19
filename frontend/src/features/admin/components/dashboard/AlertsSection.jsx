@@ -8,7 +8,7 @@ const severityClass = {
 };
 
 export const AlertsSection = ({ loading, data }) => {
-  if (loading) return <div className="animate-pulse h-24 bg-gray-100 rounded" />;
+  if (loading && !(data || []).length) return <div className="animate-pulse h-24 bg-gray-100 rounded" />;
   const alerts = data ?? [];
   return (
     <div className="p-4">

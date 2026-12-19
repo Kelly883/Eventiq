@@ -1,11 +1,27 @@
 import React from 'react';
+import { ConfirmDialog } from '../common/ConfirmDialog';
 
 export const UserDetailsPanel = ({ user, auditLogs, loading, onSuspend, onUnsuspend, actionError }) => {
-  const [reason, setReason] = React.useState('');
-  if (loading) return <div className="animate-pulse h-40 bg-gray-100 rounded" />;
+  const [dialog, setDialog] = React.useState(null); // 'suspend' | 'unsuspend'
+  const [busy, setBusy] = React.useState(false);
+  if (loading && !user) return <div className="animate-pulse h-40 bg-gray-100 rounded" />;
   if (!user) return <div className="text-sm text-gray-500">Select a user</div>;
 
   const suspended = user.status === 'suspended';
+
+  const confirm = async (reason) => {
+    setBusy(true);
+    try {
+      if (dialog === 'suspend') await onSuspend?.(user.id, reason);
+      else await onUnsuspend?.(user.id);
+      setDialog(null);
+    } catch {
+      // actionError is surfaced by the hook; keep dialog open to retry.
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="p-4 border rounded">
       <div className="font-semibold text-gray-900">{user.name ?? 'User'}</div>
@@ -22,39 +38,49 @@ export const UserDetailsPanel = ({ user, auditLogs, loading, onSuspend, onUnsusp
         </div>
       )}
       {actionError && <div className="text-sm text-red-700 mt-2" role="alert">{actionError}</div>}
-      <div className="mt-3 space-y-2">
-        {!suspended && (
-          <>
-            <input
-              className="w-full border rounded px-3 py-2 text-sm"
-              placeholder="Suspension reason (required)"
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-            />
-            <button
-              type="button"
-              disabled={!reason.trim()}
-              className="px-3 py-1.5 rounded bg-red-600 text-white text-sm disabled:opacity-50"
-              onClick={() => {
-                if (window.confirm(`Suspend ${user.email}?`)) onSuspend?.(user.id, reason.trim());
-              }}
-            >
-              Suspend user
-            </button>
-          </>
-        )}
-        {suspended && (
+      <div className="mt-3">
+        {!suspended ? (
+          <button
+            type="button"
+            className="px-3 py-1.5 rounded bg-red-600 text-white text-sm"
+            onClick={() => setDialog('suspend')}
+          >
+            Suspend user
+          </button>
+        ) : (
           <button
             type="button"
             className="px-3 py-1.5 rounded bg-gray-900 text-white text-sm"
-            onClick={() => {
-              if (window.confirm(`Unsuspend ${user.email}?`)) onUnsuspend?.(user.id);
-            }}
+            onClick={() => setDialog('unsuspend')}
           >
             Unsuspend user
           </button>
         )}
       </div>
+      <ConfirmDialog
+        open={dialog === 'suspend'}
+        title={`Suspend ${user.email}?`}
+        description="The user will be unable to sign in or use the platform until an admin unsuspends them. The reason is recorded in the audit log."
+        confirmLabel="Suspend user"
+        destructive
+        requireReason
+        reasonPlaceholder="Why is this account being suspended?"
+        busy={busy}
+        error={actionError ?? ''}
+        onConfirm={confirm}
+        onCancel={() => setDialog(null)}
+      />
+      <ConfirmDialog
+        open={dialog === 'unsuspend'}
+        title={`Unsuspend ${user.email}?`}
+        description="The user will be able to sign in again immediately."
+        confirmLabel="Unsuspend user"
+        reasonLabel={null}
+        busy={busy}
+        error={actionError ?? ''}
+        onConfirm={confirm}
+        onCancel={() => setDialog(null)}
+      />
       <div className="mt-4">
         <div className="text-sm font-semibold text-gray-900">Audit Logs</div>
         {(auditLogs || []).length === 0 ? (

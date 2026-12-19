@@ -80,6 +80,19 @@ enum AuditLogAction: string
     case COMPLIANCE_AUDIT_LOG_VIEWED = 'compliance.audit_logs.viewed';
     case INVENTORY_ADJUST = 'inventory.adjust';
     case INVENTORY_ADJUST_WINDOW = 'inventory.adjust_window';
+    case ADMIN_APPROVAL_REQUESTED = 'admin_approval_requested';
+    case ADMIN_APPROVAL_APPROVED = 'admin_approval_approved';
+    case ADMIN_APPROVAL_REJECTED = 'admin_approval_rejected';
+    case ROLE_CREATED = 'role_created';
+    case ROLE_UPDATED = 'role_updated';
+    case ROLE_DELETED = 'role_deleted';
+    case ROLE_PERMISSIONS_UPDATED = 'role_permissions_updated';
+    case PERMISSION_REQUEST_APPROVED = 'permission_request_approved';
+    case PERMISSION_REQUEST_REJECTED = 'permission_request_rejected';
+    case ADMIN_USERS_VIEWED = 'admin_users_viewed';
+    case ADMIN_USER_VIEWED = 'admin_user_viewed';
+    case ADMIN_TICKETS_VIEWED = 'admin_tickets_viewed';
+    case ADMIN_TICKET_VIEWED = 'admin_ticket_viewed';
 
     /**
      * Canonicalize legacy/dot-name aliases to the stored enum value so
