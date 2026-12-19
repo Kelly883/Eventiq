@@ -39,6 +39,7 @@ const EventCalendarPage = lazy(() => import('./features/events-calendar/pages/Ev
 const TicketStatusPage = lazy(() => import('./features/ticket-delivery/pages/TicketStatusPage'));
 const DeliveryStatusPage = lazy(() => import('./features/ticket-delivery/pages').then(m => ({ default: m.DeliveryStatusPage })));
 const AdminDashboardPage = lazy(() => import('./features/admin/pages/AdminDashboardPage'));
+const AdminNotFoundPage = lazy(() => import('./features/admin/pages/AdminNotFoundPage'));
 const AdminSettingsPage = lazy(() => import('./features/admin/pages/AdminSettingsPage'));
 const AdminUserManagementPage = lazy(() => import('./features/admin/pages/AdminUserManagementPage'));
 const AdminEventModerationPage = lazy(() => import('./features/admin/pages/AdminEventModerationPage'));
@@ -479,6 +480,8 @@ function App() {
             </Route>
               <Route path="/admin" element={<ProtectedRoute requiredRole="admin" unauthenticatedToast={false}><AdminLayout /></ProtectedRoute>}>
                 <Route index element={<AdminDashboardPage />} />
+                {/* Alias: external/bookmarked links use /admin/dashboard */}
+                <Route path="dashboard" element={<Navigate to="/admin" replace />} />
                 <Route path="users" element={<AdminUserManagementPage />} />
                 <Route path="events" element={<AdminEventModerationPage />} />
                 <Route path="roles" element={<AdminRoleManagementPage />} />
@@ -496,6 +499,8 @@ function App() {
                 <Route path="payments/reconciliation" element={<AdminPaymentReconciliationPage />} />
                 <Route path="refunds" element={<AdminRefundDashboardPage />} />
                 <Route path="refunds/dashboard" element={<AdminRefundDashboardPage />} />
+                {/* Admin-scoped 404: stays inside AdminLayout */}
+                <Route path="*" element={<AdminNotFoundPage />} />
               </Route>
              <Route path="/settings" element={<ProtectedRoute><AttendeeLayout><SettingsLayout /></AttendeeLayout></ProtectedRoute>}>
                <Route index element={<Navigate to="/settings/account" replace />} />
