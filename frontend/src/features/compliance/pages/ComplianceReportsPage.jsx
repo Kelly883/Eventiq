@@ -11,7 +11,7 @@ const ComplianceReportsPage = () => {
     loading, isRefetching, generating, downloadingId, error,
     definitions, generations, checklist, lastGeneration,
     generateReport, downloadReport, exportCsv,
-    selectedReportCode, setSelectedReportCode, refetch,
+    selectedReportCode, setSelectedReportCode, refetch, page, meta, goToPage,
   } = useComplianceReports();
 
   const handleGenerate = async (reportCode, filters) => {
@@ -108,10 +108,10 @@ const ComplianceReportsPage = () => {
                         type="button"
                         className="px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
                         onClick={() => handleDownload(g.id)}
-                        disabled={downloadingId === g.id}
+                        disabled={downloadingId === g.id || g.downloadable === false}
                         title={READY_STATUSES.includes(String(g.status).toLowerCase()) ? undefined : 'May not be ready yet — the server reports its status if so'}
                       >
-                        {downloadingId === g.id ? 'Downloading…' : 'Download'}
+                        {downloadingId === g.id ? 'Downloading…' : g.downloadable === false ? 'Restricted' : 'Download'}
                       </button>
                     </td>
                   </tr>
@@ -120,6 +120,14 @@ const ComplianceReportsPage = () => {
             </table>
           )}
         </div>
+
+        {meta && meta.lastPage > 1 && (
+          <div className="flex items-center gap-2" style={{ marginTop: 12 }}>
+            <button type="button" className="px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm disabled:opacity-50" disabled={page <= 1 || isRefetching} onClick={() => goToPage(page - 1)}>Previous</button>
+            <span className="text-sm text-gray-600">Page {meta.currentPage} of {meta.lastPage} ({meta.total} generations)</span>
+            <button type="button" className="px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm disabled:opacity-50" disabled={page >= meta.lastPage || isRefetching} onClick={() => goToPage(page + 1)}>Next</button>
+          </div>
+        )}
 
         <div style={{ marginTop: 16 }}>
           <ComplianceChecklist loading={loading} checklist={checklist} />

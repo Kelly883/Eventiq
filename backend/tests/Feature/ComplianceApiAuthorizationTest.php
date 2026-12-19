@@ -289,8 +289,8 @@ class ComplianceApiAuthorizationTest extends TestCase
         $response->assertOk();
         $this->assertStringContainsString('text/csv', $response->headers->get('Content-Type'));
         $this->assertStringContainsString('attachment', $response->headers->get('Content-Disposition'));
-        $this->assertStringContainsString('user_login', $response->content());
-        $this->assertStringContainsString('192.xxx.xxx.xxx', $response->content());
+        $this->assertStringContainsString('user_login', $response->streamedContent());
+        $this->assertStringContainsString('192.xxx.xxx.xxx', $response->streamedContent());
     }
 
     public function test_export_returns_json_file(): void
@@ -303,7 +303,7 @@ class ComplianceApiAuthorizationTest extends TestCase
         $response->assertOk();
         $this->assertStringContainsString('application/json', $response->headers->get('Content-Type'));
         $this->assertStringContainsString('attachment', $response->headers->get('Content-Disposition'));
-        $this->assertJson($response->content());
+        $this->assertJson($response->streamedContent());
     }
 
     public function test_export_sanitizes_sensitive_data(): void
@@ -314,7 +314,7 @@ class ComplianceApiAuthorizationTest extends TestCase
             ->getJson('/api/admin/compliance/audit-logs/export?format=csv');
 
         $response->assertOk();
-        $content = $response->content();
+        $content = $response->streamedContent();
         $this->assertStringContainsString('192.xxx.xxx.xxx', $content);
         $this->assertStringNotContainsString('192.168.1.100', $content);
     }
@@ -556,7 +556,7 @@ class ComplianceApiAuthorizationTest extends TestCase
         $exportResponse = $this->actingAs($admin, 'sanctum')
             ->getJson('/api/admin/compliance/audit-logs/export?format=json');
         $exportResponse->assertOk();
-        $this->assertJson($exportResponse->content());
+        $this->assertJson($exportResponse->streamedContent());
 
         $bulkResponse = $this->actingAs($admin, 'sanctum')
             ->postJson('/api/admin/compliance/audit-logs/bulk-tag', [

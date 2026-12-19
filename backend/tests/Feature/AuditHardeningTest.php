@@ -156,7 +156,7 @@ class AuditHardeningTest extends TestCase
 
         $export = $this->actingAs($admin, 'sanctum')
             ->get('/api/admin/compliance/audit-logs/export?format=json');
-        $this->assertStringNotContainsString('role_assigned', $export->getContent());
+        $this->assertStringNotContainsString('role_assigned', $export->streamedContent());
 
         $adminList = $this->actingAs($admin, 'sanctum')->getJson('/api/admin/audit-logs');
         $adminList->assertOk();
@@ -209,7 +209,7 @@ class AuditHardeningTest extends TestCase
         // export alias canonicalization matches list behavior
         $export = $this->actingAs($admin, 'sanctum')
             ->get('/api/admin/compliance/audit-logs/export?format=json&action=refund.approved');
-        $this->assertStringContainsString('refund_approved', $export->getContent());
+        $this->assertStringContainsString('refund_approved', $export->streamedContent());
 
         // bare-date end bound is inclusive of the whole day
         $today = now()->format('Y-m-d');

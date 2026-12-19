@@ -4,6 +4,7 @@ namespace App\Features\Compliance\Jobs;
 
 use App\Features\Compliance\Models\ComplianceReportGeneration;
 use App\Features\Compliance\Services\ComplianceReportService;
+use App\Models\User;
 
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -35,7 +36,8 @@ class GenerateComplianceReportJob implements ShouldQueue
         $generation->save();
 
         try {
-            $result = $service->generate($this->reportCode, $this->filters, $this->generationId);
+            $viewer = $generation->requested_by ? User::find($generation->requested_by) : null;
+            $result = $service->generate($this->reportCode, $this->filters, $this->generationId, $viewer);
 
             // Expecting result to include optional result_location
             $generation->status = 'ready';

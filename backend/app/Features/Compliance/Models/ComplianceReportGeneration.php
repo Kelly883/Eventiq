@@ -18,10 +18,12 @@ class ComplianceReportGeneration extends Model
         'filters',
         'result_location',
         'error_message',
+        'includes_restricted',
     ];
 
     protected $casts = [
         'filters' => 'array',
+        'includes_restricted' => 'boolean',
     ];
 }
 

@@ -102,44 +102,51 @@ class ExportService
         return CsvCell::encode($value);
     }
 
+    /**
+     * Streamed, row-capped export: rows are written as they are
+     * read (cursor, no whole-result buffering) and output stops
+     * at config('compliance.export_max_rows').
+     */
     public function streamExport($query, string $format): \Symfony\Component\HttpFoundation\StreamedResponse
     {
         $filename = 'audit-logs-' . now()->format('Y-m-d-H-i-s') . ($format === 'csv' ? '.csv' : '.json');
+        $maxRows = max(1, (int) config('compliance.export_max_rows', 10000));
 
-        return response()->stream(function () use ($query, $format) {
+        return response()->stream(function () use ($query, $format, $maxRows) {
+            $rows = $query->reorder('created_at')->cursor()->take($maxRows);
+
             if ($format === 'json') {
                 echo "[\n";
                 $first = true;
-                $query->orderBy('created_at')->chunk(1000, function ($rows) use (&$first) {
-                    foreach ($rows as $row) {
-                        if (!$first) {
-                            echo ",\n";
-                        }
-                        echo json_encode($this->sanitizeRecord($row->toArray()), JSON_PRETTY_PRINT);
-                        $first = false;
+                foreach ($rows as $row) {
+                    if (! $first) {
+                        echo ",\n";
                     }
-                });
+                    echo json_encode($this->sanitizeRecord($row->toArray()), JSON_PRETTY_PRINT);
+                    $first = false;
+                }
                 echo "\n]\n";
 
                 return;
             }
 
-            $buffer = fopen('php://temp', 'r+');
-            $firstChunk = true;
-
-            $query->orderBy('created_at')->chunk(1000, function ($rows) use ($buffer, &$firstChunk) {
-                $rows = $rows->map(fn($row) => $this->sanitizeRecord($row->toArray()))->all();
-                $csv = $this->buildCsv($rows, $firstChunk);
-                fwrite($buffer, $csv);
-                $firstChunk = false;
-            });
-
-            rewind($buffer);
-            fpassthru($buffer);
-            fclose($buffer);
+            $headerWritten = false;
+            foreach ($rows as $row) {
+                $record = $this->sanitizeRecord($row->toArray());
+                if (! $headerWritten) {
+                    echo implode(',', array_map([$this, 'escapeCsvValue'], array_keys($record))) . "\n";
+                    $headerWritten = true;
+                }
+                echo implode(',', array_map([$this, 'escapeCsvValue'], $record)) . "\n";
+            }
+            if (! $headerWritten) {
+                // Header-only CSV for an empty export.
+                echo implode(',', array_keys($this->sanitizeRecord([]))) . "\n";
+            }
         }, 200, [
             'Content-Type' => $format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json',
             'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+            'X-Export-Max-Rows' => (string) $maxRows,
         ]);
     }
 }

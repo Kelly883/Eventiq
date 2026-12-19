@@ -24,18 +24,22 @@ export const useComplianceReports = () => {
   const [selectedReportCode, setSelectedReportCode] = useState(null);
   const [checklist, setChecklist] = useState([]);
   const [lastGeneration, setLastGeneration] = useState(null);
+  const [page, setPage] = useState(1);
+  const [meta, setMeta] = useState(null);
   const hasDataRef = useRef(false);
 
-  const fetchReports = useCallback(async () => {
+  const fetchReports = useCallback(async (targetPage = page) => {
     if (hasDataRef.current) setIsRefetching(true);
     setError(null);
     try {
-      const [{ definitions: defs, generations: gens }, checklistData] = await Promise.all([
-        complianceService.getComplianceReports(),
+      const [{ definitions: defs, generations: gens, meta: pageMeta }, checklistData] = await Promise.all([
+        complianceService.getComplianceReports(targetPage),
         complianceService.getComplianceChecklist(),
       ]);
       setDefinitions(defs);
       setGenerations(gens);
+      setMeta(pageMeta);
+      if (pageMeta) setPage(pageMeta.currentPage);
       setChecklist(checklistData);
       setSelectedReportCode((prev) =>
         prev && defs.some((d) => d.code === prev) ? prev : (defs[0]?.code ?? null),
@@ -47,7 +51,7 @@ export const useComplianceReports = () => {
       setLoading(false);
       setIsRefetching(false);
     }
-  }, []);
+  }, [page]);
 
   useEffect(() => { void fetchReports(); }, [fetchReports]);
 
@@ -58,7 +62,7 @@ export const useComplianceReports = () => {
     try {
       const result = await complianceService.generateComplianceReport(reportCode, filters);
       setLastGeneration(result);
-      await fetchReports();
+      await fetchReports(1);
       return result;
     } catch (e) {
       setError(errText(e, 'Failed to generate report'));
@@ -137,6 +141,9 @@ export const useComplianceReports = () => {
     setSelectedReportCode,
     selectedReportId: selectedReportCode,
     setSelectedReportId: setSelectedReportCode,
-    refetch: fetchReports,
+    page,
+    meta,
+    goToPage: (next) => fetchReports(Math.max(1, next)),
+    refetch: () => fetchReports(page),
   };
 };

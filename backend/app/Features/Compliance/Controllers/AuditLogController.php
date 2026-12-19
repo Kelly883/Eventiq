@@ -119,14 +119,8 @@ class AuditLogController extends Controller
             'filters' => $filters,
         ], $request->user()?->id);
 
-        $content = $this->exportService->export($query, $format);
-
-        $filename = 'audit-logs-' . now()->format('Y-m-d-H-i-s') . ($format === 'csv' ? '.csv' : '.json');
-
-        return response($content, 200, [
-            'Content-Type' => $format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json',
-            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
-        ]);
+        // Streamed + row-capped: never buffers the whole export.
+        return $this->exportService->streamExport($query, $format);
     }
 
     public function bulkTag(Request $request)

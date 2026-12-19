@@ -193,8 +193,8 @@ class ComplianceAuditLogEndpointTest extends TestCase
         $response->assertOk()
             ->assertHeader('Content-Type', 'text/csv; charset=utf-8')
             ->assertHeader('Content-Disposition');
-        $this->assertStringContainsString('user_login', $response->content());
-        $this->assertStringContainsString('203.xxx.xxx.xxx', $response->content());
+        $this->assertStringContainsString('user_login', $response->streamedContent());
+        $this->assertStringContainsString('203.xxx.xxx.xxx', $response->streamedContent());
     }
 
     public function test_export_returns_json_content(): void
@@ -207,7 +207,7 @@ class ComplianceAuditLogEndpointTest extends TestCase
         $response->assertOk()
             ->assertHeader('Content-Type', 'application/json')
             ->assertHeader('Content-Disposition');
-        $this->assertJson($response->content());
+        $this->assertJson($response->streamedContent());
     }
 
     public function test_bulk_tag_updates_logs(): void

@@ -6,6 +6,7 @@ use App\Features\Checkout\Models\Order;
 use App\Features\Compliance\Models\AuditLog;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use App\Models\User;
 use InvalidArgumentException;
 
 /**
@@ -30,7 +31,7 @@ class ComplianceReportService
     /**
      * @return array{queued: bool, result_location: string, summary: array}
      */
-    public function generate(string $reportCode, array $filters = [], ?int $generationId = null): array
+    public function generate(string $reportCode, array $filters = [], ?int $generationId = null, ?User $viewer = null): array
     {
         if (! self::isSupported($reportCode)) {
             throw new InvalidArgumentException("Unsupported compliance report code: {$reportCode}");
@@ -47,7 +48,7 @@ class ComplianceReportService
         $handle = fopen('php://temp', 'r+');
         try {
             match ($reportCode) {
-                'access_audit' => $this->writeAccessAudit($handle, $filters, $batchSize, $summary),
+                'access_audit' => $this->writeAccessAudit($handle, $filters, $batchSize, $summary, $viewer),
                 'order_summary' => $this->writeOrderSummary($handle, $filters, $batchSize, $summary),
                 default => throw new InvalidArgumentException("Unsupported compliance report code: {$reportCode}"),
             };
@@ -76,11 +77,16 @@ class ComplianceReportService
         ];
     }
 
-    private function writeAccessAudit($handle, array $filters, int $batchSize, array &$summary): void
+    private function writeAccessAudit($handle, array $filters, int $batchSize, array &$summary, ?User $viewer = null): void
     {
         fputcsv($handle, ['id', 'action', 'target_type', 'target_id', 'user_id', 'status', 'classification', 'ip_address', 'source', 'created_at']);
 
+        // Same classification gating as audit list/export: plain
+        // admins get public/internal only; superadmins and
+        // audit.view_restricted holders get everything. A null
+        // viewer (requester deleted) fails closed to public/internal.
         $query = AuditLog::query()
+            ->visibleTo($viewer)
             ->select(['id', 'action', 'target_type', 'target_id', 'user_id', 'status', 'compliance_classification', 'ip_address', 'source', 'created_at'])
             ->orderBy('created_at');
 

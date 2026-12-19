@@ -96,11 +96,14 @@ export const complianceService = {
    *   GET  /admin/compliance/checklist -> { checklist: [...] } | { data: [...] }
    *        items { id?, title|name|label, description?, done|completed|status }
    */
-  getComplianceReports: async (): Promise<{
+  getComplianceReports: async (page = 1, perPage = 25): Promise<{
     definitions: ComplianceReportDefinition[];
     generations: ComplianceReportGeneration[];
+    meta: ComplianceReportsMeta | null;
   }> => {
-    const response = await api.get<any>('/admin/compliance/reports');
+    const response = await api.get<any>('/admin/compliance/reports', {
+      params: { page, per_page: perPage },
+    });
     return normalizeComplianceReports(response.data);
   },
 
@@ -144,6 +147,15 @@ export interface ComplianceReportGeneration {
   reportCode: string;
   status: string;
   createdAt: string | null;
+  includesRestricted?: boolean;
+  downloadable?: boolean;
+}
+
+export interface ComplianceReportsMeta {
+  currentPage: number;
+  lastPage: number;
+  perPage: number;
+  total: number;
 }
 
 export interface ComplianceChecklistEntry {
@@ -162,6 +174,8 @@ export function normalizeGeneration(raw: any): ComplianceReportGeneration {
     reportCode: String(raw?.report_code ?? raw?.reportCode ?? raw?.code ?? ''),
     status: String(raw?.status ?? 'queued'),
     createdAt: raw?.created_at ?? raw?.createdAt ?? null,
+    includesRestricted: Boolean(raw?.includes_restricted ?? raw?.includesRestricted ?? false),
+    downloadable: raw?.downloadable !== false,
   };
 }
 
@@ -179,6 +193,7 @@ export function normalizeChecklistEntry(raw: any, index = 0): ComplianceChecklis
 export function normalizeComplianceReports(payload: any): {
   definitions: ComplianceReportDefinition[];
   generations: ComplianceReportGeneration[];
+  meta: ComplianceReportsMeta | null;
 } {
   const rows = asArray(payload?.reports ?? payload?.data ?? payload);
   // A payload may also split the two explicitly.
@@ -207,5 +222,14 @@ export function normalizeComplianceReports(payload: any): {
       });
     }
   }
-  return { definitions: [...byCode.values()], generations };
+  const rawMeta = payload?.meta;
+  const meta = rawMeta
+    ? {
+        currentPage: Number(rawMeta.current_page ?? rawMeta.currentPage ?? 1),
+        lastPage: Number(rawMeta.last_page ?? rawMeta.lastPage ?? 1),
+        perPage: Number(rawMeta.per_page ?? rawMeta.perPage ?? generations.length),
+        total: Number(rawMeta.total ?? generations.length),
+      }
+    : null;
+  return { definitions: [...byCode.values()], generations, meta };
 }

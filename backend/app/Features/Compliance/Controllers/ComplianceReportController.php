@@ -6,7 +6,9 @@ use App\Features\Compliance\Jobs\GenerateComplianceReportJob;
 use App\Features\Compliance\Models\ComplianceReportGeneration;
 use App\Features\Compliance\Requests\GenerateComplianceReportRequest;
 use App\Features\Compliance\Services\AuditLogService;
+use App\Features\Compliance\Models\AuditLog;
 use App\Features\Compliance\Services\ComplianceReportService;
+use App\Models\User;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -39,7 +41,7 @@ class ComplianceReportController extends Controller
             ->paginate($perPage);
 
         return response()->json([
-            'reports' => collect($page->items())->map(fn (ComplianceReportGeneration $g) => $this->present($g))->all(),
+            'reports' => collect($page->items())->map(fn (ComplianceReportGeneration $g) => $this->present($g, $request->user()))->all(),
             'definitions' => collect(ComplianceReportService::definitions())
                 ->map(fn (array $d, string $code) => [
                     'code' => $code,
@@ -75,7 +77,7 @@ class ComplianceReportController extends Controller
             ->first(fn (ComplianceReportGeneration $g) => ($g->filters ?? []) == $filters);
 
         if ($existing) {
-            return response()->json($this->present($existing) + [
+            return response()->json($this->present($existing, $request->user()) + [
                 'jobId' => $existing->id,
             ]);
         }
@@ -85,6 +87,9 @@ class ComplianceReportController extends Controller
             'status' => 'queued',
             'requested_by' => $request->user()?->id,
             'filters' => $filters,
+            // Generation-time scope snapshot for the download gate.
+            'includes_restricted' => $reportCode === 'access_audit'
+                && (bool) $request->user()?->canViewRestrictedAudit(),
         ]);
 
         GenerateComplianceReportJob::dispatch($generation->id, $reportCode, $filters);
@@ -98,7 +103,7 @@ class ComplianceReportController extends Controller
         // persisted status, not the stale 'queued'.
         $generation->refresh();
 
-        return response()->json($this->present($generation) + [
+        return response()->json($this->present($generation, $request->user()) + [
             'jobId' => $generation->id,
         ]);
     }
@@ -115,9 +120,15 @@ class ComplianceReportController extends Controller
 
         $report = ComplianceReportGeneration::findOrFail($reportId);
 
+        if (! $this->canDownload($report, $request->user())) {
+            return response()->json([
+                'message' => 'This access audit report includes restricted entries and requires superadmin or audit.view_restricted permission.',
+            ], 403);
+        }
+
         if ($report->status !== 'ready' || ! $report->result_location
             || ! Storage::disk('local')->exists($report->result_location)) {
-            return response()->json($this->present($report), $report->status === 'failed' ? 409 : 200);
+            return response()->json($this->present($report, $request->user()), $report->status === 'failed' ? 409 : 200);
         }
 
         $this->auditLogService->log('compliance_report.downloaded', 'compliance_report_generation', $report->id, [
@@ -131,16 +142,82 @@ class ComplianceReportController extends Controller
         );
     }
 
+    /**
+     * Download gate: an access_audit generation that includes
+     * confidential/restricted rows (incl. legacy unscoped ones,
+     * includes_restricted default true) requires the same
+     * restricted-visibility right at download time. Plain-admin
+     * generations are scoped at write time and stay downloadable.
+     */
+    private function canDownload(ComplianceReportGeneration $generation, ?User $viewer): bool
+    {
+        if ($generation->report_code !== 'access_audit' || ! $generation->includes_restricted) {
+            return true;
+        }
+
+        return (bool) $viewer?->canViewRestrictedAudit();
+    }
+
+    /**
+     * GET /api/admin/compliance/checklist
+     * Derived live from database/config state — every item is a
+     * check that can actually pass or fail right now, not a
+     * static list.
+     */
     public function checklist(Request $request)
     {
         $this->touchAdminLastUsedAt($request);
+        $viewer = $request->user();
+
+        $latestAudit = AuditLog::query()->latest('created_at')->value('created_at');
+        $auditActive = $latestAudit !== null
+            && \Illuminate\Support\Carbon::parse($latestAudit)->gt(now()->subDays(30));
+        $missingRetention = AuditLog::query()->whereNull('retention_date')->count();
+        $auditTotal = AuditLog::query()->count();
+        $failedRecent = ComplianceReportGeneration::query()
+            ->where('status', 'failed')->where('created_at', '>=', now()->subDays(7))->count();
+        $stuck = ComplianceReportGeneration::query()
+            ->whereIn('status', ['queued', 'processing'])
+            ->where('created_at', '<', now()->subHour())->count();
+        $superAdmins = User::query()
+            ->where(function ($q) {
+                $q->whereIn('role', User::SUPERADMIN_ROLE_NAMES)
+                    ->orWhereHas('roles', fn ($r) => $r->whereIn('name', User::SUPERADMIN_ROLE_NAMES));
+            })->count();
+        $definitions = ComplianceReportService::definitions();
+        $canRestricted = (bool) $viewer?->canViewRestrictedAudit();
+
+        $item = fn (string $id, string $title, bool $done, string $description) => [
+            'id' => $id,
+            'title' => $title,
+            'description' => $description,
+            'done' => $done,
+            'status' => $done ? 'completed' : 'attention',
+        ];
 
         return response()->json([
-            'checklist' => [],
+            'checklist' => [
+                $item('audit_logging_active', 'Audit logging active', $auditActive,
+                    $latestAudit ? 'Latest audit entry: ' . \Illuminate\Support\Carbon::parse($latestAudit)->toIso8601String() : 'No audit entries recorded yet.'),
+                $item('restricted_visibility_scoped', 'Restricted audit visibility scoped', true,
+                    $canRestricted
+                        ? 'You can view confidential/restricted audit entries (superadmin or audit.view_restricted).'
+                        : 'Plain admins see public/internal audit entries only, including in generated reports.'),
+                $item('report_definitions_configured', 'Compliance report definitions configured', count($definitions) > 0,
+                    count($definitions) . ' report definition(s): ' . implode(', ', array_keys($definitions)) . '.'),
+                $item('no_failed_report_generations', 'No failed report generations (7 days)', $failedRecent === 0,
+                    $failedRecent === 0 ? 'No failed generations in the last 7 days.' : $failedRecent . ' failed generation(s) in the last 7 days.'),
+                $item('no_stuck_report_generations', 'No stuck report generations', $stuck === 0,
+                    $stuck === 0 ? 'No queued/processing generation older than 1 hour.' : $stuck . ' generation(s) queued/processing for over 1 hour — check the compliance queue worker.'),
+                $item('audit_retention_dates_set', 'Audit retention dates set', $auditTotal > 0 && $missingRetention === 0,
+                    $auditTotal === 0 ? 'No audit entries yet.' : $missingRetention . ' of ' . $auditTotal . ' audit entries missing a retention date.'),
+                $item('two_superadmins', 'At least two superadmins (maker-checker)', $superAdmins >= 2,
+                    $superAdmins . ' superadmin account(s); destructive maker-checker actions need a second approver.'),
+            ],
         ]);
     }
 
-    private function present(ComplianceReportGeneration $generation): array
+    private function present(ComplianceReportGeneration $generation, ?User $viewer = null): array
     {
         $definitions = ComplianceReportService::definitions();
 
@@ -152,7 +229,9 @@ class ComplianceReportController extends Controller
             'status' => $generation->status,
             'requested_by' => $generation->requested_by,
             'filters' => $generation->filters ?? [],
-            'downloadable' => $generation->status === 'ready' && ! empty($generation->result_location),
+            'includes_restricted' => (bool) $generation->includes_restricted,
+            'downloadable' => $generation->status === 'ready' && ! empty($generation->result_location)
+                && $this->canDownload($generation, $viewer),
             'error_message' => $generation->error_message,
             'created_at' => $generation->created_at?->toIso8601String(),
             'updated_at' => $generation->updated_at?->toIso8601String(),
