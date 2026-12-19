@@ -29,13 +29,22 @@ return [
         'enabled' => env('TURNSTILE_ENABLED', false),
     ],
 
+    // VirusTotalScanner reads services.virustotal.* — this block was
+    // missing entirely, so a configured VIRUSTOTAL_API_KEY was never
+    // seen and scanning silently fell back to basic validation.
+    'virustotal' => [
+        'api_key' => env('VIRUSTOTAL_API_KEY'),
+        'base_url' => env('VIRUSTOTAL_BASE_URL', 'https://www.virustotal.com/api/v3'),
+    ],
+
     'clamav' => [
         'enabled' => env('CLAMAV_ENABLED', false),
+        'path' => env('CLAMAV_PATH', '/usr/bin/clamscan'),
         'socket' => env('CLAMAV_SOCKET', '/var/run/clamav/clamd.ctl'),
         'host' => env('CLAMAV_HOST', '127.0.0.1'),
         'port' => env('CLAMAV_PORT', 3310),
         'timeout' => env('CLAMAV_TIMEOUT', 10),
-        'fail_open' => env('CLAMAV_FAIL_OPEN', true),
+        'fail_open' => env('CLAMAV_FAIL_OPEN', false),
     ],
 
 ];

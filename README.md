@@ -4,9 +4,9 @@ Eventiq is a full-stack event management and ticketing platform. It provides eve
 
 ## Tech Stack
 
-- **Backend**: Laravel 11, PHP 8.2+, MySQL/SQLite, Laravel Sanctum, Queues, Events, Observers
+- **Backend**: Laravel 11, PHP 8.3, PostgreSQL (Neon in production; SQLite for local tests), Laravel Sanctum, Redis queues, Events, Observers
 - **Frontend**: React 18, Vite, Tailwind CSS, React Router
-- **Infrastructure**: Vercel (frontend), containerized backend
+- **Infrastructure**: Render Docker services (api/worker/scheduler, nginx + PHP-FPM) + Redis, Neon Postgres; frontend on Render static or Vercel. See [DEPLOYMENT.md](DEPLOYMENT.md)
 
 ## Features
 
@@ -61,9 +61,9 @@ Eventiq is a full-stack event management and ticketing platform. It provides eve
 
 ### Prerequisites
 
-- PHP 8.2+
+- PHP 8.3
 - Composer
-- Node.js 18+
+- Node.js 22 LTS
 - npm or yarn
 - PostgreSQL (production) or SQLite (local testing)
 
@@ -105,35 +105,46 @@ php artisan test
 
 ### Backend
 
-The backend is built to run on **PostgreSQL** in production. In Render, the
-`eventiq-api` service is wired to the `eventiq-db` database resource via
-`fromDatabase` (see `render.yaml`); in local dev you can use SQLite by
-setting `DB_CONNECTION=sqlite` in `backend/.env` and uncommenting the
-sqlite line in `backend/.env.example`.
+The backend runs on **PostgreSQL** in production (Neon, via a single
+`DB_URL` connection string set in the Render dashboard — see
+`render.yaml` and [DEPLOYMENT.md](DEPLOYMENT.md)); local dev can use
+SQLite. Every `sync: false` variable in `render.yaml` must hold the same
+value on the api, worker and scheduler services.
 
 | Variable | Description |
 |---|---|
-| `APP_KEY` | Laravel application key |
-| `DB_CONNECTION` | Database driver. **PostgreSQL in production** (`pgsql`); `sqlite` for local dev |
-| `DB_HOST` | Database host (Render injects from `eventiq-db`) |
-| `DB_PORT` | Database port (5432 for PostgreSQL) |
-| `DB_DATABASE` | Database name (`eventiq` on Render; `:memory:` for tests) |
-| `DB_USERNAME` | Database user (`eventiq` on Render) |
-| `DB_PASSWORD` | Database password (Render injects from `eventiq-db`) |
-| `DB_SSL_MODE` | PostgreSQL SSL mode (`prefer` local, `require` on Render) |
-| `SESSION_DRIVER` | Session backend. `cookie` is recommended so `GET /health` stays 200 even during a Postgres blip; `database` writes sessions to the `sessions` table |
-| `SANCTUM_STATEFUL_DOMAINS` | Frontend domain for session auth |
+| `APP_KEY` | Laravel application key (identical on api/worker/scheduler; never rotate around a deploy) |
+| `APP_URL` | Backend's own public URL |
+| `FRONTEND_URL` | SPA origin (password-reset/ticket links) |
+| `DB_CONNECTION` | `pgsql` in production; `sqlite` for local dev/tests |
+| `DB_URL` | Neon Postgres connection string (production; dashboard-set) |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated SPA origins **with scheme** (Render + Vercel domains) |
+| `SANCTUM_STATEFUL_DOMAINS` | Same hosts, scheme-less |
+| `SESSION_DRIVER` | `cookie` in production (stateless sessions) |
+| `QUEUE_CONNECTION` / `CACHE_STORE` | `redis` in production |
+| `QR_ENCRYPTION_KEY` | Dedicated QR key, identical on all three services |
+| `FILESYSTEM_DISK` | `s3` in production (container disks are ephemeral) |
 
 ### Frontend
 
 | Variable | Description |
 |---|---|
-| `VITE_API_BASE_URL` | Backend API URL |
+| `VITE_API_BASE_URL` | API origin, e.g. `https://eventiq-qvh2.onrender.com` (trailing `/api` optional). Baked in at build time; changing it requires a rebuild. Full `VITE_*` list: `frontend/.env.example`. |
 
 ## Deployment
 
-- **Frontend**: Deployed on Vercel with root directory set to `frontend`, framework preset `Vite`, and output `dist`. `vercel.json` includes SPA rewrites for React Router.
-- **Backend**: Deploy the Laravel app to your preferred PHP hosting. Set `DB_CONNECTION=pgsql` and configure PostgreSQL connection variables in `.env`.
+- **Backend + worker + scheduler**: Render Docker services from
+  `backend/Dockerfile` (nginx + PHP-FPM, **not** `php artisan serve`),
+  declared in `render.yaml`; Neon Postgres via `DB_URL`; Redis queue
+  with `noeviction`. CI triggers Render deploy hooks after all gates
+  pass (Render `autoDeploy` is off).
+- **Frontend**: Render static site (`render.yaml`) or Vercel with root
+  directory `frontend`, framework Vite, Node 22 (`frontend/vercel.json`).
+  On Vercel, the backend's `CORS_ALLOWED_ORIGINS` /
+  `SANCTUM_STATEFUL_DOMAINS` / `FRONTEND_URL` must include the Vercel
+  origin.
+- **Full owner runbook** (including the one-time PHP→Docker runtime
+  recreation procedure): [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Implementation Progress
 
@@ -174,7 +185,7 @@ sqlite line in `backend/.env.example`.
 
 ### Infrastructure & CI Fixes
 - **Vercel**: Added `vercel.json` with SPA rewrite rules (`/(.*)` → `/index.html`) to fix 404 on client-side routes. Configured root directory as `frontend` and framework preset as `Vite`.
-- **Composer**: Disabled security advisory blocking in `composer.json` to resolve CI install failures for `laravel/framework`.
+- **Composer**: `composer.json` advisory blocking is disabled for installs; CI enforces `composer audit --no-dev` and `npm audit --audit-level=high` as blocking gates instead.
 - **Tests**: Aligned inline test schemas (`TicketPurgeTest`, `CheckoutWebhookTest`, `RefundProcessingTest`) with enhanced camelCase model columns.
 - **Currency**: Set default currency to **NGN** (Naira) across frontend formatters (`formatPrice`, `formatCurrency`, `formatRevenue`) and backend payout fallback.
 

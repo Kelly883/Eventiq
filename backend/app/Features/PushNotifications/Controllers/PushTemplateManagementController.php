@@ -48,9 +48,9 @@ class PushTemplateManagementController extends Controller
         ]);
         $templates = PushNotificationTemplate::query()
             ->when($validated['search'] ?? null, fn ($q, $search) => $q->where(fn ($w) => $w
-                ->where('name', 'like', "%{$search}%")
-                ->orWhere('type', 'like', "%{$search}%")
-                ->orWhere('title', 'like', "%{$search}%")))
+                ->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [\App\Support\LikeSearch::pattern(strtolower($search))])
+                ->orWhereRaw("LOWER(type) LIKE ? ESCAPE '!'", [\App\Support\LikeSearch::pattern(strtolower($search))])
+                ->orWhereRaw("LOWER(title) LIKE ? ESCAPE '!'", [\App\Support\LikeSearch::pattern(strtolower($search))])))
             ->when($validated['type'] ?? null, fn ($q, $type) => $q->where('type', $type))
             ->when(isset($validated['is_active']), fn ($q) => $q->where(
                 'is_active', filter_var($validated['is_active'], FILTER_VALIDATE_BOOLEAN)))

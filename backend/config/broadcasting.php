@@ -15,7 +15,11 @@ return [
     |
     */
 
-    'default' => env('BROADCAST_DRIVER', 'pusher'),
+    // Honest default: pusher only when actually configured. Defaulting
+    // to pusher with no credentials made every broadcast attempt fail
+    // against an unconfigured service; 'null' is a no-op until
+    // BROADCAST_DRIVER / PUSHER_* are set.
+    'default' => env('BROADCAST_DRIVER', env('PUSHER_APP_KEY') ? 'pusher' : 'null'),
 
     /*
     |--------------------------------------------------------------------------

@@ -36,7 +36,7 @@ class UpdateTicketTiersRequest extends FormRequest
                 if ($eventId) $query->where('event_id', $eventId);
             })],
             'ticketTiers.*.name' => ['sometimes', 'string', 'min:1', 'max:255'],
-            'ticketTiers.*.price' => ['sometimes', 'numeric', 'gt:0'],
+            'ticketTiers.*.price' => ['sometimes', 'numeric', 'decimal:0,2', 'gt:0'],
             'ticketTiers.*.quantity' => ['sometimes', 'nullable', 'integer', 'gt:0'],
             'ticketTiers.*.sales_start_date' => ['nullable', 'date'],
             'ticketTiers.*.sales_end_date' => ['nullable', 'date'],
@@ -46,7 +46,7 @@ class UpdateTicketTiersRequest extends FormRequest
             'ticketTiers.*.max_purchase' => ['nullable', 'integer', 'min:1'],
             'confirm_delete_sold_tiers' => ['sometimes', 'boolean'],
             'ticketTiers.*.tier_image_url' => ['nullable', 'string', 'max:2048'],
-            'ticketTiers.*.early_bird_price' => ['nullable', 'numeric', 'gt:0'],
+            'ticketTiers.*.early_bird_price' => ['nullable', 'numeric', 'decimal:0,2', 'gt:0'],
             'ticketTiers.*.early_bird_end_date' => ['nullable', 'date'],
             'ticketTiers.*.max_per_customer' => ['nullable', 'integer', 'gt:0'],
             'ticketTiers.*.currency' => ['sometimes', 'string', 'max:10'],

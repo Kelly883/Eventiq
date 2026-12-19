@@ -1,7 +1,7 @@
 # ─── Eventiq Laravel Backend — Production Dockerfile ─────────────────────────
 # Single-stage build for Render deployment.
 #
-# PHP 8.3 FPM + Nginx + Node.js 20 LTS (MJML runtime dependency) + ClamAV
+# PHP 8.3 FPM + Nginx + Node.js 22 LTS (MJML runtime dependency) + ClamAV
 # Supervisord manages nginx + php-fpm (+ optional clamd) processes.
 #
 # Render configuration (recommended):
@@ -27,6 +27,7 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
     libjpeg62-turbo-dev \
     libfreetype6-dev \
     libonig-dev \
+    libicu-dev \
     libxml2-dev \
     libpq-dev \
     libcurl4-openssl-dev \
@@ -57,7 +58,7 @@ RUN docker-php-ext-configure gd --with-freetype --with-jpeg \
     iconv \
     intl \
     opcache \
-    && pecl install redis \
+    && pecl install redis-6.1.0 \
     && docker-php-ext-enable redis
 
 # Install Composer
@@ -82,14 +83,14 @@ RUN composer install \
     --no-scripts \
     --no-autoloader
 
-# Install Node.js 20 LTS for MJML email rendering (RUNTIME dependency)
-RUN curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+# Install Node.js 22 LTS for MJML email rendering (RUNTIME dependency)
+RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
     && apt-get install -y -qq nodejs \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy MJML package files and install
 COPY node-tools/mjml/package.json node-tools/mjml/package-lock.json* node-tools/mjml/
-RUN cd node-tools/mjml && npm install --production --no-audit --no-fund
+RUN cd node-tools/mjml && npm ci --omit=dev --no-audit --no-fund
 
 # Copy full application source
 # NOTE: Context is `backend/` — so COPY . copies backend contents to /var/www/html.
@@ -131,3 +132,8 @@ EXPOSE 8080 3310
 
 # Set entrypoint
 ENTRYPOINT ["docker-entrypoint.sh"]
+
+# No CMD args = web role (nginx+FPM). Worker/scheduler override via
+# Render dockerCommand, passed as entrypoint arguments. Do NOT add
+# config:cache here: it is env-dependent and runs in the entrypoint.
+CMD []

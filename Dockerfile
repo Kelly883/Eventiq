@@ -24,6 +24,7 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
     libjpeg62-turbo-dev \
     libfreetype6-dev \
     libonig-dev \
+    libicu-dev \
     libxml2-dev \
     libpq-dev \
     libcurl4-openssl-dev \
@@ -35,7 +36,7 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
 RUN docker-php-ext-configure gd --with-freetype --with-jpeg \
     && docker-php-ext-install -j$(nproc) \
     pdo_pgsql pgsql mbstring xml curl zip gd bcmath iconv intl opcache \
-    && pecl install redis \
+    && pecl install redis-6.1.0 \
     && docker-php-ext-enable redis
 
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
@@ -53,12 +54,12 @@ RUN composer install \
     --no-dev --prefer-dist --optimize-autoloader \
     --no-interaction --no-scripts --no-autoloader
 
-RUN curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
     && apt-get install -y -qq nodejs \
     && rm -rf /var/lib/apt/lists/*
 
 COPY backend/node-tools/mjml/package.json backend/node-tools/mjml/package-lock.json* node-tools/mjml/
-RUN cd node-tools/mjml && npm install --production --no-audit --no-fund
+RUN cd node-tools/mjml && npm ci --omit=dev --no-audit --no-fund
 
 # Copy full backend source (repo-root context)
 COPY backend/ .
@@ -83,3 +84,8 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 EXPOSE 8080 3310
 
 ENTRYPOINT ["docker-entrypoint.sh"]
+
+# No CMD args = web role (nginx+FPM). Worker/scheduler override via
+# Render dockerCommand, passed as entrypoint arguments. Do NOT add
+# config:cache here: it is env-dependent and runs in the entrypoint.
+CMD []

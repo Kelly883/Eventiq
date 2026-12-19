@@ -3,50 +3,178 @@
 namespace App\Features\Compliance\Services;
 
 use App\Features\Checkout\Models\Order;
+use App\Features\Compliance\Models\AuditLog;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use InvalidArgumentException;
 
+/**
+ * Generates real compliance report files (CSV) on the private
+ * `local` disk. Previously generate() only counted orders in
+ * memory and returned result_location=null, so "ready" reports
+ * had no file to download.
+ */
 class ComplianceReportService
 {
-    public function generate(string $reportCode, array $filters = []): array
+    /** @return array<string, array{name: string, description: string}> */
+    public static function definitions(): array
     {
+        return config('compliance.reports.definitions', []);
+    }
+
+    public static function isSupported(string $reportCode): bool
+    {
+        return array_key_exists($reportCode, self::definitions());
+    }
+
+    /**
+     * @return array{queued: bool, result_location: string, summary: array}
+     */
+    public function generate(string $reportCode, array $filters = [], ?int $generationId = null): array
+    {
+        if (! self::isSupported($reportCode)) {
+            throw new InvalidArgumentException("Unsupported compliance report code: {$reportCode}");
+        }
+
         $batchSize = max(1, (int) ($filters['batch_size'] ?? config('compliance.reports.batch_size', 250)));
         $summary = [
             'report_code' => $reportCode,
             'processed' => 0,
-            'total_amount' => 0.0,
+            'total_amount' => '0.00',
             'status_counts' => [],
         ];
 
-        $query = Order::query()->select(['id', 'status', 'total_amount']);
+        $handle = fopen('php://temp', 'r+');
+        try {
+            match ($reportCode) {
+                'access_audit' => $this->writeAccessAudit($handle, $filters, $batchSize, $summary),
+                'order_summary' => $this->writeOrderSummary($handle, $filters, $batchSize, $summary),
+                default => throw new InvalidArgumentException("Unsupported compliance report code: {$reportCode}"),
+            };
+
+            $path = 'compliance-reports/'
+                . ($generationId !== null ? $generationId . '-' : '')
+                . $reportCode . '-' . now()->format('YmdHis') . '.csv';
+
+            rewind($handle);
+            Storage::disk('local')->writeStream($path, $handle);
+        } finally {
+            fclose($handle);
+        }
+
+        Log::info('Compliance report generated', [
+            'report_code' => $reportCode,
+            'generation_id' => $generationId,
+            'processed' => $summary['processed'],
+            'result_location' => $path,
+        ]);
+
+        return [
+            'queued' => false,
+            'result_location' => $path,
+            'summary' => $summary,
+        ];
+    }
+
+    private function writeAccessAudit($handle, array $filters, int $batchSize, array &$summary): void
+    {
+        fputcsv($handle, ['id', 'action', 'target_type', 'target_id', 'user_id', 'status', 'classification', 'ip_address', 'source', 'created_at']);
+
+        $query = AuditLog::query()
+            ->select(['id', 'action', 'target_type', 'target_id', 'user_id', 'status', 'compliance_classification', 'ip_address', 'source', 'created_at'])
+            ->orderBy('created_at');
+
+        if (! empty($filters['action'])) {
+            $query->where('action', $filters['action']);
+        }
+        if (! empty($filters['user_id'])) {
+            $query->where('user_id', $filters['user_id']);
+        }
+        if (! empty($filters['status'])) {
+            $query->where('status', $filters['status']);
+        }
+        $this->applyDateFilters($query, $filters);
+
+        // chunk() (not chunkById): audit ids are UUIDs, and the
+        // created_at ordering must be stable across pages.
+        $query->chunk($batchSize, function ($logs) use ($handle, &$summary) {
+            foreach ($logs as $log) {
+                fputcsv($handle, array_map($this->escapeCell(...), [
+                    $log->id,
+                    $this->enumValue($log->action),
+                    $this->enumValue($log->target_type),
+                    $log->target_id,
+                    $log->user_id,
+                    $this->enumValue($log->status),
+                    $this->enumValue($log->compliance_classification),
+                    $log->ip_address,
+                    $log->source,
+                    $log->created_at?->toIso8601String(),
+                ]));
+                $summary['processed']++;
+                $status = (string) $this->enumValue($log->status);
+                $summary['status_counts'][$status] = ($summary['status_counts'][$status] ?? 0) + 1;
+            }
+        });
+    }
+
+    private function writeOrderSummary($handle, array $filters, int $batchSize, array &$summary): void
+    {
+        fputcsv($handle, ['id', 'status', 'total_amount', 'currency', 'user_id', 'event_id', 'payment_gateway', 'created_at']);
+
+        $query = Order::query()
+            ->select(['id', 'status', 'total_amount', 'currency', 'user_id', 'event_id', 'payment_gateway', 'created_at'])
+            ->orderBy('id');
 
         if (! empty($filters['status'])) {
             $query->where('status', $filters['status']);
         }
+        $this->applyDateFilters($query, $filters);
+
+        $total = '0';
+        $query->chunkById($batchSize, function ($orders) use ($handle, &$summary, &$total) {
+            foreach ($orders as $order) {
+                fputcsv($handle, array_map($this->escapeCell(...), [
+                    $order->id,
+                    $order->status,
+                    number_format((float) $order->total_amount, 2, '.', ''),
+                    $order->currency,
+                    $order->user_id,
+                    $order->event_id,
+                    $order->payment_gateway,
+                    $order->created_at?->toIso8601String(),
+                ]));
+                $summary['processed']++;
+                $total = bcadd($total, number_format((float) $order->total_amount, 2, '.', ''), 2);
+                $status = (string) $order->status;
+                $summary['status_counts'][$status] = ($summary['status_counts'][$status] ?? 0) + 1;
+            }
+        });
+        $summary['total_amount'] = $total;
+    }
+
+    private function applyDateFilters($query, array $filters): void
+    {
         if (! empty($filters['created_from'])) {
             $query->where('created_at', '>=', $filters['created_from']);
         }
         if (! empty($filters['created_to'])) {
             $query->where('created_at', '<=', $filters['created_to']);
         }
+    }
 
-        $query->chunkById($batchSize, function ($orders) use (&$summary, $batchSize) {
-            foreach ($orders as $order) {
-                $summary['processed']++;
-                $summary['total_amount'] += (float) $order->total_amount;
-                $status = (string) $order->status;
-                $summary['status_counts'][$status] = ($summary['status_counts'][$status] ?? 0) + 1;
-            }
+    private function enumValue(mixed $value): ?string
+    {
+        return $value instanceof \BackedEnum ? $value->value : ($value !== null ? (string) $value : null);
+    }
 
-            Log::info('ComplianceReportService progress', [
-                'batch_size' => $batchSize,
-                'processed' => $summary['processed'],
-            ]);
-        });
+    /** Spreadsheet formula-injection guard for exported cells. */
+    private function escapeCell(mixed $cell): mixed
+    {
+        if (is_string($cell) && $cell !== '' && ! is_numeric($cell) && preg_match('/^[=+\-@\t\r]/', $cell)) {
+            return "'" . $cell;
+        }
 
-        return [
-            'queued' => false,
-            'result_location' => null,
-            'summary' => $summary,
-        ];
+        return $cell;
     }
 }

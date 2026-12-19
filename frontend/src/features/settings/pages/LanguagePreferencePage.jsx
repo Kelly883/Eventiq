@@ -136,7 +136,7 @@ const LanguagePreferencePage = () => {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold text-slate-900">Language &amp; Region</h2>
-          <p className="text-sm text-slate-500">Choose your preferred language and regional formats. Navigation, dashboard, and settings headings are translated for the languages listed; some other parts of the app may remain in English. Your date and time formats apply to dashboard and ticket dates.</p>
+          <p className="text-sm text-slate-500">Choose your preferred language and regional formats. Translation coverage is partial: only core navigation, dashboard, and settings headings are translated for the languages listed — most other screens remain in English for now. Your date and time formats apply to dashboard and ticket dates.</p>
           {saved && <p role="status" className="mt-1 text-sm text-emerald-700">Preferences saved.</p>}
           {saveError && <p role="alert" className="mt-1 text-sm text-red-700">{saveError}</p>}
         </div>

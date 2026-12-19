@@ -417,6 +417,7 @@ const EventEditPage = () => {
                   </div>
                   <div className="md:col-span-3">
                     <label className="block text-xs font-medium text-[#333333] mb-1">Price *</label>
+                        <p className="text-xs text-[#999999] mb-1">Free tiers are not supported — price must be greater than 0.</p>
                     <input type="number" min="0.01" step="0.01" value={tier.price} onChange={(e) => updateTier(i, 'price', e.target.value)} disabled={saving} placeholder="25.00" className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] ${errors[`tierPrice-${i}`] ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`} />
                     {errors[`tierPrice-${i}`] && <p className="mt-1 text-xs text-[#FF6B6B]">{errors[`tierPrice-${i}`]}</p>}
                   </div>

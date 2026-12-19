@@ -100,8 +100,8 @@ class EventController extends Controller
         $search = trim((string) ($validated['search'] ?? ''));
         if ($search !== '') {
             // Escape LIKE wildcards so %/_ in the query match literally.
-            $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search);
-            $query->whereRaw("LOWER(title) LIKE LOWER(?) ESCAPE '\\'", ['%' . $escaped . '%']);
+            // LikeSearch ESCAPE '!' — ESCAPE '\\' breaks PDO-pgsql.
+            $query->whereRaw('LOWER(title) LIKE ? ESCAPE \'!\'', [\App\Support\LikeSearch::pattern(strtolower($search))]);
         }
 
         $perPage = max(1, min(100, (int) ($validated['per_page'] ?? 15)));

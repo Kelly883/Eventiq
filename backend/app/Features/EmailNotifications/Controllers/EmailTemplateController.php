@@ -62,9 +62,9 @@ class EmailTemplateController extends Controller
             ->when($type, fn ($q) => $q->where('type', $type))
             ->when($isActive !== null, fn ($q) => $q->where('is_active', filter_var($isActive, FILTER_VALIDATE_BOOLEAN)))
             ->when($search, fn ($q) => $q->where(fn ($w) => $w
-                ->where('name', 'LIKE', "%{$search}%")
-                ->orWhere('type', 'LIKE', "%{$search}%")
-                ->orWhere('subject', 'LIKE', "%{$search}%")))
+                ->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [\App\Support\LikeSearch::pattern(strtolower($search))])
+                ->orWhereRaw("LOWER(type) LIKE ? ESCAPE '!'", [\App\Support\LikeSearch::pattern(strtolower($search))])
+                ->orWhereRaw("LOWER(subject) LIKE ? ESCAPE '!'", [\App\Support\LikeSearch::pattern(strtolower($search))])))
             ->orderByDesc('created_at')
             ->paginate($validated['per_page'] ?? 20);
 

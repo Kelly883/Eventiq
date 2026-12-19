@@ -2,16 +2,26 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { complianceService } from '../services/complianceService';
 import { downloadCsv, downloadBlobResponse, datedFilename } from '../../admin/utils/csv';
 
-const errText = (e, fallback) => e?.response?.data?.message ?? e?.message ?? fallback;
+const errText = (e, fallback) => {
+  const errors = e?.response?.data?.errors;
+  if (errors) return Object.values(errors).flat().join(' ');
+  return e?.response?.data?.message ?? e?.message ?? fallback;
+};
 
+/**
+ * Compliance reports state. Definitions (what can be generated, keyed by
+ * report code) and generations (past runs, keyed by generation id, the only
+ * thing download accepts) are kept separate — see complianceService contract.
+ */
 export const useComplianceReports = () => {
   const [loading, setLoading] = useState(true);
   const [isRefetching, setIsRefetching] = useState(false);
   const [generating, setGenerating] = useState(false);
-  const [downloading, setDownloading] = useState(false);
+  const [downloadingId, setDownloadingId] = useState(null);
   const [error, setError] = useState(null);
-  const [reports, setReports] = useState([]);
-  const [selectedReportId, setSelectedReportId] = useState(null);
+  const [definitions, setDefinitions] = useState([]);
+  const [generations, setGenerations] = useState([]);
+  const [selectedReportCode, setSelectedReportCode] = useState(null);
   const [checklist, setChecklist] = useState([]);
   const [lastGeneration, setLastGeneration] = useState(null);
   const hasDataRef = useRef(false);
@@ -20,14 +30,15 @@ export const useComplianceReports = () => {
     if (hasDataRef.current) setIsRefetching(true);
     setError(null);
     try {
-      const [reportsData, checklistData] = await Promise.all([
+      const [{ definitions: defs, generations: gens }, checklistData] = await Promise.all([
         complianceService.getComplianceReports(),
         complianceService.getComplianceChecklist(),
       ]);
-      setReports(reportsData);
+      setDefinitions(defs);
+      setGenerations(gens);
       setChecklist(checklistData);
-      setSelectedReportId((prev) =>
-        prev ?? (reportsData[0] ? reportsData[0].id ?? reportsData[0].code ?? reportsData[0].name : null),
+      setSelectedReportCode((prev) =>
+        prev && defs.some((d) => d.code === prev) ? prev : (defs[0]?.code ?? null),
       );
       hasDataRef.current = true;
     } catch (e) {
@@ -38,16 +49,14 @@ export const useComplianceReports = () => {
     }
   }, []);
 
-  useEffect(() => {
-    void fetchReports();
-  }, [fetchReports]);
+  useEffect(() => { void fetchReports(); }, [fetchReports]);
 
-  const generateReport = async (reportCode) => {
+  const generateReport = async (reportCode, filters = {}) => {
     if (!reportCode) return null;
     setGenerating(true);
     setError(null);
     try {
-      const result = await complianceService.generateComplianceReport(reportCode, {});
+      const result = await complianceService.generateComplianceReport(reportCode, filters);
       setLastGeneration(result);
       await fetchReports();
       return result;
@@ -60,25 +69,35 @@ export const useComplianceReports = () => {
   };
 
   /**
-   * Download a generated report. The endpoint may return a file or a
-   * JSON status ({id, report_code, status}) while generation is
-   * queued — surface the status instead of saving JSON as a "report".
-   * Returns { downloaded, status }.
+   * Download a generated report by generation id. The endpoint may return a
+   * file or a JSON status while generation is queued — surface the status
+   * instead of saving JSON as a "report". Returns { downloaded, status }.
    */
-  const downloadReport = async (reportId) => {
-    if (!reportId) return { downloaded: false, status: null };
-    setDownloading(true);
+  const downloadReport = async (generationId) => {
+    if (!generationId) return { downloaded: false, status: null };
+    setDownloadingId(generationId);
     try {
-      const response = await complianceService.downloadComplianceReport(reportId);
-      const result = await downloadBlobResponse(response, datedFilename(`compliance-report-${reportId}`));
+      const response = await complianceService.downloadComplianceReport(generationId);
+      const result = await downloadBlobResponse(response, datedFilename(`compliance-report-${generationId}`));
       if (result.ok) return { downloaded: true, status: 'ready' };
       return { downloaded: false, status: result.json?.status ?? 'unknown' };
+    } catch (e) {
+      // A failed generation answers 409 with a JSON status body (as a blob
+      // under responseType:'blob'); surface that status, not a raw error.
+      const data = e?.response?.data;
+      if (data instanceof Blob) {
+        try {
+          const json = JSON.parse(await data.text());
+          if (json?.status) return { downloaded: false, status: json.status };
+        } catch { /* fall through to rethrow */ }
+      }
+      throw e;
     } finally {
-      setDownloading(false);
+      setDownloadingId(null);
     }
   };
 
-  /** Real CSV download of the reports list + checklist currently shown. */
+  /** Real CSV download of the definitions/generations/checklist currently shown. */
   const exportCsv = () => {
     downloadCsv(
       datedFilename('compliance-reports'),
@@ -91,22 +110,9 @@ export const useComplianceReports = () => {
         { key: 'detail', label: 'detail' },
       ],
       [
-        ...reports.map((r) => ({
-          type: 'report',
-          id: r.id ?? '',
-          code: r.code ?? r.report_code ?? '',
-          name: r.name ?? '',
-          status: r.status ?? '',
-          detail: r.description ?? '',
-        })),
-        ...checklist.map((item, i) => ({
-          type: 'checklist',
-          id: item.id ?? i,
-          code: item.code ?? '',
-          name: item.name ?? item.title ?? item.label ?? '',
-          status: item.status ?? (item.completed ? 'completed' : ''),
-          detail: item.description ?? '',
-        })),
+        ...definitions.map((d) => ({ type: 'definition', id: '', code: d.code, name: d.name, status: '', detail: d.description })),
+        ...generations.map((g) => ({ type: 'generation', id: g.id, code: g.reportCode, name: '', status: g.status, detail: g.createdAt ?? '' })),
+        ...checklist.map((item) => ({ type: 'checklist', id: item.id, code: '', name: item.title, status: item.done ? 'completed' : (item.status || 'pending'), detail: item.description })),
       ],
     );
   };
@@ -115,16 +121,22 @@ export const useComplianceReports = () => {
     loading,
     isRefetching,
     generating,
-    downloading,
+    downloading: downloadingId !== null,
+    downloadingId,
     error,
-    reports,
+    definitions,
+    generations,
+    // Back-compat aliases for older callers/tests.
+    reports: definitions,
     checklist,
     lastGeneration,
     generateReport,
     downloadReport,
     exportCsv,
-    selectedReportId,
-    setSelectedReportId,
+    selectedReportCode,
+    setSelectedReportCode,
+    selectedReportId: selectedReportCode,
+    setSelectedReportId: setSelectedReportCode,
     refetch: fetchReports,
   };
 };

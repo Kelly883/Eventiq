@@ -46,7 +46,7 @@ class FlutterwaveService implements PaymentGatewayContract
                 )
                 ->post("{$this->baseUrl}/payments", [
                     'tx_ref' => $data['reference'] ?? uniqid('flw_'),
-                    'amount' => $data['amount'],
+                    'amount' => \App\Features\Payouts\Support\Money::normalize(tap($data['amount'], fn ($a) => \App\Features\Payouts\Support\Money::assertKoboPrecision($a))),
                     'currency' => $data['currency'] ?? 'NGN',
                     'redirect_url' => $data['callback_url'] ?? null,
                     'customer' => [

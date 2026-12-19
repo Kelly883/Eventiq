@@ -10,7 +10,7 @@ class RequestOrganizerPayoutRequest extends FormRequest
     {
         return [
             'organizer_id' => ['required', 'integer'],
-            'amount' => ['required', 'numeric'],
+            'amount' => ['required', 'numeric', 'decimal:0,2'],
             'currency' => ['required', 'string'],
         ];
     }

@@ -38,3 +38,6 @@ scan_*.php
 step66_*.php
 test_*.php
 verify_*.php
+
+.env.*
+!.env.example

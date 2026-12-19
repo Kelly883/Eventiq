@@ -1,70 +1,143 @@
+# Eventiq — Render Blueprint
+#
+# Topology:
+#   eventiq-api        Docker web service (backend/Dockerfile:
+#                      nginx + PHP-FPM 8.3 via supervisord, entrypoint
+#                      backend/docker-entrypoint.sh). NOT `php artisan serve`.
+#   eventiq-worker     Same Docker image, dockerCommand = queue:work.
+#   eventiq-scheduler  Same Docker image, cron `* * * * *`, schedule:run.
+#   eventiq-redis      Key Value (Redis), noeviction (holds the job queue).
+#   eventiq-frontend   Static SPA (alternative host: Vercel, see DEPLOYMENT.md).
+#   Database           Neon Postgres via DB_URL (sync:false, dashboard-set).
+#
+# !!! RUNTIME CHANGE — READ BEFORE APPLYING !!!
+# api/worker/scheduler previously used `runtime: php`. Render service
+# runtime is IMMUTABLE: applying this blueprint will RECREATE those three
+# services as Docker services (new service IDs; the web URL may change if
+# the old service still holds the name). Before applying, copy the current
+# APP_KEY and every sync:false value out of the dashboard, and afterwards
+# restore APP_KEY exactly (a fresh generateValue key invalidates encrypted
+# data/sessions) and re-enter the sync:false values on all three services.
+# Full ordered procedure: DEPLOYMENT.md.
+#
+# Deploys: autoDeploy is OFF everywhere. CI (.github/workflows/ci-cd.yml)
+# triggers Render deploy hooks only after backend+frontend+docker jobs
+# pass on main. Configure the hook secrets BEFORE applying this file or
+# deploys stop (see DEPLOYMENT.md).
+#
+# Migrations: preDeployCommand on the API service only (paid instance
+# required by Render). The entrypoint also runs `migrate --force` at web
+# container start when RUN_MIGRATIONS=true, so a missed/skipped pre-deploy
+# still cannot serve an unmigrated schema; it is idempotent. Worker and
+# scheduler never migrate (RUN_MIGRATIONS=false + arg-mode entrypoint).
+#
+# config:cache runs at container START (entrypoint), never at image build:
+# cached config bakes in env values, and build-time env is not runtime env.
+# composer install --no-dev happens in backend/Dockerfile.
+#
+# Uploaded files: container filesystems are ephemeral and NOT shared
+# between api/worker. storage:link (entrypoint) only exposes
+# storage/app/public of that one container; uploads there are LOST on
+# redeploy/restart. Production uploads require S3-compatible storage:
+# set FILESYSTEM_DISK=s3 + AWS_* (same values on all three services).
+# Alternative (not recommended, pins 1 instance + deploy downtime and the
+# worker still cannot see the files): uncomment the disk block on
+# eventiq-api below.
+
 services:
-  # Backend API (Laravel)
   - type: web
     name: eventiq-api
-    runtime: php
-    buildCommand: |
-      cd backend
-      composer install --no-interaction --prefer-dist --no-progress
-      php artisan config:cache
-      # NOTE: no route cache — closure routes cannot be cached and a stale
-      # route cache has masked new routes before. config:cache only.
-    # Migrations run once, on the web service only, after build and
-    # before the new instance serves traffic (Render preDeployCommand).
-    # Worker/scheduler deliberately do NOT migrate (no concurrent races).
-    preDeployCommand: cd backend && php artisan migrate --force
-    startCommand: cd backend && php artisan serve --host=0.0.0.0 --port=$PORT
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    # No dockerCommand: image ENTRYPOINT starts supervisord (nginx+FPM)
+    # on $PORT. No buildCommand/startCommand for Docker services.
+    autoDeploy: false
+    preDeployCommand: php artisan migrate --force
     healthCheckPath: /health
+    # disk:
+    #   name: eventiq-uploads
+    #   mountPath: /var/www/html/storage/app/public
+    #   sizeGB: 1
     envVars:
+      - key: APP_KEY
+        generateValue: true
+      # CORS + Sanctum stateful domains MUST include every deployed SPA
+      # origin (Render static site AND Vercel domain if used) or the
+      # browser blocks cross-origin calls ("Network error" on login).
+      # CORS needs the scheme; SANCTUM_STATEFUL_DOMAINS is scheme-less.
+      # When the Vercel domain is known, append it to BOTH, e.g.
+      #   CORS_ALLOWED_ORIGINS: ...,https://<project>.vercel.app
+      #   SANCTUM_STATEFUL_DOMAINS: ...,<project>.vercel.app
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://eventiq-frontend.onrender.com,http://localhost:3000,http://localhost:3001
+      - key: SANCTUM_STATEFUL_DOMAINS
+        value: eventiq-frontend.onrender.com,localhost:3000,localhost:3001
+      - key: TURNSTILE_ENABLED
+        value: "false"
+      - key: TURNSTILE_SECRET_KEY
+        sync: false
+      - key: CLAMAV_SOCKET
+        value: /var/run/clamav/clamd.ctl
+      - key: CLAMAV_HOST
+        value: 127.0.0.1
+      - key: CLAMAV_PORT
+        value: 3310
+      - key: RUN_MIGRATIONS
+        value: "true"
       - key: APP_ENV
         value: production
       - key: APP_DEBUG
-        value: false
-      # APP_URL is the BACKEND's own public URL (NOT the frontend). Laravel
-      # uses it to build absolute URLs pointing back at the API (storage file
-      # URLs, url()/redirect links). This matches the backend service's current
-      # public URL; update it if the service is renamed or gets a custom domain.
+        value: "false"
       - key: APP_URL
         value: https://eventiq-qvh2.onrender.com
-      # FRONTEND_URL is the SPA origin — deliberately separate from APP_URL.
-      # Used for absolute links INTO the SPA (e.g. the password-reset email:
-      #   FRONTEND_URL/reset-password?token=...&email=...
-      # Auto-wired from the static site's public URL so it follows renames and
-      # custom domains automatically.
+      - key: SESSION_DRIVER
+        value: cookie
+      - key: DB_CONNECTION
+        value: pgsql
+      - key: CACHE_STORE
+        value: redis
+      - key: REDIS_CACHE_DB
+        value: 1
+      - key: QUEUE_CONNECTION
+        value: redis
+      - key: LOG_LEVEL
+        value: warning
+      - key: SESSION_SECURE_COOKIE
+        value: "true"
+      - key: HASH_DRIVER
+        value: bcrypt
+      - key: BCRYPT_ROUNDS
+        value: 12
+      - key: TRUSTED_PROXIES
+        value: "*"
+      - key: MJML_ENABLED
+        value: "false"
+      - key: CLAMAV_ENABLED
+        value: "false"
+      - key: TERMII_BASE_URL
+        value: https://api.ng.termii.com
+      - key: TERMII_CHANNEL
+        value: dnd
+      - key: AWS_DEFAULT_REGION
+        value: us-east-1
       - key: FRONTEND_URL
         fromService:
           name: eventiq-frontend
           type: static
           envVarKey: RENDER_EXTERNAL_URL
-      - key: APP_KEY
-        generateValue: true
-      # Stateless sessions (signed cookies) so the web middleware group never
-      # touches the database for session storage. GET /health additionally
-      # probes the DB (select 1) and returns 503 when it is unreachable, so
-      # Render does not route traffic to an instance that cannot serve.
-      - key: SESSION_DRIVER
-        value: cookie
-      - key: DB_CONNECTION
-        value: pgsql
-      # Database lives on Neon (migrated off the Render Postgres). config/
-      # database.php 'pgsql.url' consumes this single connection string, e.g.
-      # postgresql://neondb_owner:<password>@<host>.neon.tech/neondb?sslmode=require
-      # Set the actual value in the Render dashboard - never commit credentials.
+      - key: REDIS_URL
+        fromService:
+          name: eventiq-redis
+          type: redis
+          property: connectionString
+      # --- sync:false parity list: set the SAME value on api, worker and
+      # scheduler in the dashboard. A value set on only one service is a
+      # production bug (e.g. worker cannot decrypt QR codes / send mail).
       - key: DB_URL
         sync: false
-      # CORS + Sanctum stateful domains MUST include the deployed SPA origin or
-      # the browser blocks every cross-origin request and the app reports
-      # "Network error" on register/login. These were previously `sync: false`
-      # (dashboard-managed, never applied from this file) and were never set in
-      # production — that was the outage. CORS needs the full scheme;
-      # SANCTUM_STATEFUL_DOMAINS must be scheme-less (Sanctum strips the
-      # protocol before matching, see EnsureFrontendRequestsAreStateful).
-      # Keep both in sync. If the SPA gets a custom domain, update the host in
-      # both values.
-      - key: CORS_ALLOWED_ORIGINS
-        value: https://eventiq-frontend.onrender.com,http://localhost:3000,http://localhost:3001
-      - key: SANCTUM_STATEFUL_DOMAINS
-        value: eventiq-frontend.onrender.com,localhost:3000,localhost:3001
+      - key: QR_ENCRYPTION_KEY
+        sync: false
       - key: PAYSTACK_PUBLIC_KEY
         sync: false
       - key: PAYSTACK_SECRET_KEY
@@ -81,140 +154,124 @@ services:
         sync: false
       - key: SIFT_ACCOUNT_ID
         sync: false
-      - key: MJML_ENABLED
-        value: false
-      - key: TRUSTED_PROXIES
-        value: "*"
-      - key: HASH_DRIVER
-        value: bcrypt
-      - key: BCRYPT_ROUNDS
-        value: 12
-      - key: TURNSTILE_ENABLED
-        value: false
-      - key: TURNSTILE_SECRET_KEY
+      - key: MAIL_MAILER
         sync: false
+      - key: MAIL_HOST
+        sync: false
+      - key: MAIL_PORT
+        sync: false
+      - key: MAIL_USERNAME
+        sync: false
+      - key: MAIL_PASSWORD
+        sync: false
+      - key: MAIL_FROM_ADDRESS
+        sync: false
+      - key: MAIL_FROM_NAME
+        sync: false
+      - key: MAIL_SCHEME
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_CREDENTIALS_JSON
+        sync: false
+      - key: TERMII_API_KEY
+        sync: false
+      - key: PUSHER_APP_ID
+        sync: false
+      - key: PUSHER_APP_KEY
+        sync: false
+      - key: PUSHER_APP_SECRET
+        sync: false
+      - key: PUSHER_APP_CLUSTER
+        sync: false
+      - key: FILESYSTEM_DISK
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_BUCKET
+        sync: false
+      - key: AWS_ENDPOINT
+        sync: false
+      - key: AWS_URL
+        sync: false
+      - key: VIRUSTOTAL_API_KEY
+        sync: false
+
+  # Background worker: ticket-delivery email, payment confirmations,
+  # fraud alerts, push, developer webhooks, compliance reports.
+  # --queue lists every named queue in priority order; without it only
+  # `default` drains and webhooks/compliance jobs never execute.
+  # --max-time recycles hourly; Render restarts the container.
+  - type: worker
+    name: eventiq-worker
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    dockerCommand: php artisan queue:work --queue=default,webhooks,compliance --sleep=3 --tries=3 --max-time=3600
+    autoDeploy: false
+    envVars:
+      - key: APP_KEY
+        fromService:
+          name: eventiq-api
+          type: web
+          envVarKey: APP_KEY
+      - key: RUN_MIGRATIONS
+        value: "false"
+      - key: APP_ENV
+        value: production
+      - key: APP_DEBUG
+        value: "false"
+      - key: APP_URL
+        value: https://eventiq-qvh2.onrender.com
+      - key: SESSION_DRIVER
+        value: cookie
+      - key: DB_CONNECTION
+        value: pgsql
       - key: CACHE_STORE
         value: redis
-      - key: REDIS_URL
-        fromService:
-          name: eventiq-redis
-          type: redis
-          property: connectionString
       - key: REDIS_CACHE_DB
         value: 1
       - key: QUEUE_CONNECTION
         value: redis
-      - key: CLAMAV_ENABLED
-        value: false
-      - key: CLAMAV_SOCKET
-        value: /var/run/clamav/clamd.ctl
-      - key: CLAMAV_HOST
-        value: 127.0.0.1
-      - key: CLAMAV_PORT
-        value: 3310
-      - key: VIRUSTOTAL_API_KEY
-        sync: false
-      # --- Env parity block (web/worker/scheduler must match) ---
-      # sync:false = set the SAME value in the dashboard on EACH service.
       - key: LOG_LEVEL
         value: warning
       - key: SESSION_SECURE_COOKIE
         value: "true"
-      - key: QR_ENCRYPTION_KEY
-        sync: false
-      - key: MAIL_MAILER
-        sync: false
-      - key: MAIL_HOST
-        sync: false
-      - key: MAIL_PORT
-        sync: false
-      - key: MAIL_USERNAME
-        sync: false
-      - key: MAIL_PASSWORD
-        sync: false
-      - key: MAIL_FROM_ADDRESS
-        sync: false
-      - key: MAIL_FROM_NAME
-        sync: false
-      - key: MAIL_SCHEME
-        sync: false
-      - key: FIREBASE_PROJECT_ID
-        sync: false
-      - key: FIREBASE_CREDENTIALS_JSON
-        sync: false
-      - key: TERMII_API_KEY
-        sync: false
+      - key: HASH_DRIVER
+        value: bcrypt
+      - key: BCRYPT_ROUNDS
+        value: 12
+      - key: TRUSTED_PROXIES
+        value: "*"
+      - key: MJML_ENABLED
+        value: "false"
+      - key: CLAMAV_ENABLED
+        value: "false"
       - key: TERMII_BASE_URL
         value: https://api.ng.termii.com
       - key: TERMII_CHANNEL
         value: dnd
-      - key: AWS_ACCESS_KEY_ID
-        sync: false
-      - key: AWS_SECRET_ACCESS_KEY
-        sync: false
-      - key: AWS_BUCKET
-        sync: false
       - key: AWS_DEFAULT_REGION
         value: us-east-1
-      - key: AWS_URL
-        sync: false
-
-  # Background worker: executes queued jobs.
-  # REQUIRED. Ticket delivery emails (SendTicketDeliveryJob), payment
-  # confirmations, fraud alerts and push notifications are all dispatched onto
-  # the queue (QUEUE_CONNECTION=redis). Without a running worker those jobs are
-  # never executed - buyers pay, tickets are created, and no ticket email is
-  # ever sent.
-  - type: worker
-    name: eventiq-worker
-    runtime: php
-    buildCommand: |
-      cd backend
-      composer install --no-interaction --prefer-dist --no-progress
-      php artisan config:cache
-    # --max-time recycles the process hourly so long-lived memory leaks cannot
-    # accumulate; Render restarts it automatically.
-    # --queue lists every named queue jobs are dispatched to, in priority
-    # order: default (tickets/payments/push), webhooks (developer webhook
-    # deliveries), compliance (report generation/purge). Without this the
-    # worker only drains `default` and the named queues never execute.
-    startCommand: cd backend && php artisan queue:work --queue=default,webhooks,compliance --sleep=3 --tries=3 --max-time=3600
-    envVars:
-      - key: APP_ENV
-        value: production
-      - key: APP_DEBUG
-        value: false
-      - key: APP_KEY
-        fromService:
-          name: eventiq-api
-          type: web
-          envVarKey: APP_KEY
-      - key: APP_URL
-        value: https://eventiq-qvh2.onrender.com
       - key: FRONTEND_URL
         fromService:
           name: eventiq-frontend
           type: static
           envVarKey: RENDER_EXTERNAL_URL
-      - key: SESSION_DRIVER
-        value: cookie
-      - key: DB_CONNECTION
-        value: pgsql
-      # Database lives on Neon (migrated off the Render Postgres). Same
-      # connection string as the API service - set it in the dashboard.
-      - key: DB_URL
-        sync: false
-      - key: CACHE_STORE
-        value: redis
       - key: REDIS_URL
         fromService:
           name: eventiq-redis
           type: redis
           property: connectionString
-      - key: REDIS_CACHE_DB
-        value: 1
-      - key: QUEUE_CONNECTION
-        value: redis
+      # --- sync:false parity list: set the SAME value on api, worker and
+      # scheduler in the dashboard. A value set on only one service is a
+      # production bug (e.g. worker cannot decrypt QR codes / send mail).
+      - key: DB_URL
+        sync: false
+      - key: QR_ENCRYPTION_KEY
+        sync: false
       - key: PAYSTACK_PUBLIC_KEY
         sync: false
       - key: PAYSTACK_SECRET_KEY
@@ -227,13 +284,9 @@ services:
         sync: false
       - key: FLUTTERWAVE_WEBHOOK_SECRET_HASH
         sync: false
-      # --- Env parity block (web/worker/scheduler must match) ---
-      # sync:false = set the SAME value in the dashboard on EACH service.
-      - key: LOG_LEVEL
-        value: info
-      - key: SESSION_SECURE_COOKIE
-        value: "true"
-      - key: QR_ENCRYPTION_KEY
+      - key: SIFT_API_KEY
+        sync: false
+      - key: SIFT_ACCOUNT_ID
         sync: false
       - key: MAIL_MAILER
         sync: false
@@ -257,71 +310,101 @@ services:
         sync: false
       - key: TERMII_API_KEY
         sync: false
-      - key: TERMII_BASE_URL
-        value: https://api.ng.termii.com
-      - key: TERMII_CHANNEL
-        value: dnd
+      - key: PUSHER_APP_ID
+        sync: false
+      - key: PUSHER_APP_KEY
+        sync: false
+      - key: PUSHER_APP_SECRET
+        sync: false
+      - key: PUSHER_APP_CLUSTER
+        sync: false
+      - key: FILESYSTEM_DISK
+        sync: false
       - key: AWS_ACCESS_KEY_ID
         sync: false
       - key: AWS_SECRET_ACCESS_KEY
         sync: false
       - key: AWS_BUCKET
         sync: false
-      - key: AWS_DEFAULT_REGION
-        value: us-east-1
+      - key: AWS_ENDPOINT
+        sync: false
       - key: AWS_URL
         sync: false
+      - key: VIRUSTOTAL_API_KEY
+        sync: false
 
-  # Scheduler: drives everything registered in routes/console.php - pending
-  # order expiry (frees reserved inventory), QR code expiry, log/token pruning,
-  # and payment/refund reconciliation. Render cron only supports fixed
-  # schedules, so fire schedule:run every minute and let Laravel decide what is
-  # actually due.
+  # Scheduler: routes/console.php (order expiry, QR expiry, pruning,
+  # payment/refund reconciliation). Render cron fires schedule:run every
+  # minute; Laravel decides what is due.
   - type: cron
     name: eventiq-scheduler
-    runtime: php
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    dockerCommand: php artisan schedule:run
     schedule: "* * * * *"
-    buildCommand: |
-      cd backend
-      composer install --no-interaction --prefer-dist --no-progress
-      php artisan config:cache
-    startCommand: cd backend && php artisan schedule:run
+    autoDeploy: false
     envVars:
-      - key: APP_ENV
-        value: production
-      - key: APP_DEBUG
-        value: false
       - key: APP_KEY
         fromService:
           name: eventiq-api
           type: web
           envVarKey: APP_KEY
+      - key: RUN_MIGRATIONS
+        value: "false"
+      - key: APP_ENV
+        value: production
+      - key: APP_DEBUG
+        value: "false"
       - key: APP_URL
         value: https://eventiq-qvh2.onrender.com
+      - key: SESSION_DRIVER
+        value: cookie
+      - key: DB_CONNECTION
+        value: pgsql
+      - key: CACHE_STORE
+        value: redis
+      - key: REDIS_CACHE_DB
+        value: 1
+      - key: QUEUE_CONNECTION
+        value: redis
+      - key: LOG_LEVEL
+        value: warning
+      - key: SESSION_SECURE_COOKIE
+        value: "true"
+      - key: HASH_DRIVER
+        value: bcrypt
+      - key: BCRYPT_ROUNDS
+        value: 12
+      - key: TRUSTED_PROXIES
+        value: "*"
+      - key: MJML_ENABLED
+        value: "false"
+      - key: CLAMAV_ENABLED
+        value: "false"
+      - key: TERMII_BASE_URL
+        value: https://api.ng.termii.com
+      - key: TERMII_CHANNEL
+        value: dnd
+      - key: AWS_DEFAULT_REGION
+        value: us-east-1
       - key: FRONTEND_URL
         fromService:
           name: eventiq-frontend
           type: static
           envVarKey: RENDER_EXTERNAL_URL
-      - key: SESSION_DRIVER
-        value: cookie
-      - key: DB_CONNECTION
-        value: pgsql
-      # Database lives on Neon (migrated off the Render Postgres). Same
-      # connection string as the API service - set it in the dashboard.
-      - key: DB_URL
-        sync: false
-      - key: CACHE_STORE
-        value: redis
       - key: REDIS_URL
         fromService:
           name: eventiq-redis
           type: redis
           property: connectionString
-      - key: REDIS_CACHE_DB
-        value: 1
-      - key: QUEUE_CONNECTION
-        value: redis
+      # --- sync:false parity list: set the SAME value on api, worker and
+      # scheduler in the dashboard. A value set on only one service is a
+      # production bug (e.g. worker cannot decrypt QR codes / send mail).
+      - key: DB_URL
+        sync: false
+      - key: QR_ENCRYPTION_KEY
+        sync: false
       - key: PAYSTACK_PUBLIC_KEY
         sync: false
       - key: PAYSTACK_SECRET_KEY
@@ -334,13 +417,9 @@ services:
         sync: false
       - key: FLUTTERWAVE_WEBHOOK_SECRET_HASH
         sync: false
-      # --- Env parity block (web/worker/scheduler must match) ---
-      # sync:false = set the SAME value in the dashboard on EACH service.
-      - key: LOG_LEVEL
-        value: info
-      - key: SESSION_SECURE_COOKIE
-        value: "true"
-      - key: QR_ENCRYPTION_KEY
+      - key: SIFT_API_KEY
+        sync: false
+      - key: SIFT_ACCOUNT_ID
         sync: false
       - key: MAIL_MAILER
         sync: false
@@ -364,42 +443,53 @@ services:
         sync: false
       - key: TERMII_API_KEY
         sync: false
-      - key: TERMII_BASE_URL
-        value: https://api.ng.termii.com
-      - key: TERMII_CHANNEL
-        value: dnd
+      - key: PUSHER_APP_ID
+        sync: false
+      - key: PUSHER_APP_KEY
+        sync: false
+      - key: PUSHER_APP_SECRET
+        sync: false
+      - key: PUSHER_APP_CLUSTER
+        sync: false
+      - key: FILESYSTEM_DISK
+        sync: false
       - key: AWS_ACCESS_KEY_ID
         sync: false
       - key: AWS_SECRET_ACCESS_KEY
         sync: false
       - key: AWS_BUCKET
         sync: false
-      - key: AWS_DEFAULT_REGION
-        value: us-east-1
+      - key: AWS_ENDPOINT
+        sync: false
       - key: AWS_URL
         sync: false
+      - key: VIRUSTOTAL_API_KEY
+        sync: false
+
   - type: redis
     name: eventiq-redis
     plan: free
-    # noeviction: this Redis holds the job queue — evicting queued jobs
-    # under memory pressure silently loses ticket emails/push. Writes
-    # failing loudly is preferable; monitor memory and upgrade plan.
+    # noeviction: this Redis holds the job queue + cache. Evicting queued
+    # jobs under memory pressure silently loses ticket email/push; writes
+    # failing loudly is preferable. Monitor memory; upgrade plan if full.
     maxmemoryPolicy: noeviction
-    ipAllowList: [] # only internal connections from eventiq-api
+    ipAllowList: [] # internal connections only
 
-  # Frontend (React SPA)
-  - type: static
+  # Frontend SPA on Render (Vercel is the documented alternative; if the
+  # SPA moves to Vercel, add its origin to CORS_ALLOWED_ORIGINS +
+  # SANCTUM_STATEFUL_DOMAINS above and point FRONTEND_URL at it).
+  - type: web
+    runtime: static
     name: eventiq-frontend
     buildCommand: |
       cd frontend
-      npm install
+      npm ci
       npm run build
     staticPublishPath: ./frontend/dist
+    autoDeploy: false
     headers:
-      # index.html must NEVER be cached by the browser or CDN. A stale
-      # index.html references asset hashes that no longer exist after a
-      # deploy (Render replaces the whole dist folder), which produces a
-      # 404 on the JS bundle and a permanent white page for the user.
+      # index.html must never be cached: a stale copy references asset
+      # hashes replaced by the next deploy -> 404 bundle -> white page.
       - path: /index.html
         name: Cache-Control
         value: no-cache, no-store, must-revalidate
@@ -411,12 +501,14 @@ services:
         source: /*
         destination: /index.html
     envVars:
+      # Node 22 everywhere: here, CI, and the Docker MJML runtime.
       - key: NODE_VERSION
-        value: 20
+        value: 22
+      # API origin (no trailing /api needed; frontend normalizes it).
+      # Update if eventiq-api is recreated under a new URL/custom domain.
       - key: VITE_API_BASE_URL
         value: https://eventiq-qvh2.onrender.com
-      # Public client keys (baked into the JS bundle at build time; safe
-      # to expose, but dashboard-managed so they are not committed).
+      # Public client keys, baked into the bundle at build time.
       # Changing any of these requires a frontend rebuild/redeploy.
       - key: VITE_PAYSTACK_PUBLIC_KEY
         sync: false
@@ -442,7 +534,10 @@ services:
         sync: false
       - key: VITE_PUSHER_APP_CLUSTER
         sync: false
+      - key: VITE_MIXPANEL_TOKEN
+        sync: false
 
-# NOTE: the old Render Postgres resource (eventiq-db) has been migrated to
-# Neon and is no longer declared here. Delete it manually from the Render
-# dashboard (blueprint removal does not auto-delete it) to stop charges.
+# NOTE: the old Render Postgres (eventiq-db) was migrated to Neon and is
+# not declared here. Delete it manually in the dashboard (blueprint
+# removal does not auto-delete) to stop charges, after confirming the
+# Neon DB_URL is the one in production use.

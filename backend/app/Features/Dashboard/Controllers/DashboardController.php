@@ -211,8 +211,9 @@ class DashboardController extends Controller
         if ($search !== '') {
             // Case-insensitive title substring; escape LIKE wildcards
             // so %/_ in the query match literally.
-            $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search);
-            $query->whereRaw("LOWER(title) LIKE LOWER(?) ESCAPE '\\'", ['%' . $escaped . '%']);
+            // LikeSearch ESCAPE '!' — ESCAPE '\\' breaks PDO-pgsql
+            // placeholder parsing (Postgres 500, SQLite green).
+            $query->whereRaw('LOWER(title) LIKE ? ESCAPE \'!\'', [\App\Support\LikeSearch::pattern(strtolower($search))]);
         }
 
         $sortColumn = match ($sortBy) {

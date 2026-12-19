@@ -4,31 +4,23 @@ import { ReportGenerator, ComplianceChecklist, ExportButton } from '../component
 import { showToast } from '../../../lib/api';
 import '../../../styles/shared-pages.css';
 
+const READY_STATUSES = ['completed', 'complete', 'ready', 'done', 'succeeded'];
+
 const ComplianceReportsPage = () => {
   const {
-    loading,
-    isRefetching,
-    generating,
-    downloading,
-    error,
-    reports,
-    checklist,
-    lastGeneration,
-    generateReport,
-    downloadReport,
-    exportCsv,
-    selectedReportId,
-    setSelectedReportId,
-    refetch,
+    loading, isRefetching, generating, downloadingId, error,
+    definitions, generations, checklist, lastGeneration,
+    generateReport, downloadReport, exportCsv,
+    selectedReportCode, setSelectedReportCode, refetch,
   } = useComplianceReports();
 
-  const handleGenerate = async (reportCode) => {
+  const handleGenerate = async (reportCode, filters) => {
     try {
-      const result = await generateReport(reportCode);
+      const result = await generateReport(reportCode, filters);
       showToast(
         'Report generation queued',
         result?.status
-          ? `Generation ${result.id ?? ''} is ${result.status}. Use Download once it is ready.`
+          ? `Generation ${result.id ?? ''} is ${result.status}. Download it from the list below once ready.`
           : 'The report is being generated.',
         'success',
       );
@@ -37,22 +29,13 @@ const ComplianceReportsPage = () => {
     }
   };
 
-  const handleDownload = async () => {
-    const reportId = lastGeneration?.id ?? selectedReportId;
-    if (!reportId) {
-      showToast('Nothing to download', 'Generate or select a report first.', 'warning');
-      return;
-    }
+  const handleDownload = async (generationId) => {
     try {
-      const result = await downloadReport(reportId);
+      const result = await downloadReport(generationId);
       if (result.downloaded) {
         showToast('Download started', 'Compliance report downloaded.', 'success');
       } else {
-        showToast(
-          'Report not ready',
-          `Generation status is "${result.status}". Try downloading again once it completes.`,
-          'warning',
-        );
+        showToast('Report not ready', `Generation status is "${result.status}". Refresh and try again once it completes.`, 'warning');
       }
     } catch (e) {
       showToast('Download failed', e?.response?.data?.message || e?.message || 'Could not download report.', 'error');
@@ -70,21 +53,8 @@ const ComplianceReportsPage = () => {
         <div className="spa-page__header" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
           <h1 className="spa-page__title">Compliance Reports</h1>
           <div className="flex gap-2">
-            <button
-              type="button"
-              className="px-3 py-2 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
-              onClick={() => refetch()}
-              disabled={isRefetching}
-            >
+            <button type="button" className="px-3 py-2 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50" onClick={() => refetch()} disabled={isRefetching}>
               {isRefetching ? 'Refreshing…' : 'Refresh'}
-            </button>
-            <button
-              type="button"
-              className="px-3 py-2 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
-              onClick={handleDownload}
-              disabled={downloading || (!lastGeneration && !selectedReportId)}
-            >
-              {downloading ? 'Downloading…' : 'Download report'}
             </button>
             <ExportButton onExport={handleExport} label="Export CSV" />
           </div>
@@ -93,25 +63,67 @@ const ComplianceReportsPage = () => {
         {error && <div className="spa-alert spa-alert--error" role="alert">{error}</div>}
         {lastGeneration && (
           <div className="spa-alert spa-alert--info" role="status">
-            Latest generation {lastGeneration.id ?? lastGeneration.jobId ?? ''}: {lastGeneration.status ?? 'queued'}
+            Latest generation {lastGeneration.id ?? ''} ({lastGeneration.reportCode}): {lastGeneration.status ?? 'queued'}
           </div>
         )}
-        {!loading && reports.length === 0 && (
+        {!loading && definitions.length === 0 && (
           <div className="spa-alert spa-alert--info" role="note">
-            No compliance report definitions are available from the API yet. Export CSV still
-            downloads the current reports/checklist state.
+            No compliance report definitions are available from the API yet, so nothing can be
+            generated. Export CSV still downloads the current checklist state.
           </div>
         )}
 
         <ReportGenerator
           loading={loading || generating}
-          reports={reports}
-          selectedReportId={selectedReportId}
-          onSelect={setSelectedReportId}
+          definitions={definitions}
+          selectedReportCode={selectedReportCode}
+          onSelect={setSelectedReportCode}
           onGenerate={handleGenerate}
         />
 
-        <ComplianceChecklist loading={loading} checklist={checklist} />
+        <div className="bg-white shadow rounded-lg p-4" style={{ marginTop: 16 }}>
+          <div className="text-sm font-semibold text-gray-900">Generated reports</div>
+          {loading && generations.length === 0 ? (
+            <div className="text-sm text-gray-500 mt-2">Loading…</div>
+          ) : generations.length === 0 ? (
+            <div className="text-sm text-gray-500 mt-2">No reports have been generated yet.</div>
+          ) : (
+            <table className="w-full text-left mt-3">
+              <thead>
+                <tr className="text-xs uppercase tracking-wide text-gray-500 border-b">
+                  <th className="py-2 pr-3">Report</th>
+                  <th className="py-2 pr-3">Status</th>
+                  <th className="py-2 pr-3">Created</th>
+                  <th className="py-2 text-right">Download</th>
+                </tr>
+              </thead>
+              <tbody>
+                {generations.map((g) => (
+                  <tr key={g.id} className="text-sm border-b border-gray-50">
+                    <td className="py-2 pr-3">{g.reportCode || g.id}</td>
+                    <td className="py-2 pr-3">{g.status}</td>
+                    <td className="py-2 pr-3">{g.createdAt ? new Date(g.createdAt).toLocaleString() : '—'}</td>
+                    <td className="py-2 text-right">
+                      <button
+                        type="button"
+                        className="px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
+                        onClick={() => handleDownload(g.id)}
+                        disabled={downloadingId === g.id}
+                        title={READY_STATUSES.includes(String(g.status).toLowerCase()) ? undefined : 'May not be ready yet — the server reports its status if so'}
+                      >
+                        {downloadingId === g.id ? 'Downloading…' : 'Download'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        <div style={{ marginTop: 16 }}>
+          <ComplianceChecklist loading={loading} checklist={checklist} />
+        </div>
       </div>
     </div>
   );

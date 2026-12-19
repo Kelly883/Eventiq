@@ -34,7 +34,7 @@ class PaystackService implements PaymentGatewayContract
                 )
                 ->post("{$this->baseUrl}/transaction/initialize", [
                     'email' => $data['email'],
-                    'amount' => $data['amount'] * 100, // Paystack amount is in kobo
+                    'amount' => \App\Features\Payouts\Support\Money::toMinor($data['amount']), // kobo; rejects sub-kobo
                     'reference' => $data['reference'] ?? null,
                     'callback_url' => $data['callback_url'] ?? null,
                     'metadata' => $data['metadata'] ?? [],
@@ -136,7 +136,7 @@ class PaystackService implements PaymentGatewayContract
             ];
 
             if ($amount !== null) {
-                $payload['amount'] = $amount * 100; // in kobo
+                $payload['amount'] = \App\Features\Payouts\Support\Money::toMinor($amount); // kobo
             }
 
             $response = Http::withToken($this->secretKey)
@@ -179,7 +179,7 @@ class PaystackService implements PaymentGatewayContract
 
         $transferResponse = Http::withToken($this->secretKey)->acceptJson()->post("{$this->baseUrl}/transfer", [
             'source' => 'balance',
-            'amount' => (int) round($amount * 100), // kobo
+            'amount' => \App\Features\Payouts\Support\Money::toMinor($amount), // kobo
             'recipient' => $recipientCode,
             'reason' => $narration,
             'reference' => $reference,

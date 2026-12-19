@@ -55,7 +55,7 @@ class StorePricingWindowRequest extends FormRequest
             ],
             'start_date_time' => ['required', 'date', 'after_or_equal:now'],
             'end_date_time' => ['required', 'date', 'after:start_date_time'],
-            'price' => ['required', 'numeric', 'gt:0', 'max:99999999.99'],
+            'price' => ['required', 'numeric', 'decimal:0,2', 'gt:0', 'max:99999999.99'],
             'quantity_limit' => ['nullable', 'integer', 'min:1'],
             'is_active' => ['nullable', 'boolean'],
             'priority' => ['nullable', 'integer', 'min:0'],

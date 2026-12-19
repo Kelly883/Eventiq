@@ -82,13 +82,14 @@ class AdminSettlementController extends Controller
             });
         }
         if ($request->filled('search')) {
-            $search = $request->search;
-            $query->where(function ($q) use ($search) {
-                $q->where('payouts.id', 'LIKE', "%{$search}%")
-                    ->orWhere('payouts.gateway_reference', 'LIKE', "%{$search}%")
+            $like = \App\Support\LikeSearch::pattern(strtolower((string) $request->search));
+            $query->where(function ($q) use ($like) {
+                // CAST: LIKE on a bigint/uuid id is a Postgres error.
+                $q->whereRaw("CAST(payouts.id AS TEXT) LIKE ? ESCAPE '!'", [$like])
+                    ->orWhereRaw("LOWER(payouts.gateway_reference) LIKE ? ESCAPE '!'", [$like])
                     ->orWhereHas('organizer', fn ($o) => $o
-                        ->where('displayName', 'LIKE', "%{$search}%")
-                        ->orWhere('email', 'LIKE', "%{$search}%"));
+                        ->whereRaw('LOWER("displayName") LIKE ? ESCAPE \'!\'', [$like])
+                        ->orWhereRaw("LOWER(email) LIKE ? ESCAPE '!'", [$like]));
             });
         }
         if ($request->filled('start_date')) {

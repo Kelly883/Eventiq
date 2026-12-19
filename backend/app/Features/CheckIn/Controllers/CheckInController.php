@@ -70,10 +70,11 @@ class CheckInController extends Controller
         }
 
         if ($search) {
-            $query->where(function ($q) use ($search) {
-                $q->where('ticket_id', 'like', "%{$search}%")
-                  ->orWhere('attendee_name', 'like', "%{$search}%")
-                  ->orWhere('attendee_email', 'like', "%{$search}%");
+            $like = \App\Support\LikeSearch::pattern(strtolower($search));
+            $query->where(function ($q) use ($like) {
+                $q->whereRaw("LOWER(ticket_id) LIKE ? ESCAPE '!'", [$like])
+                  ->orWhereRaw("LOWER(attendee_name) LIKE ? ESCAPE '!'", [$like])
+                  ->orWhereRaw("LOWER(attendee_email) LIKE ? ESCAPE '!'", [$like]);
             });
         }
 
@@ -222,10 +223,11 @@ class CheckInController extends Controller
         }
 
         $search = $validated['q'];
-        $query->where(function ($q) use ($search) {
-            $q->where('ticket_id', 'like', "%{$search}%")
-              ->orWhere('attendee_name', 'like', "%{$search}%")
-              ->orWhere('attendee_email', 'like', "%{$search}%");
+        $like = \App\Support\LikeSearch::pattern(strtolower($search));
+        $query->where(function ($q) use ($like) {
+            $q->whereRaw("LOWER(ticket_id) LIKE ? ESCAPE '!'", [$like])
+              ->orWhereRaw("LOWER(attendee_name) LIKE ? ESCAPE '!'", [$like])
+              ->orWhereRaw("LOWER(attendee_email) LIKE ? ESCAPE '!'", [$like]);
         });
 
         $perPage = min((int) ($validated['per_page'] ?? 50), 100);

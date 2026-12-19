@@ -310,11 +310,14 @@ class FraudEndpointsTest extends TestCase
         FraudEvent::factory()->count(3)->create([
             'user_id' => $user->id,
             'status' => 'flagged',
+            'risk_score' => 80,
             'risk_level' => 'high',
         ]);
         FraudEvent::factory()->count(2)->create([
             'user_id' => $user->id,
             'status' => 'approved',
+            'risk_score' => 50,
+            'risk_level' => 'medium',
         ]);
 
         $response = $this->actingAs($admin, 'sanctum')
@@ -334,11 +337,13 @@ class FraudEndpointsTest extends TestCase
         FraudEvent::factory()->count(3)->create([
             'user_id' => $user->id,
             'status' => 'flagged',
+            'risk_score' => 80,
             'risk_level' => 'high',
         ]);
         FraudEvent::factory()->count(2)->create([
             'user_id' => $user->id,
             'status' => 'flagged',
+            'risk_score' => 50,
             'risk_level' => 'medium',
         ]);
 
@@ -347,7 +352,7 @@ class FraudEndpointsTest extends TestCase
 
         $response->assertOk();
         $data = collect($response->json('data.data'));
-        $this->assertGreaterThan(0, $data->count());
+        $this->assertSame(3, $data->count());
         $data->each(function ($item) {
             $this->assertEquals('high', $item['risk_level']);
         });

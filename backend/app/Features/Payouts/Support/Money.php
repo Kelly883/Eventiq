@@ -16,6 +16,32 @@ final class Money
         return self::round2((string) $amount);
     }
 
+    /**
+     * Reject sub-kobo precision (>2dp) instead of silently rounding
+     * it: a price/amount of 10.005 must never become a 10.01 (or
+     * 10.00) charge depending on which layer rounds first.
+     */
+    public static function assertKoboPrecision(string|int|float $amount): void
+    {
+        $value = is_float($amount)
+            ? rtrim(rtrim(number_format($amount, 10, '.', ''), '0'), '.')
+            : trim((string) $amount);
+
+        if (! preg_match('/^-?\d+(\.\d{1,2})?$/', $value)) {
+            throw new \InvalidArgumentException(
+                "Amount {$value} has sub-kobo precision; amounts must have at most 2 decimal places."
+            );
+        }
+    }
+
+    /** Major units -> minor units (kobo), rejecting sub-kobo input. */
+    public static function toMinor(string|int|float $amount): int
+    {
+        self::assertKoboPrecision($amount);
+
+        return (int) bcmul(self::normalize($amount), '100', 0);
+    }
+
     public static function add(string ...$amounts): string
     {
         $sum = '0';

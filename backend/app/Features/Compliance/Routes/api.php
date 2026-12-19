@@ -12,6 +12,8 @@ Route::middleware(['bearer', 'role:admin', 'throttle:compliance-list'])->prefix(
     Route::post('/audit-logs/bulk-tag', [AuditLogController::class, 'bulkTag'])->middleware('throttle:compliance-bulk-tag');
     Route::get('/reports', [ComplianceReportController::class, 'index']);
     Route::post('/reports/generate', [ComplianceReportController::class, 'generate'])->middleware('throttle:compliance-report-generate');
-    Route::get('/reports/{reportId}/download', [ComplianceReportController::class, 'download'])->whereUuid('reportId');
+    # Generation ids are bigints, not UUIDs — whereUuid made every
+    # real download 404.
+    Route::get('/reports/{reportId}/download', [ComplianceReportController::class, 'download'])->whereNumber('reportId');
     Route::get('/checklist', [ComplianceReportController::class, 'checklist']);
 });

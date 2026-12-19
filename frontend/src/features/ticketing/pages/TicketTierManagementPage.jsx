@@ -363,6 +363,7 @@ const TicketTierManagementPage = () => {
                       </div>
                       <div>
                         <label className="block text-xs font-medium text-[#333333] mb-1">Price (NGN) *</label>
+                        <p className="text-xs text-[#999999] mb-1">Free tiers are not supported — price must be greater than 0.</p>
                         <input
                           type="number"
                           min="0.01"

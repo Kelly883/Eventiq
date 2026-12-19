@@ -50,6 +50,10 @@ return Application::configure(basePath: dirname(__DIR__))
             \Illuminate\Session\Middleware\StartSession::class,
             // platform.maintenance_mode: 503 for non-admins when on.
             App\Http\Middleware\MaintenanceMode::class,
+            // Generic `api` limiter on every mutating route that does
+            // not already carry its own throttle:* (webhooks/health
+            // excluded inside the middleware).
+            App\Http\Middleware\ThrottleMutatingApiRequests::class,
         ]);
 
         // Bearer auth must resolve the user before throttling, or
@@ -58,6 +62,12 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->prependToPriorityList(
             \Illuminate\Routing\Middleware\ThrottleRequests::class,
             App\Http\Middleware\BearerTokenAuth::class
+        );
+        // Same ordering for the mutating-route fallback throttler:
+        // bearer auth resolves the user first, so `api` keys per user.
+        $middleware->prependToPriorityList(
+            \Illuminate\Routing\Middleware\ThrottleRequests::class,
+            App\Http\Middleware\ThrottleMutatingApiRequests::class
         );
 
         $middleware->alias([

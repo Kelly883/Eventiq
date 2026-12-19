@@ -39,6 +39,19 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });
 
+        // Checkout order/payment creation: 20/min per user. Each call
+        // reserves inventory and hits the gateway; 60/min generic is
+        // more headroom than a buyer needs and invites card-testing.
+        RateLimiter::for('checkout-create', function ($request) {
+            return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
+        });
+
+        // Payout-method / saved payment-method writes (bank-account
+        // verification lookups, tokenisation): 10/min per user.
+        RateLimiter::for('payment-method-write', function ($request) {
+            return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
+        });
+
         RateLimiter::for('admin', function ($request) {
             return Limit::perMinute(120)->by($request->user()?->id ?: $request->ip());
         });

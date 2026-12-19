@@ -159,14 +159,14 @@ class VenueCheckInController extends Controller
             return response()->json(['success' => false, 'message' => 'You are not authorized to access this event.'], 403);
         }
 
-        $escaped = addcslashes(strtolower($query), '\\%_');
-        $pattern = '%' . $escaped . '%';
+        // LikeSearch ESCAPE '!' — ESCAPE '\\' breaks PDO-pgsql.
+        $pattern = \App\Support\LikeSearch::pattern(strtolower($query));
 
         $results = Ticket::where('tickets.event_id', $eventId)
             ->where(function ($q) use ($pattern, $query) {
                 $q->whereRaw('LOWER(tickets.ticket_id) = ?', [strtolower($query)])
-                    ->orWhereRaw("LOWER(tickets.attendee_email) LIKE ? ESCAPE '\\'", [$pattern])
-                    ->orWhereRaw("LOWER(tickets.attendee_name) LIKE ? ESCAPE '\\'", [$pattern]);
+                    ->orWhereRaw("LOWER(tickets.attendee_email) LIKE ? ESCAPE '!'", [$pattern])
+                    ->orWhereRaw("LOWER(tickets.attendee_name) LIKE ? ESCAPE '!'", [$pattern]);
             })
             ->orderBy('checked_in_at', 'desc')
             ->limit($limit)

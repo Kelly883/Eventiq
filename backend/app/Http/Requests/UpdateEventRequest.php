@@ -91,15 +91,15 @@ class UpdateEventRequest extends FormRequest
             // Free tiers are not supported (ticketing + checkout require
             // price > 0); quantity may be omitted/null (= keep current
             // stock) but an explicit 0 is rejected, never zero stock.
-            'ticket_tiers.*.price' => ['required_with:ticket_tiers', 'numeric', 'gt:0'],
+            'ticket_tiers.*.price' => ['required_with:ticket_tiers', 'numeric', 'decimal:0,2', 'gt:0'],
             'ticket_tiers.*.quantity' => ['nullable', 'integer', 'gt:0'],
             'confirm_delete_sold_tiers' => ['sometimes', 'boolean'],
             'ticket_tiers.*.sales_start_date' => ['nullable', 'date'],
             'ticket_tiers.*.sales_end_date' => ['nullable', 'date'],
             'ticket_tiers.*.salesStartDate' => ['nullable', 'date'],
             'ticket_tiers.*.salesEndDate' => ['nullable', 'date'],
-            'ticket_tiers.*.early_bird_price' => ['nullable', 'numeric', 'gt:0'],
-            'ticket_tiers.*.earlyBirdPrice' => ['nullable', 'numeric', 'gt:0'],
+            'ticket_tiers.*.early_bird_price' => ['nullable', 'numeric', 'decimal:0,2', 'gt:0'],
+            'ticket_tiers.*.earlyBirdPrice' => ['nullable', 'numeric', 'decimal:0,2', 'gt:0'],
             'ticket_tiers.*.early_bird_end_date' => ['nullable', 'date'],
             'ticket_tiers.*.earlyBirdEndDate' => ['nullable', 'date'],
         ];

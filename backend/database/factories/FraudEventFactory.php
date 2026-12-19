@@ -14,6 +14,12 @@ class FraudEventFactory extends Factory
 
     public function definition(): array
     {
+        // risk_level is derived from risk_score on one scale
+        // (FraudEvent::riskLevelForScore); generating them
+        // independently produced e.g. level=high with score=12,
+        // which score-range filters then excluded — flaky tests.
+        $riskScore = $this->faker->randomFloat(2, 0, 100);
+
         return [
             'order_id' => Order::factory(),
             'user_id' => User::factory(),
@@ -31,8 +37,8 @@ class FraudEventFactory extends Factory
                 'invalid_qr',
                 'manual_override',
             ]),
-            'risk_score' => $this->faker->randomFloat(2, 0, 100),
-            'risk_level' => $this->faker->randomElement(['low', 'medium', 'high', 'critical']),
+            'risk_score' => $riskScore,
+            'risk_level' => FraudEvent::riskLevelForScore((int) round($riskScore)),
             'detection_method' => $this->faker->randomElement([
                 'sift_science',
                 'stripe_radar',

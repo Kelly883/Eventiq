@@ -43,7 +43,13 @@ return [
     'security' => [
         'query_max_complexity' => (int) env('GRAPHQL_QUERY_MAX_COMPLEXITY', 120),
         'query_max_depth' => (int) env('GRAPHQL_QUERY_MAX_DEPTH', 8),
-        'disable_introspection' => false,
+        // Introspection is a schema-enumeration aid: off in production
+        // unless explicitly re-enabled, on elsewhere for tooling.
+        'disable_introspection' => env('GRAPHQL_DISABLE_INTROSPECTION', env('APP_ENV', 'production') === 'production'),
+    ],
+    'pagination' => [
+        'default_page_size' => (int) env('GRAPHQL_DEFAULT_PAGE_SIZE', 25),
+        'max_page_size' => (int) env('GRAPHQL_MAX_PAGE_SIZE', 100),
     ],
     'cache' => [
         'ttl' => (int) env('GRAPHQL_QUERY_CACHE_TTL', 120),

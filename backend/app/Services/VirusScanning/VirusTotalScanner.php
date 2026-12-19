@@ -58,7 +58,7 @@ class VirusTotalScanner implements VirusScannerInterface
             )->post("{$this->baseUrl}/files");
 
             if (!$uploadResponse->successful()) {
-                Log::warning('VirusTotal upload failed', ['status' => $uploadResponse->status()]);
+                Log::alert('VirusTotal configured but upload failed — scan unavailable, upload will be rejected', ['status' => $uploadResponse->status()]);
                 return ScanResult::unavailable('Failed to upload to VirusTotal');
             }
 
@@ -66,6 +66,7 @@ class VirusTotalScanner implements VirusScannerInterface
             $analysisId = $uploadData['id'] ?? null;
 
             if (!$analysisId) {
+                Log::alert('VirusTotal configured but returned no analysis ID — scan unavailable, upload will be rejected');
                 return ScanResult::unavailable('No analysis ID returned from VirusTotal');
             }
 
@@ -98,9 +99,10 @@ class VirusTotalScanner implements VirusScannerInterface
                 }
             }
 
+            Log::alert('VirusTotal configured but analysis timed out — scan unavailable, upload will be rejected');
             return ScanResult::unavailable('VirusTotal analysis timeout');
         } catch (\Throwable $e) {
-            Log::error('VirusTotal scan exception', ['error' => $e->getMessage()]);
+            Log::alert('VirusTotal configured but scan threw — scan unavailable, upload will be rejected', ['error' => $e->getMessage()]);
             return ScanResult::unavailable($e->getMessage());
         }
     }

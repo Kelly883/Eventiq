@@ -21,3 +21,7 @@ backend/.env.local
 *.md
 *.txt
 *.log
+
+# never bake env files into the image
+backend/.env.*
+!backend/.env.example

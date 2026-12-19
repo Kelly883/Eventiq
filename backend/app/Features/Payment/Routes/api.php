@@ -5,10 +5,6 @@ use App\Features\Payment\Controllers\PaystackController;
 use App\Features\Payment\Controllers\FlutterwaveController;
 use App\Features\Payment\Controllers\PaystackCallbackController;
 use App\Features\Payment\Controllers\FlutterwaveCallbackController;
-use App\Features\Payment\Controllers\PaystackInitializeController;
-use App\Features\Payment\Controllers\PaystackVerifyController;
-use App\Features\Payment\Controllers\FlutterwaveInitializeController;
-use App\Features\Payment\Controllers\FlutterwaveVerifyController;
 use App\Features\Payment\Http\Controllers\OrganizerPayoutMethodController;
 use App\Features\Payment\Controllers\PaymentMethodController;
 use App\Features\Payment\Controllers\OrganizerPaymentSettingsController;
@@ -16,7 +12,12 @@ use App\Features\Payment\Controllers\TransactionController;
 
 // Payment gateway endpoints.
 // Webhooks are unauthenticated by nature (called by the payment provider).
-// Initialize/verify endpoints are used by the frontend checkout flow.
+// There are deliberately NO unauthenticated initialize/verify endpoints:
+// checkout goes through authenticated POST /checkout/create-payment-intent
+// (server-priced), and verification happens via signed webhooks/callbacks.
+// The former POST /payments/{paystack,flutterwave}/initialize|verify let
+// anyone initialise/verify arbitrary amounts/references with no auth and
+// had no frontend/backend callers, so they were removed.
 // Callback endpoints are called by the payment provider after user completes payment.
 
 Route::post('/payments/paystack/webhook', [PaystackController::class, 'webhook']);
@@ -25,18 +26,12 @@ Route::post('/payments/flutterwave/webhook', [FlutterwaveController::class, 'web
 Route::get('/payments/paystack/callback', [PaystackCallbackController::class, 'handle']);
 Route::get('/payments/flutterwave/callback', [FlutterwaveCallbackController::class, 'handle']);
 
-Route::post('/payments/paystack/initialize', [PaystackInitializeController::class, '__invoke']);
-Route::post('/payments/paystack/verify', [PaystackVerifyController::class, '__invoke']);
-
-Route::post('/payments/flutterwave/initialize', [FlutterwaveInitializeController::class, '__invoke']);
-Route::post('/payments/flutterwave/verify', [FlutterwaveVerifyController::class, '__invoke']);
-
 // Organizer payout methods (auth + organizer role enforced)
 Route::middleware(['bearer', 'role:organizer'])->prefix('organizer/payout-methods')->group(function () {
     Route::get('/', [OrganizerPayoutMethodController::class, 'index']);
-    Route::post('/', [OrganizerPayoutMethodController::class, 'store']);
-    Route::post('/{id}/verify', [OrganizerPayoutMethodController::class, 'verify']);
-    Route::delete('/{id}', [OrganizerPayoutMethodController::class, 'destroy']);
+    Route::post('/', [OrganizerPayoutMethodController::class, 'store'])->middleware('throttle:payment-method-write');
+    Route::post('/{id}/verify', [OrganizerPayoutMethodController::class, 'verify'])->middleware('throttle:payment-method-write');
+    Route::delete('/{id}', [OrganizerPayoutMethodController::class, 'destroy'])->middleware('throttle:payment-method-write');
 });
 
 // Saved-method charge completion (OTP/PIN/phone/birthday submit, pending
@@ -47,11 +42,11 @@ Route::middleware(['bearer', 'throttle:payment-action'])
 // User payment methods
 Route::middleware('bearer')->prefix('user/payment-methods')->group(function () {
     Route::get('/', [PaymentMethodController::class, 'index']);
-    Route::post('/', [PaymentMethodController::class, 'store']);
+    Route::post('/', [PaymentMethodController::class, 'store'])->middleware('throttle:payment-method-write');
     Route::get('/{id}', [PaymentMethodController::class, 'show']);
-    Route::put('/{id}', [PaymentMethodController::class, 'update']);
-    Route::delete('/{id}', [PaymentMethodController::class, 'destroy']);
-    Route::post('/{id}/set-default', [PaymentMethodController::class, 'setDefault']);
+    Route::put('/{id}', [PaymentMethodController::class, 'update'])->middleware('throttle:payment-method-write');
+    Route::delete('/{id}', [PaymentMethodController::class, 'destroy'])->middleware('throttle:payment-method-write');
+    Route::post('/{id}/set-default', [PaymentMethodController::class, 'setDefault'])->middleware('throttle:payment-method-write');
 });
 
 // Organizer payment settings (auth + organizer role enforced).

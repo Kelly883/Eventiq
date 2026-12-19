@@ -15,7 +15,7 @@ class UpdateRefundRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'approved_amount' => ['nullable', 'numeric', 'gt:0'],
+            'approved_amount' => ['nullable', 'numeric', 'decimal:0,2', 'gt:0'],
             'admin_notes' => ['nullable', 'string', 'max:1000'],
         ];
     }

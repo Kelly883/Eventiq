@@ -35,7 +35,7 @@ class GenerateComplianceReportJob implements ShouldQueue
         $generation->save();
 
         try {
-            $result = $service->generate($this->reportCode, $this->filters);
+            $result = $service->generate($this->reportCode, $this->filters, $this->generationId);
 
             // Expecting result to include optional result_location
             $generation->status = 'ready';

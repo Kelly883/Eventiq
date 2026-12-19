@@ -26,7 +26,7 @@ Route::post('/cart/verify', [CartController::class, 'verify'])
 Route::middleware('bearer')->group(function () {
     Route::get('/cart', [CartController::class, 'index']);
     Route::put('/cart', [CartController::class, 'update']);
-    Route::post('/checkout/create-payment-intent', [CheckoutController::class, 'createPaymentIntent']);
+    Route::post('/checkout/create-payment-intent', [CheckoutController::class, 'createPaymentIntent'])->middleware('throttle:checkout-create');
         Route::get('/orders/{orderId}', [OrderController::class, 'show']);
     Route::get('/my-tickets', [MyTicketsController::class, 'index']);
 

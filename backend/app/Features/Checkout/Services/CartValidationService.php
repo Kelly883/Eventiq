@@ -105,7 +105,7 @@ class CartValidationService
             if ($line['valid']) {
                 $quote = $this->pricing->resolve($tier, $quantity);
                 $line['unit_price'] = (float) $quote['price'];
-                $line['line_total'] = (float) ($quote['price'] * $quantity);
+                $line['line_total'] = round((float) $quote['price'] * $quantity, 2);
                 $line['pricing_source'] = $quote['source'];
                 $line['pricing_window_id'] = $quote['window']?->id;
                 $line['available'] = $tier->quantity === null

@@ -444,6 +444,7 @@ const EventCreatePage = () => {
                   </div>
                   <div className="md:col-span-3">
                     <label className="block text-xs font-medium text-[#333333] mb-1">Price *</label>
+                        <p className="text-xs text-[#999999] mb-1">Free tiers are not supported — price must be greater than 0.</p>
                     <input
                       type="number"
                       min="0.01"

@@ -106,22 +106,22 @@ const ContactPage = lazy(() => import('./features/static-pages/pages/ContactPage
 const HelpPage = lazy(() => import('./features/static-pages/pages/HelpPage'));
   const RefundPolicyPage = lazy(() => import('./features/static-pages/pages/RefundPolicyPage'));
   const TermsPage = lazy(() => import('./features/static-pages/pages/TermsPage'));
-  const ComponentTestPage = lazy(() => import('./features/auth/pages/ComponentTestPage'));
-const DiscoveryComponentsGallery = lazy(
-  () => import('./features/events/pages/DiscoveryComponentsGallery'),
-);
-const DashboardComponentsGallery = lazy(
-  () => import('./features/dashboard/pages/DashboardComponentsGallery'),
-);
-const CalendarComponentsGallery = lazy(
-  () => import('./features/events-calendar/pages/CalendarComponentsGallery'),
-);
-const CheckoutComponentsGallery = lazy(
-  () => import('./features/checkout/pages/CheckoutComponentsGallery'),
-);
-const EventComponentsGallery = lazy(
-  () => import('./features/events/pages/EventComponentsGallery'),
-);
+  const ComponentTestPage = import.meta.env.DEV ? lazy(() => import('./features/auth/pages/ComponentTestPage')) : null;
+// Dev-only gallery: gating the import itself (not just the route) keeps
+// the chunk out of the production bundle entirely.
+const DiscoveryComponentsGallery = import.meta.env.DEV ? lazy(() => import('./features/events/pages/DiscoveryComponentsGallery')) : null;
+// Dev-only gallery: gating the import itself (not just the route) keeps
+// the chunk out of the production bundle entirely.
+const DashboardComponentsGallery = import.meta.env.DEV ? lazy(() => import('./features/dashboard/pages/DashboardComponentsGallery')) : null;
+// Dev-only gallery: gating the import itself (not just the route) keeps
+// the chunk out of the production bundle entirely.
+const CalendarComponentsGallery = import.meta.env.DEV ? lazy(() => import('./features/events-calendar/pages/CalendarComponentsGallery')) : null;
+// Dev-only gallery: gating the import itself (not just the route) keeps
+// the chunk out of the production bundle entirely.
+const CheckoutComponentsGallery = import.meta.env.DEV ? lazy(() => import('./features/checkout/pages/CheckoutComponentsGallery')) : null;
+// Dev-only gallery: gating the import itself (not just the route) keeps
+// the chunk out of the production bundle entirely.
+const EventComponentsGallery = import.meta.env.DEV ? lazy(() => import('./features/events/pages/EventComponentsGallery')) : null;
 
 const AUTH_PAGES = ['/login', '/register', '/admin-register', '/forgot-password', '/reset-password', '/access-denied'];
 

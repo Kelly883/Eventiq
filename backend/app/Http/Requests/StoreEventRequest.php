@@ -89,15 +89,15 @@ class StoreEventRequest extends FormRequest
             'ticket_tiers.*.name' => ['required_with:ticket_tiers', 'string', 'max:100'],
             // Free tiers are not supported (ticketing + checkout require
             // price > 0); quantity may be null (unlimited) but never 0.
-            'ticket_tiers.*.price' => ['required_with:ticket_tiers', 'numeric', 'gt:0'],
+            'ticket_tiers.*.price' => ['required_with:ticket_tiers', 'numeric', 'decimal:0,2', 'gt:0'],
             'ticket_tiers.*.quantity' => ['nullable', 'integer', 'gt:0'],
             'ticket_tiers.*.sales_start_date' => ['nullable', 'date'],
             'ticket_tiers.*.sales_end_date' => ['nullable', 'date'],
             // Also allow camelCase inside tiers for frontend compat
             'ticket_tiers.*.salesStartDate' => ['nullable', 'date'],
             'ticket_tiers.*.salesEndDate' => ['nullable', 'date'],
-            'ticket_tiers.*.early_bird_price' => ['nullable', 'numeric', 'gt:0', 'lt:price'],
-            'ticket_tiers.*.earlyBirdPrice' => ['nullable', 'numeric', 'gt:0', 'lt:price'],
+            'ticket_tiers.*.early_bird_price' => ['nullable', 'numeric', 'decimal:0,2', 'gt:0', 'lt:price'],
+            'ticket_tiers.*.earlyBirdPrice' => ['nullable', 'numeric', 'decimal:0,2', 'gt:0', 'lt:price'],
             'ticket_tiers.*.early_bird_end_date' => ['nullable', 'date', 'after:sales_start_date', 'before:sales_end_date'],
             'ticket_tiers.*.earlyBirdEndDate' => ['nullable', 'date', 'after:salesStartDate', 'before:salesEndDate'],
         ];

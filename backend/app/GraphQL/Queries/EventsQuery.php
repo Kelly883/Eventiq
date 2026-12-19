@@ -3,6 +3,7 @@
 namespace App\GraphQL\Queries;
 
 use App\GraphQL\Concerns\AuthorizesApiScopes;
+use App\GraphQL\Concerns\BoundedPagination;
 use App\GraphQL\Concerns\ComplexityAnalyzer;
 use App\GraphQL\Concerns\QueryOptimizer;
 use App\Models\Event;
@@ -15,7 +16,7 @@ use Rebing\GraphQL\Support\Query;
 
 class EventsQuery extends Query
 {
-    use AuthorizesApiScopes, ComplexityAnalyzer, QueryOptimizer;
+    use AuthorizesApiScopes, BoundedPagination, ComplexityAnalyzer, QueryOptimizer;
 
     protected $attributes = ['name' => 'events'];
 
@@ -38,7 +39,9 @@ class EventsQuery extends Query
 
         $cacheKey = 'graphql:events:' . $request->attributes->get('organizer')->id . ':' . md5(json_encode($args));
 
-        return $this->rememberGraphQLResult($cacheKey, function () use ($request) {
+        [$limit, $offset] = $this->paginationBounds($args);
+
+        return $this->rememberGraphQLResult($cacheKey, function () use ($request, $limit, $offset) {
             return $this->optimizeQuery(
                 Event::query()
                     ->where('organizer_id', $request->attributes->get('organizer')->id)
@@ -52,7 +55,7 @@ class EventsQuery extends Query
                           ->where('organizers.verificationStatus', 'verified');
                     }),
                 ['organizer:id']
-            )->latest()->get()->all();
+            )->latest()->offset($offset)->limit($limit)->get()->all();
         }, (int) config('graphql.cache.ttl', 120));
     }
 }

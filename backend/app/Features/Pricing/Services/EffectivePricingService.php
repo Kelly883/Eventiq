@@ -49,17 +49,17 @@ class EffectivePricingService
 
         $window = $this->candidateWindows($tier, $quantity, $now, $excludeWindowIds)->first();
         if ($window) {
-            return ['price' => (float) $window->price, 'source' => 'pricing_window', 'window' => $window];
+            return ['price' => round((float) $window->price, 2), 'source' => 'pricing_window', 'window' => $window];
         }
 
         if ($tier->early_bird_price !== null
             && (float) $tier->early_bird_price > 0
             && $tier->early_bird_end_date !== null
             && $now->lt($tier->early_bird_end_date)) {
-            return ['price' => (float) $tier->early_bird_price, 'source' => 'early_bird', 'window' => null];
+            return ['price' => round((float) $tier->early_bird_price, 2), 'source' => 'early_bird', 'window' => null];
         }
 
-        return ['price' => (float) $tier->price, 'source' => 'base', 'window' => null];
+        return ['price' => round((float) $tier->price, 2), 'source' => 'base', 'window' => null];
     }
 
     /**

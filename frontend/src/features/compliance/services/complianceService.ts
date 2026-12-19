@@ -76,38 +76,136 @@ export const complianceService = {
     return response.data;
   },
 
-  getComplianceReports: async (): Promise<any[]> => {
-    const response = await api.get<{ reports?: any[]; data?: any[] }>(
-      '/admin/compliance/reports',
-    );
-    return response.data?.reports ?? response.data?.data ?? [];
+  /**
+   * Compliance reports — RESTful admin endpoints (assumed contract, aligned
+   * with backend/app/Features/Compliance/Routes/api.php):
+   *
+   *   GET  /admin/compliance/reports
+   *        -> { reports: [...] } | { data: [...] } | [...]
+   *        Rows may be report *definitions* ({ code|report_code, name|title,
+   *        description }) and/or past *generations* ({ id, report_code,
+   *        status, created_at }). Both are normalized and returned separately
+   *        so the UI never passes a definition id where a generation id (for
+   *        download) or a report code (for generate) is expected — the old UI
+   *        conflated all three in one selectedReportId.
+   *   POST /admin/compliance/reports/generate  { reportCode, filters }
+   *        -> { id, jobId?, status } (possibly wrapped in { data: ... })
+   *   GET  /admin/compliance/reports/{generationId}/download
+   *        -> file attachment when ready; JSON { id, report_code, status }
+   *           while queued/generating (caller surfaces the status).
+   *   GET  /admin/compliance/checklist -> { checklist: [...] } | { data: [...] }
+   *        items { id?, title|name|label, description?, done|completed|status }
+   */
+  getComplianceReports: async (): Promise<{
+    definitions: ComplianceReportDefinition[];
+    generations: ComplianceReportGeneration[];
+  }> => {
+    const response = await api.get<any>('/admin/compliance/reports');
+    return normalizeComplianceReports(response.data);
   },
 
   generateComplianceReport: async (
     reportCode: string,
     filters: Record<string, unknown> = {},
-  ): Promise<unknown> => {
-    const response = await api.post('/admin/compliance/reports/generate', {
+  ): Promise<ComplianceReportGeneration> => {
+    const response = await api.post<any>('/admin/compliance/reports/generate', {
       reportCode,
       filters,
     });
-    return response.data;
+    const raw = response.data?.data ?? response.data ?? {};
+    return normalizeGeneration({ ...raw, report_code: raw.report_code ?? raw.reportCode ?? reportCode });
   },
 
   downloadComplianceReport: async (
-    reportId: string,
+    generationId: string,
   ): Promise<{ data: Blob; headers: Record<string, string> }> => {
     const response = await api.get(
-      `/admin/compliance/reports/${encodeURIComponent(reportId)}/download`,
+      `/admin/compliance/reports/${encodeURIComponent(generationId)}/download`,
       { responseType: 'blob' },
     );
     return response as { data: Blob; headers: Record<string, string> };
   },
 
-  getComplianceChecklist: async (): Promise<any[]> => {
-    const response = await api.get<{ checklist?: any[]; data?: any[] }>(
-      '/admin/compliance/checklist',
-    );
-    return response.data?.checklist ?? response.data?.data ?? [];
+  getComplianceChecklist: async (): Promise<ComplianceChecklistEntry[]> => {
+    const response = await api.get<any>('/admin/compliance/checklist');
+    const rows = response.data?.checklist ?? response.data?.data ?? response.data ?? [];
+    return (Array.isArray(rows) ? rows : []).map(normalizeChecklistEntry);
   },
 };
+
+export interface ComplianceReportDefinition {
+  code: string;
+  name: string;
+  description: string;
+}
+
+export interface ComplianceReportGeneration {
+  id: string;
+  reportCode: string;
+  status: string;
+  createdAt: string | null;
+}
+
+export interface ComplianceChecklistEntry {
+  id: string;
+  title: string;
+  description: string;
+  done: boolean;
+  status: string;
+}
+
+const asArray = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+
+export function normalizeGeneration(raw: any): ComplianceReportGeneration {
+  return {
+    id: String(raw?.id ?? raw?.jobId ?? ''),
+    reportCode: String(raw?.report_code ?? raw?.reportCode ?? raw?.code ?? ''),
+    status: String(raw?.status ?? 'queued'),
+    createdAt: raw?.created_at ?? raw?.createdAt ?? null,
+  };
+}
+
+export function normalizeChecklistEntry(raw: any, index = 0): ComplianceChecklistEntry {
+  const status = String(raw?.status ?? '');
+  return {
+    id: String(raw?.id ?? raw?.code ?? index),
+    title: String(raw?.title ?? raw?.name ?? raw?.label ?? 'Item'),
+    description: String(raw?.description ?? ''),
+    done: Boolean(raw?.done ?? raw?.completed ?? ['done', 'completed', 'green', 'pass', 'passed'].includes(status.toLowerCase())),
+    status,
+  };
+}
+
+export function normalizeComplianceReports(payload: any): {
+  definitions: ComplianceReportDefinition[];
+  generations: ComplianceReportGeneration[];
+} {
+  const rows = asArray(payload?.reports ?? payload?.data ?? payload);
+  // A payload may also split the two explicitly.
+  const definitionRows = [...asArray(payload?.definitions), ...rows];
+  const generationRows = [...asArray(payload?.generations), ...rows];
+
+  const generations = generationRows
+    .filter((r) => r && (r.id != null || r.jobId != null) && (r.status != null || r.report_code != null || r.reportCode != null))
+    .map(normalizeGeneration)
+    .filter((g) => g.id !== '');
+
+  const byCode = new Map<string, ComplianceReportDefinition>();
+  for (const r of definitionRows) {
+    const code = r?.code ?? r?.report_code ?? r?.reportCode;
+    if (!code) continue;
+    const key = String(code);
+    // Prefer a row that carries a human name/description (a definition)
+    // over a bare generation row for the same code.
+    const existing = byCode.get(key);
+    const name = r?.name ?? r?.title;
+    if (!existing || (name && existing.name === existing.code)) {
+      byCode.set(key, {
+        code: key,
+        name: String(name ?? key),
+        description: String(r?.description ?? existing?.description ?? ''),
+      });
+    }
+  }
+  return { definitions: [...byCode.values()], generations };
+}

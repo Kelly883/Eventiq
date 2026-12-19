@@ -50,14 +50,14 @@ class ClamAvScanner
         }
 
         if (!$socket) {
-            Log::warning('ClamAV scan: cannot connect to clamd', [
+            Log::alert('ClamAV enabled but cannot connect to clamd', [
                 'socket' => $socketPath,
                 'host' => $host,
                 'port' => $port,
                 'error' => $errstr ?? 'unknown',
             ]);
             // Fail closed in prod if ClamAV is required
-            return (bool) config('services.clamav.fail_open', true);
+            return (bool) config('services.clamav.fail_open', false);
         }
 
         try {
@@ -93,12 +93,12 @@ class ClamAvScanner
                 Log::warning('ClamAV scan: virus found', ['path' => $path, 'response' => trim($response)]);
                 return false;
             }
-            Log::warning('ClamAV scan: unexpected response', ['response' => trim($response)]);
-            return (bool) config('services.clamav.fail_open', true);
+            Log::alert('ClamAV enabled but unexpected response', ['response' => trim($response)]);
+            return (bool) config('services.clamav.fail_open', false);
         } catch (\Throwable $e) {
-            Log::warning('ClamAV scan exception', ['error' => $e->getMessage()]);
+            Log::alert('ClamAV enabled but scan exception', ['error' => $e->getMessage()]);
             if (is_resource($socket)) fclose($socket);
-            return (bool) config('services.clamav.fail_open', true);
+            return (bool) config('services.clamav.fail_open', false);
         }
     }
 }

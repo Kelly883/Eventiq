@@ -49,10 +49,10 @@ class OrganizerPayoutController extends Controller
             });
         }
         if ($request->filled('search')) {
-            $search = $request->input('search');
-            $query->where(function ($q) use ($search) {
-                $q->where('payouts.id', 'LIKE', "%{$search}%")
-                    ->orWhere('payouts.gateway_reference', 'LIKE', "%{$search}%");
+            $like = \App\Support\LikeSearch::pattern(strtolower((string) $request->input('search')));
+            $query->where(function ($q) use ($like) {
+                $q->whereRaw("CAST(payouts.id AS TEXT) LIKE ? ESCAPE '!'", [$like])
+                    ->orWhereRaw("LOWER(payouts.gateway_reference) LIKE ? ESCAPE '!'", [$like]);
             });
         }
         $query->with(['calculation', 'payoutMethod']);

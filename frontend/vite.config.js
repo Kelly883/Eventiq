@@ -100,6 +100,13 @@ export default defineConfig(({ mode }) => {
             // firebase/date-fns have no such dependency and are safe to
             // keep isolated.
             if (id.includes('firebase') || id.includes('@firebase') || id.includes('date-fns')) return 'vendor-heavy'
+            // Non-React heavy deps: safe to isolate for long-term caching.
+            // (React-coupled libs like recharts/@tiptap stay with their
+            // importing lazy chunk — see the vendor-heavy note above.)
+            if (id.includes('/xlsx/')) return 'vendor-xlsx'
+            if (id.includes('/jsqr/')) return 'vendor-qr'
+            if (id.includes('/axios/') || id.includes('/zod/')) return 'vendor-http'
+            if (id.includes('/i18next/') || id.includes('i18next-browser-languagedetector')) return 'vendor-i18n'
             // let other deps stay with the chunks that import them (better code-splitting)
           }
         }
