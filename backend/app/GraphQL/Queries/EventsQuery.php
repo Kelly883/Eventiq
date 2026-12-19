@@ -7,7 +7,6 @@ use App\GraphQL\Concerns\BoundedPagination;
 use App\GraphQL\Concerns\ComplexityAnalyzer;
 use App\GraphQL\Concerns\QueryOptimizer;
 use App\Models\Event;
-use Closure;
 use GraphQL\Type\Definition\ResolveInfo;
 use GraphQL\Type\Definition\Type;
 use Illuminate\Http\Request;
@@ -25,14 +24,14 @@ class EventsQuery extends Query
         return Type::listOf(GraphQL::type('Event'));
     }
 
-    public function authorize($root, array $args, $context, ?ResolveInfo $resolveInfo = null, ?Closure $getSelectFields = null): bool
+    public function authorize($root, array $args, $context, ?ResolveInfo $resolveInfo = null): bool
     {
         $request = $context instanceof Request ? $context : request();
         $this->authorizeScope($request, 'events:read');
         return true;
     }
 
-    public function resolve($root, array $args, $context, ResolveInfo $resolveInfo, Closure $getSelectFields)
+    public function resolve($root, array $args, $context, ResolveInfo $resolveInfo)
     {
         $request = $context instanceof Request ? $context : request();
         $this->assertQueryWithinLimits($resolveInfo);

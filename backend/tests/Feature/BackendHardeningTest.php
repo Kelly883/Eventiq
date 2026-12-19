@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Features\Checkout\Models\Order;
+use App\Features\Checkout\Models\Ticket;
 use App\Features\Compliance\Models\AuditLog;
 use App\Features\Compliance\Models\ComplianceReportGeneration;
 use App\Features\Fraud\Models\FraudEvent;
@@ -210,9 +212,9 @@ class BackendHardeningTest extends TestCase
             'key_prefix' => $prefix,
             'hashed_key' => Hash::make($rawKey),
             'key_hash_index' => hash('sha256', $rawKey),
-            'scopes' => ['events:read'],
+            'scopes' => ['events:read', 'orders:read', 'tickets:read'],
         ]);
-        Event::factory()->count(5)->create(['organizer_id' => $organizer->id]);
+        $events = Event::factory()->count(5)->create(['organizer_id' => $organizer->id]);
 
         $page = $this->withToken($rawKey)
             ->postJson('/graphql', ['query' => '{ events(first: 2, page: 1) { id } }']);
@@ -225,6 +227,26 @@ class BackendHardeningTest extends TestCase
             ->postJson('/graphql', ['query' => '{ events(first: 100000) { id } }']);
         $all->assertOk();
         $this->assertLessThanOrEqual(100, count($all->json('data.events')));
+
+        // Orders/tickets queries must also resolve successfully (rebing v10
+        // no longer injects a Closure $getSelectFields argument).
+        $order = Order::factory()->create(['event_id' => $events->first()->id]);
+        $ticket = Ticket::factory()->create([
+            'event_id' => $events->first()->id,
+            'order_id' => $order->id,
+        ]);
+
+        $orders = $this->withToken($rawKey)
+            ->postJson('/graphql', ['query' => '{ orders(first: 10, page: 1) { id } }']);
+        $orders->assertOk();
+        $this->assertNull($orders->json('errors'));
+        $this->assertSame([(string) $order->id], array_map('strval', array_column($orders->json('data.orders'), 'id')));
+
+        $tickets = $this->withToken($rawKey)
+            ->postJson('/graphql', ['query' => '{ tickets(first: 10, page: 1) { id } }']);
+        $tickets->assertOk();
+        $this->assertNull($tickets->json('errors'));
+        $this->assertSame([(string) $ticket->id], array_map('strval', array_column($tickets->json('data.tickets'), 'id')));
     }
 
     // 7. VirusTotal config + fail-closed; broadcasting honest default.

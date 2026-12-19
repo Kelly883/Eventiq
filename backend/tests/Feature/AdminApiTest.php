@@ -32,9 +32,11 @@ class AdminApiTest extends TestCase
         Role::firstOrCreate(['name' => 'organizer'], ['description' => 'Organizer', 'isSystemRole' => true]);
         Role::firstOrCreate(['name' => 'attendee'], ['description' => 'Attendee', 'isSystemRole' => true]);
 
-        $this->admin = User::factory()->create(['role' => 'admin', 'role_id' => $adminRole->id, 'status' => 'active']);
+        // Deterministic name/email: Faker values containing "ada" (e.g. Adam)
+        // would collide with the search=Ada assertion below (~2% flake).
+        $this->admin = User::factory()->create(['role' => 'admin', 'role_id' => $adminRole->id, 'status' => 'active', 'name' => 'Root Admin', 'email' => 'root-admin@example.test']);
         $this->adminToken = $this->admin->createToken('admin')->plainTextToken;
-        $regular = User::factory()->create(['role' => 'attendee', 'status' => 'active']);
+        $regular = User::factory()->create(['role' => 'attendee', 'status' => 'active', 'name' => 'Regular User', 'email' => 'regular-user@example.test']);
         $this->regularToken = $regular->createToken('regular')->plainTextToken;
     }
 
@@ -47,7 +49,7 @@ class AdminApiTest extends TestCase
 
     public function test_users_list_returns_real_envelope_without_2fa_secrets(): void
     {
-        $user = User::factory()->create(['role' => 'attendee', 'status' => 'active', 'name' => 'Ada Lovelace']);
+        $user = User::factory()->create(['role' => 'attendee', 'status' => 'active', 'name' => 'Ada Lovelace', 'email' => 'ada-lovelace@example.test']);
         $user->enableTwoFactor('super-secret', ['code-1']);
 
         $response = $this->asAdmin()->getJson('/api/admin/users?search=Ada');
