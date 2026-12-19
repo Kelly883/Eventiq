@@ -1,5 +1,21 @@
 name: CI/CD
 
+# NOTE (owner): this file lives under .github/workflows/, which the Muse
+# GitHub App cannot push. It must be committed via the GitHub web UI by
+# Kelechi. Until then CI keeps running the previously committed version.
+#
+# Deploy model: Render autoDeploy is OFF (render.yaml). The deploy job
+# below triggers Render deploy hooks after every gate passes on main.
+# Required repository secrets (Settings -> Secrets and variables ->
+# Actions), each value is the service's Deploy Hook URL from
+# Render Dashboard -> service -> Settings -> Deploy Hook:
+#   RENDER_DEPLOY_HOOK_API       (required)
+#   RENDER_DEPLOY_HOOK_WORKER    (required)
+#   RENDER_DEPLOY_HOOK_SCHEDULER (optional; cron rebuild)
+#   RENDER_DEPLOY_HOOK_FRONTEND  (optional; only if SPA stays on Render)
+# If the required hooks are missing the deploy job FAILS loudly instead
+# of pretending a deploy happened. See DEPLOYMENT.md.
+
 on:
   push:
     branches: [main]
@@ -8,14 +24,21 @@ on:
 
 concurrency:
   group: cicd-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel a main run mid-deploy; PR runs may be superseded.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
+env:
+  # Single source of truth, aligned with render.yaml NODE_VERSION and
+  # the Docker MJML runtime (Node 22 LTS) and backend/Dockerfile PHP.
+  NODE_VERSION: '22'
+  PHP_VERSION: '8.3'
+
 jobs:
   backend:
-    name: Backend — Tests
+    name: Backend — Tests (SQLite) + composer audit
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -26,8 +49,8 @@ jobs:
       - name: Set up PHP
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
-          extensions: mbstring, sqlite3, pdo_sqlite, curl, gd, bcmath
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: mbstring, sqlite3, pdo_sqlite, pdo_pgsql, curl, gd, bcmath, intl, zip
           coverage: none
 
       - name: Get composer cache directory
@@ -44,14 +67,80 @@ jobs:
       - name: Install dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
 
+      # Blocking: known-vulnerable production dependencies fail CI.
+      # (composer.json policy.advisories.block=false only stops install
+      # from refusing; this audit is the actual gate.)
+      - name: Composer audit (production deps)
+        run: composer audit --no-dev --locked
+
       - name: Run tests
         env:
           DB_CONNECTION: sqlite
           DB_DATABASE: ':memory:'
         run: php artisan test
 
+  backend-postgres:
+    name: Backend — Migrations + Tests (Postgres 16)
+    runs-on: ubuntu-latest
+    # Production is Postgres (Neon); SQLite-green is not sufficient.
+    # Migrations have failed on PG before while passing on SQLite.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: eventiq_test
+          POSTGRES_USER: eventiq
+          POSTGRES_PASSWORD: eventiq_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U eventiq -d eventiq_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: '5432'
+      DB_DATABASE: eventiq_test
+      DB_USERNAME: eventiq
+      DB_PASSWORD: eventiq_test_password
+      DB_SSL_MODE: disable
+      CACHE_STORE: array
+      QUEUE_CONNECTION: sync
+      SESSION_DRIVER: array
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: mbstring, pdo_pgsql, pgsql, curl, gd, bcmath, intl, zip
+          coverage: none
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Generate app key
+        run: |
+          cp .env.example .env
+          php artisan key:generate --force
+
+      # phpunit.xml pins sqlite WITHOUT force="true", so the job-level
+      # DB_* env above wins and the suite really runs on Postgres.
+      - name: Migrate fresh on Postgres
+        run: php artisan migrate:fresh --force
+
+      - name: Run tests on Postgres
+        run: php artisan test
+
   frontend:
-    name: Frontend — Lint, Enum Sync, Build
+    name: Frontend — Lint, Typecheck, Tests, Audit, Build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -62,15 +151,18 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
         run: npm ci
 
-      # Lint, typecheck and unit tests are hard gates (all green as of
-      # 2026-12-18 production-readiness pass; keep them that way).
+      # Blocking at high severity and above. Moderate/low are reported
+      # by `npm audit` locally but do not gate deploys.
+      - name: npm audit (high+)
+        run: npm audit --audit-level=high
+
       - name: Lint
         run: npm run lint
 
@@ -83,11 +175,9 @@ jobs:
       - name: Check PHP/TS enum sync
         run: npm run check:enums
 
-      # Production build gate — catches syntax/import errors before deploy.
-      # vite.config.js requires VITE_API_BASE_URL for prod builds, so it is
-      # provided here. Defaults to the production API; override by setting a
-      # repository Variable named VITE_API_BASE_URL (Settings → Secrets and
-      # variables → Actions) without editing this file.
+      # vite.config.js requires VITE_API_BASE_URL for production builds.
+      # Override via repository Variable VITE_API_BASE_URL if the API
+      # URL changes (Settings -> Secrets and variables -> Actions).
       - name: Build
         env:
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://eventiq-qvh2.onrender.com' }}
@@ -100,13 +190,70 @@ jobs:
           path: frontend/dist/
           retention-days: 7
 
+  docker:
+    name: Docker — Backend image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Build only (no push): catches Dockerfile/entrypoint breakage
+      # before Render does. Render builds the same context/path.
+      - name: Build backend image (Render context)
+        run: docker build -f backend/Dockerfile -t eventiq-api:ci backend/
+
+      - name: Build root-context image
+        run: docker build -f Dockerfile -t eventiq-api-root:ci .
+
+      - name: Smoke entrypoint arg-mode dispatch
+        run: |
+          docker run --rm -e APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+            -e APP_URL=http://localhost -e DB_CONNECTION=sqlite \
+            -e DB_DATABASE=:memory: -e CACHE_STORE=array -e QUEUE_CONNECTION=sync \
+            -e SESSION_DRIVER=array -e LOG_CHANNEL=stderr \
+            eventiq-api:ci php -v
+
   deploy:
-    name: Deploy — Trigger Render production build
-    needs: [backend, frontend]
+    name: Deploy — Trigger Render deploy hooks
+    needs: [backend, backend-postgres, frontend, docker]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Deployment gate passed
+      - name: Trigger Render deploys (fails if hooks unconfigured)
+        env:
+          HOOK_API: ${{ secrets.RENDER_DEPLOY_HOOK_API }}
+          HOOK_WORKER: ${{ secrets.RENDER_DEPLOY_HOOK_WORKER }}
+          HOOK_SCHEDULER: ${{ secrets.RENDER_DEPLOY_HOOK_SCHEDULER }}
+          HOOK_FRONTEND: ${{ secrets.RENDER_DEPLOY_HOOK_FRONTEND }}
         run: |
-          echo "All checks green on main."
-          echo "Frontend and backend deployed to Render."
+          set -u
+          fail=0
+          trigger() {
+            name="$1"; url="$2"; required="$3"
+            if [ -z "$url" ]; then
+              if [ "$required" = "required" ]; then
+                echo "::error::RENDER_DEPLOY_HOOK_${name} secret is not set — ${name} was NOT deployed. Add the Render deploy hook URL as a repository secret (see DEPLOYMENT.md), or re-enable autoDeploy in render.yaml and remove this job."
+                fail=1
+              else
+                echo "::notice::RENDER_DEPLOY_HOOK_${name} not set — skipping ${name} (optional)."
+              fi
+              return
+            fi
+            # Hook URLs are secrets: never echo them. -f fails on HTTP >= 400.
+            if curl -fsS -X POST "$url" -o /dev/null; then
+              echo "Render deploy triggered: ${name} (commit ${GITHUB_SHA})"
+              echo "- ${name}: deploy hook accepted" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::Render deploy hook for ${name} returned an error — deploy NOT triggered."
+              fail=1
+            fi
+          }
+          echo "## Render deploy" >> "$GITHUB_STEP_SUMMARY"
+          trigger API "$HOOK_API" required
+          trigger WORKER "$HOOK_WORKER" required
+          trigger SCHEDULER "$HOOK_SCHEDULER" optional
+          trigger FRONTEND "$HOOK_FRONTEND" optional
+          if [ "$fail" -ne 0 ]; then
+            echo "Deploy incomplete. Nothing above should be read as 'deployed' for the failed services." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "All required deploy hooks accepted. Render builds asynchronously; verify /health and the worker/scheduler logs in the Render dashboard." >> "$GITHUB_STEP_SUMMARY"
