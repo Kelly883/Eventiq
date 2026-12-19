@@ -46,6 +46,9 @@ class OfflineTicketResource extends JsonResource
             'status' => $ticket->status ?? 'valid',
             'refundStatus' => $ticket->refund_status ?? null,
             'checkedInAt' => $ticket->checked_in_at?->toIso8601String(),
+            // Fraud hold (blocking fraud event on ticket or order):
+            // the offline scanner must refuse admission for held rows.
+            'fraudHeld' => $ticket->fraudHeld(),
             'qrCodeExpiresAt' => $ticket->qr_code_expires_at?->toIso8601String(),
             'qrCodeScannedCount' => (int) ($ticket->qr_code_scanned_count ?? 0),
             'lastQrScanAt' => $ticket->last_qr_scan_at?->toIso8601String(),

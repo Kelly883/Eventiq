@@ -55,11 +55,19 @@ interface OfflineCheckInStoreState {
   clearSyncedHistory: () => void;
   removeFailedScan: (id: string) => Promise<void>;
   loadOfflineQueue: () => Promise<void>;
+  resetOfflineState: () => void;
   calculateClockDrift: () => Promise<void>;
 }
 
-// Simple helper to generate a unique string ID
-const generateId = () => `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+// Client mutation id: uniqueness only (server idempotency key), but
+// use WebCrypto where available rather than Math.random.
+let idCounter = 0;
+const generateId = () =>
+  typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${(idCounter += 1)}`;
+
+let syncTicketsInFlight: Promise<void> | null = null;
 
 export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
   persist(
@@ -139,6 +147,14 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
         // Known checked-in from the synced ticket cache: warn, don't enqueue.
         try {
           const cached = await offlineTicketStore.getTicketByCode(code);
+          // Fraud-held (per last sync): never admit offline, never
+          // queue — the server hold must be cleared by an admin first.
+          if (cached?.fraudHeld) {
+            return {
+              status: 'failed' as const,
+              message: 'Ticket blocked due to fraud investigation — not admitted.',
+            };
+          }
           if (cached?.checkedInAt) {
             return {
               status: 'already-checked-in' as const,
@@ -347,6 +363,9 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
 
       syncTickets: async () => {
         if (!get().isOnline) return;
+        // Concurrent guard (auto online-event + manual refresh).
+        if (syncTicketsInFlight) return syncTicketsInFlight;
+        syncTicketsInFlight = (async () => {
 
         const previousSyncAt = get().lastSyncAt;
         set({ isSyncing: true, syncError: null });
@@ -384,6 +403,29 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
                 : (reason?.message ?? (err instanceof Error ? err.message : 'Sync failed')),
             isStale: await offlineTicketStore.isCacheStale().catch(() => true),
           });
+        }
+        })();
+        try {
+          await syncTicketsInFlight;
+        } finally {
+          syncTicketsInFlight = null;
+        }
+      },
+
+      resetOfflineState: () => {
+        set({
+          queue: [],
+          history: [],
+          isSyncing: false,
+          lastSyncAt: null,
+          syncVersion: 0,
+          syncError: null,
+          isStale: true,
+        });
+        try {
+          localStorage.removeItem('eventiq-offline-checkin-queue');
+        } catch {
+          // storage unavailable
         }
       },
 

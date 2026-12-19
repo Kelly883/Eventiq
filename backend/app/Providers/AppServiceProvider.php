@@ -42,6 +42,17 @@ class AppServiceProvider extends ServiceProvider
         // Checkout order/payment creation: 20/min per user. Each call
         // reserves inventory and hits the gateway; 60/min generic is
         // more headroom than a buyer needs and invites card-testing.
+        // Canonical offline ticket sync: 60/min per user+device. Pages
+        // are 200 tickets, so 60 pages/min covers a 12k-ticket first
+        // sync while stopping authenticated full-dump hammering. The
+        // device token is hashed into the key (never stored raw).
+        RateLimiter::for('offline-sync', function ($request) {
+            $device = $request->header('X-Device-Token');
+            $key = ($request->user()?->id ?: $request->ip())
+                .':'.($device ? hash('sha256', strtolower($device)) : 'no-device');
+            return Limit::perMinute(60)->by($key);
+        });
+
         RateLimiter::for('checkout-create', function ($request) {
             return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
         });

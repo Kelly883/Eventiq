@@ -218,6 +218,22 @@ export const offlineTicketStore = {
     await db.clear(TICKETS_STORE);
   },
 
+  /** Wipe every offline store (logout / session expiry). */
+  async clearAllStores(): Promise<void> {
+    const db = await getDB();
+    const tx = db.transaction(
+      [TICKETS_STORE, EVENTS_STORE, TIERS_STORE, METADATA_STORE],
+      'readwrite',
+    );
+    await Promise.all([
+      tx.objectStore(TICKETS_STORE).clear(),
+      tx.objectStore(EVENTS_STORE).clear(),
+      tx.objectStore(TIERS_STORE).clear(),
+      tx.objectStore(METADATA_STORE).clear(),
+    ]);
+    await tx.done;
+  },
+
   async setMetadata(key: string, value: unknown): Promise<void> {
     const db = await getDB();
     const updatedAt = new Date().toISOString();

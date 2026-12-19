@@ -105,6 +105,21 @@ async function getOrCreateDeviceKey(): Promise<CryptoKey | null> {
   return keyPromise;
 }
 
+/** Delete the device key (logout): any ciphertext that survives a
+ * partial store wipe becomes permanently undecryptable. */
+export async function deleteOfflineDeviceKey(): Promise<void> {
+  keyPromise = null;
+  const db = await openDB(KEY_DB_NAME, 1, {
+    upgrade(database) {
+      if (!database.objectStoreNames.contains(KEY_STORE)) {
+        database.createObjectStore(KEY_STORE, { keyPath: 'id' });
+      }
+    },
+  });
+  await db.delete(KEY_STORE, KEY_ID);
+  db.close();
+}
+
 /** Test hook: forget the cached key promise. */
 export function resetOfflineCryptoForTests(): void {
   keyPromise = null;

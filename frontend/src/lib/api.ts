@@ -87,6 +87,10 @@ const csrfCookieUrl = rawBaseURL.replace(/\/api$/, '') + '/sanctum/csrf-cookie';
 export const api = axios.create({
   baseURL: normalizedBaseURL,
   withCredentials: true,
+  // A hung request must not spin forever (offline sync isSyncing,
+  // checkout, ...). Callers may override per-request; uploads that
+  // legitimately run longer pass their own timeout.
+  timeout: 30_000,
   // Sanctum's stateful middleware requires the X-XSRF-TOKEN header on cross-
   // origin requests from the SPA (the vite proxy is not used for the absolute
   // baseURL). axios' default withXSRFToken filter only attaches the token for
@@ -135,7 +139,15 @@ api.interceptors.request.use(async (config) => {
     // header must carry the persisted device identity, not a fresh one, when
     // localStorage was evicted but IndexedDB still holds the token.
     await restoreDeviceToken();
-    const deviceToken = getDeviceToken();
+    // Minting fails closed without WebCrypto (insecure context): omit
+    // the header rather than breaking every request; offline sync
+    // registration will surface the failure when actually used.
+    let deviceToken: string | null = null;
+    try {
+      deviceToken = getDeviceToken();
+    } catch {
+      deviceToken = null;
+    }
     if (deviceToken) {
       config.headers = config.headers ?? {};
       config.headers['X-Device-Token'] = deviceToken;

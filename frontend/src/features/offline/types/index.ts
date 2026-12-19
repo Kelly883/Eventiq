@@ -58,6 +58,8 @@ export interface OfflineTicket {
   readonly status: string;
   readonly refundStatus: string | null;
   readonly checkedInAt: string | null;
+  /** Blocking fraud event on ticket/order: scanner must refuse. */
+  readonly fraudHeld?: boolean;
   readonly qrCodeExpiresAt: string | null;
   readonly qrCodeScannedCount: number;
   readonly lastQrScanAt: string | null;

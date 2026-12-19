@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { OfflineEvent, OfflineSyncState, OfflineTicket, OfflineTier } from '../types';
 import { syncOfflineTickets } from '../services/offlineSyncClient';
 import { offlineTicketStore } from '../services/offlineTicketStore';
@@ -26,6 +26,7 @@ const initialState: OfflineSyncState = {
  */
 export function useOfflineSync() {
   const [state, setState] = useState<OfflineSyncState>(initialState);
+  const inFlightRef = useRef<Promise<void> | null>(null);
 
   const loadCached = useCallback(async () => {
     const [tickets, events, tiers, lastSyncedAt, syncVersion, isStale] = await Promise.all([
@@ -51,8 +52,16 @@ export function useOfflineSync() {
     void loadCached().catch(() => undefined);
   }, [loadCached]);
 
-  const sync = useCallback(async () => {
+  const sync = useCallback((): Promise<void> => {
+    // Concurrent guard: double-tap / auto+manual overlap joins the
+    // in-flight sync instead of paging the endpoint twice.
+    if (inFlightRef.current) return inFlightRef.current;
+    const run = (async () => {
     setState((prev) => ({ ...prev, isSyncing: true, syncError: null }));
+    // Overall abort so a wedged sync cannot leave isSyncing stuck;
+    // per-request axios timeout (30s) bounds each page.
+    const controller = new AbortController();
+    const abortTimer = setTimeout(() => controller.abort(), 5 * 60_000);
     try {
       const lastSyncAt = await offlineTicketStore.getMetadata<string>('lastSyncedAt');
       let cursor: string | null = null;
@@ -62,7 +71,7 @@ export function useOfflineSync() {
       let syncedAt: string | null = null;
 
       for (;;) {
-        const payload = await syncOfflineTickets({ lastSyncAt, cursor });
+        const payload = await syncOfflineTickets({ lastSyncAt, cursor, signal: controller.signal });
         await offlineTicketStore.applySyncPayload(payload);
         deletedTicketIds = [...deletedTicketIds, ...payload.deletedTicketIds];
         serverTime = payload.serverTime;
@@ -103,7 +112,15 @@ export function useOfflineSync() {
             ? 'Offline sync is disabled for this device.'
             : (reason?.message ?? (error instanceof Error ? error.message : 'Sync failed')),
       }));
+    } finally {
+      clearTimeout(abortTimer);
     }
+    })();
+    inFlightRef.current = run;
+    void run.finally(() => {
+      if (inFlightRef.current === run) inFlightRef.current = null;
+    });
+    return run;
   }, []);
 
   return { ...state, sync, loadCached };

@@ -366,4 +366,38 @@ class OfflineSyncUnifiedTest extends TestCase
             'payload' => [],
         ], ['X-Device-Token' => $token])->assertStatus(400);
     }
+
+    public function test_fraud_held_ticket_syncs_with_held_flag(): void
+    {
+        [$user, $event, $tier] = $this->organizerWithEvent();
+        $held = $this->makeTicket($event, $tier, ['qr_code_data' => 'TCK-HELD']);
+        $clear = $this->makeTicket($event, $tier, ['qr_code_data' => 'TCK-CLEAR']);
+        \App\Features\Fraud\Models\FraudEvent::factory()->create([
+            'ticket_id' => $held->id,
+            'status' => 'pending',
+        ]);
+        [$token, $secret] = $this->registerDevice($user);
+
+        $tickets = collect($this->sync($user, $token, $secret)->assertOk()->json('data.tickets'))
+            ->keyBy('id');
+        $this->assertTrue($tickets[(string) $held->id]['fraudHeld']);
+        $this->assertFalse($tickets[(string) $clear->id]['fraudHeld']);
+    }
+
+    public function test_canonical_sync_is_throttled_per_user_and_device(): void
+    {
+        [$user] = $this->organizerWithEvent();
+        [$token, $secret] = $this->registerDevice($user);
+
+        // 60/min user+device bucket: first 60 pass, 61st is 429
+        // (canonical route was previously unthrottled).
+        for ($i = 0; $i < 60; $i++) {
+            $this->sync($user, $token, $secret)->assertOk();
+        }
+        $this->sync($user, $token, $secret)->assertStatus(429);
+
+        // A different device for the same user has its own bucket.
+        [$token2, $secret2] = $this->registerDevice($user);
+        $this->sync($user, $token2, $secret2)->assertOk();
+    }
 }

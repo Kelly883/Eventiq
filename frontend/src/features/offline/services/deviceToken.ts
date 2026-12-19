@@ -18,7 +18,10 @@ function getRandomDeviceSeed(): string {
     return Array.from(values, (value: number) => value.toString(16).padStart(8, '0')).join('-');
   }
 
-  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  // Fail closed: a Math.random seed is guessable, and this token keys
+  // the server-side device row. WebCrypto is available in every
+  // secure context; without it we refuse to mint a device identity.
+  throw new Error('WebCrypto is unavailable; cannot generate a secure device token.');
 }
 
 function readStoredDeviceToken(): string | null {

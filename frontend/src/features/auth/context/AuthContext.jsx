@@ -1,7 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { api, refreshCsrf, showToast } from '../../../lib/api';
 import { isAdminUser } from '../../../lib/authRoles';
-import { clearStoredDeviceToken } from '../../offline/services/deviceToken';
 import { getAuthToken, hasAuthToken, setAuthToken, clearAuthToken, isRememberedSession } from '../services/authTokenStorage';
 import { loadAndApplyUserPreferences, clearUserPreferencesCache } from '../../../lib/userPreferences';
 
@@ -47,6 +46,20 @@ export function clearCartStorage() {
   }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('eventiq:cart-cleared'));
+  }
+}
+
+/**
+ * Wipe offline caches/queue/device identity so the next user on this
+ * browser inherits nothing. Dynamic import keeps the offline store
+ * out of the auth bundle path; never throws.
+ */
+async function clearOfflineDataSafe() {
+  try {
+    const { clearOfflineData } = await import('../../offline/services/clearOfflineData');
+    await clearOfflineData();
+  } catch {
+    // local cleanup must never block logout/redirect
   }
 }
 
@@ -198,11 +211,9 @@ export const AuthProvider = ({ children }) => {
       // logout must not fail because device-token cleanup did
     }
 
-    try {
-      await clearStoredDeviceToken();
-    } catch {
-      // ignore local cleanup failures
-    }
+    // Cached tickets/queue/device identity must not leak to the next
+    // user on this browser (includes clearing the device token).
+    await clearOfflineDataSafe();
 
     try {
       await api.post('/auth/logout');
@@ -346,6 +357,7 @@ export const AuthProvider = ({ children }) => {
         clearAuthToken();
         clearCartStorage();
         clearUserPreferencesCache();
+        void clearOfflineDataSafe();
         setUser(null);
         setOrganizerId(null);
         showToast('Session ended', 'Your session was terminated in another tab.', 'info');
@@ -371,6 +383,7 @@ export const AuthProvider = ({ children }) => {
             clearAuthToken();
             clearCartStorage();
             clearUserPreferencesCache();
+            void clearOfflineDataSafe();
             setUser(null);
             setOrganizerId(null);
             showToast('Session ended', 'Your session was terminated in another tab.', 'info');
@@ -424,6 +437,8 @@ export const AuthProvider = ({ children }) => {
         setUser(null);
         setOrganizerId(null);
         setSessionExpired(true);
+        // Offline cache/queue belong to the expired session's user.
+        void clearOfflineDataSafe();
         emitRedirectToLogin({ source: 'session-expired' });
       } finally {
         // Release on the next tick so a burst of concurrent 401s is

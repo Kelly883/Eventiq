@@ -28,7 +28,8 @@ use Illuminate\Support\Facades\Schema;
  * must belong to the caller and have offline_enabled=true.
  * Scope: events the caller organizes or is venue staff for, within
  * the check-in window (not yet ended >24h ago — started-today events
- * are included). Void/refunded tickets are tombstone-only.
+ * are included). Void/refunded tickets are tombstone-only. Fraud-held tickets sync
+ * with fraudHeld=true so the offline scanner refuses admission.
  */
 class OfflineSyncService
 {
@@ -92,7 +93,7 @@ class OfflineSyncService
 
         $ticketsQuery = Ticket::whereIn('event_id', $eventIds)
             ->where('status', '!=', 'void')
-            ->with(['event', 'event.organizer', 'ticketTier', 'order', 'order.items']);
+            ->with(['event', 'event.organizer', 'ticketTier', 'order', 'order.items', 'fraudEvents', 'order.fraudEvents']);
 
         if ($since !== null) {
             $sinceStr = $since->format('Y-m-d H:i:s');
