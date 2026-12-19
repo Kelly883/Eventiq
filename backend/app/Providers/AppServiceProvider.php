@@ -86,17 +86,9 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(20)->by($request->ip());
         });
 
-        // Login: 5 attempts per 15 minutes per IP + 10 per 15m per email.
-        // The per-email limit prevents distributed brute-force (botnet rotating
-        // IPs against a single account). Both must pass (array).
-        RateLimiter::for('login', function ($request) {
-            $email = strtolower((string) $request->input('email', ''));
-            $emailKey = $email !== '' ? 'login_email_' . sha1($email) : 'login_email_unknown';
-            return [
-                Limit::perMinutes(15, 5)->by($request->ip()),
-                Limit::perMinutes(15, 10)->by($emailKey),
-            ];
-        });
+        // Login limiting lives in AuthController: failure-only
+        // (5/email, 20/IP per 15m); throttle middleware would
+        // count successes and lock out shared-NAT users.
 
         // Forgot-password: 3 requests per hour per IP (abuse prevention), plus
         // 5 requests per hour per email to slow distributed attacks that

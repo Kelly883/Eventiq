@@ -53,7 +53,9 @@ class CaptchaService
 
     public static function clearFailures(string $ip, string $email): void
     {
-        \Illuminate\Support\Facades\Cache::forget('login_fail_ip:' . $ip);
+        // Per-email only: clearing the IP counter on success would
+        // let an attacker reset shared-NAT/IP bounds by logging
+        // into their own account.
         if ($email !== '') {
             \Illuminate\Support\Facades\Cache::forget('login_fail_email:' . sha1(strtolower($email)));
         }

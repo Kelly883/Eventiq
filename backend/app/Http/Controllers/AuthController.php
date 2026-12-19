@@ -13,6 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 
 class AuthController extends Controller
@@ -26,6 +27,7 @@ class AuthController extends Controller
      */
     public function login(Request $request)
     {
+        self::trimEmailInput($request);
         $validated = $request->validate([
             'email' => ['required', 'email'],
             'password' => ['required'],
@@ -38,7 +40,8 @@ class AuthController extends Controller
         // Frontend should show Turnstile widget when it receives 428 or
         // when /auth/login returns `captcha_required: true`.
         $ip = $request->ip();
-        $emailForCaptcha = strtolower((string) ($validated['email'] ?? ''));
+        $email = self::normalizeEmail($validated['email']);
+        $emailForCaptcha = $email;
         if (CaptchaService::shouldChallenge($ip, $emailForCaptcha)) {
             $token = $validated['captcha_token'] ?? $request->input('captcha_token');
             if (!CaptchaService::verify($token, $ip)) {
@@ -49,7 +52,19 @@ class AuthController extends Controller
             }
         }
 
-        $user = User::where('email', $validated['email'])->first();
+        // Failure-only login limiting: successes never consume quota,
+        // so shared-NAT (venue/office/carrier) users are not locked
+        // out by legitimate logins. Per-email is the tight bound
+        // (5 failures/15m); per-IP is looser (20 failures/15m).
+        $loginKeys = self::loginLimiterKeys($ip, $email);
+        foreach ($loginKeys as $key => $max) {
+            if (RateLimiter::tooManyAttempts($key, $max)) {
+                return response()->json(['message' => 'Too many login attempts. Please try again later.'], 429)
+                    ->header('Retry-After', (string) max(1, RateLimiter::availableIn($key)));
+            }
+        }
+
+        $user = self::findUserByEmail($email);
 
         // Mitigate timing-based email enumeration: always perform a bcrypt
         // verification even when the user does not exist, so response time is
@@ -63,11 +78,11 @@ class AuthController extends Controller
             // Record failure for CAPTCHA + throttle. Do not clear on non-existent user
             // to avoid leaking, but still count per-IP to slow enumeration.
             CaptchaService::recordFailure($ip, $emailForCaptcha);
+            foreach ($loginKeys as $key => $max) {
+                RateLimiter::hit($key, 15 * 60);
+            }
             return response()->json(['message' => 'Invalid email or password'], 401);
         }
-
-        // Success → clear failure counters so legitimate user is not challenged.
-        CaptchaService::clearFailures($ip, $emailForCaptcha);
 
         // Prevent suspended/disabled accounts from obtaining new sessions.
         // Keep the same generic 401 message to avoid revealing account status,
@@ -76,6 +91,11 @@ class AuthController extends Controller
         if (($user->status ?? 'active') !== 'active') {
             return response()->json(['message' => 'Account is not active'], 403);
         }
+
+        // Success → clear per-email failure counters (not per-IP: an
+        // attacker must not reset the IP bound via their own login).
+        CaptchaService::clearFailures($ip, $emailForCaptcha);
+        RateLimiter::clear(array_key_last($loginKeys));
 
         $plainToken = Str::random(64);
 
@@ -145,6 +165,7 @@ class AuthController extends Controller
      */
     public function register(Request $request)
     {
+        self::trimEmailInput($request);
         $validated = $request->validate([
             'name' => ['required', 'string', 'min:2'],
             'email' => ['required', 'string', 'email', 'max:255'],
@@ -152,10 +173,13 @@ class AuthController extends Controller
         ]);
 
         // Generic message used for both cases to avoid enumeration
-        $genericMessage = 'If this email is not already registered, an account has been created. Please check your email to continue.';
+        $email = self::normalizeEmail($validated['email']);
+        // Truthful copy: no verification mail is sent and login is
+        // not gated on verification, so do not promise an email.
+        $genericMessage = 'If this email is not already registered, an account has been created. You can now sign in.';
 
         // Fast pre-check — but do not return 409. Use same timing as creation.
-        if (User::where('email', $validated['email'])->exists()) {
+        if (self::findUserByEmail($email)) {
             // Equalize timing: Hash::make is ~400ms, matches creation path
             Hash::make($validated['password']);
             return response()->json(['message' => $genericMessage], 200);
@@ -165,13 +189,13 @@ class AuthController extends Controller
             // 'role' is not fillable (hardening against mass-assignment), use unguarded create
             $user = User::unguarded(fn() => User::create([
                 'name' => $validated['name'],
-                'email' => $validated['email'],
+                'email' => $email,
                 'passwordHash' => Hash::make($validated['password']),
                 'role' => 'attendee',
             ]));
         } catch (\Illuminate\Database\QueryException $e) {
             // Race: two concurrent creates for same email — second hits unique index
-            if (str_contains($e->getMessage(), 'users_email_unique') || $e->getCode() === '23000') {
+            if (str_contains($e->getMessage(), 'users_email_unique') || str_contains($e->getMessage(), 'users_email_lower_unique') || $e->getCode() === '23000') {
                 Hash::make($validated['password']); // keep timing uniform
                 return response()->json(['message' => $genericMessage], 200);
             }
@@ -191,23 +215,40 @@ class AuthController extends Controller
      */
     public function forgotPassword(Request $request)
     {
+        self::trimEmailInput($request);
         $validated = $request->validate([
             'email' => ['required', 'email'],
         ]);
 
-        $user = User::where('email', $validated['email'])->first();
+        $user = self::findUserByEmail(self::normalizeEmail($validated['email']));
 
         if ($user) {
             $plainToken = Str::random(64);
+            $tokenHash = Hash::make($plainToken);
 
-            PasswordResetToken::create([
-                'userId' => $user->id,
-                'token' => Hash::make($plainToken),
-                'token_hash' => hash('sha256', $plainToken),
-                'expiresAt' => now()->addHour(),
-            ]);
+            // A new request supersedes every earlier link.
+            DB::transaction(function () use ($user, $plainToken, $tokenHash) {
+                $siblingIds = PasswordResetToken::where('userId', $user->id)
+                    ->whereNull('usedAt')
+                    ->lockForUpdate()
+                    ->pluck('id');
+                PasswordResetToken::whereIn('id', $siblingIds)
+                    ->update(['usedAt' => now()]);
+
+                PasswordResetToken::create([
+                    'userId' => $user->id,
+                    'token' => $tokenHash,
+                    'token_hash' => hash('sha256', $plainToken),
+                    'expiresAt' => now()->addHour(),
+                ]);
+            });
 
             $user->notify(new ResetPasswordNotification($plainToken));
+        } else {
+            // Equalize timing with the exists path (bcrypt ~400ms),
+            // matching login/register, so response time cannot be
+            // used to enumerate accounts.
+            Hash::make(Str::random(64));
         }
 
         return response()->json([
@@ -250,6 +291,14 @@ class AuthController extends Controller
 
             $token->update(['usedAt' => now()]);
 
+            // Invalidate every sibling link: only this reset stands.
+            $siblingIds = PasswordResetToken::where('userId', $token->userId)
+                ->whereNull('usedAt')
+                ->lockForUpdate()
+                ->pluck('id');
+            PasswordResetToken::whereIn('id', $siblingIds)
+                ->update(['usedAt' => now()]);
+
             $user = $token->user;
             // Defensive: token may point to a deleted user
             if (!$user) {
@@ -289,6 +338,39 @@ class AuthController extends Controller
         }
 
         return response()->json(['message' => 'Password reset successfully']);
+    }
+
+    private static function trimEmailInput(Request $request): void
+    {
+        if (is_string($request->input('email'))) {
+            $request->merge(['email' => trim($request->input('email'))]);
+        }
+    }
+
+    private static function normalizeEmail(string $email): string
+    {
+        return strtolower(trim($email));
+    }
+
+    /**
+     * Case-insensitive lookup so legacy mixed-case rows still match
+     * a normalized address (Postgres unique index is case-sensitive).
+     * Oldest row wins deterministically if case-duplicates exist.
+     */
+    private static function findUserByEmail(string $normalizedEmail): ?User
+    {
+        return User::whereRaw('LOWER(email) = ?', [$normalizedEmail])
+            ->orderBy('created_at')
+            ->first();
+    }
+
+    /** @return array<string,int> limiter key => max failures / 15m */
+    private static function loginLimiterKeys(?string $ip, string $email): array
+    {
+        return [
+            'login-fail-ip:'.sha1((string) $ip) => 20,
+            'login-fail-email:'.sha1($email) => 5,
+        ];
     }
 
     /**

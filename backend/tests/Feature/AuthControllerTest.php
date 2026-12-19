@@ -51,7 +51,7 @@ class AuthControllerTest extends TestCase
 
         // Generic 200 to avoid enumeration (same as duplicate case) — no user object returned
         $response->assertOk()
-            ->assertJsonPath('message', 'If this email is not already registered, an account has been created. Please check your email to continue.');
+            ->assertJsonPath('message', 'If this email is not already registered, an account has been created. You can now sign in.');
 
         $this->assertDatabaseHas('users', [
             'email' => 'jane@example.test',
@@ -82,7 +82,7 @@ class AuthControllerTest extends TestCase
 
         // 409 would leak existence — now generic 200 same as success (timing equalized via dummy Hash::make)
         $response->assertOk()
-            ->assertJsonPath('message', 'If this email is not already registered, an account has been created. Please check your email to continue.');
+            ->assertJsonPath('message', 'If this email is not already registered, an account has been created. You can now sign in.');
 
         // Still only one user — second create was not inserted (unique index + generic handling)
         $this->assertEquals(1, User::where('email', 'jane@example.test')->count());
@@ -246,6 +246,65 @@ class AuthControllerTest extends TestCase
 
         $response->assertStatus(401)
             ->assertJsonPath('message', 'Invalid email or password');
+    }
+
+    public function test_register_normalizes_email_and_rejects_case_duplicate(): void
+    {
+        $this->postJson('/api/auth/register', $this->registerPayload([
+            'email' => '  Jane@Example.TEST ',
+        ]))->assertOk();
+
+        $this->assertDatabaseHas('users', ['email' => 'jane@example.test']);
+
+        $this->postJson('/api/auth/register', $this->registerPayload([
+            'email' => 'JANE@example.test',
+        ]))->assertOk();
+
+        $this->assertSame(1, User::count());
+    }
+
+    public function test_login_and_forgot_match_legacy_mixed_case_email(): void
+    {
+        Notification::fake();
+        $user = $this->makeUser(['email' => 'MixedCase@Example.test']);
+
+        $this->postJson('/api/auth/login', [
+            'email' => 'mixedcase@example.test',
+            'password' => self::PASSWORD,
+        ])->assertOk();
+
+        $this->postJson('/api/auth/forgot-password', [
+            'email' => 'MIXEDCASE@EXAMPLE.TEST',
+        ])->assertOk();
+
+        Notification::assertSentTo($user, ResetPasswordNotification::class);
+    }
+
+    public function test_successful_logins_do_not_consume_failure_quota(): void
+    {
+        $this->makeUser(['email' => 'login@example.test']);
+
+        // Shared-NAT: many legitimate logins from one IP must pass.
+        for ($i = 0; $i < 7; $i++) {
+            $this->postJson('/api/auth/login', [
+                'email' => 'login@example.test',
+                'password' => self::PASSWORD,
+            ])->assertOk();
+        }
+
+        // Success clears the per-email failure count.
+        for ($round = 0; $round < 2; $round++) {
+            for ($i = 0; $i < 4; $i++) {
+                $this->postJson('/api/auth/login', [
+                    'email' => 'login@example.test',
+                    'password' => 'wrong-password',
+                ])->assertStatus(401);
+            }
+            $this->postJson('/api/auth/login', [
+                'email' => 'login@example.test',
+                'password' => self::PASSWORD,
+            ])->assertOk();
+        }
     }
 
     public function test_login_rate_limits_after_five_attempts(): void
@@ -483,5 +542,67 @@ class AuthControllerTest extends TestCase
             'userId' => $user->id,
             'revokedAt' => null,
         ]);
+    }
+
+    public function test_new_forgot_request_invalidates_previous_links(): void
+    {
+        Notification::fake();
+        $user = $this->makeUser(['email' => 'forgot@example.test']);
+        $old = $this->createResetToken($user, 'old-link-token');
+
+        $this->postJson('/api/auth/forgot-password', [
+            'email' => 'forgot@example.test',
+        ])->assertOk();
+
+        $this->assertNotNull($old->fresh()->usedAt);
+        $first = PasswordResetToken::where('userId', $user->id)
+            ->whereNull('usedAt')->firstOrFail();
+
+        $this->postJson('/api/auth/forgot-password', [
+            'email' => 'forgot@example.test',
+        ])->assertOk();
+
+        $this->assertNotNull($first->fresh()->usedAt);
+        $this->assertSame(1, PasswordResetToken::where('userId', $user->id)
+            ->whereNull('usedAt')->count());
+    }
+
+    public function test_reset_invalidates_sibling_links(): void
+    {
+        $user = $this->makeUser(['email' => 'reset@example.test']);
+        $this->createResetToken($user, 'link-one');
+        $sibling = $this->createResetToken($user, 'link-two');
+
+        $this->postJson('/api/auth/reset-password', [
+            'token' => 'link-one',
+            'newPassword' => 'brand-new-password-456',
+        ])->assertOk();
+
+        $this->assertNotNull($sibling->fresh()->usedAt);
+
+        $this->postJson('/api/auth/reset-password', [
+            'token' => 'link-two',
+            'newPassword' => 'another-password-789',
+        ])->assertStatus(400);
+    }
+
+    public function test_email_case_migration_tolerates_existing_duplicates(): void
+    {
+        // Simulate pre-migration data: drop functional index, insert
+        // a case-duplicate pair plus a mixed-case singleton.
+        DB::statement('DROP INDEX IF EXISTS users_email_lower_unique');
+        $this->makeUser(['email' => 'Dup@Example.test']);
+        $this->makeUser(['email' => 'dup@example.test']);
+        $this->makeUser(['email' => 'Solo@Example.test']);
+
+        $migration = require database_path(
+            'migrations/2026_12_19_000004_users_email_case_normalization.php'
+        );
+        $migration->up(); // must not crash on duplicates
+
+        // Singleton normalized; duplicate pair left for manual merge.
+        $this->assertDatabaseHas('users', ['email' => 'solo@example.test']);
+        $this->assertDatabaseHas('users', ['email' => 'Dup@Example.test']);
+        $this->assertDatabaseHas('users', ['email' => 'dup@example.test']);
     }
 }

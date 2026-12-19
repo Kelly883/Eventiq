@@ -51,7 +51,7 @@ const RegisterPage = () => {
       const res = await register(email, password, name, passwordConfirm);
       // Backend returns generic message to avoid enumeration — same whether
       // email was new or already existed
-      const msg = res?.message || 'If this email is not already registered, an account has been created. Please check your email to continue.';
+      const msg = res?.message || 'If this email is not already registered, an account has been created. You can now sign in.';
       navigate('/login', {
         state: { message: msg, messageType: 'success', ...(returnFrom ? { from: returnFrom } : {}) },
       });

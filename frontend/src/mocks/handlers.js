@@ -146,7 +146,7 @@ export const handlers = [
       )
     }
     // Generic success (same whether email existed or was created) to avoid enumeration
-    return json({ message: 'If this email is not already registered, an account has been created. Please check your email to continue.' })
+    return json({ message: 'If this email is not already registered, an account has been created. You can now sign in.' })
   }),
   http.post('*/auth/forgot-password', async () => {
     await delay(150)
