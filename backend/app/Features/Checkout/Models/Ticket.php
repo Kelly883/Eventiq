@@ -33,6 +33,12 @@ class Ticket extends Model
             if (empty($ticket->{$ticket->getKeyName()})) {
                 $ticket->{$ticket->getKeyName()} = (string) Str::uuid();
             }
+            // ticket_id is the human-facing unique code and NOT NULL
+            // on Postgres (SQLite rebuilds made it nullable, hiding
+            // creation paths that omitted it). Always mint one.
+            if (empty($ticket->ticket_id)) {
+                $ticket->ticket_id = 'TCK-' . Str::uuid();
+            }
         });
 
         static::updating(function (Ticket $ticket) {

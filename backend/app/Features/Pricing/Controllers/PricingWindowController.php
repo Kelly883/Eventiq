@@ -47,7 +47,7 @@ class PricingWindowController extends Controller
 
         abort_unless($isOrganizer, 403, 'Only organizers can manage pricing windows.');
 
-        $ownsEvent = \App\Models\Event::where('id', $event)
+        $ownsEvent = \App\Support\IdGuard::isBigintId($event) && \App\Models\Event::where('id', $event)
             ->whereHas('organizer', fn ($q) => $q->where('user_id', $user->id))
             ->exists();
 
@@ -76,7 +76,7 @@ class PricingWindowController extends Controller
 
         abort_unless($isOrganizer, 403, 'Only organizers can manage pricing windows.');
 
-        $ownsEvent = \App\Models\Event::where('id', $event)
+        $ownsEvent = \App\Support\IdGuard::isBigintId($event) && \App\Models\Event::where('id', $event)
             ->whereHas('organizer', fn ($q) => $q->where('user_id', $user->id))
             ->exists();
 
@@ -188,7 +188,7 @@ class PricingWindowController extends Controller
         }
 
         if (!$user->hasRole('admin') && !$user->hasRole('super-admin')) {
-            $ownsEvent = \App\Models\Event::where('id', $event)
+            $ownsEvent = \App\Support\IdGuard::isBigintId($event) && \App\Models\Event::where('id', $event)
                 ->whereHas('organizer', fn ($q) => $q->where('user_id', $user->id))
                 ->exists();
             abort_unless($ownsEvent, 403, 'You do not own this event.');

@@ -118,13 +118,7 @@ class VerifyRefundMigrations extends Command
             // Indexes
             $this->line('    Indexes:');
             $driver = DB::connection()->getDriverName();
-            if ($driver === 'sqlite') {
-                $indexes = DB::select("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='refund_requests' AND name NOT LIKE 'sqlite_%'");
-                $indexNames = array_column($indexes, 'name');
-            } else {
-                $indexes = DB::select("SHOW INDEX FROM refund_requests");
-                $indexNames = array_column($indexes, 'Key_name');
-            }
+            $indexNames = array_column(Schema::getIndexes('refund_requests'), 'name');
             $expectedIndexes = ['idx_refund_user_status', 'idx_refund_event_status', 'refund_requests_ticket_id_index'];
             foreach ($expectedIndexes as $idx) {
                 $exists = in_array($idx, $indexNames);

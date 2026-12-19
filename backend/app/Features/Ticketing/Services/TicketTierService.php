@@ -45,6 +45,55 @@ class TicketTierService
             $existing = TicketTier::withTrashed()->where('event_id', $eventId)->lockForUpdate()->get()->keyBy('id');
             $keepIds = [];
 
+            // A tier sent without an id but with the name of an existing
+            // tier is that tier (clients resend the full set; only some
+            // entries carry ids). Creating a second active row with the
+            // same name violates the partial unique index on Postgres
+            // (SQLite's NULL-distinct unique hid it) and would orphan
+            // the original tier's sales/inventory.
+            $tiers = array_map(fn ($t) => $this->normalizeTierData($t), $tiers);
+            $claimedIds = collect($tiers)->pluck('id')->filter()->map(fn ($id) => (int) $id)->all();
+            foreach ($tiers as $i => $tierData) {
+                if (! empty($tierData['id']) || empty($tierData['name'])) {
+                    continue;
+                }
+                $match = $existing
+                    ->reject(fn ($t) => in_array((int) $t->id, $claimedIds, true))
+                    ->filter(fn ($t) => $t->name === $tierData['name'])
+                    ->sortBy(fn ($t) => $t->trashed() ? 1 : 0)
+                    ->first();
+                if ($match) {
+                    $tiers[$i]['id'] = $match->id;
+                    $claimedIds[] = (int) $match->id;
+                }
+            }
+
+            // Soft-delete omitted tiers BEFORE updates/creates so a
+            // rename or reactivation cannot collide with a tier that is
+            // leaving the set (unique active name per event).
+            $toDeleteIds = $existing->keys()->diff($claimedIds);
+            if (! $confirmDeleteSoldTiers) {
+                $soldNames = $toDeleteIds
+                    ->map(fn ($id) => $existing->get($id))
+                    ->filter(fn ($t) => $t && ! $t->trashed() && ($t->sold_count ?? 0) > 0)
+                    ->map(fn ($t) => "'{$t->name}' ({$t->sold_count} sold)")
+                    ->values();
+                if ($soldNames->isNotEmpty()) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'ticketTiers' => ['Deleting tier(s) with sales requires confirmation: ' . $soldNames->implode(', ') . '. Resend with confirm_delete_sold_tiers=true.'],
+                    ]);
+                }
+            }
+            foreach ($toDeleteIds as $deleteId) {
+                $tier = $existing->get($deleteId);
+                if ($tier && ! $tier->trashed()) {
+                    if ($user) {
+                        $this->logTierAudit('ticket_tier.deleted', $user, $eventId, $tier, $tier->toArray(), null, $request);
+                    }
+                    $tier->delete();
+                }
+            }
+
             foreach ($tiers as $index => $tierData) {
                 // Normalize camelCase to snake_case for compat
                 $tierData = $this->normalizeTierData($tierData);
@@ -70,9 +119,12 @@ class TicketTierService
                     $oldValues = $tier->toArray();
                     $payload = $this->mapTierDataForUpdate($tierData, $eventId, $index, $tier);
                     if ($tier->trashed()) {
-                        $tier->restore();
+                        // Reactivate and rename in one UPDATE: restoring
+                        // first under the old name can collide with an
+                        // active tier that took that name meanwhile.
+                        $payload['deleted_at'] = null;
                     }
-                    $tier->update($payload);
+                    $tier->forceFill($payload)->save();
                     $keepIds[] = $tierId;
 
                     // Per-tier audit log
@@ -94,36 +146,6 @@ class TicketTierService
                 }
             }
 
-            // Deleting a tier with sales needs explicit confirmation;
-            // sold tickets keep referencing the soft-deleted tier.
-            $toDeleteIds = $existing->keys()->diff($keepIds);
-            if (!$confirmDeleteSoldTiers) {
-                $soldNames = $toDeleteIds
-                    ->map(fn ($id) => $existing->get($id))
-                    ->filter(fn ($t) => $t && !$t->trashed() && ($t->sold_count ?? 0) > 0)
-                    ->map(fn ($t) => "'{$t->name}' ({$t->sold_count} sold)")
-                    ->values();
-                if ($soldNames->isNotEmpty()) {
-                    throw \Illuminate\Validation\ValidationException::withMessages([
-                        'ticketTiers' => ['Deleting tier(s) with sales requires confirmation: ' . $soldNames->implode(', ') . '. Resend with confirm_delete_sold_tiers=true.'],
-                    ]);
-                }
-            }
-
-            // Delete tiers not in request
-            $toDelete = $existing->keys()->diff($keepIds);
-            if ($toDelete->isNotEmpty()) {
-                foreach ($toDelete as $deleteId) {
-                    $tier = $existing->get($deleteId);
-                    if ($user) {
-                        $this->logTierAudit('ticket_tier.deleted', $user, $eventId, $tier, $tier->toArray(), null, $request);
-                    }
-                }
-                TicketTier::whereIn('id', $toDelete->toArray())
-                    ->where('event_id', $eventId)
-                    ->delete();
-            }
-
             // Return fresh tiers ordered by id (preserves request order as ids are sequential)
             return TicketTier::where('event_id', $eventId)->orderBy('id')->get();
         });
@@ -132,7 +154,9 @@ class TicketTierService
     private function logTierAudit(string $action, \App\Models\User $user, $eventId, TicketTier $tier, ?array $oldValues, ?array $newValues, ?\Illuminate\Http\Request $request): void
     {
         try {
-            \App\Services\Audit\AuditLogger::log(
+            // Savepoint: a failed audit write must not abort the
+            // surrounding sync transaction on Postgres (25P02).
+            DB::transaction(fn () => \App\Services\Audit\AuditLogger::log(
                 action: $action,
                 user: $user,
                 resourceType: 'ticket',
@@ -141,7 +165,7 @@ class TicketTierService
                 oldValues: $oldValues,
                 newValues: $newValues,
                 request: $request,
-            );
+            ));
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('Failed to write tier audit log', ['error' => $e->getMessage()]);
         }

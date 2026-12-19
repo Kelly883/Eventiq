@@ -37,6 +37,17 @@ class Payment extends Model
             if (empty($payment->{$payment->getKeyName()})) {
                 $payment->{$payment->getKeyName()} = (string) Str::uuid();
             }
+            // payment_intent_id and gateway_reference are the same
+            // gateway reference under two names (legacy rename drift:
+            // on Postgres payment_intent_id stayed NOT NULL while
+            // SQLite rebuilds made it nullable). Keep them in sync so
+            // a payment created with either one is complete on both.
+            if (empty($payment->payment_intent_id) && ! empty($payment->gateway_reference)) {
+                $payment->payment_intent_id = $payment->gateway_reference;
+            }
+            if (empty($payment->gateway_reference) && ! empty($payment->payment_intent_id)) {
+                $payment->gateway_reference = $payment->payment_intent_id;
+            }
         });
     }
 

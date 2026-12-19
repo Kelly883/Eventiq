@@ -81,7 +81,11 @@ class DashboardController extends Controller
 
         $eventQuery = $this->getEventQueryForOrganizer($request);
         if ($eventFilter && $eventFilter !== 'all') {
-            $eventQuery->where('id', $eventFilter);
+            // Non-bigint filter can match nothing; comparing it to the
+            // bigint PK would 22P02 on Postgres.
+            \App\Support\IdGuard::isBigintId($eventFilter)
+                ? $eventQuery->where('id', $eventFilter)
+                : $eventQuery->whereRaw('1 = 0');
         }
         if (!empty($validated['category'])) {
             $eventQuery->where('category', $validated['category']);
@@ -275,7 +279,7 @@ class DashboardController extends Controller
         $event = $this->getEventQueryForOrganizer($request)->with([
             'ticketTiers' => fn ($q) => $q->withTrashed(),
             'pricingWindows' => fn ($q) => $q->where('is_active', true)->orderBy('start_date_time'),
-        ])->find($eventId);
+        ])->find(\App\Support\IdGuard::isBigintId($eventId) ? $eventId : 0);
 
         if (!$event) {
             return response()->json(['message' => 'Event not found'], 404);

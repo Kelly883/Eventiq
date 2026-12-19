@@ -11,7 +11,9 @@ class DeliveryPreferencesTest extends TestCase
 
     public function test_delivery_preferences_exists(): void
     {
-        $exists = \Illuminate\Support\Facades\DB::select("SELECT name FROM sqlite_master WHERE type='table' AND name='delivery_preferences'");
-        $this->assertNotEmpty($exists, 'delivery_preferences table should exist');
+        $this->assertTrue(
+            \Illuminate\Support\Facades\Schema::hasTable('delivery_preferences'),
+            'delivery_preferences table should exist'
+        );
     }
 }

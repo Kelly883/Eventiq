@@ -228,7 +228,7 @@ class EventController extends Controller
             return response()->json(['message' => 'Unauthenticated'], 401);
         }
 
-        $event = Event::without('analyticsEventsMetric')->with(['ticketTiers', 'organizer'])->find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? Event::without('analyticsEventsMetric')->with(['ticketTiers', 'organizer'])->find($eventId) : null;
 
         if (!$event) {
             AuditLogger::forEvent(
@@ -276,7 +276,7 @@ class EventController extends Controller
             return response()->json(['message' => 'Unauthenticated'], 401);
         }
 
-        $event = Event::without('analyticsEventsMetric')->with('ticketTiers')->find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? Event::without('analyticsEventsMetric')->with('ticketTiers')->find($eventId) : null;
 
         if (!$event) {
             return response()->json(['message' => 'Event not found'], 404);
@@ -395,7 +395,7 @@ AuditLogger::forEvent(
             return response()->json(['message' => 'Unauthenticated'], 401);
         }
 
-        $event = Event::without('analyticsEventsMetric')->find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? Event::without('analyticsEventsMetric')->find($eventId) : null;
 
         if (!$event) {
             return response()->json(['message' => 'Event not found'], 404);
@@ -468,7 +468,7 @@ AuditLogger::forEvent(
             return response()->json(['message' => 'Unauthenticated'], 401);
         }
 
-        $event = Event::withTrashed()->find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? Event::withTrashed()->find($eventId) : null;
 
         if (!$event || !$event->trashed()) {
             return response()->json(['message' => 'Event not found or not deleted'], 404);
@@ -507,7 +507,7 @@ AuditLogger::forEvent(
             return response()->json(['message' => 'Unauthenticated'], 401);
         }
 
-        $event = Event::without('analyticsEventsMetric')->find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? Event::without('analyticsEventsMetric')->find($eventId) : null;
 
         if (!$event) {
             AuditLogger::forEvent(

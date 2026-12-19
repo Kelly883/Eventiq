@@ -27,7 +27,7 @@ class InventoryController extends Controller
             return response()->json(['message' => 'Unauthorized'], 401);
         }
 
-        $event = Event::find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? Event::find($eventId) : null;
         if (!$event) {
             return response()->json(['message' => 'Event not found'], 404);
         }
@@ -99,7 +99,7 @@ class InventoryController extends Controller
             return response()->json(['message' => 'Unauthorized'], 401);
         }
 
-        $event = Event::find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? Event::find($eventId) : null;
         if (!$event) {
             return response()->json(['message' => 'Event not found'], 404);
         }
@@ -130,8 +130,12 @@ class InventoryController extends Controller
             if (!is_string($tierFilter) || trim($tierFilter) === '') {
                 return response()->json(['message' => 'Invalid tierFilter: must be a non-empty string'], 400);
             }
-            $exists = TicketTier::where('id', $tierFilter)->where('event_id', $eventId)->exists()
-                || TicketInventory::where('ticket_tier_id', $tierFilter)->where('event_id', $eventId)->exists();
+            // Tier ids are bigint; a non-numeric filter matches nothing
+            // (comparing it would 22P02 on Postgres, not miss).
+            $exists = \App\Support\IdGuard::isBigintId($tierFilter) && (
+                TicketTier::where('id', $tierFilter)->where('event_id', $event->id)->exists()
+                || TicketInventory::where('ticket_tier_id', $tierFilter)->where('event_id', $event->id)->exists()
+            );
             if (!$exists) {
                 return response()->json(['message' => 'Tier not found for this event', 'errors' => ['tierFilter' => ['The selected tier does not belong to this event']]], 400);
             }
@@ -233,7 +237,7 @@ class InventoryController extends Controller
             return response()->json(['message' => 'Unauthorized'], 401);
         }
 
-        $event = Event::find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? Event::find($eventId) : null;
         if (!$event) {
             return response()->json(['message' => 'Event not found'], 404);
         }
@@ -282,11 +286,16 @@ class InventoryController extends Controller
                 // FIX: Lock all inventories for this event FIRST to prevent race where two concurrent adjusts on different tiers both pass capacity check
                 $allInventories = TicketInventory::where('event_id', $eventId)->lockForUpdate()->get();
                 
-                // Try to find as TicketInventory (by ticket_tier_id) - already locked
-                $inventory = $allInventories->firstWhere('ticket_tier_id', $tierIdOrWindowId);
+                // Tier ids are bigint, pricing-window ids are UUIDs:
+                // route by shape. Comparing a UUID against the bigint
+                // ticket_tier_id (or vice versa) is a 22P02 on Postgres.
+                $isTierId = \App\Support\IdGuard::isBigintId($tierIdOrWindowId);
+                $inventory = $isTierId
+                    ? $allInventories->firstWhere('ticket_tier_id', (int) $tierIdOrWindowId)
+                    : null;
                 // Fallback to DB lookup if not in locked collection (for new tiers)
-                if (!$inventory) {
-                    $inventory = TicketInventory::where('event_id', $eventId)
+                if (!$inventory && $isTierId) {
+                    $inventory = TicketInventory::where('event_id', $event->id)
                         ->where('ticket_tier_id', $tierIdOrWindowId)
                         ->lockForUpdate()
                         ->first();
@@ -375,10 +384,12 @@ class InventoryController extends Controller
                 }
 
                 // Try as PricingWindow - also lock all pricing windows for this event to prevent race
-                $window = PricingWindow::where('id', $tierIdOrWindowId)
-                    ->where('event_id', $eventId)
-                    ->lockForUpdate()
-                    ->first();
+                $window = \App\Support\IdGuard::isUuid($tierIdOrWindowId)
+                    ? PricingWindow::where('id', $tierIdOrWindowId)
+                        ->where('event_id', $event->id)
+                        ->lockForUpdate()
+                        ->first()
+                    : null;
 
                 if ($window) {
                     // Verify the linked tier exists and is not deleted
@@ -501,7 +512,7 @@ class InventoryController extends Controller
             return response()->json(['message' => 'Unauthorized'], 401);
         }
 
-        $event = Event::find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? Event::find($eventId) : null;
         if (!$event) {
             return response()->json(['message' => 'Event not found'], 404);
         }
@@ -638,7 +649,7 @@ class InventoryController extends Controller
             return response()->json(['message' => 'Unauthorized'], 401);
         }
 
-        $event = Event::find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? Event::find($eventId) : null;
         if (!$event) {
             return response()->json(['message' => 'Event not found'], 404);
         }

@@ -37,7 +37,7 @@ class EventTicketingController extends Controller
         }
 
         // Find event
-        $event = Event::without('analyticsEventsMetric')->find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? Event::without('analyticsEventsMetric')->find($eventId) : null;
         if (!$event) {
             return response()->json(['message' => 'Event not found'], 404);
         }

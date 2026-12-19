@@ -34,7 +34,7 @@ class VenueCheckInController extends Controller
             'ticket_id' => ['required', 'string'],
         ]);
 
-        $event = \App\Models\Event::find($validated['event_id']);
+        $event = \App\Support\IdGuard::isBigintId($validated['event_id']) ? \App\Models\Event::find($validated['event_id']) : null;
         if (!$event) {
             return response()->json(['success' => false, 'message' => 'Event not found.'], 404);
         }
@@ -150,7 +150,7 @@ class VenueCheckInController extends Controller
         $query = $validated['query'];
         $limit = $validated['limit'] ?? 10;
 
-        $event = \App\Models\Event::find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? \App\Models\Event::find($eventId) : null;
         if (!$event) {
             return response()->json(['success' => false, 'message' => 'Event not found.'], 404);
         }
@@ -215,7 +215,7 @@ class VenueCheckInController extends Controller
             abort(403, 'Only venue staff can view check-in stats.');
         }
 
-        $event = \App\Models\Event::withTrashed()->find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? \App\Models\Event::withTrashed()->find($eventId) : null;
         if (!$event) {
             return response()->json(['success' => false, 'message' => 'Event not found.'], 404);
         }
@@ -296,7 +296,7 @@ class VenueCheckInController extends Controller
             'per_page' => ['nullable', 'integer', 'min:1', 'max:1000'],
         ]);
 
-        $event = \App\Models\Event::withTrashed()->find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? \App\Models\Event::withTrashed()->find($eventId) : null;
         if (!$event) {
             return response()->json(['success' => false, 'message' => 'Event not found.'], 404);
         }

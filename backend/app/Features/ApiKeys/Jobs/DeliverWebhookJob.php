@@ -30,12 +30,19 @@ class DeliverWebhookJob implements ShouldQueue
         public array $payload,
         public int $attempt = 1,
     ) {
+        // event_id is a uuid column; a caller-supplied non-UUID id is
+        // mapped deterministically so idempotency still holds and
+        // Postgres does not 22P02 (SQLite affinity hid this).
+        $this->eventId = \App\Support\IdGuard::uuidFor($this->eventId);
+        if (isset($this->payload['id'])) {
+            $this->payload['id'] = $this->eventId;
+        }
         $this->onQueue(config('webhooks.queue', 'webhooks'));
     }
 
     public function handle(WebhookHttpClient $client): void
     {
-        $webhook = Webhook::find($this->webhookId);
+        $webhook = \App\Support\IdGuard::isUuid($this->webhookId) ? Webhook::find($this->webhookId) : null;
         if (! $webhook || $webhook->status !== 'active') {
             return;
         }

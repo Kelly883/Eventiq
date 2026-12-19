@@ -35,10 +35,22 @@ class AuditLog extends BaseAuditLog
         'error_code',
     ];
 
-    /** Valid when target_type='ticket'. */
+    /**
+     * Valid when target_type='ticket'. target_id is free-form text and
+     * may hold legacy non-UUID values, so compare as text: a bogus
+     * value misses instead of raising 22P02 against the uuid PK.
+     */
     public function ticket(): BelongsTo
     {
-        return $this->belongsTo(\App\Features\Checkout\Models\Ticket::class, 'target_id');
+        $instance = $this->newRelatedInstance(\App\Features\Checkout\Models\Ticket::class);
+
+        return new \App\Support\Relations\TextKeyBelongsTo(
+            $instance->newQuery(),
+            $this,
+            'target_id',
+            $instance->getKeyName(),
+            'ticket'
+        );
     }
 
     public function scopeByEvent($query, string $eventId)

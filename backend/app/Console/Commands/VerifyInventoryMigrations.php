@@ -31,16 +31,9 @@ class VerifyInventoryMigrations extends Command
             }
 
             // Check indexes
-            $driver = DB::connection()->getDriverName();
-            if ($driver === 'sqlite') {
-                $indexes = DB::select("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='ticket_inventory' AND name NOT LIKE 'sqlite_%'");
-            } else {
-                $indexes = DB::select("SHOW INDEX FROM ticket_inventory");
-            }
             $this->line('    Indexes:');
-            foreach ($indexes as $idx) {
-                $name = is_object($idx) ? (property_exists($idx, 'name') ? $idx->name : $idx->Key_name) : $idx;
-                $this->line('      - ' . $name);
+            foreach (Schema::getIndexes('ticket_inventory') as $idx) {
+                $this->line('      - ' . $idx['name']);
             }
         }
 
@@ -60,16 +53,9 @@ class VerifyInventoryMigrations extends Command
                 $this->line('    - ' . $col . ': ' . (in_array($col, $cols) ? '✅' : '❌'));
             }
 
-            $driver = DB::connection()->getDriverName();
-            if ($driver === 'sqlite') {
-                $indexes = DB::select("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='inventory_adjustments' AND name NOT LIKE 'sqlite_%'");
-            } else {
-                $indexes = DB::select("SHOW INDEX FROM inventory_adjustments");
-            }
             $this->line('    Indexes:');
-            foreach ($indexes as $idx) {
-                $name = is_object($idx) ? (property_exists($idx, 'name') ? $idx->name : $idx->Key_name) : $idx;
-                $this->line('      - ' . $name);
+            foreach (Schema::getIndexes('inventory_adjustments') as $idx) {
+                $this->line('      - ' . $idx['name']);
             }
         }
 

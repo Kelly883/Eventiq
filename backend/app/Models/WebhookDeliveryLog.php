@@ -40,7 +40,7 @@ class WebhookDeliveryLog extends Model
                 $log->id = (string) Str::uuid();
             }
             $log->created_at ??= now();
-            $log->event_id ??= (string) Str::uuid();
+            $log->event_id = \App\Support\IdGuard::uuidFor($log->event_id ?? (string) Str::uuid());
         });
         static::saving(function (self $log) {
             if (! in_array($log->status, DeliveryStatus::values(), true)) {

@@ -34,7 +34,7 @@ class CheckInAnalyticsController extends Controller
             abort(403, 'Only venue staff can view check-in analytics.');
         }
 
-        $event = Event::withTrashed()->find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? Event::withTrashed()->find($eventId) : null;
         if (!$event) {
             return response()->json(['success' => false, 'message' => 'Event not found.'], 404);
         }

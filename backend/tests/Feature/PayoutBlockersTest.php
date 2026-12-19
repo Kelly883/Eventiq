@@ -226,7 +226,10 @@ class PayoutBlockersTest extends TestCase
             fn () => DB::table('payout_calculation_items')->where('id', $item->id)->delete(),
         ] as $attempt) {
             try {
-                $attempt();
+                // Savepoint: on Postgres a rejected statement aborts
+                // the surrounding transaction (25P02) unless it runs
+                // in a nested transaction that rolls back to here.
+                DB::transaction(fn () => $attempt());
                 $this->fail('Immutability was not enforced');
             } catch (\Throwable) {
                 $this->addToAssertionCount(1);
@@ -259,7 +262,7 @@ class PayoutBlockersTest extends TestCase
         ];
         $first = Payout::factory()->create($attrs);
         try {
-            Payout::factory()->create($attrs);
+            DB::transaction(fn () => Payout::factory()->create($attrs));
             $this->fail('Duplicate organizer+period was allowed');
         } catch (\Illuminate\Database\QueryException) {
             $this->addToAssertionCount(1);

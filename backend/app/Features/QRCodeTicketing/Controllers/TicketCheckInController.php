@@ -252,7 +252,7 @@ class TicketCheckInController extends Controller
         $eventId = $validated['event_id'];
         $lastSyncAt = $validated['last_sync_at'] ?? $validated['lastSyncAt'] ?? $validated['lastSync'] ?? null;
 
-        $event = \App\Models\Event::find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? \App\Models\Event::find($eventId) : null;
         if (!$event) {
             return response()->json(['message' => 'Event not found.'], 404);
         }
@@ -322,7 +322,7 @@ class TicketCheckInController extends Controller
             abort(401, 'Unauthenticated');
         }
 
-        $event = \App\Models\Event::withTrashed()->find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? \App\Models\Event::withTrashed()->find($eventId) : null;
         if (!$event) {
             return response()->json(['message' => 'Event not found.'], 404);
         }
@@ -365,7 +365,7 @@ class TicketCheckInController extends Controller
         $eventId = $validated['event_id'];
         $perPage = $validated['per_page'] ?? 100;
 
-        $event = \App\Models\Event::find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? \App\Models\Event::find($eventId) : null;
         if (!$event) {
             return response()->json(['message' => 'Event not found.'], 404);
         }
@@ -438,7 +438,7 @@ class TicketCheckInController extends Controller
         $eventId = $validated['event_id'];
         $ticketIds = $validated['ticket_ids'];
 
-        $event = \App\Models\Event::find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? \App\Models\Event::find($eventId) : null;
         if (!$event) {
             return response()->json(['message' => 'Event not found.'], 404);
         }
@@ -687,7 +687,7 @@ class TicketCheckInController extends Controller
         $eventId = $validated['event_id'];
         $localCheckIns = $validated['local_check_ins'] ?? [];
 
-        $event = \App\Models\Event::find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? \App\Models\Event::find($eventId) : null;
         if (!$event) {
             return response()->json(['message' => 'Event not found.'], 404);
         }

@@ -7,6 +7,7 @@ use App\Features\PushNotifications\Models\DeliveryPreferences;
 use App\Features\PushNotifications\Models\PushNotificationDevice;
 use App\Features\PushNotifications\Models\PushNotificationHistory;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Kreait\Firebase\Contract\Messaging;
@@ -353,7 +354,11 @@ class PushNotificationService
         ?string $errorMessage = null,
     ): void {
         try {
-            PushNotificationHistory::create([
+            // Savepoint (nested transaction): on Postgres a failed
+            // history write would otherwise abort the caller's whole
+            // transaction (25P02 on every later statement), masking
+            // the send result this method exists to protect.
+            DB::transaction(fn () => PushNotificationHistory::create([
                 'user_id' => $device?->user_id,
                 'device_id' => $device?->id,
                 'title' => $title,
@@ -365,7 +370,7 @@ class PushNotificationService
                 'gateway_response' => $errorMessage === null
                     ? ['provider' => 'firebase']
                     : ['provider' => 'firebase', 'error' => $errorMessage],
-            ]);
+            ]));
         } catch (\Throwable $e) {
             Log::error('PushNotificationService: failed to record push history', [
                 'status' => $status,

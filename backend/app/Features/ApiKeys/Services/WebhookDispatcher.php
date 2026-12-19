@@ -23,7 +23,7 @@ class WebhookDispatcher
         if (! config('webhooks.enabled', true) || $organizerId === null) {
             return 0;
         }
-        $eventId ??= (string) Str::uuid();
+        $eventId = \App\Support\IdGuard::uuidFor($eventId ?? (string) Str::uuid());
         $payload = [
             'id' => $eventId,
             'event' => $event,

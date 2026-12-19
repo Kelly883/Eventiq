@@ -5,7 +5,6 @@ namespace App\Features\QRCodeTicketing\Services;
 use App\Features\Checkout\Models\Ticket;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
-use SimpleSoftwareIO\QrCode\Facades\QrCode;
 
 /**
  * Reusable QR generation logic, extracted so both ticket-issuance-on-
@@ -37,11 +36,7 @@ class QRCodeService
         $encryptedPayload = \App\Features\QRCodeTicketing\Services\QRCodeEncryptionService::encrypt($payload);
 
         try {
-            $qrSvg = QrCode::size(300)
-                ->color(79, 70, 229)
-                ->backgroundColor(255, 255, 255)
-                ->margin(1)
-                ->generate($encryptedPayload);
+            $qrSvg = \App\Support\QrImage::svg($encryptedPayload);
 
             Storage::disk('public')->put("qrcodes/ticket_{$ticket->id}_qr.svg", $qrSvg);
         } catch (\Throwable $e) {

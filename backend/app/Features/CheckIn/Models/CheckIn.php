@@ -16,6 +16,25 @@ class CheckIn extends Model
      */
     protected $table = 'check_ins';
 
+    protected static function booted(): void
+    {
+        static::creating(function (CheckIn $checkIn) {
+            // event_id is NOT NULL; derive it from the ticket when a
+            // caller only supplies ticket_id (SQLite rebuilds made
+            // the column nullable and hid the omission).
+            // (SQLite schema drift: check_ins there has no event_id
+            // column at all, so only derive where the column exists.)
+            if (empty($checkIn->event_id) && ! empty($checkIn->ticket_id)
+                && \Illuminate\Support\Facades\Schema::hasColumn('check_ins', 'event_id')
+                && \App\Support\IdGuard::isUuid((string) $checkIn->ticket_id)) {
+                $checkIn->event_id = \App\Features\Checkout\Models\Ticket::query()
+                    ->whereKey($checkIn->ticket_id)
+                    ->value('event_id');
+            }
+            $checkIn->checked_in_at ??= now();
+        });
+    }
+
     /**
      * The attributes that are mass assignable.
      */

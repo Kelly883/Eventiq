@@ -100,7 +100,17 @@ class Webhook extends Model
 
     public function latestDelivery(): HasOne
     {
-        return $this->hasOne(WebhookDeliveryLog::class)->latestOfMany('created_at');
+        // latestOfMany() aggregates MAX(id) as tiebreak, which does not
+        // exist for uuid keys on Postgres (42883). A correlated
+        // subquery picks the newest row per webhook on both engines,
+        // lazy and eager alike.
+        return $this->hasOne(WebhookDeliveryLog::class)
+            ->whereRaw(
+                'webhook_delivery_logs.id = ('
+                .'select l2.id from webhook_delivery_logs l2 '
+                .'where l2.webhook_id = webhook_delivery_logs.webhook_id '
+                .'order by l2.created_at desc, l2.id desc limit 1)'
+            );
     }
 
     public function failedDeliveries(): HasMany

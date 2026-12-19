@@ -172,9 +172,16 @@ class Event extends Model
 
     public function activeRefundPolicy(): HasOne
     {
+        // See Webhook::latestDelivery(): latestOfMany() would MAX() the
+        // uuid primary key, which Postgres cannot do.
         return $this->hasOne(\App\Features\Refunds\Models\RefundPolicy::class)
             ->where('is_active', true)
-            ->latestOfMany();
+            ->whereRaw(
+                'refund_policies.id = ('
+                .'select p2.id from refund_policies p2 '
+                .'where p2.event_id = refund_policies.event_id and p2.is_active '
+                .'order by p2.created_at desc, p2.id desc limit 1)'
+            );
     }
 
     public function scopeWhereNotDeleted($query)

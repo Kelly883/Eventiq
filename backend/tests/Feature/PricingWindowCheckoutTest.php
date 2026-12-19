@@ -165,8 +165,11 @@ class PricingWindowCheckoutTest extends TestCase
         // Active overlapping windows are normally impossible (409 + DB
         // trigger); drop the trigger to simulate legacy rows and prove the
         // resolver still picks deterministically by priority.
-        \Illuminate\Support\Facades\DB::statement('DROP TRIGGER IF EXISTS trg_pricing_windows_prevent_overlap');
-        \Illuminate\Support\Facades\DB::statement('DROP TRIGGER IF EXISTS trg_pricing_windows_prevent_overlap_update');
+        // Postgres requires DROP TRIGGER ... ON <table>; SQLite
+        // rejects the ON clause.
+        $on = \Illuminate\Support\Facades\DB::getDriverName() === 'pgsql' ? ' ON pricing_windows' : '';
+        \Illuminate\Support\Facades\DB::statement('DROP TRIGGER IF EXISTS trg_pricing_windows_prevent_overlap'.$on);
+        \Illuminate\Support\Facades\DB::statement('DROP TRIGGER IF EXISTS trg_pricing_windows_prevent_overlap_update'.$on);
         $this->window(['price' => 7000, 'priority' => 1]);
         $winner = $this->window(['price' => 6000, 'priority' => 5]);
         $this->checkout()->assertOk();

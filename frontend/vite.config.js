@@ -59,8 +59,14 @@ export default defineConfig(({ mode }) => {
     plugins: [react({ jsxRuntime: 'automatic' }), firebaseServiceWorker(env)],
   server: {
     port: 3000,
-    host: '0.0.0.0',
-    allowedHosts: true,
+    // Loopback only by default: binding 0.0.0.0 with allowedHosts: true is
+    // the network-exposed dev-server RCE combination (CVE-2026-39363 class).
+    // For LAN/container access set VITE_DEV_HOST=0.0.0.0 and, if needed,
+    // VITE_ALLOWED_HOSTS=host1,host2 explicitly.
+    host: process.env.VITE_DEV_HOST || '127.0.0.1',
+    allowedHosts: process.env.VITE_ALLOWED_HOSTS
+      ? process.env.VITE_ALLOWED_HOSTS.split(',').map((h) => h.trim()).filter(Boolean)
+      : undefined,
     proxy: {
       // Forward API requests through the dev server so same-origin cookies
       // and CORS behave consistently during local development.
@@ -103,7 +109,6 @@ export default defineConfig(({ mode }) => {
             // Non-React heavy deps: safe to isolate for long-term caching.
             // (React-coupled libs like recharts/@tiptap stay with their
             // importing lazy chunk — see the vendor-heavy note above.)
-            if (id.includes('/xlsx/')) return 'vendor-xlsx'
             if (id.includes('/jsqr/')) return 'vendor-qr'
             if (id.includes('/axios/') || id.includes('/zod/')) return 'vendor-http'
             if (id.includes('/i18next/') || id.includes('i18next-browser-languagedetector')) return 'vendor-i18n'

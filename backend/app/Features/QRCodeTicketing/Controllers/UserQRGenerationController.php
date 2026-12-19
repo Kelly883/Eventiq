@@ -22,7 +22,7 @@ class UserQRGenerationController extends Controller
     public function generate(Request $request)
     {
         $validated = $request->validate([
-            'ticket_id' => ['required', 'string', 'exists:tickets,id'],
+            'ticket_id' => ['required', 'string', 'uuid', 'exists:tickets,id'],
         ]);
 
         $user = $request->user();

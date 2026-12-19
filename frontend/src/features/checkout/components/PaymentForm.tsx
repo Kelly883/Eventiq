@@ -5,8 +5,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { usePaystackPayment } from 'react-paystack';
 import type { InitializePayment } from 'react-paystack/dist/types';
 import { paystackConfig, isPaystackConfigured } from '../../payment/utils/paystackConfig';
-import { useFlutterwave, type FlutterWaveTypes } from 'flutterwave-react-v3';
 import { flutterwaveConfig, isFlutterwaveConfigured } from '../../payment/utils/flutterwaveConfig';
+import { openFlutterwaveCheckout } from '../../payment/utils/flutterwaveCheckout';
 
 export type PaymentGateway = 'paystack' | 'flutterwave';
 
@@ -54,16 +54,6 @@ function buildPaymentInitiators(
     reference,
   });
 
-  const initiateFlutterwavePayment = useFlutterwave({
-    public_key: flutterwaveConfig.publicKey,
-    tx_ref: reference,
-    amount,
-    currency,
-    payment_options: 'card',
-    customer: { email: '', phone_number: '', name: '' },
-    customizations: { title: '', description: '', logo: '' },
-  } as FlutterWaveTypes.FlutterwaveConfig);
-
   return {
     paystack: {
       label: 'Pay with Paystack',
@@ -88,10 +78,16 @@ function buildPaymentInitiators(
           announceError('Flutterwave is not configured.');
           return;
         }
-        initiateFlutterwavePayment({
+        openFlutterwaveCheckout({
+          public_key: flutterwaveConfig.publicKey,
+          tx_ref: reference,
+          amount,
+          currency,
+          payment_options: 'card',
+          customer: { email },
           callback: (response: unknown) => onSuccess(response),
-          onClose: () => announceError('Payment was closed.'),
-        });
+          onclose: () => announceError('Payment was closed.'),
+        }).catch(() => announceError('Flutterwave checkout failed to load.'));
       },
     },
   };

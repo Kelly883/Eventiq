@@ -37,7 +37,7 @@ class AnalyticsController extends Controller
             abort(401, 'Unauthenticated');
         }
 
-        $event = Event::find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? Event::find($eventId) : null;
         if (!$event) {
             abort(404, 'Event not found');
         }

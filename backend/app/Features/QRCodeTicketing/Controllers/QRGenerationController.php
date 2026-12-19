@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Storage;
-use SimpleSoftwareIO\QrCode\Facades\QrCode;
 use Illuminate\Support\Facades\Log;
 
 class QRGenerationController extends Controller
@@ -21,7 +20,7 @@ class QRGenerationController extends Controller
         $user = $request->user();
 
         // Only the event's owning organizer (or an admin) may mint signed QR codes.
-        $event = \App\Models\Event::with('organizer')->find($eventId);
+        $event = \App\Support\IdGuard::isBigintId($eventId) ? \App\Models\Event::with('organizer')->find($eventId) : null;
         if (!$event) {
             return response()->json([
                 'success' => false,
@@ -39,9 +38,11 @@ class QRGenerationController extends Controller
         }
 
         // The ticket must belong to the event being claimed.
-        $ticket = \App\Features\Checkout\Models\Ticket::where('id', $ticketId)
-            ->where('event_id', $eventId)
-            ->first();
+        $ticket = \App\Support\IdGuard::isUuid($ticketId)
+            ? \App\Features\Checkout\Models\Ticket::where('id', $ticketId)
+                ->where('event_id', $event->id)
+                ->first()
+            : null;
         if (!$ticket) {
             return response()->json([
                 'success' => false,
@@ -60,14 +61,7 @@ class QRGenerationController extends Controller
                 'qr_code_expires_at' => now()->addDays((int) env('QR_CODE_EXPIRY_DAYS', 30)),
             ]);
 
-            // Generate QR Code SVG or PNG base64 string
-            // We use simple-qrcode's standard api
-            $qrSvg = QrCode::size(300)
-                ->color(79, 70, 229) // Indigo brand color
-                ->backgroundColor(255, 255, 255)
-                ->margin(1)
-                ->format('png')
-                ->generate($encryptedPayload);
+            $qrSvg = \App\Support\QrImage::png($encryptedPayload);
 
             // In real app, write QR image to disk/storage
             $filename = "qr-codes/ticket_{$ticketId}.png";
