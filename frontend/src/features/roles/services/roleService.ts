@@ -1,5 +1,6 @@
 /** TypeScript twin of roleService.js (vite resolves .js, tsc .ts); keep in sync. */
 import { api } from '../../../lib/api';
+import { CreateRoleSchema, UpdateRoleSchema, PermissionIdsSchema } from '../validation/role';
 
 /**
  * Admin roles / permissions / maker-checker API.
@@ -67,12 +68,14 @@ export const roleService = {
   getRoles: async () => asArray((await api.get('/admin/roles')).data).map(normalizeRole),
 
   createRole: async ({ name, description }: { name: string; description?: string }) => {
-    const res = await api.post('/admin/roles', { name, description: description || undefined });
+    const valid = CreateRoleSchema.parse({ name, description });
+    const res = await api.post('/admin/roles', { name: valid.name, description: valid.description || undefined });
     return normalizeRole(res.data?.role ?? res.data?.data ?? res.data);
   },
 
   updateRole: async (roleId: string | number, { name, description }: { name?: string; description?: string }) => {
-    const res = await api.put(`/admin/roles/${encodeURIComponent(roleId)}`, { name, description });
+    const valid = UpdateRoleSchema.parse({ name, description });
+    const res = await api.put(`/admin/roles/${encodeURIComponent(roleId)}`, { name: valid.name, description: valid.description });
     return normalizeRole(res.data?.role ?? res.data?.data ?? res.data);
   },
 
@@ -85,7 +88,7 @@ export const roleService = {
 
   updateRolePermissions: async (roleId: string | number, permissionIds: Array<string | number>) => {
     const res = await api.put(`/admin/roles/${encodeURIComponent(roleId)}/permissions`, {
-      permissions: permissionIds,
+      permissions: PermissionIdsSchema.parse(permissionIds),
     });
     return res.data;
   },
@@ -186,6 +189,46 @@ export const roleService = {
     });
     return res.data;
   },
+
+
+  /** Step 191 user table: GET /admin/users/list?search&role&page&limit */
+  listUsers: async ({ search, role, page = 1, limit = 20 }: any = {}) => {
+    const res = await api.get('/admin/users/list', {
+      params: { search: search || undefined, role: role || undefined, page, limit },
+    });
+    return {
+      users: res.data?.users ?? [],
+      total: res.data?.total ?? 0,
+      page: res.data?.page ?? page,
+      limit: res.data?.limit ?? limit,
+    };
+  },
+
+  /** Step 191 direct-permission grant/revoke for one user. */
+  updateUserPermissions: async ({ userId, permissionIds, action, reason, confirmHighRisk }: any) => {
+    const res = await api.post('/admin/permissions/update', {
+      userId, permissionIds, action,
+      reason: reason || undefined,
+      confirmHighRisk: confirmHighRisk || undefined,
+    });
+    return res.data;
+  },
+
+  /** Step 191 audit timeline: GET /admin/audit-log/list */
+  listAuditLog: async ({ page = 1, limit = 10 }: any = {}) => {
+    const res = await api.get('/admin/audit-log/list', { params: { page, limit } });
+    return {
+      logs: res.data?.logs ?? [],
+      total: res.data?.total ?? 0,
+      page: res.data?.page ?? page,
+      limit: res.data?.limit ?? limit,
+    };
+  },
+
+  /** Step 191 own permissions/requests. */
+  myPermissions: async () => (await api.get('/users/me/permissions')).data?.data,
+  myPermissionRequests: async () =>
+    asArray((await api.get('/users/me/permission-requests')).data),
 
   /** User picker for assignment (admin users list, search). */
   searchUsers: async (search?: string) => {

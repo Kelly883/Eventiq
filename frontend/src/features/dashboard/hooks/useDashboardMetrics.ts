@@ -1,6 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { useRef, useEffect } from 'react';
-import { api } from '../../../lib/api';
+import {
+  fetchDashboardActivityFeed,
+  fetchDashboardMetrics,
+  type DashboardActivityParams,
+} from '../services/dashboardService';
 
 // Debounce function to limit the rate of callbacks
 const debounce = (func: Function, wait: number) => {
@@ -164,13 +168,11 @@ export function useDashboardMetrics(dateRange: MetricDateRange = 'last_30_days',
   return useQuery({
     queryKey: ['dashboard', 'metrics', dateRange, category ?? 'all'],
     queryFn: async (): Promise<DashboardMetrics> => {
-      const res = await api.get('/organizer/dashboard/metrics', {
-        params: {
-          dateRange,
-          category: category && category !== 'all' ? category : undefined,
-        },
+      const data = await fetchDashboardMetrics({
+        dateRange,
+        category: category && category !== 'all' ? category : undefined,
       });
-      return normalizeMetrics(res.data);
+      return normalizeMetrics(data);
     },
     staleTime: 1000 * 60 * 5,
     retry: 1,
@@ -215,8 +217,10 @@ export interface ActivityFilterInput {
  * values under different names. A date-only `dateTo` is widened to the end
  * of that day so sales later in the evening are not dropped.
  */
-export const toActivityQueryParams = (filters: ActivityFilterInput) => {
-  const params: Record<string, string | number> = { limit: 50 };
+export const toActivityQueryParams = (
+  filters: ActivityFilterInput,
+): DashboardActivityParams => {
+  const params: DashboardActivityParams = { limit: 50 };
 
   if (filters.event) params.eventId = filters.event;
   if (filters.tier) params.tierId = filters.tier;
@@ -261,10 +265,10 @@ export function useSalesActivity(filters: ActivityFilterInput) {
   return useQuery({
     queryKey: ['sales', 'activity', filters],
     queryFn: async (): Promise<SalesActivityItem[]> => {
-      const res = await api.get('/organizer/dashboard/activity-feed', {
-        params: toActivityQueryParams(filters),
-      });
-      const rows = res.data?.activities ?? res.data ?? [];
+      const data = await fetchDashboardActivityFeed(
+        toActivityQueryParams(filters),
+      );
+      const rows = data?.activities ?? data ?? [];
       return Array.isArray(rows) ? rows.map(normalizeActivity) : [];
     },
     staleTime: ACTIVITY_STALE_TIME_MS,

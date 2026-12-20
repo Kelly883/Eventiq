@@ -5,6 +5,10 @@ import { api, showToast } from '../../../lib/api';
 import { templateBodyPayload, toEditorTemplate, useEmailTemplates } from '../hooks/useEmailTemplates';
 import TemplateEditor from '../components/TemplateEditor';
 import TemplateList from '../components/TemplateList';
+import TemplateStatusBadge from '../components/TemplateStatusBadge';
+import VariablesSidebar from '../components/VariablesSidebar';
+import TestEmailModal from '../components/TestEmailModal';
+import { useAuthContext } from '../../auth/context/AuthContext';
 import Skeleton from '../../../components/Skeleton';
 
 // Backend: /admin/email-templates (PATCH update, type not key,
@@ -39,19 +43,6 @@ const sendTestEmail = async ({ id, email }) => {
 const duplicateEmailTemplate = async ({ name, subject, key, type, content }) => (
   createEmailTemplate({ name, subject, key, type, content })
 );
-
-const templateVariables = [
-  { variable: '{{user.name}}', description: 'Full name of the recipient' },
-  { variable: '{{user.email}}', description: 'Email address of the recipient' },
-  { variable: '{{event.title}}', description: 'Title of the event' },
-  { variable: '{{event.date}}', description: 'Date of the event' },
-  { variable: '{{event.venue}}', description: 'Venue name' },
-  { variable: '{{ticket.code}}', description: 'Unique ticket code' },
-  { variable: '{{ticket.type}}', description: 'Ticket type/ tier name' },
-  { variable: '{{order.id}}', description: 'Order reference number' },
-  { variable: '{{order.total}}', description: 'Order total amount' },
-  { variable: '{{company.name}}', description: 'Your company name' },
-];
 
 const UNDO_DURATION = 5000;
 
@@ -267,89 +258,6 @@ const CreateTemplateModal = ({ isOpen, onClose, onSubmit, isLoading }) => {
   );
 };
 
-const SendTestModal = ({ isOpen, onClose, onSend, templateName, isLoading }) => {
-  const [email, setEmail] = React.useState('');
-  const [error, setError] = React.useState('');
-
-  if (!isOpen) return null;
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    if (!email.trim()) {
-      setError('Email address is required');
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setError('Please enter a valid email address');
-      return;
-    }
-    setError('');
-    onSend(email.trim());
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-      <div className="relative bg-white rounded-xl shadow-xl w-full max-w-md mx-4 overflow-hidden">
-        <div className="p-6">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="p-2 bg-indigo-100 rounded-full">
-              <svg className="w-6 h-6 text-indigo-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-              </svg>
-            </div>
-            <div>
-              <h3 className="font-semibold text-slate-900">Send Test Email</h3>
-              <p className="text-sm text-slate-500">Verify how "{templateName}" renders in a real inbox.</p>
-              <p className="text-xs text-slate-500 mt-1">
-                Enter a user's email address to send a test email. This helps verify your template
-                renders correctly before sending to your actual users.
-              </p>
-            </div>
-          </div>
-          <form onSubmit={handleSubmit}>
-            <div className="mb-4">
-              <label className="block text-sm font-medium text-slate-700 mb-1">
-                Recipient email address
-              </label>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => { setEmail(e.target.value); setError(''); }}
-                placeholder="test@example.com"
-                autoFocus
-                className={`w-full px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
-                  error ? 'border-red-300' : 'border-slate-200'
-                }`}
-              />
-              {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
-              <p className="mt-1.5 text-xs text-slate-500">
-                The template will be rendered with sample data and sent to this address.
-              </p>
-            </div>
-            <div className="flex items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white text-sm font-medium rounded-lg transition-colors"
-              >
-                {isLoading ? 'Sending...' : 'Send Test Email'}
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
-    </div>
-  );
-};
-
 const DeleteConfirmModal = ({ isOpen, onClose, onConfirm, templateName, isLoading }) => {
   if (!isOpen) return null;
 
@@ -521,7 +429,11 @@ const AdminEmailTemplateManagementPage = () => {
   const navigate = useNavigate();
   const [page, setPage] = React.useState(1);
   const [searchQuery, setSearchQuery] = React.useState('');
-  const { data, isLoading, isError, error, isFetching } = useEmailTemplates({ page, search: searchQuery });
+  const [typeFilter, setTypeFilter] = React.useState('');
+  const [statusFilter, setStatusFilter] = React.useState('');
+  const { user } = useAuthContext();
+  const editorRef = React.useRef(null);
+  const { data, isLoading, isError, error, isFetching, refetch } = useEmailTemplates({ page, search: searchQuery, type: typeFilter, isActive: statusFilter });
   const templates = React.useMemo(() => data?.templates ?? [], [data]);
   const meta = data?.meta ?? {};
   const lastPage = meta.last_page ?? 1;
@@ -668,7 +580,6 @@ const AdminEmailTemplateManagementPage = () => {
         `A test email has been sent to the provided address.`,
         'success'
       );
-      setShowSendTestModal(false);
     },
     onError: (err) => {
       const status = err?.response?.status;
@@ -721,9 +632,9 @@ const AdminEmailTemplateManagementPage = () => {
     setHasChanges(true);
   };
 
-  const handleSave = () => {
+  const handleSave = (fields) => {
     if (!selectedTemplate) return;
-    saveMutation.mutate({ id: selectedTemplate.id, content: mjmlContent });
+    saveMutation.mutate({ id: selectedTemplate.id, content: mjmlContent, ...(fields || {}) });
   };
 
   const handleCreateTemplate = (formData) => {
@@ -784,6 +695,7 @@ const AdminEmailTemplateManagementPage = () => {
         <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg">
           <h3 className="font-bold">Failed to load email templates</h3>
           <p className="text-sm mt-1">{error?.message || 'An error occurred while fetching templates.'}</p>
+          <button type="button" onClick={() => refetch()} className="mt-2 font-semibold underline">Retry</button>
         </div>
       </div>
     );
@@ -815,6 +727,12 @@ const AdminEmailTemplateManagementPage = () => {
           onSelect={handleTemplateSelect}
           searchQuery={searchQuery}
           onSearchChange={(q) => { setSearchQuery(q); setPage(1); }}
+          typeFilter={typeFilter}
+          onTypeFilterChange={(v) => { setTypeFilter(v); setPage(1); }}
+          statusFilter={statusFilter}
+          onStatusFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+          loading={isFetching && templates.length === 0}
+          onCreate={() => setShowCreateModal(true)}
         />
         {lastPage > 1 && (
           <div className="mt-3 flex items-center justify-between text-sm text-slate-600">
@@ -835,20 +753,8 @@ const AdminEmailTemplateManagementPage = () => {
                 <div>
                   <div className="flex items-center gap-2">
                     <h2 className="font-semibold text-slate-800">{selectedTemplate.name}</h2>
-                    <button
-                      type="button"
-                      disabled={toggleActiveMutation.isPending}
-                      onClick={() => toggleActiveMutation.mutate({ id: selectedTemplate.id, isActive: !selectedTemplate.isActive })}
-                      title="Toggle active state"
-                      aria-pressed={Boolean(selectedTemplate.isActive)}
-                      className={`text-[10px] font-medium px-2 py-0.5 rounded-full disabled:opacity-50 ${
-                        selectedTemplate.isActive
-                          ? 'bg-emerald-100 text-emerald-700'
-                          : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {selectedTemplate.isActive ? 'Active' : 'Inactive'}
-                    </button>
+                    <TemplateStatusBadge isActive={selectedTemplate.isActive} disabled={toggleActiveMutation.isPending}
+                      onToggle={() => toggleActiveMutation.mutate({ id: selectedTemplate.id, isActive: !selectedTemplate.isActive })} />
                     <span className="text-xs font-mono text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-100">
                       {selectedTemplate.key}
                     </span>
@@ -895,56 +801,13 @@ const AdminEmailTemplateManagementPage = () => {
                 </div>
               )}
 
-              <div className="mb-4 p-4 bg-slate-50 border border-slate-200 rounded-lg">
-                <div className="flex items-center justify-between mb-2">
-                  <h3 className="text-sm font-semibold text-slate-800">Available Variables</h3>
-                  <span className="text-xs text-slate-500">Click to copy</span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {templateVariables.map((item) => (
-                    <button
-                      key={item.variable}
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard.writeText(item.variable);
-                        showToast('Copied!', `${item.variable} copied to clipboard.`, 'success');
-                      }}
-                      className="group flex items-center justify-between p-2 bg-white border border-slate-200 rounded-lg hover:border-indigo-300 hover:bg-indigo-50/50 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-none transition-colors text-left"
-                      title={`Click to copy ${item.variable}`}
-                      aria-label={`Copy variable ${item.variable}: ${item.description}`}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <code className="text-xs font-mono text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded shrink-0">
-                          {item.variable}
-                        </code>
-                        <span className="text-xs text-slate-500 truncate">{item.description}</span>
-                      </div>
-                      <span className="text-xs text-slate-400 group-hover:text-indigo-600 shrink-0 ml-1 select-none" aria-hidden="true">📋</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <div className="mb-4"><VariablesSidebar onInsert={(v) => { editorRef.current?.insertVariable(v); }} /></div>
 
-              <TemplateEditor key={selectedTemplate.id} content={mjmlContent} onChange={handleContentChange} />
+              <TemplateEditor ref={editorRef} key={selectedTemplate.id} template={selectedTemplate} content={mjmlContent}
+                onChange={handleContentChange} onFieldsChange={() => setHasChanges(true)}
+                onSave={handleSave} onSendTest={() => setShowSendTestModal(true)}
+                saving={saveMutation.isPending} saveDisabled={!hasChanges} />
 
-              <div className="mt-4 flex items-center justify-end gap-3">
-                <button
-                  onClick={() => setShowSendTestModal(true)}
-                  disabled={!selectedTemplate || sendTestMutation.isPending}
-                  title={!selectedTemplate ? 'Select a template first' : 'Send a test email to verify this template renders correctly'}
-                  className="px-4 py-2 border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-sm font-medium rounded-lg transition-colors"
-                >
-                  Send Test Email
-                </button>
-                <button
-                  onClick={handleSave}
-                  disabled={!hasChanges || saveMutation.isPending}
-                  title={!hasChanges ? 'No changes to save' : 'Save your changes'}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors"
-                >
-                  {saveMutation.isPending ? 'Saving...' : 'Save Changes'}
-                </button>
-              </div>
             </div>
           ) : (
             <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-12 text-center">
@@ -1010,17 +873,18 @@ const AdminEmailTemplateManagementPage = () => {
         templateName={selectedTemplate?.name}
       />
 
-      <SendTestModal
+      <TestEmailModal
         isOpen={showSendTestModal}
         onClose={() => setShowSendTestModal(false)}
-        onSend={(email) => {
-          // Ref guard: isPending state lags a synchronous double-submit.
-          if (sendTestInFlight.current || !selectedTemplate) return;
+        defaultEmail={user?.email || ''}
+        onSend={async (email) => {
+          if (sendTestInFlight.current || !selectedTemplate) throw new Error('A test email is already sending.');
           sendTestInFlight.current = true;
-          sendTestMutation.mutate(
-            { id: selectedTemplate.id, email },
-            { onSettled: () => { sendTestInFlight.current = false; } },
-          );
+          try {
+            await sendTestMutation.mutateAsync({ id: selectedTemplate.id, email });
+          } finally {
+            sendTestInFlight.current = false;
+          }
         }}
         templateName={selectedTemplate?.name}
         isLoading={sendTestMutation.isPending}

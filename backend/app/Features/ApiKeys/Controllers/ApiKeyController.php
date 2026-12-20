@@ -28,7 +28,7 @@ class ApiKeyController extends Controller
             return response()->json(['message' => 'Not an organizer account.'], 403);
         }
 
-        $perPage = min((int) $request->query('per_page', 20), 100);
+        $perPage = max(1, min((int) $request->query('per_page', 20), 100));
 
         $keys = ApiKey::where('organizer_id', $organizer->id)
             ->latest()
@@ -70,7 +70,7 @@ class ApiKeyController extends Controller
             $organizer,
             $request->validated('name'),
             $request->validated('scopes', []),
-            $request->validated('expires_at')
+            $request->validated('expires_at') ? \Illuminate\Support\Carbon::parse($request->validated('expires_at')) : null
         );
 
         $apiKey = $result['model'];

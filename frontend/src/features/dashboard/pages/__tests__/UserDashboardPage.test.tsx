@@ -38,6 +38,11 @@ const OVERVIEW = {
     upcomingTickets: 2,
     pastTickets: 2,
     checkedIn: 1,
+    upcomingEventsCount: 2,
+    pastEventsCount: 3,
+    totalSpent: 25000,
+    currency: 'NGN',
+    recommendations: [{ id: 31, title: 'Recommended Show', start_datetime: '2027-03-01T10:00:00Z', venue_name: 'Arena' }],
     upcoming_events: [
       {
         id: 11,
@@ -79,7 +84,10 @@ describe('UserDashboardPage (attendee)', () => {
     const statValues = Array.from(document.querySelectorAll('.stat-value')).map(
       (el) => el.textContent,
     );
-    expect(statValues).toEqual(['2', '4', '2', '1']);
+    expect(statValues.slice(0,3)).toEqual(['4', '2', '3']);
+    expect(statValues[3]).toMatch(/25,000/);
+    expect(screen.getByText('Recommended Show')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View Event' })).toHaveAttribute('href', '/events/31');
 
     // Pure attendees never see organizer sales copy or Create Event.
     expect(screen.queryByText(/track sales/i)).not.toBeInTheDocument();

@@ -18,8 +18,9 @@ const ProfileHeader = ({ organizer, isEditable = false, onEditClick }) => {
   const displayName = organizer.displayName || organizer.user?.name || 'Unnamed Organizer';
   const bio = organizer.bio || '';
   const avatarUrl = organizer.avatarUrl || organizer.avatar_url;
-  const primaryColor = organizer.brandingColors?.primaryColor || '#4ecdc4';
-  const accentColor = organizer.brandingColors?.accentColor || '#cc3838';
+  const safeColor = (value, fallback) => (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(value || '') ? value : fallback);
+  const primaryColor = safeColor(organizer.brandingColors?.primaryColor, '#4ecdc4');
+  const accentColor = safeColor(organizer.brandingColors?.accentColor, '#cc3838');
 
   return (
     <div

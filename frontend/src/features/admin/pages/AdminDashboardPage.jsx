@@ -20,8 +20,12 @@ const AdminDashboardPage = () => {
   const period = PERIODS.some((p) => p.value === searchParams.get('period'))
     ? searchParams.get('period')
     : '30d';
+  const rangeStart = searchParams.get('start') ?? '';
+  const rangeEnd = searchParams.get('end') ?? '';
+  const customRange = /^\d{4}-\d{2}-\d{2}$/.test(rangeStart) && /^\d{4}-\d{2}-\d{2}$/.test(rangeEnd) && rangeEnd >= rangeStart
+    ? { start: rangeStart, end: rangeEnd } : undefined;
   const { loading, isRefetching, error, refreshError, metrics, activity, alerts, lastUpdatedAt, refetch } =
-    useAdminDashboard(period);
+    useAdminDashboard(period, customRange);
   const [notificationStatus, setNotificationStatus] = useState(() => {
     if (typeof Notification === 'undefined') return 'unsupported';
     return Notification.permission;
@@ -119,7 +123,7 @@ const AdminDashboardPage = () => {
     );
   }
 
-  const periodText = periodLabel(metrics?.period ?? period);
+  const periodText = customRange ? `${customRange.start} to ${customRange.end}` : periodLabel(metrics?.period ?? period);
   const revenueByCurrency = metrics?.revenueByCurrency ?? [];
 
   return (

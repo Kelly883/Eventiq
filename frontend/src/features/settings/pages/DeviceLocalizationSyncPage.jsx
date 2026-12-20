@@ -3,6 +3,7 @@ import { useOfflineSync } from '../../offline/hooks/useOfflineSync';
 import { useDeviceToken } from '../../offline/hooks/useDeviceToken';
 import { useRotateDeviceToken } from '../../offline/hooks/useRotateDeviceToken';
 import { showToast } from '../../../lib/api';
+import DeviceCard from '../../accessibility-localization/components/DeviceCard';
 
 const DeviceLocalizationSyncPage = () => {
   const { token: deviceToken, regenerate: regenerateDeviceToken } = useDeviceToken();
@@ -24,6 +25,12 @@ const DeviceLocalizationSyncPage = () => {
     }
   };
 
+  const syncStatus = error ? 'error' : loading || isStale || !lastSyncedAt ? 'pending' : 'synced';
+  let cachedA11y = null;
+  try { cachedA11y = JSON.parse(localStorage.getItem('eventiq-accessibility-preferences') || 'null'); } catch { cachedA11y = null; }
+  const deviceType = /Mobi|Android|iPhone/.test(navigator.userAgent) ? 'phone'
+    : /iPad|Tablet/.test(navigator.userAgent) ? 'tablet' : 'desktop';
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -40,6 +47,18 @@ const DeviceLocalizationSyncPage = () => {
           {loading ? 'Syncing...' : 'Sync Now'}
         </button>
       </div>
+
+      <DeviceCard
+        device={{
+          name: 'This device',
+          type: deviceType,
+          language: document.documentElement.lang || navigator.language,
+          accessibility: cachedA11y ?? undefined,
+          lastSyncTime: lastSyncedAt,
+          syncStatus,
+          syncMessage: error || (isStale ? 'Cached tickets are stale' : undefined),
+        }}
+      />
 
       <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4 space-y-2 text-sm text-slate-700">
         <div className="flex items-center justify-between">

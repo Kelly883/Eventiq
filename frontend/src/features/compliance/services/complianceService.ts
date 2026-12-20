@@ -11,12 +11,12 @@ export interface AuditLogQueryParams extends AuditLogFilter {
   readonly format?: 'csv' | 'json';
 }
 
-function toParams(params: AuditLogQueryParams): Record<string, string | number> {
-  const out: Record<string, string | number> = {};
+function toParams(params: AuditLogQueryParams): Record<string, string | number | string[]> {
+  const out: Record<string, string | number | string[]> = {};
   const { perPage, ...rest } = params;
   for (const [key, value] of Object.entries(rest)) {
-    if (value !== undefined && value !== '') {
-      out[key] = value as string | number;
+    if (value !== undefined && value !== '' && !(Array.isArray(value) && value.length === 0)) {
+      out[key] = value as string | number | string[];
     }
   }
   if (params.per_page !== undefined) {
@@ -57,9 +57,10 @@ export const complianceService = {
    */
   exportAuditLogs: async (
     params: AuditLogQueryParams = {},
+    format: 'csv' | 'json' = 'csv',
   ): Promise<{ data: Blob; headers: Record<string, string> }> => {
     const response = await api.get('/admin/compliance/audit-logs/export', {
-      params: { ...toParams(params), format: 'csv' },
+      params: { ...toParams(params), format },
       responseType: 'blob',
     });
     return response as { data: Blob; headers: Record<string, string> };
@@ -68,10 +69,11 @@ export const complianceService = {
   bulkTagAuditLogs: async (
     logIds: string[],
     tag: string,
+    notes?: string,
   ): Promise<{ updated: number }> => {
     const response = await api.post<{ updated: number }>(
       '/admin/compliance/audit-logs/bulk-tag',
-      { logIds, tag },
+      { logIds, tag, ...(notes ? { notes } : {}) },
     );
     return response.data;
   },
@@ -117,6 +119,15 @@ export const complianceService = {
     });
     const raw = response.data?.data ?? response.data ?? {};
     return normalizeGeneration({ ...raw, report_code: raw.report_code ?? raw.reportCode ?? reportCode });
+  },
+
+  generateComplianceReportByType: async (payload: {
+    reportType: string; startDate: string; endDate: string;
+    classification?: string; format?: string;
+  }): Promise<ComplianceReportGeneration> => {
+    const response = await api.post<any>('/admin/compliance/reports/generate', payload);
+    const raw = response.data?.data ?? response.data ?? {};
+    return normalizeGeneration({ ...raw, report_code: raw.report_code ?? raw.reportCode ?? payload.reportType });
   },
 
   downloadComplianceReport: async (

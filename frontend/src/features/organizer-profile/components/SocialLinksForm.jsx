@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import './OrganizerProfileComponents.css';
 
 const PLATFORMS = [
@@ -27,7 +27,15 @@ const SocialLinksForm = ({ socialLinks = {}, onChange }) => {
   });
   const [errors, setErrors] = useState({});
 
+  const lastEmittedRef = useRef(null);
+  const prevPropRef = useRef(null);
   useEffect(() => {
+    // Ignore echoes of our own onChange and stale parent objects
+    // (new identity, old content) so typing is never reset.
+    const incoming = JSON.stringify(socialLinks || {});
+    if (incoming === prevPropRef.current) return;
+    prevPropRef.current = incoming;
+    if (incoming === lastEmittedRef.current) return;
     setValues({
       twitter: socialLinks.twitter || '',
       instagram: socialLinks.instagram || '',
@@ -50,6 +58,7 @@ const SocialLinksForm = ({ socialLinks = {}, onChange }) => {
       });
     }
 
+    lastEmittedRef.current = JSON.stringify(updated);
     onChange?.(updated);
   };
 

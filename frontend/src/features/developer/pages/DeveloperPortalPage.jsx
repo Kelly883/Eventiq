@@ -1,5 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { api, showToast } from '../../../lib/api';
+import { showToast } from '../../../lib/api';
+import { fetchApiKeys, createApiKey, revokeApiKey, fetchWebhooks, createWebhook, deleteWebhook, fetchApiLogs } from '../services/developerService';
+import TabContainer from '../components/TabContainer';
+import DataTable from '../components/DataTable';
+import KeyModal from '../components/KeyModal';
+import WebhookForm from '../components/WebhookForm';
+import ApiKeyForm from '../components/ApiKeyForm';
+import TestWebhookButton from '../components/TestWebhookButton';
+import CopyButton from '../components/CopyButton';
+import EmptyState from '../components/EmptyState';
+import LoadingSkeletons from '../components/LoadingSkeletons';
 
 const TABS = [
   { id: 'api-keys', label: 'API Keys' },
@@ -46,23 +56,6 @@ const formatDate = (value) => {
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString();
 };
 
-const EmptyState = ({ title, description, actionLabel, onAction }) => (
-  <div className="py-12 text-center">
-    <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-2xl">🛠️</div>
-    <h3 className="text-lg font-bold text-slate-900">{title}</h3>
-    <p className="mt-1 text-sm text-slate-500">{description}</p>
-    {actionLabel && onAction && (
-      <button
-        type="button"
-        onClick={onAction}
-        className="mt-5 px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700"
-      >
-        {actionLabel}
-      </button>
-    )}
-  </div>
-);
-
 const DeveloperPortalPage = () => {
   const [activeTab, setActiveTab] = useState('api-keys');
   const [loading, setLoading] = useState(true);
@@ -73,19 +66,14 @@ const DeveloperPortalPage = () => {
 
   const [creatingKeyOpen, setCreatingKeyOpen] = useState(false);
   const [creatingKey, setCreatingKey] = useState(false);
-  const [newKeyName, setNewKeyName] = useState('');
-  const [newKeyScopes, setNewKeyScopes] = useState(['events:read']);
   const [revealedKey, setRevealedKey] = useState(null);
 
   const [creatingWebhook, setCreatingWebhook] = useState(false);
-  const [webhookUrl, setWebhookUrl] = useState('');
-  const [webhookDescription, setWebhookDescription] = useState('');
-  const [webhookEvents, setWebhookEvents] = useState(['order.created']);
   const [webhookSubmitting, setWebhookSubmitting] = useState(false);
 
   const loadKeys = async () => {
     try {
-      const res = await api.get('/developer/api-keys');
+      const res = await fetchApiKeys();
       setKeys(res.data?.data || []);
     } catch (err) {
       showToast('Unable to load API keys', err?.response?.data?.message || 'Something went wrong.', 'warning');
@@ -94,7 +82,7 @@ const DeveloperPortalPage = () => {
 
   const loadWebhooks = async () => {
     try {
-      const res = await api.get('/developer/webhooks');
+      const res = await fetchWebhooks();
       setWebhooks(res.data?.data || []);
     } catch (err) {
       showToast('Unable to load webhooks', err?.response?.data?.message || 'Something went wrong.', 'warning');
@@ -103,7 +91,7 @@ const DeveloperPortalPage = () => {
 
   const loadLogs = async () => {
     try {
-      const res = await api.get('/developer/api-logs');
+      const res = await fetchApiLogs();
       setLogs(res.data?.data || []);
     } catch (err) {
       showToast('Unable to load API logs', err?.response?.data?.message || 'Something went wrong.', 'warning');
@@ -126,35 +114,25 @@ const DeveloperPortalPage = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab]);
 
-  const submitCreateKey = async (e) => {
-    e.preventDefault();
-    if (!newKeyName.trim()) {
-      showToast('Name required', 'Give this key a name so you can recognize it later.', 'warning');
-      return;
-    }
+  const submitCreateKey = async (payload) => {
     setCreatingKey(true);
     try {
-      const res = await api.post('/developer/api-keys', {
-        name: newKeyName.trim(),
-        scopes: newKeyScopes,
-      });
-      setRevealedKey({ name: newKeyName.trim(), rawKey: res.data.raw_key, key: res.data.api_key });
-      setNewKeyName('');
-      setNewKeyScopes(['events:read']);
-      setCreatingKey(false);
+      const res = await createApiKey(payload);
+      setRevealedKey({ name: payload.name, rawKey: res.data.raw_key, key: res.data.api_key });
       setCreatingKeyOpen(false);
       await loadKeys();
       showToast('API key created', 'Copy the key now — it will not be shown again.', 'success');
     } catch (err) {
-      setCreatingKey(false);
       showToast('Create failed', err?.response?.data?.message || 'Could not create the API key.', 'error');
+    } finally {
+      setCreatingKey(false);
     }
   };
 
   const revokeKey = async (key) => {
     if (!window.confirm(`Revoke API key "${key.name}"? Requests using it will stop working.`)) return;
     try {
-      await api.delete(`/developer/api-keys/${key.id}`);
+      await revokeApiKey(key.id);
       showToast('Key revoked', `"${key.name}" has been revoked.`, 'success');
       await loadKeys();
     } catch (err) {
@@ -162,50 +140,13 @@ const DeveloperPortalPage = () => {
     }
   };
 
-  const copyRawKey = async (raw) => {
-    try {
-      await navigator.clipboard.writeText(raw);
-      showToast('Copied', 'The API key was copied to your clipboard.', 'success');
-    } catch {
-      showToast('Copy failed', 'Your browser blocked clipboard access. Copy the key manually.', 'warning');
-    }
-  };
-
-  const toggleScope = (scope) => {
-    setNewKeyScopes((prev) =>
-      prev.includes(scope) ? prev.filter((s) => s !== scope) : [...prev, scope]
-    );
-  };
-
-  const toggleWebhookEvent = (eventName) => {
-    setWebhookEvents((prev) =>
-      prev.includes(eventName) ? prev.filter((s) => s !== eventName) : [...prev, eventName]
-    );
-  };
-
-  const submitCreateWebhook = async (e) => {
-    e.preventDefault();
-    if (!webhookUrl.trim()) {
-      showToast('URL required', 'Enter the endpoint URL that should receive events.', 'warning');
-      return;
-    }
-    if (webhookEvents.length === 0) {
-      showToast('Select an event', 'Choose at least one event to subscribe to.', 'warning');
-      return;
-    }
+  const submitCreateWebhook = async (payload) => {
     setWebhookSubmitting(true);
     try {
-      const res = await api.post('/developer/webhooks', {
-        url: webhookUrl.trim(),
-        description: webhookDescription.trim() || null,
-        subscribedEvents: webhookEvents,
-      });
+      const res = await createWebhook(payload);
       if (res.data?.secret) {
-        setRevealedKey({ name: webhookUrl.trim(), rawKey: res.data.secret, key: res.data });
+        setRevealedKey({ name: payload.url, rawKey: res.data.secret, key: res.data });
       }
-      setWebhookUrl('');
-      setWebhookDescription('');
-      setWebhookEvents(['order.created']);
       setCreatingWebhook(false);
       await loadWebhooks();
       showToast('Webhook created', 'Copy the signing secret now — it will not be shown again.', 'success');
@@ -223,7 +164,7 @@ const DeveloperPortalPage = () => {
   const deleteWebhook = async (webhook) => {
     if (!window.confirm(`Delete webhook ${webhook.url}?`)) return;
     try {
-      await api.delete(`/developer/webhooks/${webhook.id}`);
+      await deleteWebhook(webhook.id);
       showToast('Webhook deleted', 'Your endpoint will stop receiving events.', 'success');
       await loadWebhooks();
     } catch (err) {
@@ -241,31 +182,16 @@ const DeveloperPortalPage = () => {
           </p>
         </div>
 
-        <div className="mb-6 flex gap-2 border-b border-slate-200">
-          {TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`px-4 py-2 text-sm font-semibold border-b-2 -mb-px transition-colors ${
-                activeTab === tab.id
-                  ? 'border-indigo-600 text-indigo-700'
-                  : 'border-transparent text-slate-500 hover:text-slate-700'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
+        <TabContainer tabs={TABS} activeTab={activeTab} onChange={setActiveTab} ariaLabel="Developer portal sections">
+        {() => (<>
         <div className="mb-6 rounded-lg border border-indigo-100 bg-indigo-50/70 px-4 py-3 text-sm leading-relaxed text-indigo-900">
           <span className="font-semibold">How it works: </span>
           {TAB_HINTS[activeTab]}
         </div>
 
         {loading ? (
-          <div className="flex items-center justify-center min-h-[40vh]">
-            <div className="h-10 w-10 animate-spin rounded-full border-4 border-indigo-100 border-t-indigo-600"></div>
+          <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
+            <LoadingSkeletons rows={4} label="Loading developer portal" />
           </div>
         ) : (
           <div>
@@ -329,6 +255,8 @@ const DeveloperPortalPage = () => {
                           </div>
                           <p className="mt-1 text-xs text-slate-400">Created {formatDate(key.created_at)}</p>
                         </div>
+                        <div className="flex flex-wrap gap-2">
+                        <CopyButton text={key.key_prefix ?? ''} label="Copy prefix" ariaLabel={`Copy prefix for ${key.name}`} />
                         <button
                           type="button"
                           onClick={() => revokeKey(key)}
@@ -337,6 +265,7 @@ const DeveloperPortalPage = () => {
                         >
                           Revoke
                         </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -394,6 +323,9 @@ const DeveloperPortalPage = () => {
                             ))}
                           </div>
                         </div>
+                        <div className="flex flex-wrap gap-2">
+                        <TestWebhookButton webhookId={webhook.id} />
+                        <CopyButton text={webhook.url} label="Copy URL" ariaLabel={`Copy webhook URL ${webhook.url}`} />
                         <button
                           type="button"
                           onClick={() => deleteWebhook(webhook)}
@@ -401,6 +333,7 @@ const DeveloperPortalPage = () => {
                         >
                           Delete
                         </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -414,209 +347,55 @@ const DeveloperPortalPage = () => {
                   <h2 className="text-lg font-bold text-slate-900">API Logs</h2>
                   <p className="text-sm text-slate-500">Recent activity across your developer integrations.</p>
                 </div>
-                {logs.length === 0 ? (
-                  <EmptyState
-                    title="No API activity yet"
-                    description="Once your integrations call the API, activity will appear here."
-                  />
-                ) : (
-                  <div className="divide-y divide-slate-100">
-                    {logs.map((logEntry) => (
-                      <div key={logEntry.id} className="flex items-center justify-between gap-4 p-5">
-                        <div>
-                          <div className="flex items-center gap-3">
-                            <span className="font-semibold text-slate-900">{logEntry.action}</span>
-                            <span
-                              className={`px-2 py-0.5 text-xs font-semibold rounded-full ${
-                                logEntry.status === 'success'
-                                  ? 'bg-emerald-100 text-emerald-700'
-                                  : 'bg-red-100 text-red-700'
-                              }`}
-                            >
-                              {logEntry.status}
-                            </span>
-                          </div>
-                          <p className="mt-1 text-xs text-slate-500">
-                            {logEntry.path || logEntry.source || 'developer_portal'} · {logEntry.ipAddress || '—'}
-                          </p>
-                        </div>
-                        <span className="text-xs text-slate-400">{formatDate(logEntry.createdAt)}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <DataTable
+                  caption="API logs"
+                  data={logs}
+                  emptyTitle="No API activity yet"
+                  emptyDescription="Once your integrations call the API, activity will appear here."
+                  columns={[
+                    { key: 'action', label: 'Action' },
+                    { key: 'status', label: 'Status', render: (logEntry) => (
+                      <span className={`px-2 py-0.5 text-xs font-semibold rounded-full ${logEntry.status === 'success' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>{logEntry.status}</span>
+                    ) },
+                    { key: 'path', label: 'Path', render: (logEntry) => `${logEntry.path || logEntry.source || 'developer_portal'} · ${logEntry.ipAddress || '—'}` },
+                    { key: 'createdAt', label: 'When', render: (logEntry) => formatDate(logEntry.createdAt) },
+                  ]}
+                />
               </div>
             )}
           </div>
         )}
+        </>)}
+        </TabContainer>
       </div>
 
       {creatingKeyOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" role="dialog" aria-modal="true">
-          <form onSubmit={submitCreateKey} className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
-            <h3 className="text-lg font-bold text-slate-900">Create API key</h3>
-            <p className="mt-1 text-sm text-slate-500">The full key is shown only once after creation.</p>
-            <label className="mt-4 block text-sm font-semibold text-slate-700">
-              Name
-              <input
-                type="text"
-                value={newKeyName}
-                onChange={(e) => setNewKeyName(e.target.value)}
-                placeholder="e.g. Production server"
-                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-              />
-            </label>
-            <div className="mt-4">
-              <span className="text-sm font-semibold text-slate-700">Scopes</span>
-              <div className="mt-2 space-y-2">
-                {SCOPES.map(({ name, description }) => (
-                  <label
-                    key={name}
-                    className={`flex items-start gap-2 rounded-lg border p-2.5 text-sm cursor-pointer ${
-                      newKeyScopes.includes(name) ? 'border-indigo-300 bg-indigo-50' : 'border-slate-200'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={newKeyScopes.includes(name)}
-                      onChange={() => toggleScope(name)}
-                      className="mt-0.5"
-                    />
-                    <span>
-                      <span className="block font-mono text-slate-700">{name}</span>
-                      <span className="block text-xs text-slate-500">{description}</span>
-                    </span>
-                  </label>
-                ))}
-                {RESERVED_SCOPES.map((name) => (
-                  <div
-                    key={name}
-                    title="Not available yet — the Eventiq API is read-only today."
-                    className="flex items-start gap-2 rounded-lg border border-slate-100 bg-slate-50 p-2.5 text-sm opacity-60 cursor-not-allowed"
-                  >
-                    <input type="checkbox" disabled className="mt-0.5" aria-disabled="true" />
-                    <span>
-                      <span className="block font-mono text-slate-500">{name}</span>
-                      <span className="block text-xs text-slate-400">Coming soon</span>
-                    </span>
-                  </div>
-                ))}
-              </div>
-              <p className="mt-2 text-xs text-slate-400">
-                The Eventiq API is read-only today. Write scopes are reserved for upcoming create/update
-                endpoints and cannot be granted yet.
-              </p>
-            </div>
-            <div className="mt-6 flex justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setCreatingKeyOpen(false)}
-                className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={creatingKey}
-                className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50"
-              >
-                {creatingKey ? 'Creating…' : 'Create key'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {revealedKey && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" role="alertdialog" aria-modal="true">
-          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
-            <h3 className="text-lg font-bold text-slate-900">Your API key</h3>
-            <p className="mt-1 text-sm text-slate-500">
-              This is the only time the full key is shown. Store it securely now.
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div role="dialog" aria-modal="true" aria-label="Create API key" className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl bg-white p-6 shadow-xl">
+            <ApiKeyForm scopes={SCOPES} reservedScopes={RESERVED_SCOPES} submitting={creatingKey}
+              onSubmit={submitCreateKey} onCancel={() => setCreatingKeyOpen(false)} />
+            <p className="mt-2 text-xs text-slate-400">
+              The Eventiq API is read-only today. Write scopes are reserved for upcoming create/update
+              endpoints and cannot be granted yet.
             </p>
-            <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3">
-              <code className="break-all font-mono text-sm text-slate-800">{revealedKey.rawKey}</code>
-            </div>
-            <div className="mt-6 flex justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => copyRawKey(revealedKey.rawKey)}
-                className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50"
-              >
-                Copy key
-              </button>
-              <button
-                type="button"
-                onClick={() => setRevealedKey(null)}
-                className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700"
-              >
-                Done
-              </button>
-            </div>
           </div>
         </div>
       )}
 
+      {revealedKey && (
+        <KeyModal rawKey={revealedKey.rawKey} onClose={() => setRevealedKey(null)} />
+      )}
+
       {creatingWebhook && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" role="dialog" aria-modal="true">
-          <form onSubmit={submitCreateWebhook} className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
-            <h3 className="text-lg font-bold text-slate-900">Add webhook</h3>
-            <label className="mt-4 block text-sm font-semibold text-slate-700">
-              Endpoint URL
-              <input
-                type="url"
-                value={webhookUrl}
-                onChange={(e) => setWebhookUrl(e.target.value)}
-                placeholder="https://example.com/hooks/eventiq"
-                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-              />
-            </label>
-            <label className="mt-4 block text-sm font-semibold text-slate-700">
-              Description (optional)
-              <input
-                type="text"
-                value={webhookDescription}
-                onChange={(e) => setWebhookDescription(e.target.value)}
-                placeholder="e.g. Production order alerts"
-                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-              />
-            </label>
-            <div className="mt-4">
-              <span className="text-sm font-semibold text-slate-700">Subscribe to events</span>
-              <p className="mt-1 text-xs text-slate-400">
-                Eventiq POSTs a JSON payload to your URL whenever one of the selected events happens.
-                Payloads are signed with the webhook secret so your server can verify them.
-              </p>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                {EVENTS.map((eventName) => (
-                  <label key={eventName} className="flex items-center gap-2 text-sm text-slate-700">
-                    <input
-                      type="checkbox"
-                      checked={webhookEvents.includes(eventName)}
-                      onChange={() => toggleWebhookEvent(eventName)}
-                    />
-                    <span className="font-mono text-xs">{eventName}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-            <div className="mt-6 flex justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setCreatingWebhook(false)}
-                className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={webhookSubmitting}
-                className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50"
-              >
-                {webhookSubmitting ? 'Creating…' : 'Create webhook'}
-              </button>
-            </div>
-          </form>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div role="dialog" aria-modal="true" aria-label="Add webhook" className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl bg-white p-6 shadow-xl">
+            <WebhookForm events={EVENTS} submitting={webhookSubmitting}
+              onSubmit={submitCreateWebhook} onCancel={() => setCreatingWebhook(false)} />
+            <p className="mt-2 text-xs text-slate-400">
+              Eventiq POSTs a JSON payload to your URL whenever one of the selected events happens.
+              Payloads are signed with the webhook secret so your server can verify them.
+            </p>
+          </div>
         </div>
       )}
     </div>

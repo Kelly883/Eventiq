@@ -71,11 +71,29 @@ class PricingController extends Controller
         $effectivePricing = $event->ticketTiers()->publiclyVisible()->with('pricingWindows')->get()->mapWithKeys(function ($tier) use ($pricing) {
             $quote = $pricing->resolve($tier, 1);
 
+            // PRD step 141: current price, next price, quantity available
+            // per category. Next = earliest future active window that
+            // still has quantity; quantity is the winning window's
+            // remaining allocation (null = uncapped / not window-priced).
+            $next = $tier->pricingWindows
+                ->filter(fn ($w) => $w->is_active
+                    && ! $w->deleted_at
+                    && (float) $w->price > 0
+                    && $w->start_date_time->gt(now())
+                    && ($w->quantity_limit === null || $w->quantity_sold < $w->quantity_limit))
+                ->sortBy('start_date_time')
+                ->first();
+
             return [(string) $tier->id => [
                 'ticket_tier_id' => $tier->id,
                 'price' => $quote['price'],
+                'current_price' => $quote['price'],
                 'source' => $quote['source'],
                 'pricing_window_id' => $quote['window']?->id,
+                'quantity_available' => $quote['window']?->available_quantity,
+                'next_price' => $next ? (float) $next->price : null,
+                'next_pricing_window_id' => $next?->id,
+                'next_price_starts_at' => $next?->start_date_time,
             ]];
         });
 

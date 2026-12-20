@@ -28,11 +28,11 @@ class DeliveryPreference extends Model
         'event_cancellations',
         'refund_confirmations',
         'promotional_offers',
-        'email_verified',
-        'phone_verified',
     ];
 
-    protected $guarded = [];
+    /** Verification flags are set only by verification flows
+     *  (forceFill/direct assignment), never mass assignment. */
+    protected $guarded = ['email_verified', 'phone_verified'];
 
     protected $casts = [
         'email_enabled' => 'boolean',
@@ -66,6 +66,9 @@ class DeliveryPreference extends Model
         if ($this->dashboard_enabled) {
             $methods[] = 'dashboard';
         }
+        if ($this->push_enabled) {
+            $methods[] = 'push';
+        }
 
         return $methods;
     }
@@ -75,6 +78,9 @@ class DeliveryPreference extends Model
         return match ($this->preferred_channel) {
             'email' => ($this->email_verified ?? false) ? 'verified' : 'unverified',
             'sms' => ($this->phone_verified ?? false) ? 'verified' : 'unverified',
+            // Dashboard/push need no address verification: the account
+            // session / registered device is the proof.
+            'dashboard', 'push' => 'verified',
             default => 'unverified',
         };
     }

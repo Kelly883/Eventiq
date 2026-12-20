@@ -17,7 +17,7 @@ class DeliveryEventFactory extends Factory
     {
         return [
             'ticket_id' => Ticket::factory(),
-            'user_id' => (string) \Illuminate\Support\Str::uuid(),
+            'user_id' => User::factory(),
             'event_id' => Event::factory(),
             'order_id' => Order::factory(),
             'channel' => $this->faker->randomElement(['email', 'sms', 'dashboard']),

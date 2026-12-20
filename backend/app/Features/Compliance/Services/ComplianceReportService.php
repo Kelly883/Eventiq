@@ -99,6 +99,13 @@ class ComplianceReportService
         if (! empty($filters['status'])) {
             $query->where('status', $filters['status']);
         }
+        if (! empty($filters['classification'])) {
+            $query->where('compliance_classification', $filters['classification']);
+        }
+        if (! empty($filters['action_prefix'])) {
+            $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], (string) $filters['action_prefix']);
+            $query->whereRaw("action LIKE ? ESCAPE '!'", [$escaped . '%']);
+        }
         $this->applyDateFilters($query, $filters);
 
         // chunk() (not chunkById): audit ids are UUIDs, and the

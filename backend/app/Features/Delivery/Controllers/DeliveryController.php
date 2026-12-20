@@ -30,13 +30,33 @@ class DeliveryController extends Controller
             ->orderByDesc('id')
             ->paginate(20);
 
+        $latest = $deliveryEvents->first();
+        $fraudHeld = $ticket->fraudHeld();
+
         return response()->json([
             'data' => [
                 'ticket_id' => $ticket->id,
+                'ticketId' => $ticket->id,
                 'ticket_reference' => $ticket->ticket_id,
                 'status' => $ticket->status,
                 'display_status' => $ticket->displayStatus(),
-                'fraud_held' => $ticket->fraudHeld(),
+                'fraud_held' => $fraudHeld,
+                // PRD step 149 flat delivery fields (latest attempt).
+                'delivery_status' => $latest?->status ?? 'pending',
+                'delivery_method' => $latest?->channel,
+                'deliveryMethod' => $latest?->channel,
+                'recipient_email' => $latest?->channel === 'email' ? $latest->recipient : $ticket->attendee_email,
+                'recipient_phone' => $latest?->channel === 'sms' ? $latest->recipient : null,
+                'delivery_timestamp' => $latest?->delivered_at?->toDateTimeString(),
+                'viewed_timestamp' => null,
+                'attempt_count' => $latest?->attempt_count ?? 0,
+                'max_attempts' => $latest?->max_attempts ?? 3,
+                'error_message' => $latest?->error_message,
+                'next_retry_at' => $latest?->next_retry_at?->toDateTimeString(),
+                // QR withheld server-side while fraud-held.
+                'qr_code_data' => $fraudHeld ? null : $ticket->qr_code_data,
+                'qrCodeData' => $fraudHeld ? null : $ticket->qr_code_data,
+                'ticket_pdf_url' => null,
                 'delivery_history' => $deliveryEvents->map(fn (DeliveryEvent $d) => self::present($d)),
                 'pagination' => [
                     'current_page' => $deliveryEvents->currentPage(),
@@ -55,10 +75,23 @@ class DeliveryController extends Controller
      */
     public function resend(Request $request, string $ticketId)
     {
+        // PRD step 149: method/recipient optional (defaults to the
+        // owner's email) — the frontend resend call sends no body.
+        // Canonical channel/recipient and PRD aliases both accepted.
         $request->validate([
-            'channel' => ['required', 'in:email,sms,dashboard'],
-            'recipient' => ['required', 'string', 'max:255'],
+            'channel' => ['nullable', 'in:email,sms,dashboard'],
+            'deliveryMethod' => ['nullable', 'in:email,sms,dashboard'],
+            'delivery_method' => ['nullable', 'in:email,sms,dashboard'],
+            'recipient' => ['nullable', 'string', 'max:255'],
+            'recipientEmail' => ['nullable', 'string', 'max:255'],
+            'recipientPhone' => ['nullable', 'string', 'max:32'],
         ]);
+        $channel = $request->input('channel')
+            ?? $request->input('deliveryMethod')
+            ?? $request->input('delivery_method')
+            ?? 'email';
+        $recipient = $request->input('recipient')
+            ?? ($channel === 'sms' ? $request->input('recipientPhone') : $request->input('recipientEmail'));
 
         $ticket = Ticket::resolveByCode($ticketId, ['order', 'user']);
 
@@ -70,8 +103,8 @@ class DeliveryController extends Controller
 
         $result = app(TicketResendService::class)->resend(
             $ticket,
-            $request->input('channel'),
-            $request->input('recipient'),
+            $channel,
+            $recipient,
             $request->user()
         );
 
@@ -87,10 +120,15 @@ class DeliveryController extends Controller
         return response()->json([
             'data' => [
                 'message' => $result['message'],
+                'ticket_id' => $ticket->id,
+                'ticketId' => $ticket->id,
                 'delivery_event_id' => $event->id,
                 'status' => $event->status,
                 'channel' => $event->channel,
+                'deliveryMethod' => $event->channel,
+                'attempt_count' => $event->attempt_count,
                 'next_retry_at' => $event->next_retry_at?->toDateTimeString(),
+                'nextRetryAt' => $event->next_retry_at?->toDateTimeString(),
             ],
         ]);
     }

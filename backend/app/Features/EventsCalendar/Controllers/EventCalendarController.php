@@ -3,6 +3,8 @@
 namespace App\Features\EventsCalendar\Controllers;
 
 use App\Features\EventsCalendar\Http\Requests\CalendarFilterRequest;
+use App\Features\EventsCalendar\Http\Requests\DayDetailRequest;
+use App\Features\EventsCalendar\Http\Requests\RangeRequest;
 use App\Features\EventsCalendar\Services\EventCalendarService;
 use App\Http\Controllers\Controller;
 
@@ -23,7 +25,7 @@ class EventCalendarController extends Controller
         ]);
     }
 
-    public function dayDetail(string $date, CalendarFilterRequest $request)
+    public function dayDetail(string $date, DayDetailRequest $request)
     {
         // Validate format AND that the date exists: 2026-02-30 must be
         // a 400, not silently rolled over to March by date parsing.
@@ -47,7 +49,7 @@ class EventCalendarController extends Controller
         ]);
     }
 
-    public function range(CalendarFilterRequest $request)
+    public function range(RangeRequest $request)
     {
         return response()->json([
             'success' => true,

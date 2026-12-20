@@ -2,99 +2,44 @@ import React from 'react';
 import EventCard from './EventCard';
 import { EventCardSkeleton } from './ContentSkeletons';
 import type { Event } from '../types/shared';
-
 export interface EventGridProps {
-  events: Event[];
-  isLoading: boolean;
-  hasMore: boolean;
-  onLoadMore?: () => void;
-  onEventClick?: (event: Event) => void;
+  events: Event[]; isLoading?: boolean; hasMore?: boolean; onLoadMore?: () => void;
+  onEventClick?: (event: Event) => void; error?: string | null; onRetry?: () => void;
+  emptyMessage?: string; favoriteIds?: Set<number> | null; onFavoriteToggle?: (eventId: number) => void;
 }
-
-const getColumnCount = (): number => {
-  if (typeof window === 'undefined') return 1;
-  const width = window.innerWidth;
-  if (width >= 1024) return 3;
-  if (width >= 768) return 2;
-  return 1;
-};
-
-const EventGrid = ({ events, isLoading, hasMore, onLoadMore, onEventClick }: EventGridProps) => {
-  const columnCount = getColumnCount();
-
-  if (isLoading) {
-    return (
-      <div
-        className="event-grid loading"
-        style={{ gridTemplateColumns: `repeat(${columnCount}, 1fr)` }}
-        aria-label="Loading events"
-      >
-        {Array.from({ length: 6 }).map((_, i) => (
-          <EventCardSkeleton key={i} />
-        ))}
-      </div>
-    );
-  }
-
-  if (events.length === 0) {
-    return (
-      <div
-        className="event-grid"
-        style={{ gridTemplateColumns: `repeat(${columnCount}, 1fr)` }}
-      >
-        <div className="empty-state">
-          <svg
-            className="empty-state__icon"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            aria-hidden="true"
-          >
-            <circle cx="12" cy="12" r="10" />
-            <line x1="8" y1="12" x2="16" y2="12" />
-            <line x1="9" y1="9" x2="15" y2="15" />
-            <line x1="9" y1="15" x2="15" y2="9" />
-          </svg>
-          <h2 className="empty-state__title">No events found</h2>
-          <p className="empty-state__description">
-            Try adjusting your search or filters.
-          </p>
-          {hasMore && onLoadMore && (
-            <button
-              className="empty-state__load-more"
-              onClick={onLoadMore}
-              aria-label="Load more events"
-            >
-              Load More
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="event-grid">
-      <header className="sticky top-0 bg-white z-10 border-b border-slate-200 py-3">
-        <div className="max-w-7xl mx-auto grid grid-cols-1 gap-2 px-4">
-          {events.map((event) => (
-            <div key={event.id} className="flex flex-col">
-              <h3 className="text-sm font-medium text-gray-700 line-clamp-1">
-                {event.title.length > 30 ? event.title.slice(0, 30) + '...' : event.title}
-              </h3>
-              <p className="text-xs text-gray-500">{event.venue_name || event.venue || 'Unknown venue'}</p>
-            </div>
-          ))}
-        </div>
-      </header>
-      <div style={{ gridTemplateColumns: `repeat(${columnCount}, 1fr)` }} className="grid gap-4">
-        {events.map((event) => (
-          <EventCard key={event.id} event={event} onClick={() => onEventClick?.(event)} />
-        ))}
-      </div>
+const gridClass = 'grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3';
+const EventGrid = ({ events, isLoading = false, hasMore = false, onLoadMore, onEventClick, error = null, onRetry, emptyMessage = 'No events found.', favoriteIds, onFavoriteToggle }: EventGridProps) => {
+  if (isLoading) return (
+    <div className={gridClass} aria-busy="true" role="status" aria-label="Loading events">
+      {Array.from({ length: 6 }).map((_, i) => <EventCardSkeleton key={i} />)}
     </div>
   );
+  if (error) return (
+    <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-8 text-center text-sm text-red-600">
+      <p>{error}</p>
+      {onRetry && <button type="button" onClick={onRetry} className="mt-3 rounded border border-red-300 px-3 py-1 font-medium">Retry</button>}
+    </div>
+  );
+  if (!events?.length) return (
+    <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-slate-500">
+      <p className="mb-1 font-medium text-slate-700">{emptyMessage}</p>
+      <p>Try adjusting your search or filters.</p>
+    </div>
+  );
+  return (
+    <>
+      <div className={gridClass}>
+        {events.map((event) => (
+          <EventCard key={event.id} event={event} onClick={onEventClick}
+            {...(favoriteIds ? { isFavorite: favoriteIds.has(Number(event.id)), onFavoriteToggle } : {})} />
+        ))}
+      </div>
+      {hasMore && onLoadMore && (
+        <div className="mt-8 text-center">
+          <button type="button" onClick={onLoadMore} className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium hover:border-indigo-400">Load More</button>
+        </div>
+      )}
+    </>
+  );
 };
-
 export default React.memo(EventGrid);

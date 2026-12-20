@@ -1,7 +1,11 @@
 import React from 'react';
 import { useOfflineSyncStore } from '../../offline/services/offlineSyncStore';
 
-export const CheckInStatsDisplay = ({ total = 0, checkedIn = 0 }) => {
+export const CheckInStatsDisplay = ({ total = 0, checkedIn = 0, stats = null, isLoading = false, error = null, onRetry = null }) => {
+  // PRD 178 stats-object form; flat props remain for existing callers.
+  if (stats) { total = stats.totalCapacity ?? stats.total ?? total; checkedIn = stats.totalCheckedIn ?? stats.checkedIn ?? stats.checked_in ?? checkedIn; }
+  const voidCount = stats?.totalVoid ?? stats?.void ?? stats?.void_count ?? null;
+  const remaining = stats?.totalRemaining ?? stats?.remaining ?? Math.max(0, total - checkedIn);
   const queue = useOfflineSyncStore((state) => state.queue);
   const history = useOfflineSyncStore((state) => state.history);
   
@@ -14,8 +18,10 @@ export const CheckInStatsDisplay = ({ total = 0, checkedIn = 0 }) => {
   const liveCheckedIn = checkedIn;
   const percent = total > 0 ? Math.min(Math.round((liveCheckedIn / total) * 100), 100) : 0;
 
+  if (isLoading) return (<div className="grid grid-cols-1 sm:grid-cols-3 gap-5" aria-busy="true">{[1,2,3].map(i=><div key={i} role="status" aria-label="Loading check-in statistics" className="h-28 animate-pulse rounded-2xl bg-slate-100" />)}</div>);
+  if (error) return (<div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-red-800"><p>{error}</p>{onRetry && <button type="button" onClick={onRetry} className="mt-2 min-h-[48px] font-bold underline">Retry</button>}</div>);
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-5" aria-label="Check-in statistics">
       {/* Percentage Circle Card */}
       <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
         <div className="relative flex items-center justify-center h-16 w-16 flex-shrink-0">
@@ -71,8 +77,8 @@ export const CheckInStatsDisplay = ({ total = 0, checkedIn = 0 }) => {
         </div>
         <div>
           <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Still Expected</span>
-          <span className="text-lg font-bold text-slate-800">{Math.max(0, total - liveCheckedIn)}</span>
-          <span className="text-[10px] text-emerald-600 font-semibold block mt-0.5">Tickets sold, not yet checked in</span>
+          <span className="text-lg font-bold text-slate-800">{remaining}</span>
+          <span className="text-[10px] text-emerald-600 font-semibold block mt-0.5">Tickets sold, not yet checked in{voidCount !== null ? ` · ${voidCount} void` : ''} · Capacity {total}</span>
         </div>
       </div>
     </div>

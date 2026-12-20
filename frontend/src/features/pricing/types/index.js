@@ -31,6 +31,13 @@ import { z } from 'zod';
  * @property {boolean} is_active
  */
 
+/**
+ * @typedef {Object} PricingPreviewData
+ * @property {PricingWindow[]} windows
+ * @property {Array<Object>} tiers - tiers annotated with effective_price/price_source by backend resolver
+ * @property {*} [raw]
+ */
+
 export const pricingWindowSchema = z
   .object({
     ticket_category_id: z.number().int().positive('Ticket category is required'),

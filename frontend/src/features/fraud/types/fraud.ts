@@ -145,6 +145,8 @@ export interface FraudAlert {
   reviewed_by?: { id: string | number; name?: string | null } | null;
   reviewed_at?: string | null;
   review_note?: string | null;
+  velocity_metrics?: Record<string, number | null> | null;
+  detection_method?: string | null;
 }
 
 export interface FraudStats {
@@ -164,6 +166,11 @@ export interface FraudAlertFilters {
   search?: string;
   status?: FraudAlertStatus;
   risk_level?: FraudRiskLevel;
+  start_date?: string;
+  end_date?: string;
+  gateway?: string;
+  sort_by?: 'created_at' | 'amount' | 'risk_score';
+  sort_order?: 'asc' | 'desc';
 }
 
 export interface FraudPaginationMeta {
@@ -176,4 +183,91 @@ export interface FraudPaginationMeta {
 export interface FraudAlertListResponse {
   data: FraudAlert[];
   meta: FraudPaginationMeta;
+}
+
+/**
+ * Step 94: full FraudEvent record as serialized by
+ * FraudEventResource (camelCase). Statuses/risk levels are the
+ * canonical backend vocabularies above (legacy stored values
+ * flagged/reviewed/confirmed_fraud are canonicalized server-side);
+ * riskScore is a float, JSON columns arrive as objects/arrays or null.
+ */
+export type RiskLevel = FraudRiskLevel;
+
+export type FraudEventStatus = FraudAlertStatus;
+
+export type EventType =
+  | 'checkout_risk_check'
+  | 'duplicate_ticket_attempt'
+  | 'velocity_check_failed'
+  | 'payment_pattern_suspicious'
+  | 'device_fingerprint_mismatch'
+  | 'geolocation_anomaly'
+  | 'card_testing'
+  | 'high_risk_payment_method'
+  | 'duplicate_checkin'
+  | 'invalid_qr'
+  | 'manual_override'
+  | (string & {});
+
+export type DetectionMethod = 'rule_based' | 'qr_validation' | 'manual' | (string & {});
+
+/** Boolean factor flags (brief shape; stored factors are FraudFactor[]). */
+export interface FraudFactors {
+  duplicateTicketDetected?: boolean;
+  velocityCheckFailed?: boolean;
+  paymentPatternSuspicious?: boolean;
+  deviceFingerprintMismatch?: boolean;
+  geolocationAnomaly?: boolean;
+  cardTestingPattern?: boolean;
+  highRiskPaymentMethod?: boolean;
+}
+
+export interface PaymentDetails {
+  cardLast4?: string | null;
+  issuer?: string | null;
+  country?: string | null;
+  cardFingerprint?: string | null;
+}
+
+export interface VelocityMetrics {
+  ordersIn24h?: number | null;
+  totalSpendIn24h?: number | null;
+  averageOrderValue?: number | null;
+  ordersInLastHour?: number | null;
+}
+
+export interface DeviceInfo {
+  ipAddress?: string | null;
+  userAgent?: string | null;
+  deviceFingerprint?: string | null;
+  country?: string | null;
+  city?: string | null;
+}
+
+export interface DuplicateTicketInfo {
+  matchingTicketIds?: string[];
+  matchingQRCodes?: string[];
+  matchingEventIds?: string[];
+}
+
+export interface FraudEvent {
+  id: string;
+  orderId: string | null;
+  userId: string | null;
+  eventType: EventType | null;
+  riskScore: number;
+  riskLevel: RiskLevel | null;
+  detectionMethod: DetectionMethod | null;
+  fraudFactors: FraudFactor[] | null;
+  paymentDetails: PaymentDetails | null;
+  velocityMetrics: VelocityMetrics | null;
+  deviceInfo: DeviceInfo | null;
+  duplicateTicketInfo: DuplicateTicketInfo | null;
+  status: FraudEventStatus;
+  reviewedBy: string | null;
+  reviewNotes: string | null;
+  reviewedAt: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
 }

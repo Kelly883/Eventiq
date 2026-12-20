@@ -61,6 +61,24 @@ class PushNotificationDevice extends Model
         return \Database\Factories\PushNotificationDeviceFactory::new();
     }
 
+    /**
+     * Validation rules for registration input (PRD step 105).
+     * Token uniqueness is enforced on token_hash among live rows in
+     * booted() (stronger than per-user: a device token belongs to
+     * exactly one account at a time); the raw token is never stored.
+     */
+    public static function validationRules(): array
+    {
+        return [
+            'user_id' => ['required', 'string', 'exists:users,id'],
+            'token' => ['required', 'string', 'min:8', 'max:4096'],
+            'offline_enabled' => ['required', 'boolean'],
+            'provider' => ['nullable', 'string', 'in:fcm,apns,offline'],
+            'device_type' => ['nullable', 'string', 'in:web,ios,android'],
+            'last_sync_at' => ['nullable', 'date'],
+        ];
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
@@ -112,10 +130,8 @@ class PushNotificationDevice extends Model
 
     public function recordError(string $error): void
     {
-        $this->update([
-            'last_error' => $error,
-            'error_count' => $this->error_count + 1,
-        ]);
+        // Atomic increment: concurrent send failures must not lose counts.
+        $this->increment('error_count', 1, ['last_error' => $error]);
     }
 
     public function generateDeviceSecret(): string
@@ -145,6 +161,13 @@ class PushNotificationDevice extends Model
 
     public function setTokenAttribute($value): void
     {
+        if ($value === null || $value === '') {
+            $this->plaintext_token = null;
+            $this->attributes['token_hash'] = null;
+            $this->attributes['token_encrypted'] = null;
+
+            return;
+        }
         $this->plaintext_token = $value;
         $this->attributes['token_hash'] = hash('sha256', $value);
         $this->attributes['token_encrypted'] = Crypt::encryptString($value);
@@ -157,6 +180,17 @@ class PushNotificationDevice extends Model
 
     protected static function booted(): void
     {
+        static::saving(function ($model) {
+            // Reject non-boolean offline_enabled instead of letting
+            // the boolean cast launder e.g. the string 'false' to true.
+            $raw = $model->getAttributes()['offline_enabled'] ?? null;
+            if ($raw !== null && ! is_bool($raw) && ! in_array($raw, [0, 1, '0', '1'], true)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'offline_enabled' => ['The offline enabled field must be true or false.'],
+                ]);
+            }
+        });
+
         static::creating(function ($model) {
             if (empty($model->token_hash) && !empty($model->plaintext_token)) {
                 $model->token_hash = hash('sha256', $model->plaintext_token);

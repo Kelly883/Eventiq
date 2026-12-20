@@ -67,7 +67,7 @@ class OrganizerProfileController extends Controller
         $validated = $request->validate([
             'status' => 'sometimes|in:upcoming,past',
             'limit' => 'sometimes|integer|min:1|max:100',
-            'offset' => 'sometimes|integer|min:0',
+            'offset' => 'sometimes|integer|min:0|max:100000',
         ]);
 
         $limit = (int) ($validated['limit'] ?? 20);
@@ -294,6 +294,9 @@ class OrganizerProfileController extends Controller
             ],
             'totalEventsCreated' => (int) $organizer->totalEventsCreated,
             'totalTicketsSold' => (int) $organizer->totalTicketsSold,
+            // Step 192 settings stat cards.
+            'memberSince' => $organizer->created_at?->toIso8601String(),
+            'verificationStatus' => $organizer->verificationStatus,
         ];
     }
 
@@ -359,6 +362,12 @@ class OrganizerProfileController extends Controller
             }
         }
 
+        // No profile -> 404 before file validation (spec order).
+        $organizer = Organizer::where('user_id', $user->id)->orWhere('userId', $user->id)->first();
+        if (!$organizer) {
+            return response()->json(['message' => 'Organizer profile not found'], 404);
+        }
+
         // Validate file — handle 413 for too large explicitly (before DB lock to fail fast)
         $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
             'avatar' => 'required|file|mimes:jpeg,png,webp|max:5120', // 5MB = 5120 KB
@@ -392,17 +401,21 @@ class OrganizerProfileController extends Controller
             return response()->json(['message' => 'File too large. Maximum size is 5MB.'], 413);
         }
 
-        try {
-            // Lock organizer row to prevent concurrent avatar race (two uploads same second)
-            $organizer = \Illuminate\Support\Facades\DB::transaction(function () use ($user) {
-                return Organizer::where('user_id', $user->id)->orWhere('userId', $user->id)->lockForUpdate()->first();
-            });
-            if (!$organizer) {
-                return response()->json(['message' => 'Organizer profile not found'], 404);
-            }
+        // Actual image content + pixel cap (decompression bomb),
+        // matching the banner endpoint.
+        $imageInfo = @getimagesize($file->getRealPath());
+        if (!$imageInfo || !in_array($imageInfo[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_WEBP], true)) {
+            return response()->json(['message' => 'Invalid file type. Only jpeg, png, webp allowed.', 'errors' => ['avatar' => ['Invalid file type. Only jpeg, png, webp allowed.']]], 422);
+        }
+        if ($imageInfo[0] > 8000 || $imageInfo[1] > 8000 || ($imageInfo[0] * $imageInfo[1]) > 40000000) {
+            return response()->json(['message' => 'Avatar dimensions are too large. Maximum 8000x8000 and 40 megapixels.', 'errors' => ['avatar' => ['Avatar dimensions are too large.']]], 422);
+        }
 
-            $ext = $file->getClientOriginalExtension() ?: match ($mime) {
-                'image/jpeg' => 'jpg',
+        try {
+            // Extension from the verified MIME type only: the
+            // client filename extension is attacker-controlled and
+            // must never decide the stored path's suffix.
+            $ext = match ($mime) {
                 'image/png' => 'png',
                 'image/webp' => 'webp',
                 default => 'jpg',
@@ -438,9 +451,12 @@ class OrganizerProfileController extends Controller
             }
 
             // Update DB with row lock to prevent concurrent overwrites
-            \Illuminate\Support\Facades\DB::transaction(function () use ($organizer, $avatarUrl) {
-                Organizer::where('id', $organizer->id)->lockForUpdate()->first();
-                $organizer->update(['avatarUrl' => $avatarUrl]);
+            $oldAvatarUrl = \Illuminate\Support\Facades\DB::transaction(function () use ($organizer, $avatarUrl) {
+                $locked = Organizer::where('id', $organizer->id)->lockForUpdate()->first();
+                $previous = $locked?->avatarUrl;
+                $locked?->update(['avatarUrl' => $avatarUrl]);
+
+                return $previous;
             });
 
             // Delete old avatar if exists

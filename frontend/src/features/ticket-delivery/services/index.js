@@ -1,1 +1,1 @@
-// Ticket Delivery Services
+export { deliveryService } from './deliveryService';

@@ -29,8 +29,8 @@ class AuthController extends Controller
     {
         self::trimEmailInput($request);
         $validated = $request->validate([
-            'email' => ['required', 'email'],
-            'password' => ['required'],
+            'email' => ['required', 'string', 'email', 'max:255'],
+            'password' => ['required', 'string'],
             'captcha_token' => ['nullable', 'string'],
             'remember_me' => ['nullable', 'boolean'],
             'device_name' => ['nullable', 'string', 'max:255'],
@@ -167,7 +167,7 @@ class AuthController extends Controller
     {
         self::trimEmailInput($request);
         $validated = $request->validate([
-            'name' => ['required', 'string', 'min:2'],
+            'name' => ['required', 'string', 'min:2', 'max:255'],
             'email' => ['required', 'string', 'email', 'max:255'],
             'password' => ['required', 'string', 'min:8'],
         ]);
@@ -217,7 +217,7 @@ class AuthController extends Controller
     {
         self::trimEmailInput($request);
         $validated = $request->validate([
-            'email' => ['required', 'email'],
+            'email' => ['required', 'string', 'email', 'max:255'],
         ]);
 
         $user = self::findUserByEmail(self::normalizeEmail($validated['email']));
@@ -289,6 +289,14 @@ class AuthController extends Controller
                 return null;
             }
 
+            $user = $token->user;
+            // Defensive: token may point to a deleted user. Check
+            // BEFORE consuming the token — returning null from the
+            // transaction closure still commits its writes.
+            if (!$user) {
+                return null;
+            }
+
             $token->update(['usedAt' => now()]);
 
             // Invalidate every sibling link: only this reset stands.
@@ -298,12 +306,6 @@ class AuthController extends Controller
                 ->pluck('id');
             PasswordResetToken::whereIn('id', $siblingIds)
                 ->update(['usedAt' => now()]);
-
-            $user = $token->user;
-            // Defensive: token may point to a deleted user
-            if (!$user) {
-                return null;
-            }
 
             $fill = [
                 'passwordHash' => Hash::make($validated['newPassword']),

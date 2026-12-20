@@ -6,6 +6,7 @@ import { useAuthContext } from '../../auth/context/AuthContext';
 import { isSuperAdminUser } from '../../../lib/authRoles';
 import { roleService } from '../services/roleService';
 import { ApprovalsInbox } from '../components/ApprovalsInbox';
+import UserRoleTable from '../components/UserRoleTable';
 import { ConfirmDialog } from '../../admin/components/common/ConfirmDialog';
 import '../../../styles/shared-pages.css';
 
@@ -457,6 +458,8 @@ const AdminRoleManagementPage = () => {
             </section>
           </div>
         )}
+
+        <UserRoleTable roles={roles} allPermissions={permissions} currentUserId={user?.id} />
 
         <ApprovalsInbox currentUserId={user?.id} />
 

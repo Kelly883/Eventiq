@@ -46,6 +46,22 @@ class TicketCheckInController extends Controller
             return response()->json(['message' => 'Ticket not found.'], 404);
         }
 
+        // When qr_code_data is supplied it must be a genuine,
+        // current QR for THIS ticket (PRD: check-in calls the
+        // verify logic). Previously it was accepted and ignored,
+        // so a forged/superseded scan still checked in by ID.
+        // Omitting it remains the manual-by-ID path.
+        if (!empty($validated['qr_code_data'])) {
+            $qrError = $this->validateQrForTicket($validated['qr_code_data'], $resolved);
+            if ($qrError !== null) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $qrError,
+                    'reason' => 'invalid_qr',
+                ], 422);
+            }
+        }
+
         try {
             $result = $service->checkIn($resolved, $user, [
                 'selected_event_id' => $request->input('event_id'),
@@ -118,6 +134,42 @@ class TicketCheckInController extends Controller
         return response()->json($outcome['body'], $outcome['status']);
     }
 
+    /** Null when the QR payload is authentic and current for the ticket. */
+    private function validateQrForTicket(string $qrCodeData, Ticket $ticket): ?string
+    {
+        try {
+            $payload = \App\Features\QRCodeTicketing\Services\QRCodeEncryptionService::decrypt($qrCodeData);
+            if (!$payload || !isset($payload['ticket_id'], $payload['signature'])) {
+                return 'Invalid QR code.';
+            }
+            $signature = (string) $payload['signature'];
+            unset($payload['signature']);
+            if (!\App\Features\QRCodeTicketing\Services\QRCodeEncryptionService::verifySignature($payload, $signature)) {
+                return 'Invalid QR code.';
+            }
+        } catch (\Throwable) {
+            return 'Invalid QR code.';
+        }
+        if ((string) $payload['ticket_id'] !== (string) $ticket->id) {
+            return 'QR code does not match this ticket.';
+        }
+        if (isset($payload['event_id']) && (string) $payload['event_id'] !== (string) $ticket->event_id) {
+            return 'QR code does not match this ticket.';
+        }
+        if ($ticket->qr_nonce && isset($payload['nonce'])
+            && !hash_equals((string) $ticket->qr_nonce, (string) $payload['nonce'])) {
+            return 'QR code has been superseded. Please scan the latest QR code.';
+        }
+        if ($ticket->isQrExpired()) {
+            return 'QR code expired';
+        }
+        if ($ticket->qr_revoked_at && now()->gt($ticket->qr_revoked_at)) {
+            return 'QR code has been revoked.';
+        }
+
+        return null;
+    }
+
         /**
      * POST /api/tickets/:ticketId/void
      */
@@ -161,6 +213,18 @@ class TicketCheckInController extends Controller
 
                 if ($ticket->status === 'void') {
                     $outcome = ['status' => 200, 'body' => ['message' => 'Ticket is already void.']];
+                    return;
+                }
+
+                // Refunded/purged tickets already restored capacity;
+                // voiding them would decrement sold_count a second
+                // time and erase the refund/purge record.
+                if (in_array($ticket->status, ['refunded', 'purged'], true)) {
+                    $outcome = ['status' => 422, 'body' => [
+                        'success' => false,
+                        'message' => 'A ' . $ticket->status . ' ticket cannot be voided.',
+                        'reason' => 'invalid_status',
+                    ]];
                     return;
                 }
 
@@ -612,7 +676,7 @@ class TicketCheckInController extends Controller
             ], 403);
         }
 
-        $isDuplicate = $ticket->checked_in || $ticket->status === 'checked_in';
+        $isDuplicate = $ticket->isCheckedIn();
         $previousCheckInAt = $isDuplicate ? $ticket->checked_in_at : null;
         $previousCheckInBy = $isDuplicate ? $ticket->checked_in_by : null;
 
@@ -665,7 +729,7 @@ class TicketCheckInController extends Controller
         }
 
         $localCheckInsInput = $request->input('local_check_ins', []);
-        if (is_array($localCheckInsInput)) {
+        if ($request->has('local_check_ins') && is_array($localCheckInsInput)) {
             foreach ($localCheckInsInput as $idx => $entry) {
                 if (is_array($entry)) {
                     $scanId = $entry['scan_id'] ?? $entry['client_scan_id'] ?? $entry['device_scan_id'] ?? null;
@@ -677,7 +741,7 @@ class TicketCheckInController extends Controller
 
         $validated = $request->validate([
             'event_id' => ['required'],
-            'local_check_ins' => ['nullable', 'array', 'max:500'],
+            'local_check_ins' => ['present', 'array', 'max:500'],
             'local_check_ins.*.ticket_id' => ['required', 'string'],
             'local_check_ins.*.checked_in_at' => ['required', 'date'],
             'local_check_ins.*.scan_id' => ['nullable', 'string', 'max:64'],

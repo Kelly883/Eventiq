@@ -48,9 +48,13 @@ class EmailTemplate extends Model
         'variables' => 'array',
     ];
 
+    /** @return string[] Variable names (non-string entries dropped). */
     public function getAvailableVariables(): array
     {
-        return $this->variables ?? [];
+        return array_values(array_filter(
+            is_array($this->variables) ? $this->variables : [],
+            fn ($v) => is_string($v) && $v !== ''
+        ));
     }
 
     public function isActive(): bool
@@ -105,7 +109,7 @@ class EmailTemplate extends Model
         }
 
         foreach ($this->variables as $variable) {
-            if (!preg_match('/^[a-zA-Z_][a-zA-Z0-9_.]*$/', $variable)) {
+            if (! is_string($variable) || ! preg_match('/^[a-zA-Z_][a-zA-Z0-9_.]*$/', $variable)) {
                 return false;
             }
         }

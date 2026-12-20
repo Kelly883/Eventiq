@@ -60,10 +60,50 @@ class Payout extends Model
         });
 
         static::saving(function ($model) {
-            // net_revenue may be negative (clawback period); the rest may not.
-            foreach (['gross_revenue', 'refunds_deducted', 'payout_amount'] as $field) {
+            // net_revenue / carry balances may be negative (clawback
+            // period); gross, deductions, processing fee and the
+            // payout itself may not. Commission and tax are computed
+            // as a percentage of net_revenue, so in a clawback period
+            // (refunds exceed gross) they are legitimately negative:
+            // the platform reverses commission it took on the
+            // refunded sale. A negative commission/tax is only valid
+            // as that reversal — net must be negative and the reversal
+            // may not exceed the negative net in magnitude.
+            foreach ([
+                'gross_revenue', 'refunds_deducted', 'payout_amount',
+                'processing_fee_amount',
+            ] as $field) {
                 if ($model->{$field} !== null && Money::compare((string) $model->{$field}, '0') < 0) {
                     throw new InvalidArgumentException("{$field} cannot be negative.");
+                }
+            }
+            foreach (['platform_commission_amount', 'tax_withholding_amount'] as $field) {
+                if ($model->{$field} !== null && Money::compare((string) $model->{$field}, '0') < 0) {
+                    $net = (string) ($model->net_revenue ?? '0');
+                    if (Money::compare($net, '0') >= 0
+                        || Money::compare((string) $model->{$field}, $net) < 0) {
+                        throw new InvalidArgumentException(
+                            "{$field} may only be negative as a clawback reversal bounded by negative net_revenue."
+                        );
+                    }
+                }
+            }
+
+            // Direct saves must obey the same transition map as the
+            // markAs* methods: forceFill(['status' => 'completed'])
+            // on a pending payout must not bypass approval/processing.
+            // Creation is exempt (factories/seeds may start terminal);
+            // transitionTo() writes via the query builder, so it does
+            // not re-enter here.
+            if ($model->exists && $model->isDirty('status')) {
+                $from = $model->getOriginal('status');
+                $from = $from instanceof PayoutStatus ? $from : PayoutStatus::tryFrom((string) $from);
+                $to = $model->status; // enum cast throws ValueError on bogus values
+                if ($from !== null && $to instanceof PayoutStatus && $from !== $to
+                    && ! $from->canTransitionTo($to)) {
+                    throw new RuntimeException(
+                        "Payout cannot transition from {$from->value} to {$to->value}."
+                    );
                 }
             }
         });

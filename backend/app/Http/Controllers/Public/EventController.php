@@ -47,9 +47,39 @@ class EventController extends Controller
             'q' => ['sometimes', 'nullable', 'string', 'max:255'],
             'sort' => ['sometimes', 'nullable', 'string', 'in:' . implode(',', self::SORTS)],
             'filter' => ['sometimes', 'nullable', 'string', 'in:today,week,month,popular'],
-            'date_range' => ['sometimes', 'nullable', 'string', 'in:upcoming,today,week,month,past,all'],
+            'date_range' => ['sometimes', 'nullable', 'string', 'in:upcoming,today,week,month,custom,past,all'],
+            'start_date' => ['sometimes', 'nullable', 'date'],
+            'end_date' => ['sometimes', 'nullable', 'date'],
+            'min_price' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'max_price' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'location' => ['sometimes', 'nullable', 'string', 'max:255'],
             'include_past' => ['sometimes', 'boolean'],
         ]);
+
+        // Step 199: the browse FilterSidebar sends price/location/custom
+        // dates to this canonical endpoint. They used to be silently
+        // ignored (and date_range=custom 422'd), so the filters looked
+        // functional while changing nothing. Mirror the
+        // /events/public/list contract, including its 422s.
+        if (($validated['min_price'] ?? null) !== null && ($validated['max_price'] ?? null) !== null
+            && (float) $validated['min_price'] > (float) $validated['max_price']) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'max_price' => 'The maximum price must be greater than or equal to the minimum price.',
+            ]);
+        }
+        if (($validated['date_range'] ?? null) === 'custom') {
+            if (empty($validated['start_date']) && empty($validated['end_date'])) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'start_date' => 'A custom date range requires a start or end date.',
+                ]);
+            }
+            if (! empty($validated['start_date']) && ! empty($validated['end_date'])
+                && \Carbon\Carbon::parse($validated['end_date'])->lt(\Carbon\Carbon::parse($validated['start_date']))) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'end_date' => 'The end date must be on or after the start date.',
+                ]);
+            }
+        }
 
         $perPage = $this->clampPageSize($validated['per_page'] ?? $validated['limit'] ?? 20);
 
@@ -81,6 +111,42 @@ class EventController extends Controller
             $query->withinWindow($filter);
         } elseif (in_array($dateRange, ['today', 'week', 'month'], true)) {
             $query->withinWindow($dateRange);
+        } elseif ($dateRange === 'custom') {
+            if (! empty($validated['start_date'])) {
+                $query->where('events.start_datetime', '>=', \Carbon\Carbon::parse($validated['start_date']));
+            }
+            if (! empty($validated['end_date'])) {
+                $end = \Carbon\Carbon::parse($validated['end_date']);
+                // A date-only end bound includes that whole day.
+                if (strlen(trim((string) $validated['end_date'])) === 10) {
+                    $end = $end->endOfDay();
+                }
+                $query->where('events.start_datetime', '<=', $end);
+            }
+        }
+
+        $location = trim((string) ($validated['location'] ?? ''));
+        if ($location !== '') {
+            $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $location);
+            $like = '%'.$escaped.'%';
+            $query->where(function ($q) use ($like) {
+                $q->whereRaw("LOWER(events.venue_name) LIKE LOWER(?) ESCAPE '!'", [$like])
+                    ->orWhereRaw("LOWER(events.venue_address) LIKE LOWER(?) ESCAPE '!'", [$like]);
+            });
+        }
+
+        if (($validated['min_price'] ?? null) !== null || ($validated['max_price'] ?? null) !== null) {
+            $minPrice = $validated['min_price'] ?? null;
+            $maxPrice = $validated['max_price'] ?? null;
+            $query->whereHas('ticketTiers', function ($q) use ($minPrice, $maxPrice) {
+                $q->publiclyVisible();
+                if ($minPrice !== null) {
+                    $q->where('price', '>=', (float) $minPrice);
+                }
+                if ($maxPrice !== null) {
+                    $q->where('price', '<=', (float) $maxPrice);
+                }
+            });
         }
 
         $sort = $validated['sort'] ?? ($filter === 'popular' ? 'popular' : 'upcoming');

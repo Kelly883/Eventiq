@@ -185,9 +185,16 @@ class AdminDashboardController extends Controller
     {
         $validated = $request->validate([
             'period' => ['nullable', 'in:24h,7d,30d,all_time'],
+            'start_date' => ['nullable', 'date_format:Y-m-d', 'required_with:end_date'],
+            'end_date' => ['nullable', 'date_format:Y-m-d', 'required_with:start_date', 'after_or_equal:start_date'],
         ]);
         $period = $validated['period'] ?? '30d';
         [$startDate, $endDate] = $this->resolvePeriod($period);
+        if (! empty($validated['start_date'])) {
+            $period = 'custom';
+            $startDate = Carbon::parse($validated['start_date'])->startOfDay();
+            $endDate = Carbon::parse($validated['end_date'])->endOfDay();
+        }
         $periodLength = max(1, $startDate->diffInSeconds($endDate));
         $prevStart = (clone $startDate)->subSeconds($periodLength);
         $prevEnd = (clone $startDate)->subSecond();
@@ -241,12 +248,19 @@ class AdminDashboardController extends Controller
     {
         $validated = $request->validate([
             'period' => ['nullable', 'in:24h,7d,30d,all_time'],
+            'start_date' => ['nullable', 'date_format:Y-m-d', 'required_with:end_date'],
+            'end_date' => ['nullable', 'date_format:Y-m-d', 'required_with:start_date', 'after_or_equal:start_date'],
         ]);
 
         $period = $validated['period'] ?? '30d';
         [$startDate, $endDate] = $this->resolvePeriod($period);
+        if (! empty($validated['start_date'])) {
+            $period = 'custom';
+            $startDate = Carbon::parse($validated['start_date'])->startOfDay();
+            $endDate = Carbon::parse($validated['end_date'])->endOfDay();
+        }
 
-        $cacheKey = 'admin.dashboard.overview.' . $period;
+        $cacheKey = 'admin.dashboard.overview.' . $period . '.' . $startDate->toDateString() . '.' . $endDate->toDateString();
         $metrics = Cache::remember($cacheKey, 120, function () use ($startDate, $endDate) {
             return $this->computeMetrics($startDate, $endDate);
         });
@@ -266,11 +280,31 @@ class AdminDashboardController extends Controller
 
         $this->auditLogService->log('admin.dashboard.overview', 'dashboard', 'overview', ['period' => $period], auth()->id());
 
+        // PRD step 157 flat fields (same definitions as /metrics),
+        // additive alongside the established metrics/trends shape.
+        $periodLength = max(1, $startDate->diffInSeconds($endDate));
+        $prevStart = (clone $startDate)->subSeconds($periodLength);
+        $prevEnd = (clone $startDate)->subSecond();
+        $transactions = fn ($from, $to) => Payment::whereBetween('created_at', [$from, $to])->count();
+        $txNow = $transactions($startDate, $endDate);
+        $txPrev = $transactions($prevStart, $prevEnd);
+
         return response()->json([
             'success' => true,
             'period' => $period,
             'startDate' => $startDate->toIso8601String(),
             'endDate' => $endDate->toIso8601String(),
+            'totalRevenue' => $metrics['revenue'],
+            'activeEvents' => (int) Event::where('status', 'published')
+                ->where('end_datetime', '>=', now())->count(),
+            'pendingApprovals' => (int) Event::where('status', 'draft')->count()
+                + (int) Payout::whereIn('status', ['pending', 'calculated'])->count(),
+            'flaggedTransactions' => (int) Event::where('status', 'flagged')->count()
+                + (int) FraudEvent::whereIn('status', FraudEvent::BLOCKING_STATUSES)->count(),
+            'failedPayouts' => $metrics['failedPayouts'],
+            'revenueTrend' => $trends['revenue']['direction'],
+            'eventsTrend' => $trends['eventsCreated']['direction'],
+            'transactionsTrend' => $txNow > $txPrev ? 'up' : ($txNow < $txPrev ? 'down' : 'flat'),
             'metrics' => $metrics,
             'trends' => $trends,
         ]);
@@ -288,8 +322,8 @@ class AdminDashboardController extends Controller
             'status' => ['nullable', 'in:success,failure,warning'],
         ]);
 
-        $limit = $validated['limit'] ?? 20;
-        $offset = $validated['offset'] ?? 0;
+        $limit = (int) ($validated['limit'] ?? 20);
+        $offset = (int) ($validated['offset'] ?? 0);
 
         $query = AuditLog::query()
             ->visibleTo($request->user())
@@ -319,6 +353,9 @@ class AdminDashboardController extends Controller
             'targetId' => $log->target_id,
             'ipAddress' => \App\Support\AuditSanitizer::maskIp($log->ip_address),
             'createdAt' => $log->created_at?->toIso8601String(),
+            // PRD step 157 field names, additive.
+            'performedBy' => $log->user?->name,
+            'timestamp' => $log->created_at?->toIso8601String(),
         ]);
 
         $this->auditLogService->log('admin.dashboard.activity_feed', 'dashboard', 'activity_feed', $validated, auth()->id());
@@ -326,6 +363,10 @@ class AdminDashboardController extends Controller
         return response()->json([
             'success' => true,
             'data' => $activities,
+            'activities' => $activities,
+            'total' => $total,
+            'limit' => $limit,
+            'offset' => $offset,
             'pagination' => [
                 'total' => $total,
                 'limit' => $limit,
@@ -345,8 +386,8 @@ class AdminDashboardController extends Controller
             'offset' => ['nullable', 'integer', 'min:0'],
         ]);
 
-        $limit = $validated['limit'] ?? 50;
-        $offset = $validated['offset'] ?? 0;
+        $limit = (int) ($validated['limit'] ?? 50);
+        $offset = (int) ($validated['offset'] ?? 0);
         $severityFilter = $validated['severity'] ?? null;
 
         $alerts = $this->buildAlerts($severityFilter, $limit, $offset, $request->user());
@@ -356,6 +397,8 @@ class AdminDashboardController extends Controller
         return response()->json([
             'success' => true,
             'data' => $alerts['items'],
+            'alerts' => $alerts['items'],
+            'total' => $alerts['total'],
             'pagination' => [
                 'total' => $alerts['total'],
                 'limit' => $limit,
@@ -578,12 +621,30 @@ class AdminDashboardController extends Controller
                 WHERE status IN ('failure', 'warning')
                   AND deleted_at IS NULL
                   AND (? = 1 OR compliance_classification IN ('public', 'internal'))
+
+                UNION ALL
+                SELECT CAST(id AS TEXT), 'payment_failure', 'warning', created_at,
+                    NULL, NULL, NULL, NULL, amount, currency, gateway_response_code,
+                    NULL, CAST(organizer_id AS TEXT), NULL, NULL, CAST(order_id AS TEXT),
+                    NULL, CAST(user_id AS TEXT), NULL, NULL
+                FROM payments WHERE status = 'failed' AND created_at >= ?
+                UNION ALL
+                SELECT CAST(id AS TEXT), 'low_inventory', 'info', updated_at,
+                    NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+                    (total_allocated - total_sold), CAST(event_id AS TEXT), NULL, NULL,
+                    CAST(ticket_tier_id AS TEXT), NULL, NULL, NULL, NULL
+                FROM ticket_inventory
+                WHERE low_stock_threshold IS NOT NULL AND low_stock_threshold > 0
+                  AND (total_allocated - total_sold) > 0
+                  AND (total_allocated - total_sold) <= low_stock_threshold
             ) as alerts
         ";
 
         // Restricted/confidential audit failures only surface to
         // viewers allowed to see those rows (visibleTo parity).
-        $bindings = [($viewer && $viewer->canViewRestrictedAudit()) ? 1 : 0];
+        // Placeholder order: audit-visibility flag, then 24h payment-failure
+        // window (payments has no retry counters; recent failures are the signal).
+        $bindings = [($viewer && $viewer->canViewRestrictedAudit()) ? 1 : 0, now()->subDay()->toDateTimeString()];
 
         if ($severityFilter) {
             $sql .= " WHERE severity = ?";
@@ -661,6 +722,28 @@ class AdminDashboardController extends Controller
                             'userId' => $alert->user_id,
                         ],
                     ];
+                case 'payment_failure':
+                    $message = 'Payment ' . $alert->id . ' failed'
+                        . ($alert->failure_reason ? ' (' . $alert->failure_reason . ')' : '');
+                    return [
+                        'id' => (string) $alert->id, 'type' => 'payment_failure', 'severity' => 'warning',
+                        'title' => 'Payment failed', 'description' => $message, 'actionUrl' => '/admin/payments',
+                        'timestamp' => $alert->created_at ? \Carbon\Carbon::parse($alert->created_at)->toIso8601String() : null,
+                        'message' => $message, 'source' => 'payments',
+                        'createdAt' => $alert->created_at ? \Carbon\Carbon::parse($alert->created_at)->toIso8601String() : null,
+                        'metadata' => ['amount' => (float) $alert->payout_amount, 'currency' => $alert->currency, 'orderId' => $alert->target_id],
+                    ];
+                case 'low_inventory':
+                    $message = 'Only ' . (int) $alert->retry_count . ' ticket(s) left for event ' . $alert->organizer_id;
+                    return [
+                        'id' => (string) $alert->id, 'type' => 'low_inventory', 'severity' => 'info',
+                        'title' => 'Low ticket inventory', 'description' => $message,
+                        'actionUrl' => '/admin/events/' . $alert->organizer_id,
+                        'timestamp' => $alert->created_at ? \Carbon\Carbon::parse($alert->created_at)->toIso8601String() : null,
+                        'message' => $message, 'source' => 'ticket_inventory',
+                        'createdAt' => $alert->created_at ? \Carbon\Carbon::parse($alert->created_at)->toIso8601String() : null,
+                        'metadata' => ['eventId' => $alert->organizer_id, 'ticketTierId' => $alert->target_id, 'remaining' => (int) $alert->retry_count],
+                    ];
             }
         });
 
@@ -672,10 +755,17 @@ class AdminDashboardController extends Controller
                 UNION ALL
                 SELECT 1 FROM audit_logs WHERE status IN ('failure', 'warning') AND deleted_at IS NULL
                   AND (? = 1 OR compliance_classification IN ('public', 'internal'))
+                UNION ALL
+                SELECT 1 FROM payments WHERE status = 'failed' AND created_at >= ?
+                UNION ALL
+                SELECT 1 FROM ticket_inventory
+                WHERE low_stock_threshold IS NOT NULL AND low_stock_threshold > 0
+                  AND (total_allocated - total_sold) > 0
+                  AND (total_allocated - total_sold) <= low_stock_threshold
             ) as count_alerts
         ";
 
-        $countBindings = [($viewer && $viewer->canViewRestrictedAudit()) ? 1 : 0];
+        $countBindings = [($viewer && $viewer->canViewRestrictedAudit()) ? 1 : 0, now()->subDay()->toDateTimeString()];
         if ($severityFilter) {
             // Re-run the count with the same severity filter logic
             $countSql = "
@@ -699,6 +789,13 @@ class AdminDashboardController extends Controller
                     WHERE status IN ('failure', 'warning')
                       AND deleted_at IS NULL
                       AND (? = 1 OR compliance_classification IN ('public', 'internal'))
+                    UNION ALL
+                    SELECT 'warning' FROM payments WHERE status = 'failed' AND created_at >= ?
+                    UNION ALL
+                    SELECT 'info' FROM ticket_inventory
+                    WHERE low_stock_threshold IS NOT NULL AND low_stock_threshold > 0
+                      AND (total_allocated - total_sold) > 0
+                      AND (total_allocated - total_sold) <= low_stock_threshold
                 ) as count_alerts
                 WHERE severity = ?
             ";

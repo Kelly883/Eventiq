@@ -1,50 +1,42 @@
 import React from 'react';
-
-// GET /admin/refunds filters: status, event_id, and search (refund
-// reference / user name or email — sent when set; validated client-side
-// in refundService.validateAdminRefundFilters).
-const RefundFilterBar = ({ filters, setFilters, errors = {} }) => (
-  <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
+import { REFUND_REASON_LABELS } from './RefundReasonSelect';
+export const EMPTY_REFUND_FILTERS = { status: '', eventId: '', search: '', reason: '', dateFrom: '', dateTo: '', amountMin: '', amountMax: '' };
+const input = 'min-h-[44px] w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
+const RefundFilterBar = ({ filters, setFilters, errors = {} }) => {
+  const set = (k) => (e) => setFilters({ ...filters, [k]: e.target.value });
+  const field = (id, label, node, err) => (
+    <div><label className="mb-1 block text-sm font-medium text-slate-700" htmlFor={id}>{label}</label>{node}
+      {err && <p className="mt-1 text-xs text-red-600" role="alert">{err}</p>}</div>);
+  return (
+  <div className="sticky top-0 z-10 mb-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
     <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-      <div>
-        <label className="mb-1 block text-sm font-medium text-slate-700" htmlFor="refund-status-filter">Status</label>
-        <select id="refund-status-filter" value={filters.status}
-          onChange={(e) => setFilters({ ...filters, status: e.target.value })}
-          className="w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+      {field('refund-status-filter', 'Status', (
+        <select id="refund-status-filter" value={filters.status ?? ''} onChange={set('status')} className={input}>
           <option value="">All Statuses</option>
-          <option value="pending">Pending</option>
-          <option value="approved">Approved</option>
-          <option value="rejected">Rejected</option>
-          <option value="processing">Processing</option>
-          <option value="completed">Completed</option>
-          <option value="failed">Failed</option>
-        </select>
-      </div>
-      <div>
-        <label className="mb-1 block text-sm font-medium text-slate-700" htmlFor="refund-event-filter">Event ID</label>
-        <input id="refund-event-filter" type="number" min="1" value={filters.eventId}
-          onChange={(e) => setFilters({ ...filters, eventId: e.target.value })}
-          placeholder="Any event"
-          aria-invalid={Boolean(errors.eventId)}
-          className="w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-        {errors.eventId && <p className="mt-1 text-xs text-red-600">{errors.eventId}</p>}
-      </div>
-      <div>
-        <label className="mb-1 block text-sm font-medium text-slate-700" htmlFor="refund-search-filter">Search reference / user</label>
-        <input id="refund-search-filter" type="search" maxLength={100} value={filters.search ?? ''}
-          onChange={(e) => setFilters({ ...filters, search: e.target.value })}
-          placeholder="Reference, name or email"
-          className="w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-        {errors.search && <p className="mt-1 text-xs text-red-600">{errors.search}</p>}
-      </div>
-      <div className="flex items-end">
-        <button type="button" onClick={() => setFilters({ status: '', eventId: '', search: '' })}
-          className="rounded-lg px-4 py-2 text-sm font-medium text-indigo-600 hover:bg-indigo-50">
-          Clear Filters
-        </button>
-      </div>
+          {['pending','approved','rejected','processing','completed','failed'].map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
+        </select>), errors.status)}
+      {field('refund-event-filter', 'Event ID', (
+        <input id="refund-event-filter" type="number" min="1" value={filters.eventId ?? ''} onChange={set('eventId')}
+          placeholder="Any event" aria-invalid={Boolean(errors.eventId)} className={input} />), errors.eventId)}
+      {field('refund-reason-filter', 'Reason', (
+        <select id="refund-reason-filter" value={filters.reason ?? ''} onChange={set('reason')} className={input}>
+          <option value="">All Reasons</option>
+          {Object.entries(REFUND_REASON_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>), errors.reason)}
+      {field('refund-search-filter', 'Search reference / user', (
+        <input id="refund-search-filter" type="search" maxLength={100} value={filters.search ?? ''} onChange={set('search')}
+          placeholder="Ticket ID, email or event" aria-invalid={Boolean(errors.search)} className={input} />), errors.search)}
+      {field('refund-date-from', 'Submitted from', (
+        <input id="refund-date-from" type="date" value={filters.dateFrom ?? ''} onChange={set('dateFrom')} aria-invalid={Boolean(errors.dateFrom)} className={input} />), errors.dateFrom)}
+      {field('refund-date-to', 'Submitted to', (
+        <input id="refund-date-to" type="date" value={filters.dateTo ?? ''} onChange={set('dateTo')} aria-invalid={Boolean(errors.dateTo)} className={input} />), errors.dateTo)}
+      {field('refund-amount-min', 'Min amount', (
+        <input id="refund-amount-min" type="number" min="0" step="0.01" value={filters.amountMin ?? ''} onChange={set('amountMin')} aria-invalid={Boolean(errors.amountMin)} className={input} />), errors.amountMin)}
+      {field('refund-amount-max', 'Max amount', (
+        <input id="refund-amount-max" type="number" min="0" step="0.01" value={filters.amountMax ?? ''} onChange={set('amountMax')} aria-invalid={Boolean(errors.amountMax)} className={input} />), errors.amountMax)}
     </div>
-  </div>
-);
-
+    <button type="button" onClick={() => setFilters({ ...EMPTY_REFUND_FILTERS })}
+      className="mt-3 min-h-[44px] rounded-lg px-4 py-2 text-sm font-medium text-indigo-600 hover:bg-indigo-50">Clear Filters</button>
+  </div>);
+};
 export default RefundFilterBar;

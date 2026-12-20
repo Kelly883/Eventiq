@@ -215,13 +215,21 @@ final class AuditSanitizer
     }
 
     /**
-     * Sanitize a full audit record array (maskSensitiveData / export).
-     * Payload fields are sanitized + capped, ip_address masked,
-     * free-text fields string-sanitized.
+     * Sanitize a full audit record array (maskSensitiveData).
+     * Raw request/response bodies are removed entirely (PRD step
+     * 104) — even sanitized, they are the highest-risk payload and
+     * the detail resource is the only sanctioned read path for
+     * them. Other payload fields are sanitized + capped,
+     * ip_address masked, free-text fields string-sanitized.
      */
     public static function sanitizeRecord(array $data): array
     {
-        foreach (['geolocation', 'request_data', 'response_data', 'changed_fields', 'metadata'] as $field) {
+        foreach (['request_data', 'response_data'] as $field) {
+            if (array_key_exists($field, $data)) {
+                $data[$field] = null;
+            }
+        }
+        foreach (['geolocation', 'changed_fields', 'metadata'] as $field) {
             if (array_key_exists($field, $data)) {
                 $data[$field] = self::sanitizeJsonField($data[$field]);
             }

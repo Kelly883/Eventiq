@@ -265,4 +265,86 @@ class ComplianceAuditLogEndpointTest extends TestCase
 
         $response->assertUnauthorized();
     }
+
+    // ── PRD step 158 ────────────────────────────────────────────────
+    public function test_prd_list_and_details_alias_routes(): void
+    {
+        $log = $this->createAuditLog();
+        $admin = $this->makeAdmin();
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/admin/compliance/audit-logs/list')->assertOk()
+            ->assertJsonStructure(['data', 'summary', 'meta']);
+        $this->actingAs($admin, 'sanctum')
+            ->getJson("/api/admin/compliance/audit-logs/{$log->id}/details")->assertOk()
+            ->assertJsonPath('data.id', $log->id);
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/admin/compliance/audit-logs/' . \Illuminate\Support\Str::uuid() . '/details')
+            ->assertNotFound();
+    }
+
+    public function test_list_honours_prd_start_and_end_date(): void
+    {
+        // audit_logs is immutable and created_at is not fillable;
+        // create the old row under travelled time.
+        $this->travelTo(now()->subDays(30));
+        $this->createAuditLog();
+        $this->travelBack();
+        $this->createAuditLog();
+        $r = $this->actingAs($this->makeAdmin(), 'sanctum')->getJson(
+            '/api/admin/compliance/audit-logs/list?startDate=' . now()->subDay()->toDateString()
+            . '&endDate=' . now()->addDay()->toDateString()
+        )->assertOk();
+        $this->assertCount(1, $r->json('data'));
+        $this->actingAs($this->makeAdmin(), 'sanctum')
+            ->getJson('/api/admin/compliance/audit-logs/list?startDate=bogus')->assertStatus(422);
+    }
+
+    public function test_bulk_tag_prd_shape_limits_and_honest_count(): void
+    {
+        $log = $this->createAuditLog();
+        $admin = $this->makeAdmin();
+        // PRD tag + notes accepted; count reflects newly tagged rows.
+        $this->actingAs($admin, 'sanctum')->postJson('/api/admin/compliance/audit-logs/bulk-tag', [
+            'logIds' => [$log->id], 'tag' => 'compliance_review', 'notes' => 'Q4 review',
+        ])->assertOk()->assertJsonPath('updated', 1)->assertJsonPath('count', 1);
+        // Re-tagging the same row is not double-counted.
+        $this->actingAs($admin, 'sanctum')->postJson('/api/admin/compliance/audit-logs/bulk-tag', [
+            'logIds' => [$log->id], 'tag' => 'compliance_review',
+        ])->assertOk()->assertJsonPath('updated', 0);
+        // Unknown ids are silently skipped (anti-enumeration), not 422.
+        $this->actingAs($admin, 'sanctum')->postJson('/api/admin/compliance/audit-logs/bulk-tag', [
+            'logIds' => [(string) \Illuminate\Support\Str::uuid()], 'tag' => 'incident_investigation',
+        ])->assertOk()->assertJsonPath('updated', 0);
+        // Max 100 ids, notes max 500.
+        $this->actingAs($admin, 'sanctum')->postJson('/api/admin/compliance/audit-logs/bulk-tag', [
+            'logIds' => array_fill(0, 101, (string) \Illuminate\Support\Str::uuid()), 'tag' => 'reviewed',
+        ])->assertStatus(422);
+        $this->actingAs($admin, 'sanctum')->postJson('/api/admin/compliance/audit-logs/bulk-tag', [
+            'logIds' => [$log->id], 'tag' => 'reviewed', 'notes' => str_repeat('x', 501),
+        ])->assertStatus(422);
+    }
+
+    public function test_report_generate_accepts_prd_report_type_shape(): void
+    {
+        \Illuminate\Support\Facades\Queue::fake();
+        $admin = $this->makeAdmin();
+        $r = $this->actingAs($admin, 'sanctum')->postJson('/api/admin/compliance/reports/generate', [
+            'reportType' => 'payment_audit',
+            'startDate' => now()->subDays(7)->toIso8601String(),
+            'endDate' => now()->subDay()->toIso8601String(),
+            'format' => 'csv',
+        ])->assertOk();
+        $this->assertNotEmpty($r->json('jobId'));
+        // Future end date and inverted range are rejected.
+        $this->actingAs($admin, 'sanctum')->postJson('/api/admin/compliance/reports/generate', [
+            'reportType' => 'data_access',
+            'startDate' => now()->subDay()->toIso8601String(),
+            'endDate' => now()->addDays(2)->toIso8601String(),
+        ])->assertStatus(422);
+        $this->actingAs($admin, 'sanctum')->postJson('/api/admin/compliance/reports/generate', [
+            'reportType' => 'bogus',
+            'startDate' => now()->subDays(2)->toIso8601String(),
+            'endDate' => now()->subDay()->toIso8601String(),
+        ])->assertStatus(422);
+    }
 }

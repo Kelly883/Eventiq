@@ -10,13 +10,11 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\MorphTo;
 
 /**
- * Fraud event model - audit trail with soft deletes.
- *
- * Fraud records support soft deletion for audit retention.
- * Hard deletes are prevented by database constraints.
+ * Fraud event model - immutable audit trail (no soft deletes: the
+ * deleted_at column was removed 2026_07_26 and hard deletes are
+ * prevented by a database trigger; archive via is_archived).
  *
  * @property string $id
  * @property string $order_id
@@ -268,6 +266,8 @@ class FraudEvent extends Model
             'reviewed_by' => $reviewer ? ['id' => $reviewer->id, 'name' => $reviewer->name] : null,
             'reviewed_at' => $this->reviewed_at?->toISOString(),
             'review_note' => $this->review_notes,
+            'velocity_metrics' => $this->velocity_metrics,
+            'detection_method' => $this->detection_method,
         ];
     }
 
@@ -384,9 +384,15 @@ class FraudEvent extends Model
         return $this->belongsTo(User::class, 'reviewed_by');
     }
 
-    public function reviewedByUser(): MorphTo
+    /**
+     * PRD name for reviewer(). The schema stores reviewed_by as a
+     * plain user FK (no reviewed_by_type/id morph columns exist), so
+     * this is a belongsTo, not the polymorphic relation the brief
+     * sketched — morphTo() here would query nonexistent columns.
+     */
+    public function reviewedByUser(): BelongsTo
     {
-        return $this->morphTo();
+        return $this->belongsTo(User::class, 'reviewed_by');
     }
 
     public function firstCheckInBy(): BelongsTo
@@ -469,9 +475,11 @@ class FraudEvent extends Model
         return $query->whereIn('status', self::storedStatusesFor('pending'));
     }
 
+    /** Events a reviewer has actually decided (legacy 'reviewed' rows
+     *  canonicalize to pending, so key off reviewed_at, not status). */
     public function scopeReviewed($query)
     {
-        return $query->where('status', 'reviewed');
+        return $query->whereNotNull('reviewed_at');
     }
 
     public function scopeApproved($query)
@@ -481,7 +489,7 @@ class FraudEvent extends Model
 
     public function scopeRejected($query)
     {
-        return $query->where('status', 'rejected');
+        return $query->whereIn('status', self::storedStatusesFor('rejected'));
     }
 
     public function scopeAutoBlocked($query)
@@ -489,19 +497,23 @@ class FraudEvent extends Model
         return $query->where('status', 'auto_blocked');
     }
 
+    // Risk scopes key off risk_score, the canonical scale
+    // (riskLevelForScore); the stored risk_level column may be stale.
     public function scopeHighRisk($query)
     {
-        return $query->where('risk_level', 'high');
+        return $query->where('risk_score', '>=', self::thresholds()['block']);
     }
 
     public function scopeMediumRisk($query)
     {
-        return $query->where('risk_level', 'medium');
+        $t = self::thresholds();
+
+        return $query->whereBetween('risk_score', [$t['review'], $t['block'] - 1]);
     }
 
     public function scopeLowRisk($query)
     {
-        return $query->where('risk_level', 'low');
+        return $query->where('risk_score', '<', self::thresholds()['review']);
     }
 
     public function scopeCreatedInDateRange($query, $start, $end)
@@ -524,7 +536,22 @@ class FraudEvent extends Model
      */
     public function scopeWhereStatus($query, string $status)
     {
-        return $query->where('status', $status);
+        // Canonical status: legacy stored values (flagged/reviewed ->
+        // pending, confirmed_fraud -> rejected) must match too, like
+        // scopeFlagged()/scopeRejected() already do.
+        return $query->whereIn('status', self::storedStatusesFor(self::canonicalStatus($status)));
+    }
+
+    /** PRD step 103 naming: filter by (canonical) status. */
+    public function scopeByStatus($query, string $status)
+    {
+        return $query->whereStatus($status);
+    }
+
+    /** PRD step 103 naming: filter by minimum risk score. */
+    public function scopeByRiskScore($query, float $score)
+    {
+        return $query->minRiskScore($score);
     }
 
     /**

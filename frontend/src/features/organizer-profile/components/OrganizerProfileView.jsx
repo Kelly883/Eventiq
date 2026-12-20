@@ -1,6 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { api } from '../../../lib/api';
+import { Link } from 'react-router-dom';
+import { api, showToast } from '../../../lib/api';
 import { LoadingSpinner } from '../../common';
+import { organizerService } from '../services/organizerService';
+
+const SOCIAL_LABELS = {
+  twitter: 'Twitter / X', instagram: 'Instagram',
+  linkedin: 'LinkedIn', youtube: 'YouTube',
+};
+const safeHttpUrl = (url) => (typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null);
+const safeColor = (c) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c : null);
 
 /**
  * Shared organizer profile renderer.
@@ -16,6 +25,9 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
   const [organizer, setOrganizer] = useState(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [eventStatus, setEventStatus] = useState('upcoming');
+  const [events, setEvents] = useState(null);
+  const [eventsError, setEventsError] = useState(null);
 
   useEffect(() => {
     if (!organizerId) {
@@ -38,6 +50,34 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [organizerId]);
+
+  // Step 192: public event cards from GET /organizers/:id/events.
+  useEffect(() => {
+    if (!organizerId || !organizer || organizer.isPublic === false) return undefined;
+    let cancelled = false;
+    setEvents(null);
+    setEventsError(null);
+    organizerService.getPublicEvents(organizerId, eventStatus)
+      .then((rows) => { if (!cancelled) setEvents(rows); })
+      .catch(() => {
+        if (!cancelled) setEventsError('Could not load this organizer’s events.');
+      });
+    return () => { cancelled = true; };
+  }, [organizerId, organizer, eventStatus]);
+
+  const shareProfile = async () => {
+    const url = window.location.href;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: organizer?.displayName || 'Organizer', url });
+      } else {
+        await navigator.clipboard.writeText(url);
+        showToast('Link copied', 'Profile link copied to clipboard.', 'success');
+      }
+    } catch {
+      // Share sheet dismissed.
+    }
+  };
 
   if (loading) {
     return <LoadingSpinner message="Loading profile..." />;
@@ -73,7 +113,10 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
   return (
     <div>
       {actions && <div className="mb-6">{actions}</div>}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 md:p-8">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 md:p-8"
+        style={safeColor(organizer.brandingColors?.primaryColor)
+          ? { borderTop: `6px solid ${safeColor(organizer.brandingColors.primaryColor)}` }
+          : undefined}>
         <div className="flex items-start gap-5">
           {organizer.avatarUrl ? (
             <img
@@ -117,7 +160,102 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
             </span>
           </div>
         </div>
+
+        {(organizer.email || organizer.phone || safeHttpUrl(organizer.website)) && (
+          <div className="mt-6 text-sm text-slate-600 space-y-1">
+            {organizer.email && (
+              <p>Email: <a className="font-medium text-indigo-600 hover:underline"
+                href={`mailto:${organizer.email}`}>{organizer.email}</a></p>
+            )}
+            {organizer.phone && <p>Phone: {organizer.phone}</p>}
+            {safeHttpUrl(organizer.website) && (
+              <p>Website: <a className="font-medium text-indigo-600 hover:underline"
+                href={safeHttpUrl(organizer.website)} target="_blank" rel="noreferrer">
+                {organizer.website}</a></p>
+            )}
+          </div>
+        )}
+
+        {organizer.socialLinks && (
+          <div className="mt-4 flex flex-wrap gap-2">
+            {Object.entries(SOCIAL_LABELS).map(([key, label]) => {
+              const url = safeHttpUrl(organizer.socialLinks[key]);
+              return url ? (
+                <a key={key} href={url} target="_blank" rel="noreferrer"
+                  aria-label={`${label} profile`}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50">
+                  {label}
+                </a>
+              ) : null;
+            })}
+          </div>
+        )}
+
+        <div className="mt-6 flex flex-wrap gap-2">
+          <button type="button" onClick={shareProfile}
+            className="px-4 py-2 rounded-lg text-sm font-semibold text-white"
+            style={{ background: safeColor(organizer.brandingColors?.accentColor) || '#4f46e5' }}>
+            Share Profile
+          </button>
+          {organizer.email && (
+            <a href={`mailto:${organizer.email}`}
+              className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+              Contact Organizer
+            </a>
+          )}
+        </div>
       </div>
+
+      {organizer.isPublic !== false && (
+        <section className="mt-6" aria-label="Organizer events">
+          <div className="flex items-center justify-between gap-3 mb-3">
+            <h2 className="text-lg font-bold text-slate-900">Events</h2>
+            <div className="flex gap-1" role="group" aria-label="Event timeframe">
+              {['upcoming', 'past'].map((status) => (
+                <button key={status} type="button" aria-pressed={eventStatus === status}
+                  onClick={() => setEventStatus(status)}
+                  className={`px-3 py-1.5 rounded-lg text-sm font-medium capitalize ${
+                    eventStatus === status
+                      ? 'bg-indigo-600 text-white' : 'bg-white border border-slate-200 text-slate-700'}`}>
+                  {status}
+                </button>
+              ))}
+            </div>
+          </div>
+          {eventsError ? (
+            <p role="alert" className="text-sm text-red-600">{eventsError}</p>
+          ) : events === null ? (
+            <p className="text-sm text-slate-500" role="status">Loading events…</p>
+          ) : events.length === 0 ? (
+            <p className="text-sm text-slate-500">
+              No {eventStatus} events yet.
+            </p>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2">
+              {events.map((event) => (
+                <Link key={event.id} to={`/events/${event.id}`}
+                  className="block bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden hover:border-indigo-300">
+                  {event.thumbnailUrl && (
+                    <img src={event.thumbnailUrl} alt="" className="h-32 w-full object-cover" />
+                  )}
+                  <div className="p-4">
+                    <h3 className="font-semibold text-slate-900">{event.title}</h3>
+                    <p className="mt-1 text-sm text-slate-500">
+                      {event.date ? new Date(event.date).toLocaleString(undefined,
+                        { dateStyle: 'medium', timeStyle: 'short' }) : ''}
+                    </p>
+                    <p className="mt-1 text-sm font-medium text-slate-700">
+                      {event.ticketsAvailable > 0
+                        ? `${event.ticketsAvailable} tickets available`
+                        : 'Sold out'}
+                    </p>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 };

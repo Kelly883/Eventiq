@@ -1,5 +1,6 @@
 import Echo from 'laravel-echo';
 import Pusher from 'pusher-js';
+import { getAuthToken } from '../../auth/services/authTokenStorage';
 
 // Attach Pusher to window object for Laravel Echo compatibility
 if (typeof window !== 'undefined') {
@@ -37,6 +38,26 @@ export const getEchoInstance = () => {
         wsPort: wsPort ? parseInt(wsPort, 10) : undefined,
         disableStats: true,
         enabledTransports: ['ws', 'wss'],
+        // Private/presence channels authorize against the API with the
+        // same bearer token as axios, read fresh per authorization so a
+        // login/rotation after Echo init is honoured.
+        authorizer: (channel) => ({
+          authorize: (socketId, callback) => {
+            const base = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+            fetch(`${base}/broadcasting/auth`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${getAuthToken() || ''}`,
+              },
+              body: JSON.stringify({ socket_id: socketId, channel_name: channel.name }),
+            })
+              .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`broadcast auth ${r.status}`))))
+              .then((data) => callback(null, data))
+              .catch((error) => callback(error, null));
+          },
+        }),
+        },
       });
       console.log('Laravel Echo client initialized successfully.');
     } catch (error) {

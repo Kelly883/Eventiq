@@ -35,8 +35,19 @@ class DeviceTokenController extends Controller
         $data = $request->validate([
             'offline_enabled' => ['required', 'boolean'],
         ]);
+        // PRD step 159: token format sanity (non-empty, bounded).
+        if (strlen($token) > 512) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'token' => ['The device token is invalid.'],
+            ]);
+        }
 
-        $device = PushNotificationDevice::where('token_hash', hash('sha256', $token))
+        // Hex tokens are case-insensitive (see OfflineSyncService).
+        $device = PushNotificationDevice::whereIn('token_hash', [
+                hash('sha256', $token),
+                hash('sha256', strtolower($token)),
+                hash('sha256', strtoupper($token)),
+            ])
             ->where('user_id', $request->user()->id)
             ->first();
 

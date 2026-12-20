@@ -6,6 +6,8 @@ use App\Features\ApiKeys\Enums\ApiKeyScope;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOneThrough;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -74,6 +76,21 @@ class ApiKey extends Model
     public function organizer(): BelongsTo
     {
         return $this->belongsTo(Organizer::class);
+    }
+
+    /** Owning user, through the organizer (PRD step 107 belongsTo User). */
+    public function user(): HasOneThrough
+    {
+        return $this->hasOneThrough(
+            User::class, Organizer::class,
+            'id', 'id', 'organizer_id', 'user_id'
+        );
+    }
+
+    /** Audit trail for this key (target_type = ApiKey FQCN, as written by ApiKeyController). */
+    public function auditLogs(): MorphMany
+    {
+        return $this->morphMany(AuditLog::class, 'target');
     }
 
     public static function generateKey(): string

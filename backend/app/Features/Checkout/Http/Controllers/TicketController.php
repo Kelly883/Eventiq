@@ -372,6 +372,8 @@ class TicketController extends Controller
             $last = $deliveries->firstWhere('channel', $channel);
             $deliveryStatus[$channel] = [
                 'sent' => $last && in_array($last->status, ['sent', 'delivered', 'opened'], true),
+                'status' => $last?->status,
+                'recipient' => $last?->recipient,
                 'timestamp' => $last ? $last->created_at->toDateTimeString() : null,
             ];
         }
@@ -426,6 +428,9 @@ class TicketController extends Controller
                 'id' => $d->id,
                 'channel' => $d->channel,
                 'status' => $d->status,
+                'recipient' => $d->recipient,
+                'error_message' => $d->error_message,
+                'attempt_count' => $d->attempt_count,
                 'created_at' => $d->created_at ? $d->created_at->toDateTimeString() : null,
             ])->values(),
         ];

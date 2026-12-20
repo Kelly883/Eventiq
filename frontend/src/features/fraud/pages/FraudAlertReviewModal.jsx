@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fraudApi, fraudErrorMessage } from '../services/fraudApi';
 import {
-  FRAUD_ACTION_LABELS,
   fraudStatusLabel,
   isTerminalFraudStatus,
   reviewActionsForStatus,
@@ -9,14 +8,10 @@ import {
 import { formatFraudAmount, formatFraudDate, formatRiskScore } from '../utils/fraudFormatters';
 import { FraudFactorsDisplay } from '../components/FraudFactorsDisplay';
 import { RiskBadge } from '../components/RiskBadge';
-import { StatusBadge } from '../components/FraudAlertTable';
-
-const ACTION_CLASSES = {
-  approve: 'bg-green-600 text-white hover:bg-green-700 focus:ring-green-300',
-  reject: 'bg-red-600 text-white hover:bg-red-700 focus:ring-red-300',
-  dismiss: 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 focus:ring-slate-300',
-  escalate: 'bg-purple-600 text-white hover:bg-purple-700 focus:ring-purple-300',
-};
+import { StatusBadge } from '../components/FraudTransactionTable';
+import { VelocityMetricsPanel } from '../components/VelocityMetricsPanel';
+import { ActionButtons } from '../components/ActionButtons';
+import { ConfirmationDialog } from '../components/ConfirmationDialog';
 
 function DetailItem({ label, children }) {
   return (
@@ -46,6 +41,7 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
   const [note, setNote] = useState('');
   const [submittingAction, setSubmittingAction] = useState(null);
   const [submitError, setSubmitError] = useState('');
+  const [confirmAction, setConfirmAction] = useState(null);
   const dialogRef = useRef(null);
   const submitting = submittingAction !== null;
 
@@ -246,7 +242,12 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
 
             <div className="mt-5">
               <h3 className="mb-2 text-sm font-bold text-slate-800">Risk factors</h3>
-              <FraudFactorsDisplay factors={alert.factors} />
+              <FraudFactorsDisplay factors={alert.factors} detectionMethod={alert.detection_method} />
+            </div>
+
+            <div className="mt-5">
+              <h3 className="mb-2 text-sm font-bold text-slate-800">Velocity metrics</h3>
+              <VelocityMetricsPanel velocityMetrics={alert.velocity_metrics} currency={alert.currency || undefined} />
             </div>
 
             <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4">
@@ -290,21 +291,17 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
                   placeholder="Why are you taking this action?"
                   className="w-full rounded border px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
                 />
-                <div className="mt-4 flex flex-wrap gap-2" aria-label="Review actions">
-                  {actions.map((action) => (
-                    <button
-                      key={action}
-                      type="button"
-                      onClick={() => handleAction(action)}
-                      disabled={submitting}
-                      aria-label={`${FRAUD_ACTION_LABELS[action]} this alert`}
-                      className={`flex-1 rounded-lg px-4 py-2 text-sm font-medium transition-colors focus:outline-none focus:ring-2 disabled:pointer-events-none disabled:opacity-50 ${ACTION_CLASSES[action]}`}
-                    >
-                      {submittingAction === action
-                        ? `${FRAUD_ACTION_LABELS[action]}…`
-                        : FRAUD_ACTION_LABELS[action]}
-                    </button>
-                  ))}
+                <div className="mt-4">
+                  <ActionButtons
+                    status={alert.status}
+                    actions={actions}
+                    isLoading={submitting}
+                    submittingAction={submittingAction}
+                    onAction={(action) => {
+                      if (action === 'reject') setConfirmAction(action);
+                      else void handleAction(action);
+                    }}
+                  />
                 </div>
                 {submitting && (
                   <p role="status" className="mt-2 text-sm text-slate-500">
@@ -316,6 +313,20 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
           </>
         )}
       </div>
+      <ConfirmationDialog
+        isOpen={confirmAction !== null}
+        title="Reject this alert?"
+        message="Rejecting sustains the hold on this transaction. This outcome is final."
+        confirmText="Reject alert"
+        isDangerous
+        isLoading={submitting}
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={() => {
+          const action = confirmAction;
+          setConfirmAction(null);
+          if (action) void handleAction(action);
+        }}
+      />
     </div>
   );
 };

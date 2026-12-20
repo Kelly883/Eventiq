@@ -306,11 +306,27 @@ const AdminSettingsLandingPage = () => {
   );
 };
 
+const AdminSettingsNotFoundPage = () => (
+  <div className="max-w-3xl mx-auto rounded-xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+    <h1 className="text-2xl font-extrabold text-slate-900">Settings page not found</h1>
+    <p className="mt-2 text-sm text-slate-500">
+      That admin settings section does not exist.
+    </p>
+    <Link
+      to="/admin/settings"
+      className="mt-6 inline-block rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+    >
+      Back to Settings
+    </Link>
+  </div>
+);
+
 const AdminSettingsPage = () => (
   <Routes>
     <Route index element={<AdminSettingsLandingPage />} />
     <Route path="email-templates/*" element={<AdminEmailTemplateManagementPage />} />
     <Route path="push-templates/*" element={<AdminPushTemplateManagementPage />} />
+    <Route path="*" element={<AdminSettingsNotFoundPage />} />
   </Routes>
 );
 

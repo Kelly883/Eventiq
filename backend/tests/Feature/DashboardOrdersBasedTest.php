@@ -265,10 +265,15 @@ class DashboardOrdersBasedTest extends TestCase
         $this->assertCount(2, $page2->json('events'));
         $this->asOrganizer()->getJson('/api/organizer/dashboard/events?perPage=51')->assertStatus(422);
 
-        // Revenue/tickets sorting is not implemented; it must not be
-        // silently accepted and sorted by something else.
-        $this->asOrganizer()->getJson('/api/organizer/dashboard/events?sortBy=revenue')->assertStatus(422);
-        $this->asOrganizer()->getJson('/api/organizer/dashboard/events?sortBy=tickets')->assertStatus(422);
+        // Revenue/tickets sorting (PRD step 144) ranks by the net
+        // orders aggregate: the only selling event leads both.
+        $byRevenue = $this->asOrganizer()->getJson('/api/organizer/dashboard/events?sortBy=revenue&sortOrder=desc');
+        $byRevenue->assertOk();
+        $this->assertSame($this->event->id, $byRevenue->json('events.0.id'));
+        $byTickets = $this->asOrganizer()->getJson('/api/organizer/dashboard/events?sortBy=tickets&sortOrder=desc');
+        $byTickets->assertOk();
+        $this->assertSame($this->event->id, $byTickets->json('events.0.id'));
+        $this->asOrganizer()->getJson('/api/organizer/dashboard/events?sortBy=bogus')->assertStatus(422);
     }
 
     public function test_event_detail_and_activity_feed_are_real_and_ownership_scoped(): void

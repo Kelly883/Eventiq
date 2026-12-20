@@ -9,86 +9,39 @@ import type { AnalyticsRangeParams } from '../utils/analyticsParams';
  *   GET /organizer/events/{id}/analytics/detailed   (summary + breakdowns)
  *   GET /organizer/events/{id}/analytics/export     (CSV download)
  *   GET /organizer/analytics/comparison?event_ids=1,2
+ *   GET /organizer/events/{id}/analytics/sales-velocity?interval=hourly|daily|weekly
  * All take startDate, endDate, timezone, interval=day|week|month.
  * Money is always grouped per currency; currencies are never summed.
  */
 
-export interface CurrencyTotals {
-  currency: string;
-  gross: number;
-  refunds: number;
-  net: number;
-  orders: number;
-  tickets_sold: number;
-  tickets_refunded: number;
-  net_tickets: number;
-}
-
-export interface TimelineBucket {
-  bucket: string;
-  currency: string;
-  gross: number;
-  refunds: number;
-  net: number;
-  tickets_sold: number;
-  net_tickets: number;
-}
-
-export interface TierTotals {
-  tier_id: number | string;
-  name: string;
-  currency: string;
-  gross: number;
-  refunds: number;
-  net: number;
-  tickets_sold: number;
-  tickets_refunded: number;
-  net_tickets: number;
-}
-
-export interface AnalyticsRange {
-  start_date: string;
-  end_date: string;
-  timezone: string;
-  interval: string;
-}
-
-export interface AnalyticsSummary {
-  event: { id: number | string; title: string };
-  range: AnalyticsRange;
-  totals_by_currency: CurrencyTotals[];
-  timeline: TimelineBucket[];
-  tiers: TierTotals[];
-}
-
-export interface BreakdownRow {
-  orders: number;
-  gross: number;
-  currency: string;
-}
-
-export interface DetailedAnalytics extends AnalyticsSummary {
-  breakdowns: {
-    by_status: Array<BreakdownRow & { status: string }>;
-    by_payment_method: Array<BreakdownRow & { method: string }>;
-  };
-}
-
-export interface ComparisonEvent {
-  event_id: number | string;
-  title: string;
-  totals_by_currency: CurrencyTotals[];
-}
-
-export interface AnalyticsComparison {
-  range: AnalyticsRange;
-  events: ComparisonEvent[];
-}
-
-export interface OrganizerEventOption {
-  id: number;
-  title: string;
-}
+export type {
+  AnalyticsComparison,
+  AnalyticsMetrics,
+  AnalyticsRange,
+  AnalyticsSummary,
+  BreakdownRow,
+  ComparisonEvent,
+  CurrencyTotals,
+  DetailedAnalytics,
+  OrganizerEventOption,
+  SalesTimelineEntry,
+  SalesVelocityEntry,
+  SalesVelocityInterval,
+  SalesVelocityResult,
+  TierPerformance,
+  TierTotals,
+  TimelineBucket,
+} from '../types';
+import type {
+  AnalyticsComparison,
+  AnalyticsRange,
+  AnalyticsSummary,
+  CurrencyTotals,
+  DetailedAnalytics,
+  OrganizerEventOption,
+  SalesVelocityInterval,
+  SalesVelocityResult,
+} from '../types';
 
 type Raw = Record<string, unknown>;
 
@@ -142,6 +95,18 @@ function normalizeSummary(raw: Raw, params: AnalyticsRangeParams): AnalyticsSumm
           net_tickets: num(row.net_tickets),
         }))
       : [],
+    trends_by_currency: Array.isArray(raw.trends_by_currency)
+      ? raw.trends_by_currency.map((row: Raw) => ({
+          currency: str(row.currency, 'NGN').toUpperCase(),
+          revenueTrend: (['up', 'down', 'flat'].includes(str(row.revenueTrend))
+            ? str(row.revenueTrend) : 'flat') as 'up' | 'down' | 'flat',
+          ticketsTrend: (['up', 'down', 'flat'].includes(str(row.ticketsTrend))
+            ? str(row.ticketsTrend) : 'flat') as 'up' | 'down' | 'flat',
+          previousNet: num(row.previousNet),
+          previousNetTickets: num(row.previousNetTickets),
+        }))
+      : [],
+    lastUpdatedAt: raw.lastUpdatedAt ? str(raw.lastUpdatedAt) : null,
     tiers: Array.isArray(raw.tiers)
       ? raw.tiers.map((row: Raw) => ({
           tier_id: (row.tier_id as number | string) ?? '',
@@ -246,6 +211,41 @@ export const analyticsService = {
             totals_by_currency: normalizeTotals(row.totals_by_currency),
           }))
         : [],
+    };
+  },
+
+  async getSalesVelocity(
+    eventId: string | number,
+    params: AnalyticsRangeParams,
+    interval: SalesVelocityInterval = 'daily',
+  ): Promise<SalesVelocityResult> {
+    const response = await api.get(
+      `/organizer/events/${eventId}/analytics/sales-velocity`,
+      {
+        params: {
+          startDate: params.startDate,
+          endDate: params.endDate,
+          timezone: params.timezone,
+          interval,
+        },
+      },
+    );
+    const raw = (response.data ?? {}) as Raw;
+    const rows = Array.isArray(raw.data) ? raw.data : [];
+    const data = rows.map((row: Raw) => ({
+      date: str(row.date),
+      currency: str(row.currency, 'NGN').toUpperCase(),
+      ticketsSold: num(row.ticketsSold),
+      revenue: num(row.revenue),
+      refunds: num(row.refunds),
+      net: num(row.net),
+      netTickets: num(row.netTickets),
+    }));
+    return {
+      interval,
+      range: normalizeRange(raw.range as Raw | undefined, params),
+      data,
+      hasData: typeof raw.hasData === 'boolean' ? raw.hasData : data.length > 0,
     };
   },
 

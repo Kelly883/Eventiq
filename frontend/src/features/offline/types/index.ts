@@ -10,6 +10,14 @@ export interface DeviceToken {
   readonly deviceType: 'web' | 'ios' | 'android';
   readonly offlineEnabled: boolean;
   readonly lastSyncAt: string | null;
+  readonly deviceName: string | null;
+  readonly model: string | null;
+  readonly appVersion: string | null;
+  readonly osVersion: string | null;
+  readonly locale: string | null;
+  readonly timezone: string | null;
+  readonly createdAt: string | null;
+  readonly updatedAt: string | null;
   /** Present only in the registration response, once, at issuance. */
   readonly deviceSecret?: string;
 }

@@ -6,14 +6,28 @@ import InventorySummaryCard from '../components/InventorySummaryCard';
 import InventoryTable from '../components/InventoryTable';
 import InventoryExportButton from '../components/InventoryExportButton';
 import LowStockAlert from '../components/LowStockAlert';
+import InventoryAuditLog from '../components/InventoryAuditLog';
 import { showToast } from '../../../lib/api';
 
-const TicketInventoryDashboardPage = () => {
+const TicketInventoryDashboardPage = ({ initialAdjustOpen = false }) => {
   const { eventId } = useParams();
   const navigate = useNavigate();
   const { summary, tiers, loading, error, status, refetch } = useInventoryData(eventId);
-  // null = modal closed; { targetId } = open (targetId may be null = first tier)
-  const [adjustTarget, setAdjustTarget] = useState(null);
+  // null = modal closed; { targetId } = open (targetId may be null = first tier).
+  // Direct /inventory/adjust route (PRD step 109) opens the modal on load.
+  const [auditRefreshKey, setAuditRefreshKey] = useState(0);
+  const [adjustTarget, setAdjustTarget] = useState(
+    initialAdjustOpen ? { targetId: null } : null,
+  );
+
+  const closeAdjust = () => {
+    setAdjustTarget(null);
+    // Closing from the direct adjust route returns to the dashboard
+    // URL so refresh/back do not reopen the modal.
+    if (initialAdjustOpen) {
+      navigate(`/organizer/events/${eventId}/inventory`, { replace: true });
+    }
+  };
 
   if (loading && !summary) return <div className="p-6">Loading inventory...</div>;
 
@@ -39,6 +53,7 @@ const TicketInventoryDashboardPage = () => {
         : (result?.message ?? 'Adjustment saved.'),
       'success',
     );
+    setAuditRefreshKey((k) => k + 1);
     await refetch();
   };
 
@@ -80,21 +95,26 @@ const TicketInventoryDashboardPage = () => {
         {summary && (
           <>
             <LowStockAlert count={summary.lowStockTierCount} />
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-              <InventorySummaryCard label="Total allocated" value={summary.totalCapacity} />
-              <InventorySummaryCard label="Sold" value={summary.totalSold} />
-              <InventorySummaryCard label="Available" value={summary.totalAvailable} />
+            <div className="mb-6">
               <InventorySummaryCard
-                label="Utilization"
-                value={summary.utilizationPercentage != null ? `${summary.utilizationPercentage}%` : null}
-                hint={summary.lowStockTierCount ? `${summary.lowStockTierCount} tier(s) low on stock` : undefined}
+                totalCapacity={summary.totalCapacity}
+                totalSold={summary.totalSold}
+                totalAvailable={summary.totalAvailable}
+                utilizationPercentage={summary.utilizationPercentage}
               />
+              {summary.lowStockTierCount > 0 && (
+                <p className="mt-2 text-xs text-slate-500">{summary.lowStockTierCount} tier(s) low on stock</p>
+              )}
             </div>
           </>
         )}
 
         <h2 className="text-lg font-bold text-slate-800 mb-4">Detailed Inventory</h2>
-        <InventoryTable tiers={tiers} onAdjust={(targetId) => setAdjustTarget({ targetId })} />
+        <InventoryTable tiers={tiers} loading={loading && tiers.length === 0}
+          onAdjust={(targetId) => setAdjustTarget({ targetId })} />
+        <div className="mt-6">
+          <InventoryAuditLog eventId={eventId} tiers={tiers} refreshKey={auditRefreshKey} />
+        </div>
       </div>
 
       {adjustTarget && (
@@ -102,7 +122,8 @@ const TicketInventoryDashboardPage = () => {
           eventId={eventId}
           tiers={tiers}
           initialTargetId={adjustTarget.targetId}
-          onClose={() => setAdjustTarget(null)}
+          eventCapacity={summary?.eventCapacity ?? null}
+          onClose={closeAdjust}
           onAdjusted={handleAdjusted}
         />
       )}

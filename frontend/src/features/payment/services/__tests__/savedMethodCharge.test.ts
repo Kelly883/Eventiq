@@ -14,7 +14,7 @@ import type { PaymentMethod } from '../../types/payment';
 const mockedApi = api as unknown as Record<'get' | 'post', ReturnType<typeof vi.fn>>;
 
 const method = (overrides: Partial<PaymentMethod>): PaymentMethod => ({
-  id: 'm-1', gateway: 'paystack', gatewayPaymentMethodId: 'AUTH_x', type: 'card',
+  id: 'm-1', gateway: 'paystack', type: 'card',
   status: 'active', reusable: true, chargeable: true, brand: 'visa', lastFour: '4242',
   expiryMonth: 12, expiryYear: 2030, bankName: null, accountName: null,
   accountNumberLast4: null, displayLabel: 'Visa •••• 4242', isDefault: false,

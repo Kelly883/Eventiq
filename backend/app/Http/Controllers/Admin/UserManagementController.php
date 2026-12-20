@@ -59,7 +59,7 @@ class UserManagementController extends Controller
         $validator = Validator::make($request->all(), [
             'role' => ['nullable', 'string', 'max:100'],
             'search' => ['nullable', 'string', 'max:255'],
-            'page' => ['nullable', 'integer', 'min:1'],
+            'page' => ['nullable', 'integer', 'min:1', 'max:100000'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
@@ -79,17 +79,18 @@ class UserManagementController extends Controller
             $query = User::query()
                 ->with(['roles', 'permissions', 'roleRelation'])
                 ->when($roleFilter, function ($q) use ($roleFilter) {
-                    $q->where(function ($qq) use ($roleFilter) {
-                        $qq->where('role', $roleFilter)
-                            ->orWhereHas('roles', fn($r) => $r->where('name', $roleFilter))
-                            ->orWhereHas('roleRelation', fn($r) => $r->where('name', $roleFilter));
+                    $roleLower = strtolower($roleFilter);
+                    $q->where(function ($qq) use ($roleLower) {
+                        $qq->whereRaw('LOWER(role) = ?', [$roleLower])
+                            ->orWhereHas('roles', fn($r) => $r->whereRaw('LOWER(name) = ?', [$roleLower]))
+                            ->orWhereHas('roleRelation', fn($r) => $r->whereRaw('LOWER(name) = ?', [$roleLower]));
                     });
                 })
                 ->when($search, function ($q) use ($search) {
                     $q->where(function ($qq) use ($search) {
-                        $like = LikeSearch::pattern($search);
-                        $qq->whereRaw(LikeSearch::clause('email'), [$like])
-                            ->orWhereRaw(LikeSearch::clause('name'), [$like]);
+                        $like = LikeSearch::pattern(strtolower($search));
+                        $qq->whereRaw(LikeSearch::clause('LOWER(email)'), [$like])
+                            ->orWhereRaw(LikeSearch::clause('LOWER(name)'), [$like]);
                     });
                 })
                 ->orderByDesc('created_at')->orderByDesc('id');
@@ -200,7 +201,7 @@ class UserManagementController extends Controller
         $validator = Validator::make($request->all(), [
             'userIds' => ['required', 'array', 'min:1', 'max:100'],
             'userIds.*' => ['required', 'uuid'],
-            'roleId' => ['required', 'integer', 'exists:roles,id'],
+            'roleId' => ['required', 'integer'],
             'reason' => ['nullable', 'string', 'max:1000'],
         ]);
 
@@ -568,7 +569,7 @@ class UserManagementController extends Controller
         $validator = Validator::make($request->all(), [
             'targetUserId' => ['nullable', 'uuid'],
             'action' => ['nullable', 'string', 'max:100'],
-            'page' => ['nullable', 'integer', 'min:1'],
+            'page' => ['nullable', 'integer', 'min:1', 'max:100000'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
@@ -660,7 +661,7 @@ class UserManagementController extends Controller
 
         $validated = $request->validate([
             'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
-            'page' => ['nullable', 'integer', 'min:1'],
+            'page' => ['nullable', 'integer', 'min:1', 'max:100000'],
         ]);
         $requests = AdminRoleRequest::with(['requester:id,name,email', 'targetUser:id,name,email', 'role:id,name'])
             ->where('status', AdminRoleRequest::STATUS_PENDING)

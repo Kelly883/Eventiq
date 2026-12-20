@@ -2,7 +2,10 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../../lib/api';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
-import EventCard from '../components/EventCard';
+import { getUserRoles } from '../../../lib/authRoles';
+import SearchBar from '../components/SearchBar';
+import FilterSidebar from '../components/FilterSidebar';
+import EventGrid from '../components/EventGrid';
 import {
   DEFAULT_SORT,
   SORT_OPTIONS,
@@ -29,6 +32,12 @@ const EventBrowsePage = () => {
   const q = searchParams.get('q') || '';
   const category = searchParams.get('category') || '';
   const filter = searchParams.get('filter') || '';
+  const dateRange = searchParams.get('date_range') || '';
+  const startDate = searchParams.get('start_date') || '';
+  const endDate = searchParams.get('end_date') || '';
+  const minPriceParam = searchParams.get('min_price');
+  const maxPriceParam = searchParams.get('max_price');
+  const location = searchParams.get('location') || '';
   const sortParam = searchParams.get('sort') || '';
   const sort = isValidSort(sortParam) ? sortParam : DEFAULT_SORT;
   const pageParam = Number(searchParams.get('page'));
@@ -43,6 +52,8 @@ const EventBrowsePage = () => {
   const [favoriteIds, setFavoriteIds] = useState(null); // null = unknown / guest
   const [searchDraft, setSearchDraft] = useState(q);
   const searchTimer = useRef(null);
+  const lastParamsRef = useRef(null);
+  const isOrganizer = getUserRoles(user).includes('organizer');
 
   // Keep the input in step when the URL changes elsewhere (clear filters,
   // homepage hero search, back button).
@@ -90,8 +101,18 @@ const EventBrowsePage = () => {
     const params = { sort, page, per_page: PER_PAGE };
     if (category) params.category = category;
     if (filter) params.filter = filter;
+    // Custom range without dates would 422; only send it once bounded.
+    if (dateRange && (dateRange !== 'custom' || startDate || endDate)) {
+      params.date_range = dateRange;
+      if (startDate) params.start_date = startDate;
+      if (endDate) params.end_date = endDate;
+    }
+    if (minPriceParam != null && minPriceParam !== '') params.min_price = Number(minPriceParam);
+    if (maxPriceParam != null && maxPriceParam !== '') params.max_price = Number(maxPriceParam);
+    if (location) params.location = location;
     // The API rejects 1-character searches; don't send one.
     if (q.trim().length >= 2) params.search = q.trim();
+    lastParamsRef.current = params;
 
     Promise.all([api.get('/events', { params }), api.get('/categories')])
       .then(([eventsRes, categoriesRes]) => {
@@ -114,7 +135,24 @@ const EventBrowsePage = () => {
     return () => {
       isActive = false;
     };
-  }, [q, category, filter, sort, page, reloadCount]);
+  }, [q, category, filter, sort, page, reloadCount, dateRange, startDate, endDate, minPriceParam, maxPriceParam, location]);
+
+  // Step 199: silent availability refresh every 30s. Keeps current
+  // results on transient failure and never shows the skeleton; skips
+  // hidden tabs.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.hidden || !lastParamsRef.current) return;
+      api.get('/events', { params: lastParamsRef.current })
+        .then((res) => {
+          const rows = extractRows(res.data);
+          setEvents(rows);
+          setMeta(parsePaginationMeta(res.data, rows.length));
+        })
+        .catch(() => { /* keep showing last good results */ });
+    }, 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Favorite hearts only for signed-in users (the endpoint requires auth).
   useEffect(() => {
@@ -150,8 +188,25 @@ const EventBrowsePage = () => {
     });
   }, []);
 
+  const handleFiltersChange = useCallback(
+    (next) => {
+      updateParams({
+        category: next.category || null,
+        date_range: next.dateRange || null,
+        start_date: next.dateRange === 'custom' ? next.startDate || null : null,
+        end_date: next.dateRange === 'custom' ? next.endDate || null : null,
+        // Slider defaults mean "no bound"; don't send them.
+        min_price: next.minPrice != null && next.minPrice > 0 ? next.minPrice : null,
+        max_price: next.maxPrice != null && next.maxPrice < 100000 ? next.maxPrice : null,
+        location: next.location || null,
+        page: null,
+      });
+    },
+    [updateParams],
+  );
+
   const activeCategory = categories.find((cat) => cat.slug === category);
-  const hasFilters = Boolean(q || category || filter || sort !== DEFAULT_SORT);
+  const hasFilters = Boolean(q || category || filter || dateRange || location || minPriceParam || maxPriceParam || sort !== DEFAULT_SORT);
   const pageNumbers = [];
   for (
     let p = Math.max(1, meta.currentPage - 2);
@@ -161,19 +216,20 @@ const EventBrowsePage = () => {
     pageNumbers.push(p);
   }
 
-  const chipClass = (selected) =>
-    `inline-flex items-center gap-2 px-3 py-1.5 rounded-md border text-xs font-medium transition-colors ${
-      selected
-        ? 'border-indigo-600 text-indigo-600 bg-indigo-50'
-        : 'border-slate-200 text-slate-500 hover:border-slate-400 hover:text-slate-700'
-    }`;
-
   return (
     <div className="p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
-        <h1 className="mb-4 text-3xl font-extrabold tracking-tight text-slate-900">
-          {activeCategory ? `${activeCategory.name} events` : 'Discover events'}
-        </h1>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">
+            {activeCategory ? `${activeCategory.name} events` : 'Discover events'}
+          </h1>
+          {isOrganizer && (
+            <Link to="/organizer/events/create"
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
+              Create event
+            </Link>
+          )}
+        </div>
 
         {/* Breadcrumb Navigation */}
         <nav className="bg-white rounded-xl border border-slate-200 p-4 mb-6 shadow-sm">
@@ -197,22 +253,13 @@ const EventBrowsePage = () => {
         {/* Search + sort */}
         <div className="mb-6 flex flex-wrap items-end gap-3">
           <div className="min-w-[220px] flex-1">
-            <label htmlFor="event-search" className="mb-1 block text-sm font-medium text-slate-600">
-              Search events
-            </label>
-            <input
+            <SearchBar
               id="event-search"
-              type="search"
+              label="Search events"
               value={searchDraft}
-              onChange={(e) => handleSearchChange(e.target.value)}
+              onQueryChange={handleSearchChange}
               placeholder="Search by title, venue or keyword"
-              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
             />
-            {searchDraft.trim().length === 1 && (
-              <p className="mt-1 text-xs text-slate-500">
-                Type at least 2 characters to search.
-              </p>
-            )}
           </div>
           <div>
             <label htmlFor="event-sort" className="mb-1 block text-sm font-medium text-slate-600">
@@ -233,38 +280,23 @@ const EventBrowsePage = () => {
           </div>
         </div>
 
-        {/* Category Filters (canonical ?category=<slug>) */}
-        <div className="mb-6">
-          <h2 className="text-sm font-medium text-slate-500 mb-2">Filter by Category</h2>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => updateParams({ category: null, page: null })}
-              aria-pressed={!category}
-              className={chipClass(!category)}
-            >
-              All Events
-            </button>
-            {categories.map((cat) => {
-              const isSelected = category === cat.slug;
-              return (
-                <button
-                  type="button"
-                  key={cat.id ?? cat.slug}
-                  onClick={() =>
-                    updateParams({ category: isSelected ? null : cat.slug, page: null })
-                  }
-                  aria-pressed={isSelected}
-                  className={chipClass(isSelected)}
-                >
-                  {cat.name}
-                  {cat.events_count != null ? ` (${cat.events_count})` : ''}
-                </button>
-              );
-            })}
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+          <div className="shrink-0 lg:w-72">
+            <FilterSidebar
+              availableCategories={categories}
+              currentFilters={{
+                category: category || undefined,
+                dateRange: dateRange || undefined,
+                startDate: startDate || undefined,
+                endDate: endDate || undefined,
+                minPrice: minPriceParam != null && minPriceParam !== '' ? Number(minPriceParam) : undefined,
+                maxPrice: maxPriceParam != null && maxPriceParam !== '' ? Number(maxPriceParam) : undefined,
+                location: location || undefined,
+              }}
+              onChange={handleFiltersChange}
+            />
           </div>
-        </div>
-
+          <div className="min-w-0 flex-1">
         {/* Result summary + clear filters */}
         {!loading && !error && (
           <div className="mb-4 flex flex-wrap items-center gap-3 text-sm text-slate-600">
@@ -281,102 +313,39 @@ const EventBrowsePage = () => {
           </div>
         )}
 
-        {/* Event Cards: loading / error / empty are mutually exclusive */}
-        {loading ? (
-          <div
-            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"
-            aria-busy="true"
-            role="status"
-            aria-label="Loading events"
-          >
-            {[1, 2, 3, 4, 5, 6].map((i) => (
-              <div key={i} className="event-card skeleton">
-                <div className="skeleton-image" />
-                <div className="skeleton-content">
-                  <div className="skeleton-title" />
-                  <div className="skeleton-text" />
-                  <div className="skeleton-text short" />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : error ? (
-          <div
-            role="alert"
-            className="col-span-full rounded-xl border border-red-200 bg-red-50 p-8 text-center text-sm text-red-600"
-          >
-            <p>We couldn’t load events right now. Please try again in a moment.</p>
-            <button
-              type="button"
-              onClick={() => setReloadCount((count) => count + 1)}
-              className="mt-3 rounded border border-red-300 px-3 py-1 font-medium"
-            >
-              Retry
-            </button>
-          </div>
-        ) : events.length > 0 ? (
-          <>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-              {events.map((event) => (
-                <EventCard
-                  key={event.id}
-                  event={event}
-                  onClick={(e) => navigate(`/events/${e.id}`)}
-                  {...(favoriteIds
-                    ? {
-                        isFavorite: favoriteIds.has(Number(event.id)),
-                        onFavoriteToggle: handleFavoriteToggle,
-                      }
-                    : {})}
-                />
-              ))}
-            </div>
-
-            {meta.lastPage > 1 && (
-              <nav aria-label="Events pagination" className="mt-8 flex items-center justify-center gap-2">
-                <button
-                  type="button"
-                  disabled={meta.currentPage <= 1}
-                  onClick={() => updateParams({ page: meta.currentPage - 1 })}
-                  className="rounded border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-40"
-                >
-                  Previous
-                </button>
-                {pageNumbers.map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    aria-current={p === meta.currentPage ? 'page' : undefined}
-                    onClick={() => updateParams({ page: p === 1 ? null : p })}
-                    className={`rounded border px-3 py-1.5 text-sm ${
-                      p === meta.currentPage
-                        ? 'border-indigo-600 bg-indigo-50 font-semibold text-indigo-700'
-                        : 'border-slate-300'
-                    }`}
-                  >
-                    {p}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  disabled={meta.currentPage >= meta.lastPage}
-                  onClick={() => updateParams({ page: meta.currentPage + 1 })}
-                  className="rounded border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-40"
-                >
-                  Next
-                </button>
-              </nav>
-            )}
-          </>
-        ) : (
-          <div className="col-span-full p-10 text-center text-slate-500 rounded-xl border border-slate-200 bg-white">
-            <p className="mb-1 font-medium text-slate-700">No events found.</p>
-            <p className="mb-4">Try adjusting your search or filters.</p>
+        <EventGrid
+          events={events}
+          isLoading={loading}
+          error={error ? 'We couldn’t load events right now. Please try again in a moment.' : null}
+          onRetry={() => setReloadCount((count) => count + 1)}
+          onEventClick={(e) => navigate(`/events/${e.id}`)}
+          favoriteIds={favoriteIds}
+          onFavoriteToggle={handleFavoriteToggle}
+        />
+        {!loading && !error && events.length === 0 && (
+          <p className="mt-4 text-center">
             <Link to="/events" className="font-medium text-indigo-600 hover:text-indigo-800">
               Browse all events
             </Link>
-          </div>
+          </p>
         )}
+        {!loading && !error && events.length > 0 && meta.lastPage > 1 && (
+          <nav aria-label="Events pagination" className="mt-8 flex items-center justify-center gap-2">
+            <button type="button" disabled={meta.currentPage <= 1}
+              onClick={() => updateParams({ page: meta.currentPage - 1 })}
+              className="rounded border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-40">Previous</button>
+            {pageNumbers.map((p) => (
+              <button key={p} type="button" aria-current={p === meta.currentPage ? 'page' : undefined}
+                onClick={() => updateParams({ page: p === 1 ? null : p })}
+                className={`rounded border px-3 py-1.5 text-sm ${p === meta.currentPage ? 'border-indigo-600 bg-indigo-50 font-semibold text-indigo-700' : 'border-slate-300'}`}>{p}</button>
+            ))}
+            <button type="button" disabled={meta.currentPage >= meta.lastPage}
+              onClick={() => updateParams({ page: meta.currentPage + 1 })}
+              className="rounded border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-40">Next</button>
+          </nav>
+        )}
+          </div>
+        </div>
       </div>
     </div>
   );

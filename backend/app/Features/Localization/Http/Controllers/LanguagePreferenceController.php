@@ -55,6 +55,15 @@ class LanguagePreferenceController extends Controller
             $request->merge($normalised);
         }
 
+        $allowed = ['language','region','dateFormat','timeFormat','currency','numberFormat','rtlEnabled'];
+        $unknown = array_diff(array_keys($request->all()), $allowed);
+        if ($unknown !== [] || $request->all() === []) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'preferences' => ['Provide at least one known preference field'
+                    . ($unknown !== [] ? '; unknown: ' . implode(', ', $unknown) : '') . '.'],
+            ]);
+        }
+
         // ValidationException renders as 422 with all errors for JSON requests.
         // rtlEnabled is accepted for backward compatibility but ignored:
         // it is always derived from the language by the model.
@@ -86,16 +95,17 @@ class LanguagePreferenceController extends Controller
             }
         }
 
+        $old = $pref->only(array_keys($update));
         $pref->update($update);
 
         \App\Services\Audit\AuditLogger::log(
-            'update',
+            'language_preferences_updated',
             $request->user(),
             'language_preference',
             $pref->id,
             'Updated language preferences',
-            [],
-            $validated,
+            $old,
+            $update,
             $request
         );
 

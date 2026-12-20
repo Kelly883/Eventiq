@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, showToast } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
 import { useAuthContext } from '../../auth/context/AuthContext';
+import TemplateEditor from './TemplateEditor';
 
 // Backend contract (routes/api.php, PushTemplateManagementController):
 //   GET    /admin/push-templates?page&search -> resource collection + meta
@@ -80,7 +81,6 @@ const seedDefaultPushTemplates = async () => {
   return results;
 };
 
-const templateTypes = ['order_confirmation', 'event_reminder', 'checkin_alert', 'promotional', 'custom'];
 
 const typeLabels = {
   order_confirmation: 'Order Confirmation',
@@ -90,124 +90,17 @@ const typeLabels = {
   custom: 'Custom',
 };
 
-const TemplateModal = ({ isOpen, onClose, onSubmit, isLoading, initial }) => {
-  const [form, setForm] = React.useState({
-    name: initial?.name || '',
-    type: initial?.type || 'order_confirmation',
-    title: initial?.title || '',
-    body: initial?.body || '',
-  });
-  const [errors, setErrors] = React.useState({});
-
-  React.useEffect(() => {
-    if (isOpen) {
-      setForm({
-        name: initial?.name || '',
-        type: initial?.type || 'order_confirmation',
-        title: initial?.title || '',
-        body: initial?.body || '',
-      });
-      setErrors({});
-    }
-  }, [isOpen, initial]);
-
+const TemplateModal = ({ isOpen, onClose, onSubmit, isLoading, initial, error = null }) => {
   if (!isOpen) return null;
-
-  const set = (field) => (e) => {
-    setForm((prev) => ({ ...prev, [field]: e.target.value }));
-    if (errors[field]) setErrors((prev) => ({ ...prev, [field]: '' }));
-  };
-
-  const validate = () => {
-    const next = {};
-    if (!form.name.trim()) next.name = 'Template name is required';
-    if (!form.type.trim()) next.type = 'Type is required';
-    if (!form.title.trim()) next.title = 'Notification title is required';
-    else if (form.title.trim().length > 65) next.title = 'Title must be 65 characters or fewer';
-    if (!form.body.trim()) next.body = 'Notification body is required';
-    else if (form.body.trim().length > 178) next.body = 'Body must be 178 characters or fewer';
-    setErrors(next);
-    return Object.keys(next).length === 0;
-  };
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    if (!validate()) return;
-    onSubmit({
-      name: form.name.trim(),
-      type: form.type.trim(),
-      title: form.title.trim(),
-      body: form.body.trim(),
-      is_active: initial?.isActive ?? initial?.is_active ?? true,
-      isActive: initial?.isActive ?? initial?.is_active ?? true,
-    });
-  };
-
-  const inputClass = (field) =>
-    `w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
-      errors[field] ? 'border-red-300' : 'border-slate-200'
-    }`;
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
-      <div className="bg-white rounded-2xl shadow-xl max-w-lg w-full max-h-[90vh] overflow-y-auto">
+      <div role="dialog" aria-modal="true" aria-label={initial ? 'Edit Push Template' : 'Create Push Template'} className="bg-white rounded-2xl shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
         <div className="p-6">
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-bold text-slate-900">
-              {initial ? 'Edit Push Template' : 'Create Push Template'}
-            </h2>
-            <button onClick={onClose} className="text-slate-400 hover:text-slate-600 text-xl">×</button>
+            <h2 className="text-lg font-bold text-slate-900">{initial ? 'Edit Push Template' : 'Create Push Template'}</h2>
+            <button type="button" onClick={onClose} aria-label="Close" className="min-h-[44px] min-w-[44px] text-slate-400 hover:text-slate-600 text-xl">×</button>
           </div>
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 mb-1">Template Name</label>
-              <input value={form.name} onChange={set('name')} placeholder="e.g. Order Confirmation" className={inputClass('name')} />
-              {errors.name && <p className="mt-1 text-xs text-red-600">{errors.name}</p>}
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 mb-1">Type</label>
-              <select value={form.type} onChange={set('type')} className={inputClass('type')}>
-                {templateTypes.map((t) => (
-                  <option key={t} value={t}>{typeLabels[t] || t}</option>
-                ))}
-              </select>
-              {errors.type && <p className="mt-1 text-xs text-red-600">{errors.type}</p>}
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 mb-1">Title</label>
-              <input value={form.title} onChange={set('title')} placeholder="e.g. Your tickets for {{event.title}} are here" className={inputClass('title')} />
-              {errors.title && <p className="mt-1 text-xs text-red-600">{errors.title}</p>}
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 mb-1">Body</label>
-              <textarea value={form.body} onChange={set('body')} rows={4} placeholder="e.g. {{user.name}}, your tickets for {{event.date}} are ready to view." className={inputClass('body')} />
-              {errors.body && <p className="mt-1 text-xs text-red-600">{errors.body}</p>}
-            </div>
-
-            <p className="text-xs text-slate-400 bg-slate-50 border border-slate-100 rounded-lg p-3">
-              💡 Use <code className="font-mono text-indigo-600">{'{{variable}}'}</code> placeholders like{' '}
-              <code className="font-mono text-indigo-600">{'{{user.name}}'}</code>,{' '}
-              <code className="font-mono text-indigo-600">{'{{event.title}}'}</code>,{' '}
-              <code className="font-mono text-indigo-600">{'{{event.date}}'}</code>.
-            </p>
-
-            <div className="flex justify-end gap-3 pt-2">
-              <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-600 hover:bg-slate-50">
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50"
-              >
-                {isLoading ? 'Saving…' : initial ? 'Save Changes' : 'Create Template'}
-              </button>
-            </div>
-          </form>
+          <TemplateEditor key={initial?.id ?? 'new'} template={initial ?? null} onSave={onSubmit} onCancel={onClose} loading={isLoading} error={error} />
         </div>
       </div>
     </div>
@@ -244,7 +137,7 @@ const AdminPushTemplateManagementPage = () => {
   const { user } = useAuthContext() ?? {};
   const [page, setPage] = React.useState(1);
   const [searchQuery, setSearchQuery] = React.useState('');
-  const { data, isLoading, isError, error, isFetching } = useQuery({
+  const { data, isLoading, isError, error, isFetching, refetch } = useQuery({
     queryKey: ['push-templates', { page, search: searchQuery }],
     queryFn: () => fetchTemplates({ page, search: searchQuery }),
     placeholderData: (previous) => previous,
@@ -341,7 +234,8 @@ const AdminPushTemplateManagementPage = () => {
   if (isError) {
     return (
       <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-        {error?.response?.data?.message || 'Failed to load push templates. Please try again.'}
+        {error?.response?.data?.message || 'Failed to load push templates. Please try again.'}{' '}
+        <button type="button" onClick={() => refetch()} className="font-semibold underline">Retry</button>
       </div>
     );
   }
@@ -467,6 +361,7 @@ const AdminPushTemplateManagementPage = () => {
         onClose={() => setShowCreate(false)}
         onSubmit={createMutation.mutate}
         isLoading={createMutation.isPending}
+        error={createMutation.isError ? (createMutation.error?.response?.data?.message || 'Failed to create template.') : null}
       />
       <TemplateModal
         isOpen={!!editing}
@@ -474,6 +369,7 @@ const AdminPushTemplateManagementPage = () => {
         onClose={() => setEditing(null)}
         onSubmit={(payload) => updateMutation.mutate({ id: editing.id, ...payload })}
         isLoading={updateMutation.isPending}
+        error={updateMutation.isError ? (updateMutation.error?.response?.data?.message || 'Failed to update template.') : null}
       />
       <DeleteConfirmModal
         isOpen={!!deleting}

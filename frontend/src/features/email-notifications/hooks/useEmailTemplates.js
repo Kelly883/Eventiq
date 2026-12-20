@@ -29,10 +29,11 @@ export const templateBodyPayload = (content = '') => (
   /<\s*mj(ml|-)/i.test(content) ? { mjml_body: content } : { html_body: content }
 );
 
-const fetchEmailTemplates = async ({ page = 1, search = '', isActive = '' } = {}) => {
+const fetchEmailTemplates = async ({ page = 1, search = '', isActive = '', type = '' } = {}) => {
   const filter = {};
   if (search?.trim()) filter.search = search.trim();
   if (isActive !== '' && isActive != null) filter.is_active = String(isActive);
+  if (type) filter.type = type;
   const params = { page };
   if (Object.keys(filter).length) params.filter = filter;
   const response = await api.get('/admin/email-templates', { params });
@@ -44,8 +45,8 @@ const fetchEmailTemplates = async ({ page = 1, search = '', isActive = '' } = {}
   };
 };
 
-export const useEmailTemplates = ({ page = 1, search = '', isActive = '' } = {}) => useQuery({
-  queryKey: ['email-templates', { page, search, isActive }],
-  queryFn: () => fetchEmailTemplates({ page, search, isActive }),
+export const useEmailTemplates = ({ page = 1, search = '', isActive = '', type = '' } = {}) => useQuery({
+  queryKey: ['email-templates', { page, search, isActive, type }],
+  queryFn: () => fetchEmailTemplates({ page, search, isActive, type }),
   placeholderData: (previous) => previous,
 });

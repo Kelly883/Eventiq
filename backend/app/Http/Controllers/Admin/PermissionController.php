@@ -200,6 +200,88 @@ class PermissionController extends Controller
         ]);
     }
 
+    /**
+     * GET /api/users/me/permissions — the caller's own roles and
+     * effective permissions (direct grants + via roles), each tagged
+     * with its source. Step 191 UserPermissionsPage.
+     */
+    public function myPermissions(Request $request)
+    {
+        $user = $request->user();
+        if (! $user) {
+            return response()->json(['message' => 'Unauthenticated'], 401);
+        }
+        $user->refreshRoles();
+        $user->load(['permissions', 'roles.permissions', 'roleRelation.permissions']);
+
+        // getRelation(), not ->permissions: Role has a `permissions`
+        // array-cast column that shadows the relation property.
+        $byId = [];
+        foreach ($user->getRelation('roles') as $role) {
+            foreach ($role->getRelation('permissions') as $perm) {
+                $byId[$perm->id] ??= ['perm' => $perm, 'source' => 'role'];
+            }
+        }
+        if ($user->roleRelation) {
+            foreach ($user->roleRelation->getRelation('permissions') as $perm) {
+                $byId[$perm->id] ??= ['perm' => $perm, 'source' => 'role'];
+            }
+        }
+        foreach ($user->getRelation('permissions') as $perm) {
+            // Direct grant wins the label: it survives a role change.
+            $byId[$perm->id] = ['perm' => $perm, 'source' => 'direct'];
+        }
+
+        $permissions = collect($byId)->map(fn ($row) => [
+            'id' => $row['perm']->id,
+            'name' => $row['perm']->name,
+            'description' => $row['perm']->description,
+            'group' => $row['perm']->group ?? $row['perm']->category ?? 'general',
+            'riskLevel' => $row['perm']->riskLevel,
+            'source' => $row['source'],
+        ])->sortBy('name')->values();
+
+        $roles = $user->getRelation('roles')->pluck('name')->all();
+        if ($roles === [] && $user->role) {
+            $roles = [$user->role];
+        }
+
+        return response()->json(['data' => [
+            'roles' => array_values(array_unique($roles)),
+            'permissions' => $permissions,
+            'permissionCount' => $permissions->count(),
+        ]]);
+    }
+
+    /**
+     * GET /api/users/me/permission-requests — only the caller's own
+     * access requests, newest first. Step 191 pending-requests list.
+     */
+    public function myPermissionRequests(Request $request)
+    {
+        $user = $request->user();
+        if (! $user) {
+            return response()->json(['message' => 'Unauthenticated'], 401);
+        }
+
+        $requests = PermissionRequest::where('userId', $user->id)
+            ->with('permission:id,name,description')
+            ->latest()->limit(50)->get()
+            ->map(fn (PermissionRequest $r) => [
+                'id' => $r->id,
+                'permission' => $r->permission
+                    ? ['id' => $r->permission->id, 'name' => $r->permission->name]
+                    : null,
+                'reason' => $r->reason,
+                'status' => $r->status,
+                'approvalReason' => $r->approvalReason,
+                'resolvedAt' => $r->resolvedAt?->toIso8601String(),
+                'createdAt' => $r->created_at?->toIso8601String(),
+            ]);
+
+        return response()->json(['data' => $requests]);
+    }
+
     public function submitPermissionRequest(Request $request)
     {
         $validated = $request->validate([

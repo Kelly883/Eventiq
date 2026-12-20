@@ -1,3 +1,2 @@
-export * from './useQRScanner'
-export * from './useOfflineSync'
-export * from './useCheckInForm'
+// Real hooks: features/check-in/hooks and features/offline.
+export {}

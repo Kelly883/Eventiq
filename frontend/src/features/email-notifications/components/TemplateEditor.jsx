@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { EMAIL_TEMPLATE_TYPES } from './TemplateList';
 import { useEditor, EditorContent } from '@tiptap/react';
 import { templateEditorExtensions } from '../utils/tiptapConfig';
 
@@ -23,11 +24,15 @@ const ToolbarButton = ({ onClick, active, children, label }) => (
  */
 const isMjml = (value = '') => /<\s*mj(ml|-)/i.test(value);
 
-const TemplateEditor = ({ content = '', onChange }) => {
+const TemplateEditor = forwardRef(({ content = '', onChange, template = null, onFieldsChange, onSave, onSendTest, saving = false, saveDisabled = false }, ref) => {
+  const [fields, setFields] = useState(() => ({ name: template?.name || '', type: template?.type || template?.key || '', subject: template?.subject || '' }));
+  const [mode, setMode] = useState(() => (isMjml(content) ? 'mjml' : 'html'));
+  const mjmlRef = useRef(null);
+  const setField = (k, v) => { const next = { ...fields, [k]: v }; setFields(next); onFieldsChange?.(next); };
   const [mjmlTooltipOpen, setMjmlTooltipOpen] = useState(false);
   // Latched per mount (page keys this component by template id) so
   // deleting the <mjml> tag mid-edit does not flip editors.
-  const [mjml] = useState(() => isMjml(content));
+  const mjml = mode === 'mjml';
   // Last value this editor emitted, so external selection changes sync in
   // without clobbering the caret on our own onUpdate round-trip.
   const emittedRef = useRef(null);
@@ -52,16 +57,65 @@ const TemplateEditor = ({ content = '', onChange }) => {
     }
   }, [editor, content, mjml]);
 
+  useImperativeHandle(ref, () => ({
+    insertVariable: (variable) => {
+      if (mjml) {
+        const el = mjmlRef.current;
+        const start = el?.selectionStart ?? content.length;
+        const end = el?.selectionEnd ?? content.length;
+        const next = content.slice(0, start) + variable + content.slice(end);
+        emittedRef.current = next;
+        onChange?.(next);
+        requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(start + variable.length, start + variable.length); });
+      } else if (editor) {
+        editor.chain().focus().insertContent(variable).run();
+      }
+    },
+  }), [mjml, content, editor, onChange]);
+
+  const switchMode = (next) => {
+    if (next === mode) return;
+    if (next === 'html' && isMjml(content) && !window.confirm('Switching MJML to the HTML editor can strip MJML tags. Continue?')) return;
+    setMode(next);
+  };
+
+  const formHeader = template ? (
+    <div className="space-y-3 border-b border-slate-200 bg-white p-4">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div><label className="mb-1 block text-sm font-medium text-slate-700" htmlFor="template-name">Template name</label>
+          <input id="template-name" value={fields.name} disabled={saving} onChange={(e) => setField('name', e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm disabled:opacity-50" /></div>
+        <div><label className="mb-1 block text-sm font-medium text-slate-700" htmlFor="template-type">Type</label>
+          <select id="template-type" value={fields.type} disabled={saving} onChange={(e) => setField('type', e.target.value)} className="min-h-[40px] w-full rounded-lg border border-slate-200 px-2 text-sm disabled:opacity-50">
+            {[...new Set([fields.type, ...EMAIL_TEMPLATE_TYPES].filter(Boolean))].map((t) => <option key={t} value={t}>{t.replace(/_/g, ' ')}</option>)}
+          </select></div>
+      </div>
+      <div><label className="mb-1 block text-sm font-medium text-slate-700" htmlFor="template-subject">Subject</label>
+        <input id="template-subject" value={fields.subject} disabled={saving} onChange={(e) => setField('subject', e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm disabled:opacity-50" /></div>
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Editor mode">
+        {['html', 'mjml'].map((m) => (
+          <button key={m} type="button" aria-pressed={mode === m} onClick={() => switchMode(m)} className={`min-h-[40px] rounded-lg px-3 text-sm font-medium ${mode === m ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}`}>{m.toUpperCase()} mode</button>
+        ))}
+        <span className="ml-auto flex gap-2">
+          {onSendTest && <button type="button" onClick={onSendTest} disabled={saving} className="min-h-[44px] rounded-lg border border-slate-300 px-4 text-sm font-medium disabled:opacity-50">Send Test Email</button>}
+          {onSave && <button type="button" onClick={() => onSave({ ...fields, content })} disabled={saving || saveDisabled} aria-busy={saving} className="min-h-[44px] rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white disabled:bg-slate-300">{saving ? 'Saving…' : 'Save Changes'}</button>}
+        </span>
+      </div>
+    </div>
+  ) : null;
+
   if (mjml) {
     // MJML source is edited verbatim: TipTap would strip unknown mj-*
     // tags and silently destroy the template on save.
     return (
       <div className="border border-slate-200 rounded-lg overflow-hidden">
+        {formHeader}
         <div className="border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-600">
           MJML source (compiled to HTML by the server on save)
         </div>
         <label className="sr-only" htmlFor="template-mjml-source">MJML source</label>
         <textarea
+          ref={mjmlRef}
+          disabled={saving}
           id="template-mjml-source"
           value={content}
           onChange={(e) => { emittedRef.current = e.target.value; onChange?.(e.target.value); }}
@@ -76,6 +130,7 @@ const TemplateEditor = ({ content = '', onChange }) => {
 
   return (
     <div className="border border-slate-200 rounded-lg overflow-hidden">
+      {formHeader}
       <div className="flex items-center gap-1 border-b border-slate-200 bg-slate-50 px-2 py-1.5">
         <ToolbarButton
           label="Bold"
@@ -161,6 +216,7 @@ const TemplateEditor = ({ content = '', onChange }) => {
       <EditorContent editor={editor} className="prose max-w-none p-4 min-h-[300px]" />
     </div>
   );
-};
+});
+TemplateEditor.displayName = 'TemplateEditor';
 
 export default TemplateEditor;

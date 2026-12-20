@@ -37,6 +37,9 @@ interface DashboardHeaderProps {
   filterOptions?: { value: string; label: string }[];
   /** Controlled category value (e.g. persisted filter); uncontrolled if omitted. */
   filterValue?: string;
+  /** Auto-refresh state for the live badge; defaults to live (feed polls/SSE). */
+  isLive?: boolean;
+  lastUpdatedAt?: string | number | Date;
 }
 
 const DEFAULT_EVENT_FILTERS = [
@@ -78,6 +81,8 @@ export const DashboardHeader = ({
   onCreateEvent,
   filterOptions,
   filterValue,
+  isLive = true,
+  lastUpdatedAt,
 }: DashboardHeaderProps) => {
   const navigate = useNavigate();
   const { t } = useTranslation();
@@ -141,7 +146,7 @@ export const DashboardHeader = ({
         </div>
       )}
     >
-      <header className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 md:p-6">
+      <header className="sticky top-0 z-10 bg-white rounded-xl border border-slate-200 shadow-sm p-4 md:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="min-w-0">
             <h1 className="text-xl md:text-2xl font-extrabold text-slate-900 truncate">
@@ -157,7 +162,7 @@ export const DashboardHeader = ({
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-center gap-3 w-full sm:w-auto">
-            <LiveIndicator />
+            <LiveIndicator isLive={isLive} lastUpdatedAt={lastUpdatedAt} />
 
             {isOnline ? (
               <span className="inline-flex items-center gap-1 px-2 rounded-md bg-emerald-100 text-emerald-700 text-xs font-medium">

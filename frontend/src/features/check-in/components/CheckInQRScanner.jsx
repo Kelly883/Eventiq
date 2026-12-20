@@ -2,11 +2,13 @@ import React, { useCallback, useRef, useState } from 'react';
 import { useOfflineSyncStore } from '../../offline/services/offlineSyncStore';
 import { isValidScanPayload, normalizeManualCode } from '../utils/scanCode';
 import CameraScanner from './CameraScanner';
+import DuplicateWarning from './DuplicateWarning';
 
 export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disabled = false }) => {
   const [inputCode, setInputCode] = useState('');
   const [scanMessage, setScanMessage] = useState(null);
   const [scanning, setScanning] = useState(false);
+  const [duplicate, setDuplicate] = useState(null);
   const messageTimerRef = useRef(null);
   const enqueueScan = useOfflineSyncStore((state) => state.enqueueScan);
   const isOnline = useOfflineSyncStore((state) => state.isOnline);
@@ -42,6 +44,11 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
         flashMessage('warning', `${code}: ${result.message}`);
       } else {
         flashMessage('error', `Not admitted: ${code} — ${result.message}`);
+      }
+      if (result.status === 'duplicate' || result.status === 'already-checked-in') {
+        setDuplicate({ riskLevel: 'high', ticketCode: code, message: result.message });
+      } else {
+        setDuplicate(null);
       }
       onScanSettled?.(result);
       return result.status === 'admitted' || result.status === 'queued';
@@ -82,17 +89,20 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
               value={inputCode}
               disabled={disabled}
               onChange={(e) => setInputCode(e.target.value)}
-              className="flex-1 bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder-slate-400"
+              className="min-h-[48px] flex-1 bg-slate-50 border border-slate-200 text-slate-700 text-base font-medium p-3 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder-slate-400"
             />
             <button
               type="submit"
               disabled={disabled || scanning || !inputCode.trim()}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs px-4 rounded-lg shadow-sm transition-all flex items-center disabled:opacity-50"
+              className="min-h-[48px] bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-base px-5 rounded-lg shadow-sm transition-all flex items-center disabled:opacity-50"
             >
               {scanning ? (isOnline ? 'Verifying…' : 'Queueing…') : 'Scan'}
             </button>
           </form>
 
+          {duplicate && (
+            <div className="mb-4"><DuplicateWarning fraudEvent={duplicate} onCancel={() => setDuplicate(null)} /></div>
+          )}
           {scanMessage && (
             <div
               role="status"

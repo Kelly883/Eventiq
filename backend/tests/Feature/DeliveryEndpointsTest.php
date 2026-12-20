@@ -380,11 +380,12 @@ class DeliveryEndpointsTest extends TestCase
 
     public function test_delivery_resend_is_rate_limited(): void
     {
-        RateLimiter::for('delivery-resend', fn () => \Illuminate\Cache\RateLimiting\Limit::perMinute(20)->by('127.0.0.1'));
+        // PRD step 149: 10 resends/min per user.
+        RateLimiter::for('delivery-resend', fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(10)->by($request->user()?->id ?: $request->ip()));
 
         $user = $this->makeUser();
 
-        for ($i = 0; $i < 20; $i++) {
+        for ($i = 0; $i < 10; $i++) {
             $ticket = $this->seedTicket($user);
             $this->actingAs($user, 'sanctum')
                 ->postJson('/api/tickets/' . $ticket->id . '/resend-delivery', [

@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useAuthContext } from '../context/AuthContext';
 import BrandLogo from '../../common/components/BrandLogo';
+import PasswordStrengthMeter from '../components/PasswordStrengthMeter';
+import { showToast } from '../../../lib/api';
 import './AuthPage.css';
 
 const ResetPasswordPage = () => {
@@ -16,28 +18,50 @@ const ResetPasswordPage = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [showPassword, setShowPassword] = useState(false);
+  const [showPasswordConfirm, setShowPasswordConfirm] = useState(false);
+  const [linkInvalid, setLinkInvalid] = useState(false);
+  const [networkError, setNetworkError] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    if (password !== passwordConfirm) {
-      setError('Passwords do not match.');
-      return;
-    }
-
-    if (password.length < 8) {
-      setError('Password must be at least 8 characters.');
-      return;
-    }
+    const errors = {};
+    if (password.length < 8) errors.password = 'Password must be at least 8 characters.';
+    else if (password !== passwordConfirm) errors.passwordConfirm = 'Passwords do not match.';
+    setFieldErrors(errors);
+    if (Object.keys(errors).length) return;
 
     setLoading(true);
     setError('');
+    setNetworkError(false);
 
     try {
+      // No token pre-validation endpoint exists (token-only POST is a
+      // 422); an expired/invalid token surfaces as 400 on submit.
       await resetPassword(token, email, password);
       setSuccess(true);
+      navigate('/login', { state: { message: 'Password reset successfully', messageType: 'success' } });
     } catch (err) {
-      setError(err.response?.data?.message || err.message || 'Failed to reset password.');
+      const status = err.response?.status;
+      if (!err.response) {
+        setNetworkError(true);
+        showToast('Network error', 'Please check your connection and try again.', 'error');
+      } else if (status === 400) {
+        setLinkInvalid(true);
+        setError('This link has expired or is invalid');
+      } else if (status === 429) {
+        setError('Too many requests. Please try again later.');
+      } else if (status === 422) {
+        const errors2 = err.response?.data?.errors ?? {};
+        setFieldErrors({ password: errors2.newPassword?.[0] || errors2.password?.[0] });
+        if (!errors2.newPassword && !errors2.password) {
+          setError(err.response?.data?.message || 'Please check your details and try again.');
+        }
+      } else {
+        setError(err.response?.data?.message || 'Failed to reset password.');
+      }
     } finally {
       setLoading(false);
     }
@@ -68,7 +92,7 @@ const ResetPasswordPage = () => {
               className="auth-page__submit"
               onClick={() => navigate('/forgot-password')}
             >
-              Request New Reset Link
+              Request new link
             </button>
           </div>
         </section>
@@ -117,13 +141,18 @@ const ResetPasswordPage = () => {
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="auth-page__form" aria-busy={loading}>
+              <ul className="auth-page__requirements">
+                <li>Minimum 8 characters</li>
+                <li>Use a mix of letters, numbers, and symbols for a stronger password</li>
+              </ul>
               <div className="auth-page__field">
                 <label htmlFor="reset-password">New Password</label>
                 <input
                   id="reset-password"
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  aria-invalid={Boolean(fieldErrors.password)}
                   className="auth-page__input"
                   required
                   minLength={8}
@@ -131,15 +160,22 @@ const ResetPasswordPage = () => {
                   placeholder="Enter new password"
                   disabled={loading}
                 />
+                <button type="button" onClick={() => setShowPassword((v) => !v)} disabled={loading}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword}
+                  className="auth-page__text-link">{showPassword ? 'Hide' : 'Show'}</button>
+                <PasswordStrengthMeter password={password} />
+                {fieldErrors.password && <p role="alert" className="auth-page__alert auth-page__alert--error">{fieldErrors.password}</p>}
               </div>
 
               <div className="auth-page__field">
                 <label htmlFor="reset-password-confirm">Confirm New Password</label>
                 <input
                   id="reset-password-confirm"
-                  type="password"
+                  type={showPasswordConfirm ? 'text' : 'password'}
                   value={passwordConfirm}
                   onChange={(e) => setPasswordConfirm(e.target.value)}
+                  onBlur={() => setFieldErrors((prev) => ({ ...prev, passwordConfirm: password === passwordConfirm ? undefined : 'Passwords do not match.' }))}
+                  aria-invalid={Boolean(fieldErrors.passwordConfirm)}
                   className="auth-page__input"
                   required
                   minLength={8}
@@ -147,7 +183,24 @@ const ResetPasswordPage = () => {
                   placeholder="Confirm new password"
                   disabled={loading}
                 />
+                <button type="button" onClick={() => setShowPasswordConfirm((v) => !v)} disabled={loading}
+                  aria-label={showPasswordConfirm ? 'Hide password' : 'Show password'} aria-pressed={showPasswordConfirm}
+                  className="auth-page__text-link">{showPasswordConfirm ? 'Hide' : 'Show'}</button>
+                {fieldErrors.passwordConfirm && <p role="alert" className="auth-page__alert auth-page__alert--error">{fieldErrors.passwordConfirm}</p>}
               </div>
+
+              {linkInvalid && (
+                <button type="button" className="auth-page__submit" onClick={() => navigate('/forgot-password')}>
+                  Request new link
+                </button>
+              )}
+              {networkError && (
+                <div role="alert" className="auth-page__alert auth-page__alert--error">
+                  Network error. Please check your connection.{' '}
+                  <button type="submit" className="auth-page__text-link">Retry</button>{' '}
+                  <button type="button" className="auth-page__text-link" onClick={() => setNetworkError(false)}>Dismiss</button>
+                </div>
+              )}
 
               <button
                 type="submit"

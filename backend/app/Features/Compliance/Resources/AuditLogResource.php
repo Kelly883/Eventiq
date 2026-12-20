@@ -37,6 +37,7 @@ class AuditLogResource extends JsonResource
             'id' => (string) $resource->id,
             'userId' => $resource->user_id !== null ? (string) $resource->user_id : null,
             'performedByName' => $user instanceof User ? $user->name : null,
+            'performedByEmail' => $user instanceof User ? $user->email : null,
             'action' => $value($resource->action),
             'targetType' => $value($resource->target_type),
             'targetId' => $resource->target_id !== null ? (string) $resource->target_id : null,

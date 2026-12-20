@@ -31,12 +31,23 @@ class AuditLogIndexRequest extends FormRequest
             'to' => ['nullable', 'date'],
             'start_date' => ['nullable', 'date'],
             'end_date' => ['nullable', 'date'],
+            // PRD step 158 camelCase spellings.
+            'startDate' => ['nullable', 'date'],
+            'endDate' => ['nullable', 'date', 'after_or_equal:startDate'],
             'sortBy' => ['nullable', 'in:createdAt,action,status'],
             'sortOrder' => ['nullable', 'in:asc,desc'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
             'page' => ['nullable', 'integer', 'min:1'],
             'format' => ['nullable', 'in:csv,json'],
+            'actions' => ['nullable', 'array', 'max:50'],
+            'actions.*' => ['string', 'max:100'],
+            'targetTypes' => ['nullable', 'array', 'max:50'],
+            'targetTypes.*' => ['string', 'max:100'],
+            'statuses' => ['nullable', 'array', 'max:4'],
+            'statuses.*' => ['in:success,failure,warning,pending'],
+            'classifications' => ['nullable', 'array', 'max:4'],
+            'classifications.*' => ['in:public,internal,confidential,restricted'],
         ];
     }
 
@@ -70,8 +81,8 @@ class AuditLogIndexRequest extends FormRequest
             $data['targetType'] ??= $data['target_type'] ?? null;
             $data['target_id'] ??= $data['targetId'] ?? null;
             $data['userId'] ??= $data['user_id'] ?? null;
-            $data['from'] ??= $data['start_date'] ?? null;
-            $data['to'] ??= $data['end_date'] ?? null;
+            $data['from'] ??= $data['start_date'] ?? $data['startDate'] ?? null;
+            $data['to'] ??= $data['end_date'] ?? $data['endDate'] ?? null;
 
             if ($data['limit'] !== null && (int) $data['limit'] > 0) {
                 $data['per_page'] = min((int) $data['limit'], 100);

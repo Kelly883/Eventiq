@@ -9,58 +9,70 @@ export type RiskLevel = 'low' | 'medium' | 'high';
 
 export type PermissionRequestStatus = 'pending' | 'approved' | 'denied';
 
+/** GET /admin/roles row (RoleController): integer id, nullable description. */
 export interface Role {
-  id: string;
+  id: number;
   name: string;
-  description: string;
+  description: string | null;
   permissions: string[];
   isSystemRole: boolean;
-  createdAt: Date;
-  updatedAt: Date;
+  users_count?: number;
+  created_at?: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
 }
 
+/** GET /admin/permissions row; category/riskLevel are nullable columns. */
 export interface Permission {
-  id: string;
+  id: number;
   name: string;
-  description: string;
-  category: PermissionCategory;
-  riskLevel: RiskLevel;
-  createdAt: Date;
+  description: string | null;
+  category?: PermissionCategory | string | null;
+  riskLevel?: RiskLevel | string | null;
+  created_at?: string | null;
+  createdAt?: string | null;
 }
 
+/** GET /admin/audit-logs row (admin AuditLogResource). */
 export interface AuditLog {
   id: string;
-  admin: {
-    id: string;
-    name: string;
-    email: string;
-  };
-  targetUser: {
-    id: string;
-    name: string;
-    email: string;
-  };
+  userId?: string | null;
   action: string;
-  oldValue: Record<string, { before: unknown; after: unknown }>;
-  newValue: Record<string, { before: unknown; after: unknown }>;
+  targetType?: string | null;
+  targetId?: string | null;
+  targetName?: string | null;
+  description?: string | null;
+  status?: string | null;
+  complianceClassification?: string | null;
+  metadata?: Record<string, unknown>;
+  changedFields?: unknown;
+  ipAddress?: string | null;
+  performedByName?: string | null;
+  createdAt: string | null;
+  // Legacy embedded shapes, present only on older payloads.
+  admin?: { id: string; name: string; email: string };
+  targetUser?: { id: string; name: string; email: string };
+  oldValue?: unknown;
+  newValue?: unknown;
   reason?: string;
-  createdAt: Date;
 }
 
 export interface PermissionRequest {
-  id: string;
+  id: number | string;
   userId: string;
-  permissionId: string;
+  permissionId: number | string;
   status: PermissionRequestStatus;
-  reason?: string;
+  reason?: string | null;
   approvedBy?: {
     id: string;
     name: string;
     email: string;
-  };
-  approvalReason?: string;
-  createdAt: Date;
-  resolvedAt?: Date;
+  } | string | null;
+  approvalReason?: string | null;
+  createdAt: string | null;
+  resolvedAt?: string | null;
+  user?: { id: string; name?: string; email?: string } | null;
+  permission?: { id: number | string; name?: string } | null;
 }
 
 export interface User {

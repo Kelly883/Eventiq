@@ -3,13 +3,15 @@ import EmptyState from '../../../components/EmptyState';
 import { api } from '../../../lib/api';
 import { useOfflineSyncStore } from '../../offline/services/offlineSyncStore';
 import { offlineTicketStore } from '../../offline/services/offlineTicketStore';
+import CheckInTicketCard from './CheckInTicketCard';
+import DuplicateWarning from './DuplicateWarning';
 
 /**
  * Attendee lookup wired to the real search endpoint
  * (GET /venue/check-ins/search, same as CheckInSearchPage). Offline, it
  * searches the synced ticket cache instead. No mock attendees.
  */
-export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disabled = false }) => {
+export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disabled = false, placeholder = 'Search attendee name, email or ticket code…', minChars = 2, onSearch = null }) => {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -21,7 +23,7 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
 
   useEffect(() => {
     const q = query.trim();
-    if (q.length < 2) {
+    if (q.length < minChars) {
       setResults([]);
       setSearched(false);
       setError('');
@@ -47,7 +49,11 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
               eventId: t.event_id,
               ticketId: t.ticket_code,
               attendeeName: t.attendeeName,
-              qrCodeData: t.qrCodeData,
+              qrCodeData: t.fraudHeld ? null : t.qrCodeData,
+              fraudHeld: Boolean(t.fraudHeld),
+              status: t.status,
+              tierName: t.tierName,
+              eventTitle: t.eventTitle,
               checkedInAt: t.checkedInAt,
             }));
         } else {
@@ -59,6 +65,7 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
         if (requestSeq.current === seq) {
           setResults(found);
           setSearched(true);
+          onSearch?.(q, found);
         }
       } catch (err) {
         if (requestSeq.current === seq) {
@@ -69,13 +76,18 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
       } finally {
         if (requestSeq.current === seq) setLoading(false);
       }
-    }, 400);
+    }, 300);
     return () => clearTimeout(timer);
-  }, [query, eventId]);
+  }, [query, eventId, minChars]);
 
   const [checkingInId, setCheckingInId] = useState(null);
+  const [duplicate, setDuplicate] = useState(null);
 
   const handleManualCheckIn = async (attendee) => {
+    if (attendee.fraudHeld || attendee.fraud_held) {
+      setNotice('Ticket held for review — do not admit. Refer to a supervisor.');
+      return;
+    }
     const code = attendee.qrCodeData || attendee.ticketId;
     if (!code || checkingInId) return;
     setCheckingInId(attendee.id);
@@ -94,6 +106,10 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
         setResults((prev) => prev.map((r) => (
           r.id === attendee.id ? { ...r, checkedInAt: r.checkedInAt || new Date().toISOString() } : r
         )));
+        setQuery(''); // clear after a successful check-in (PRD 177)
+      }
+      if (result.status === 'duplicate' || result.status === 'already-checked-in') {
+        setDuplicate({ riskLevel: 'high', ticketCode: attendee.ticketId || code, previousCheckedInAt: attendee.checkedInAt || null, message: result.message });
       }
       onScanSettled?.(result);
     } finally {
@@ -111,11 +127,11 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
       <div className="relative mb-5">
         <input
           type="text"
-          placeholder="Search attendee name or code..."
+          placeholder={placeholder}
           disabled={disabled}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold p-3 pl-10 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder-slate-400 transition-all"
+          className="min-h-[48px] w-full bg-slate-50 border border-slate-200 text-slate-700 text-base font-semibold p-3 pl-10 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder-slate-400 transition-all" aria-label="Search attendees"
         />
         <span className="absolute left-3.5 top-3.5 text-slate-400 text-sm">🔍</span>
       </div>
@@ -130,33 +146,19 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
           {error}
         </div>
       )}
-      {loading && <div className="text-center py-6 text-xs text-slate-400">Searching…</div>}
+      {duplicate && <div className="mb-4"><DuplicateWarning fraudEvent={duplicate} onCancel={() => setDuplicate(null)} /></div>}
+      {loading && <div role="status" className="flex items-center justify-center gap-2 py-6 text-sm text-slate-500"><span aria-hidden="true" className="h-5 w-5 animate-spin rounded-full border-2 border-slate-300 border-t-indigo-600" />Searching…</div>}
 
       {!loading && results.length > 0 && (
-        <div className="border border-slate-100 rounded-xl overflow-hidden divide-y divide-slate-100 animate-fadeIn">
+        <div className="space-y-3 animate-fadeIn">
           {results.map((a) => (
-            <div key={a.id} className="p-4 flex items-center justify-between hover:bg-slate-50 transition-all">
-              <div>
-                <span className="font-bold text-slate-800 text-sm block">{a.attendeeName || 'Unknown attendee'}</span>
-                <span className="text-xs font-mono text-slate-400">{a.ticketId || a.qrCodeData}</span>
-              </div>
-              <div className="flex items-center gap-3">
-                <span className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider ${
-                  a.checkedInAt ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' : 'bg-slate-100 text-slate-500'
-                }`}>
-                  {a.checkedInAt ? 'Checked In' : 'Not Checked In'}
-                </span>
-                {!a.checkedInAt && (
-                  <button
-                    onClick={() => handleManualCheckIn(a)}
-                    disabled={disabled || checkingInId !== null}
-                    className="px-3 py-1 bg-indigo-50 hover:bg-indigo-600 text-indigo-600 hover:text-white font-bold text-xs rounded border border-indigo-100 transition-all cursor-pointer disabled:opacity-50"
-                  >
-                    {checkingInId === a.id ? 'Verifying…' : 'Check In'}
-                  </button>
-                )}
-              </div>
-            </div>
+            <CheckInTicketCard
+              key={a.id}
+              ticket={{ ...a, fraudHeld: Boolean(a.fraudHeld ?? a.fraud_held), tierName: a.tierName ?? a.tier_name ?? a.tier, eventTitle: a.eventTitle ?? a.event_title }}
+              onCheckIn={() => handleManualCheckIn(a)}
+              isLoading={checkingInId === a.id}
+              disabled={disabled || checkingInId !== null}
+            />
           ))}
         </div>
       )}

@@ -53,14 +53,14 @@ class PricingEndpointsTest extends TestCase
             'organizer_id' => $this->organizer->id,
             'status' => 'live',
             'start_datetime' => now()->addDays(10),
-            'end_datetime' => now()->addDays(11),
+            'end_datetime' => now()->addDays(90),
         ]);
 
         $this->draftEvent = Event::factory()->create([
             'organizer_id' => $this->organizer->id,
             'status' => 'draft',
             'start_datetime' => now()->addDays(10),
-            'end_datetime' => now()->addDays(11),
+            'end_datetime' => now()->addDays(90),
         ]);
 
         $this->tier = TicketTier::factory()->create([

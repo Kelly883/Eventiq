@@ -1,5 +1,2 @@
-export { default as QRScanner } from './QRScanner'
-export { default as TicketCard } from './TicketCard'
-export { default as SearchBar } from './SearchBar'
-export { default as OfflineIndicator } from './OfflineIndicator'
-export { default as StatusBadge } from './StatusBadge'
+// QR scanning/check-in UI lives in features/check-in (real implementation).
+export {}

@@ -28,7 +28,9 @@ const PricingWindowCard = ({
   onToggleActive,
   onDelete,
   onRestore,
+  loading = false,
 }) => {
+  if (loading) return <div role="status" aria-label="Loading pricing window" className="border border-[#E3E4E6] rounded-lg p-4 bg-[#F7F8FA] animate-pulse h-20" />;
   const status = windowStatus(win);
   const deleted = !!win.deleted_at;
   const actionClass =
@@ -46,7 +48,7 @@ const PricingWindowCard = ({
         <p className="text-xs text-[#999999] mt-1">
           Price: {formatPrice(win.price)}
           {win.quantity_limit != null
-            ? ` • Sold: ${win.quantity_sold ?? 0} / ${win.quantity_limit}`
+            ? ` • Sold: ${win.quantity_sold ?? 0} / ${win.quantity_limit} • Available: ${Math.max(0, win.quantity_limit - (win.quantity_sold ?? 0))}`
             : ` • Sold: ${win.quantity_sold ?? 0}`}
           {win.priority != null ? ` • Priority: ${win.priority}` : ''}
         </p>

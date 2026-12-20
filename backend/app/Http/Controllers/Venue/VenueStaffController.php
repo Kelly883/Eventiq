@@ -72,6 +72,7 @@ class VenueStaffController extends Controller
         $event->loadCount([
             'tickets as tickets_sold_count' => fn ($q) => $q->whereIn('status', ['valid', 'checked_in']),
             'tickets as checked_in_count' => fn ($q) => $q->where(fn ($w) => $w->where('status', 'checked_in')->orWhere('checked_in', true)),
+            'tickets as void_count' => fn ($q) => $q->whereIn('status', ['void', 'voided', 'cancelled', 'refunded']),
         ]);
 
         $tiers = $event->ticketTiers()->withoutEagerLoads()
@@ -86,6 +87,7 @@ class VenueStaffController extends Controller
         $payload['venue_address'] = $event->venue_address;
         $payload['banner_image_url'] = $event->banner_image_url;
         $payload['capacity'] = $event->capacity;
+        $payload['void_count'] = (int) ($event->void_count ?? 0);
         $payload['ticket_tiers'] = $tiers->map(fn ($t) => [
             'id' => $t->id,
             'name' => $t->name,

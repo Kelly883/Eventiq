@@ -22,18 +22,12 @@ interface SortButtonProps {
 }
 
 const SortButton: React.FC<SortButtonProps> = ({ active, direction, onClick, children }) => {
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      onClick();
-    }
-  };
-
+  // Native button click already fires on Enter/Space; a keydown
+  // handler here would sort twice per keypress.
   return (
     <button
       type="button"
       onClick={onClick}
-      onKeyDown={handleKeyDown}
       aria-label={`Sort by ${children}`}
       aria-sort={active ? (direction === 'asc' ? 'ascending' : 'descending') : 'none'}
       className="role-table__sort-btn"
@@ -74,6 +68,9 @@ const RoleTable: React.FC<RoleTableProps> = ({
   ariaLabel = 'User roles and permissions',
 }) => {
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [internalSort, setInternalSort] = useState<{ key?: string; direction: SortDirection }>({ direction: 'asc' });
+  const effectiveSortKey = sortKey ?? internalSort.key;
+  const effectiveSortDirection = sortDirection ?? internalSort.direction;
   const expandableRefs = useRef<Record<string, HTMLDivElement>>({});
   const [currentPage, setCurrentPage] = useState(0);
 
@@ -82,38 +79,43 @@ const RoleTable: React.FC<RoleTableProps> = ({
 
   const handleSort = useCallback(
     (key: string) => {
-      if (!onSort) return;
-      const direction = sortKey === key && sortDirection === 'asc' ? 'desc' : 'asc';
-      onSort(key, direction);
+      const direction = effectiveSortKey === key && effectiveSortDirection === 'asc' ? 'desc' : 'asc';
+      if (onSort) {
+        onSort(key, direction);
+      } else {
+        // PRD props do not require onSort: sort internally so the
+        // header buttons are never dead controls.
+        setInternalSort({ key, direction });
+      }
     },
-    [onSort, sortKey, sortDirection]
+    [onSort, effectiveSortKey, effectiveSortDirection]
   );
 
   const sortedUsers = useMemo(() => {
-    if (!onSort || !sortKey) return users;
+    if (!effectiveSortKey) return users;
     return [...users].sort((a, b) => {
-      const aVal = a?.[sortKey as keyof User];
-      const bVal = b?.[sortKey as keyof User];
+      const aVal = a?.[effectiveSortKey as keyof User];
+      const bVal = b?.[effectiveSortKey as keyof User];
 
-      if (sortKey === 'permission_count') {
+      if (effectiveSortKey === 'permission_count') {
         const aNum = typeof aVal === 'number' ? aVal : Number(aVal) || 0;
         const bNum = typeof bVal === 'number' ? bVal : Number(bVal) || 0;
-        return sortDirection === 'asc' ? aNum - bNum : bNum - aNum;
+        return effectiveSortDirection === 'asc' ? aNum - bNum : bNum - aNum;
       }
 
-      if (sortKey === 'created_at') {
+      if (effectiveSortKey === 'created_at') {
         const aDate = aVal ? new Date(aVal as string).getTime() : 0;
         const bDate = bVal ? new Date(bVal as string).getTime() : 0;
-        return sortDirection === 'asc' ? aDate - bDate : bDate - aDate;
+        return effectiveSortDirection === 'asc' ? aDate - bDate : bDate - aDate;
       }
 
       const aStr = String(aVal ?? '').toLowerCase();
       const bStr = String(bVal ?? '').toLowerCase();
-      if (aStr < bStr) return sortDirection === 'asc' ? -1 : 1;
-      if (aStr > bStr) return sortDirection === 'asc' ? 1 : -1;
+      if (aStr < bStr) return effectiveSortDirection === 'asc' ? -1 : 1;
+      if (aStr > bStr) return effectiveSortDirection === 'asc' ? 1 : -1;
       return 0;
     });
-  }, [users, sortKey, sortDirection, onSort]);
+  }, [users, effectiveSortKey, effectiveSortDirection]);
 
   const totalPages = Math.max(1, Math.ceil(sortedUsers.length / pageSize));
   const safePage = Math.min(currentPage, totalPages - 1);
@@ -135,16 +137,6 @@ const RoleTable: React.FC<RoleTableProps> = ({
   const handleToggleExpand = useCallback((userId: string) => {
     setExpandedId((prev) => (prev === userId ? null : userId));
   }, []);
-
-  const handleExpandKeyDown = useCallback(
-    (e: React.KeyboardEvent, userId: string) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        handleToggleExpand(userId);
-      }
-    },
-    [handleToggleExpand]
-  );
 
   useEffect(() => {
     if (expandedId && expandableRefs.current[expandedId]) {
@@ -203,8 +195,8 @@ const RoleTable: React.FC<RoleTableProps> = ({
             </th>
             <th className="role-table__th" scope="col">
               <SortButton
-                active={sortKey === 'email'}
-                direction={sortDirection || 'asc'}
+                active={effectiveSortKey === 'email'}
+                direction={effectiveSortDirection || 'asc'}
                 onClick={() => handleSort('email')}
               >
                 Email
@@ -212,8 +204,8 @@ const RoleTable: React.FC<RoleTableProps> = ({
             </th>
             <th className="role-table__th" scope="col">
               <SortButton
-                active={sortKey === 'name'}
-                direction={sortDirection || 'asc'}
+                active={effectiveSortKey === 'name'}
+                direction={effectiveSortDirection || 'asc'}
                 onClick={() => handleSort('name')}
               >
                 Name
@@ -221,8 +213,8 @@ const RoleTable: React.FC<RoleTableProps> = ({
             </th>
             <th className="role-table__th" scope="col">
               <SortButton
-                active={sortKey === 'role'}
-                direction={sortDirection || 'asc'}
+                active={effectiveSortKey === 'role'}
+                direction={effectiveSortDirection || 'asc'}
                 onClick={() => handleSort('role')}
               >
                 Role
@@ -230,8 +222,8 @@ const RoleTable: React.FC<RoleTableProps> = ({
             </th>
             <th className="role-table__th" scope="col">
               <SortButton
-                active={sortKey === 'permission_count'}
-                direction={sortDirection || 'asc'}
+                active={effectiveSortKey === 'permission_count'}
+                direction={effectiveSortDirection || 'asc'}
                 onClick={() => handleSort('permission_count')}
               >
                 Permissions
@@ -239,8 +231,8 @@ const RoleTable: React.FC<RoleTableProps> = ({
             </th>
             <th className="role-table__th" scope="col">
               <SortButton
-                active={sortKey === 'created_at'}
-                direction={sortDirection || 'asc'}
+                active={effectiveSortKey === 'created_at'}
+                direction={effectiveSortDirection || 'asc'}
                 onClick={() => handleSort('created_at')}
               >
                 Created
@@ -292,7 +284,6 @@ const RoleTable: React.FC<RoleTableProps> = ({
         <button
           type="button"
           onClick={() => handleToggleExpand(user.id)}
-          onKeyDown={(e) => handleExpandKeyDown(e, user.id)}
           aria-expanded={isExpanded}
           aria-controls={`expand-${user.id}`}
           aria-label={isExpanded ? `Collapse ${user.email}` : `Expand ${user.email}`}

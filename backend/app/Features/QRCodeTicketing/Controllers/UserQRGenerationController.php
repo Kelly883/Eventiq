@@ -50,6 +50,15 @@ class UserQRGenerationController extends Controller
             ], 429);
         }
 
+        // Fraud-held QR is withheld everywhere (MyTickets/delivery
+        // null it out); generation must not hand it back either.
+        if ($ticket->fraudHeld()) {
+            return response()->json([
+                'message' => 'QR code withheld while this ticket is under fraud investigation.',
+                'reason' => 'fraud_flagged',
+            ], 403);
+        }
+
         // Check if ticket is valid
         if (!in_array($ticket->status, ['valid', 'checked_in'], true)) {
             return response()->json([

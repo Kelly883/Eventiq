@@ -108,7 +108,9 @@ class AdminEndpointGapsTest extends TestCase
 
         // Superadmin + confirm + reason succeeds and is audited.
         $this->as($this->superAdmin)->postJson('/api/admin/permissions/update', $payload)->assertOk();
-        $this->assertTrue($target->fresh()->permissions->contains('name', 'payments.refund'));
+        // users.permissions JSON column shadows the relation property
+        // when not eager-loaded, so query the relation explicitly.
+        $this->assertTrue($target->fresh()->permissions()->where('name', 'payments.refund')->exists());
         $this->assertDatabaseHas('audit_logs', ['action' => 'permission_granted', 'target_id' => $target->id]);
 
         // Duplicate permission IDs are deduped, not a misleading 404.
@@ -181,13 +183,13 @@ class AdminEndpointGapsTest extends TestCase
             'requester_id' => $this->superAdmin->id,
             'status' => AdminRoleRequest::STATUS_PENDING,
         ]);
-        // Point the request at a nonexistent user (FK cascade would
-        // otherwise delete the request with the user).
-        \Illuminate\Support\Facades\Schema::disableForeignKeyConstraints();
-        \Illuminate\Support\Facades\DB::table('admin_role_requests')
-            ->where('id', $req2->id)
-            ->update(['target_user_id' => (string) \Illuminate\Support\Str::uuid()]);
-        \Illuminate\Support\Facades\Schema::enableForeignKeyConstraints();
+        // Deleting the target cascades the request (FK onDelete cascade),
+        // so approving afterwards must be a clean 404, never a 500.
+        // (disableForeignKeyConstraints cannot simulate an orphan here:
+        // SQLite PRAGMA foreign_keys is a no-op inside the test
+        // transaction, and PG constraints are not deferrable.)
+        $ghost->forceDelete();
+        $this->assertDatabaseMissing('admin_role_requests', ['id' => $req2->id]);
         $this->as($second)->postJson("/api/admin/roles/requests/{$req2->id}/approve")->assertNotFound();
     }
 }

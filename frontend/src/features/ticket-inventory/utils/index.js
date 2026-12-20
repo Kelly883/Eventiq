@@ -1,1 +1,1 @@
-export { formatUtilizationPercentage, calculateLowStock } from './inventoryUtils';
+export { formatUtilizationPercentage, calculateLowStock, formatQuantityDelta } from './inventoryUtils';

@@ -27,8 +27,9 @@ Route::middleware('bearer')->group(function () {
     Route::get('/cart', [CartController::class, 'index']);
     Route::put('/cart', [CartController::class, 'update']);
     Route::post('/checkout/create-payment-intent', [CheckoutController::class, 'createPaymentIntent'])->middleware('throttle:checkout-create');
-        Route::get('/orders/{orderId}', [OrderController::class, 'show']);
-    Route::get('/my-tickets', [MyTicketsController::class, 'index']);
+    Route::get('/orders/{orderId}', [OrderController::class, 'show']);
+    // GET /my-tickets is registered once in routes/api.php with
+    // throttle:my-tickets (a duplicate here was dead/shadowed).
 
     // PRD: checkout_endpoint_get_tickets / delivery_endpoint_ticket_status /
     // delivery_endpoint_resend_ticket. Note /orders/{orderId}/tickets (the PRD

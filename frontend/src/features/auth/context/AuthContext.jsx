@@ -540,7 +540,10 @@ export const AuthProvider = ({ children }) => {
   // only — no email, no password_confirmation. The page already checks the
   // confirmation matches before calling this; extra positional args are
   // accepted for caller compatibility and intentionally not sent.
-  const resetPassword = useCallback(async (token, _email, password) => {
+  // Accepts both (token, newPassword) (PRD step 110) and the legacy
+  // (token, email, password) caller shape; email is never sent.
+  const resetPassword = useCallback(async (token, emailOrPassword, maybePassword) => {
+    const password = maybePassword ?? emailOrPassword;
     await refreshCsrf();
     await api.post('/auth/reset-password', {
       token,

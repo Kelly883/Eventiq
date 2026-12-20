@@ -43,6 +43,10 @@ class PricingWindowCheckoutTest extends TestCase
         $this->event = Event::factory()->create([
             'organizer_id' => $organizer->id,
             'status' => 'published',
+            // Pricing windows must end by the event end (PRD step 141);
+            // keep the fixture event comfortably after test windows.
+            'start_datetime' => now()->addDays(20),
+            'end_datetime' => now()->addDays(21),
         ]);
         $this->tier = TicketTier::factory()->create([
             'event_id' => $this->event->id,

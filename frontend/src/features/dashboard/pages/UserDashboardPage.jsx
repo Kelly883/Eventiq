@@ -6,10 +6,11 @@ import { useAuthContext } from '../../auth/context/AuthContext';
 import { getUserRoles } from '../../../lib/authRoles';
 import { api } from '../../../lib/api';
 import DashboardHeader from '../components/dashboard/DashboardHeader';
-import DashboardStats from '../components/dashboard/DashboardStats';
 import QuickActions from '../components/dashboard/QuickActions';
 import UpcomingEvents from '../components/dashboard/UpcomingEvents';
-import RecentTickets from '../components/dashboard/RecentTickets';
+import SummaryCards from '../components/SummaryCards';
+import ActivityFeed from '../components/ActivityFeed';
+import RecommendationsCarousel from '../components/RecommendationsCarousel';
 import GettingStarted from '../components/dashboard/GettingStarted';
 import Icon from '../components/dashboard/Icon';
 import '../dashboard.css';
@@ -51,12 +52,24 @@ export function normalizeOverview(raw) {
     upcomingTickets: data.upcomingTickets ?? data.upcoming_tickets ?? upcomingEvents.length,
     pastTickets: data.pastTickets ?? data.past_tickets ?? 0,
     checkedIn: data.checkedIn ?? data.checked_in ?? 0,
+    upcomingEventsCount: data.upcomingEventsCount ?? data.upcoming_events_count ?? upcomingEvents.length,
+    pastEventsCount: data.pastEventsCount ?? data.past_events_count ?? (data.pastTickets ?? data.past_tickets ?? 0),
+    totalSpent: data.totalSpent ?? data.total_spent ?? 0,
+    currency: data.currency ?? 'NGN',
+    recommendations: (Array.isArray(data.recommendations) ? data.recommendations : []).map((e) => ({
+      id: e.id, title: e.title ?? e.name ?? 'Event',
+      startDatetime: e.start_datetime ?? e.starts_at ?? null,
+      venue: e.venue_name ?? e.venue ?? null, image: e.image ?? e.banner_image_url ?? null,
+    })),
     upcomingEvents,
     recentTickets: recent.map((ticket) => ({
       id: ticket.id,
       eventTitle: ticket.event_name ?? ticket.event?.title ?? 'Event',
       eventDate: ticket.event?.start_datetime ?? ticket.purchased_at ?? null,
       status: ticket.status ?? 'confirmed',
+      tierName: ticket.tier_name ?? ticket.tierName ?? null,
+      purchasedAt: ticket.purchased_at ?? ticket.created_at ?? null,
+      deliveryStatus: ticket.delivery_status ?? ticket.deliveryStatus ?? null,
       reference: ticket.ticket_id ?? ticket.reference ?? ticket.id,
     })),
   };
@@ -205,21 +218,12 @@ const UserDashboardPage = () => {
             </div>
           )}
 
-          <DashboardStats
-            stats={[
-              {
-                label: t('dashboard.upcomingEvents', { defaultValue: 'Upcoming Events' }),
-                value: String(overview?.upcomingTickets ?? 0),
-                icon: 'calendar',
-              },
-              {
-                label: t('nav.tickets', { defaultValue: 'Tickets' }),
-                value: String(overview?.totalTickets ?? 0),
-                icon: 'ticket',
-              },
-              { label: 'Past Events', value: String(overview?.pastTickets ?? 0), icon: 'browse' },
-              { label: 'Checked In', value: String(overview?.checkedIn ?? 0), icon: 'check-circle' },
-            ]}
+          <SummaryCards
+            totalTickets={overview?.totalTickets ?? 0}
+            upcomingEventsCount={overview?.upcomingEventsCount ?? 0}
+            pastEventsCount={overview?.pastEventsCount ?? 0}
+            totalSpent={overview?.totalSpent ?? 0}
+            currency={overview?.currency ?? 'NGN'}
             loading={overviewQuery.isLoading}
           />
 
@@ -230,10 +234,8 @@ const UserDashboardPage = () => {
             loading={overviewQuery.isLoading}
           />
 
-          <RecentTickets
-            tickets={overview?.recentTickets ?? []}
-            loading={overviewQuery.isLoading}
-          />
+          <ActivityFeed items={overview?.recentTickets ?? []} loading={overviewQuery.isLoading} />
+          <RecommendationsCarousel events={overview?.recommendations ?? []} loading={overviewQuery.isLoading} />
 
           {showGettingStarted && !hasTickets && !overviewQuery.isLoading && (
             <GettingStarted

@@ -7,7 +7,8 @@ import { getAdminRefund, refundApiError, validateAdminRefundFilters } from '../s
 import { formatRefundReason } from '../utils/statusFormatter';
 import RefundStatusBadge from '../components/RefundStatusBadge';
 import RefundFilterBar from '../components/RefundFilterBar';
-import RefundTable from '../components/RefundTable';
+import AdminRefundTable from '../components/AdminRefundTable';
+import AdminMetricCard from '../components/AdminMetricCard';
 import { ConfirmDialog } from '../../admin/components/common/ConfirmDialog';
 import { PaginationControls } from '../../admin/components/common/PaginationControls';
 import { useUrlListState } from '../../admin/hooks/useUrlListState';
@@ -22,6 +23,11 @@ const AdminRefundDashboardPage = () => {
     status: '',
     eventId: '',
     search: '',
+    reason: '',
+    dateFrom: '',
+    dateTo: '',
+    amountMin: '',
+    amountMax: '',
   });
   const [selected, setSelected] = useState(null);
   const filterErrors = validateAdminRefundFilters(filters);
@@ -35,6 +41,11 @@ const AdminRefundDashboardPage = () => {
     status: filters.status,
     eventId: filters.eventId,
     search: filters.search,
+    reason: filters.reason,
+    dateFrom: filters.dateFrom,
+    dateTo: filters.dateTo,
+    amountMin: filters.amountMin,
+    amountMax: filters.amountMax,
     page: filters.page,
     perPage: filters.perPage,
     enabled: isAdmin && !authLoading && filtersValid,
@@ -138,22 +149,10 @@ const AdminRefundDashboardPage = () => {
       </header>
 
       <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
-        <div className="rounded-lg border border-slate-200 p-4">
-          <p className="text-sm text-slate-500">Pending (this page)</p>
-          <p className="text-2xl font-bold text-indigo-600">{metrics.pending}</p>
-        </div>
-        <div className="rounded-lg border border-slate-200 p-4">
-          <p className="text-sm text-slate-500">Pending amount (this page)</p>
-          <p className="text-2xl font-bold text-indigo-600">{metrics.currency} {metrics.pendingAmount.toLocaleString()}</p>
-        </div>
-        <div className="rounded-lg border border-slate-200 p-4">
-          <p className="text-sm text-slate-500">Failed (this page)</p>
-          <p className="text-2xl font-bold text-rose-600">{metrics.failed}</p>
-        </div>
-        <div className="rounded-lg border border-slate-200 p-4">
-          <p className="text-sm text-slate-500">Total matching</p>
-          <p className="text-2xl font-bold">{meta?.total ?? refunds.length}</p>
-        </div>
+        <AdminMetricCard name="Pending (this page)" value={metrics.pending} trend={metrics.pending ? 'up' : 'neutral'} />
+        <AdminMetricCard name="Pending amount (this page)" value={`${metrics.currency} ${metrics.pendingAmount.toLocaleString()}`} />
+        <AdminMetricCard name="Failed (this page)" value={metrics.failed} trend={metrics.failed ? 'down' : 'neutral'} />
+        <AdminMetricCard name="Total matching" value={meta?.total ?? refunds.length} />
       </div>
 
       <RefundFilterBar
@@ -197,7 +196,7 @@ const AdminRefundDashboardPage = () => {
               Couldn't refresh refunds ({error}). Showing the last loaded page.
             </div>
           )}
-          <RefundTable
+          <AdminRefundTable
             refunds={refunds}
             actingId={actingId}
             onView={viewRefund}

@@ -32,6 +32,7 @@ class AuthServiceProvider extends ServiceProvider
         Permission::class => PermissionPolicy::class,
         EmailTemplate::class => EmailTemplatePolicy::class,
         \App\Features\PushNotifications\Models\PushNotificationTemplate::class => \App\Features\PushNotifications\Policies\PushTemplatePolicy::class,
+        \App\Features\PushNotifications\Models\PushNotificationDevice::class => \App\Features\PushNotifications\Policies\PushNotificationDevicePolicy::class,
         \App\Features\Payouts\Models\Payout::class => \App\Features\Payouts\Policies\PayoutPolicy::class,
         OrganizerProfile::class => OrganizerProfilePolicy::class,
         \App\Models\Organizer::class => \App\Features\OrganizerProfile\Policies\OrganizerProfilePolicy::class,
@@ -41,6 +42,7 @@ class AuthServiceProvider extends ServiceProvider
         PricingWindow::class => PricingWindowPolicy::class,
         \App\Features\Checkout\Models\Ticket::class => \App\Features\Tickets\Policies\TicketPolicy::class,
         RefundRequest::class => RefundRequestPolicy::class,
+        \App\Features\Inventory\Models\TicketInventory::class => \App\Features\Inventory\Policies\TicketInventoryPolicy::class,
     ];
 
     public function register(): void

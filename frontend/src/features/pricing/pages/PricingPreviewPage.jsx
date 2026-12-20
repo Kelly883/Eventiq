@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import Skeleton from '../../../components/Skeleton';
 import { usePricingPreview } from '../hooks/usePricingPreview';
+import PricingPreviewTimeline from '../components/PricingPreviewTimeline';
 import {
   PRICE_SOURCE_LABELS,
   effectiveTierPrice,
@@ -209,6 +210,12 @@ const PricingPreviewPage = () => {
                     Buyers will see early-bird or base tier prices.
                   </p>
                 </div>
+              ) : tiers.length > 0 ? (
+                <div className="space-y-4">
+                  {tiers.map((tier) => (
+                    <PricingPreviewTimeline key={tier.id} tier={tier} windows={windows} />
+                  ))}
+                </div>
               ) : (
                 <div className="space-y-3">
                   {windows.map((win) => {
@@ -219,9 +226,7 @@ const PricingPreviewPage = () => {
                           <p className="text-sm font-semibold text-[#333333]">
                             {win.window_name || `Window #${win.id}`}
                           </p>
-                          <span
-                            className={`text-xs px-2 py-1 rounded border ${STATUS_STYLES[status.key] || STATUS_STYLES.unknown}`}
-                          >
+                          <span className={`text-xs px-2 py-1 rounded border ${STATUS_STYLES[status.key] || STATUS_STYLES.unknown}`}>
                             {status.label}
                           </span>
                         </div>
@@ -233,7 +238,6 @@ const PricingPreviewPage = () => {
                           {win.quantity_limit != null
                             ? ` • Sold: ${win.quantity_sold ?? 0} / ${win.quantity_limit}`
                             : ` • Sold: ${win.quantity_sold ?? 0}`}
-                          {win.priority != null ? ` • Priority: ${win.priority}` : ''}
                         </p>
                       </div>
                     );

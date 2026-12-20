@@ -69,10 +69,10 @@ describe('EventCard', () => {
     expect(screen.getByText('Lagos Jazz Night')).toBeInTheDocument()
     // Venue renders in both the image overlay and the card body
     expect(screen.getAllByText('Eko Convention Centre')).toHaveLength(2)
-    expect(screen.getByText('2026-12-01')).toBeInTheDocument()
+    expect(screen.getByText(/Dec 1, 2026/)).toBeInTheDocument()
     expect(screen.getByText('₦5,000.00')).toBeInTheDocument()
-    // 160/200 available: no low/sold-out indicator
-    expect(screen.queryByText(/tickets remaining/i)).not.toBeInTheDocument()
+    // 160/200 available: green availability badge (PRD step 171)
+    expect(screen.getByText('160 tickets left')).toBeInTheDocument()
     expect(screen.queryByText('Sold Out')).not.toBeInTheDocument()
   })
 
@@ -120,7 +120,7 @@ describe('EventCard', () => {
     render(<EventCard event={publicEvent} />)
 
     expect(screen.getAllByText('Freedom Park')).toHaveLength(2)
-    expect(screen.getByText('2026-12-05')).toBeInTheDocument()
+    expect(screen.getByText(/Dec 5, 2026/)).toBeInTheDocument()
     expect(screen.getByText('₦7,500.00')).toBeInTheDocument()
     expect(screen.getByAltText('Public Jazz Night')).toHaveAttribute(
       'src',
@@ -177,7 +177,7 @@ describe('EventCard', () => {
     noVenue.unmount()
 
     const low = render(<EventCard event={withTier(10)} />)
-    expect(screen.getByText('10 tickets remaining')).toBeInTheDocument()
+    expect(screen.getByText('10 tickets left - limited')).toBeInTheDocument()
     low.unmount()
 
     render(<EventCard event={withTier(0)} />)

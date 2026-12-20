@@ -58,7 +58,7 @@ class CheckInController extends Controller
         $status = $request->query('status');
         $search = $request->query('search');
 
-        $query = CheckInTicket::query()->with(['event', 'user', 'fraudEvents']);
+        $query = CheckInTicket::query()->with(['event', 'user', 'fraudEvents', 'ticketTier', 'order.fraudEvents']);
         $query = $this->scopeToAccessibleEvents($query, $request->user());
 
         if ($eventId) {
@@ -268,6 +268,8 @@ class CheckInController extends Controller
 
         $total = (clone $query)->count();
         $checkedIn = (clone $query)->where('status', 'checked_in')->count();
+        $void = (clone $query)->whereIn('status', ['void', 'voided', 'cancelled', 'refunded'])->count();
+        $capacity = $eventId ? (int) (\App\Models\Event::whereKey($eventId)->value('capacity') ?? $total) : $total;
         $remaining = max(0, $total - $checkedIn);
         $rate = $total > 0 ? round(($checkedIn / $total) * 100, 1) : 0;
 
@@ -275,8 +277,13 @@ class CheckInController extends Controller
             'success' => true,
             'data' => [
                 'total' => $total,
+                'totalCapacity' => $capacity,
                 'checked_in' => $checkedIn,
+                'totalCheckedIn' => $checkedIn,
                 'remaining' => $remaining,
+                'totalRemaining' => $remaining,
+                'void' => $void,
+                'totalVoid' => $void,
                 'rate' => $rate,
             ],
         ]);

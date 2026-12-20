@@ -19,11 +19,14 @@ const AvailabilityIndicator = ({
   ticketsRemaining?: number;
 }) => {
   const color = AVAILABILITY_COLORS[availability] ?? AVAILABILITY_COLORS.available;
+  const remainingText = ticketsRemaining != null
+    ? `${ticketsRemaining} ticket${ticketsRemaining === 1 ? '' : 's'} remaining`
+    : null;
   const label =
     availability === 'available'
-      ? `${ticketsRemaining ?? 0} tickets remaining`
+      ? remainingText ?? 'Tickets available'
       : availability === 'low_stock' || availability === 'low'
-        ? `${ticketsRemaining ?? 'few'} tickets remaining`
+        ? remainingText ?? 'Few tickets remaining'
         : availability === 'unavailable'
           ? 'Tickets unavailable'
           : 'Sold Out';

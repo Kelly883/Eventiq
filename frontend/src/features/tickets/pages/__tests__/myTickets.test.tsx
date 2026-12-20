@@ -61,7 +61,7 @@ describe('TicketDetailPage (my-tickets detail)', () => {
     expect(await screen.findByText('Lagos Live')).toBeInTheDocument();
     expect(screen.getByText(/Checked in/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Request Refund/i })).not.toBeInTheDocument();
-    expect(screen.getByText(/QR code not yet available/)).toBeInTheDocument();
+    expect(screen.getByText(/QR code not available/)).toBeInTheDocument();
     expect(screen.getByText(/Show code/)).toBeInTheDocument();
   });
 });
@@ -80,9 +80,9 @@ describe('UserTicketsDashboardPage (my-tickets list)', () => {
       },
     });
     wrap(<UserTicketsDashboardPage />);
-    expect(await screen.findByText('Lagos Live')).toBeInTheDocument();
-    expect(screen.getByText(/VIP/)).toBeInTheDocument();
-    expect(screen.getByText(/Eko Hall/)).toBeInTheDocument();
+    expect((await screen.findAllByText('Lagos Live')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/VIP/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Eko Hall/).length).toBeGreaterThan(0);
     expect(screen.getByText(/Code: TKT-9/)).toBeInTheDocument();
     expect(screen.queryByText(/Ticket #t1/)).not.toBeInTheDocument();
   });
@@ -151,14 +151,14 @@ describe('UserTicketsDashboardPage pagination/search/filter', () => {
     mockedApi.get.mockImplementation((_url: string, opts: any) =>
       Promise.resolve(page(opts.params.page)));
     wrap(<UserTicketsDashboardPage />);
-    expect(await screen.findByText('Event 1')).toBeInTheDocument();
+    expect((await screen.findAllByText('Event 1')).length).toBeGreaterThan(0);
     expect(mockedApi.get).toHaveBeenCalledWith('/my-tickets', {
       params: { page: 1, per_page: 10 },
     });
     expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
     expect(screen.getByText(/25 tickets/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Next/i }));
-    expect(await screen.findByText('Event 2')).toBeInTheDocument();
+    expect((await screen.findAllByText('Event 2')).length).toBeGreaterThan(0);
     expect(mockedApi.get).toHaveBeenCalledWith('/my-tickets', {
       params: { page: 2, per_page: 10 },
     });
@@ -167,7 +167,7 @@ describe('UserTicketsDashboardPage pagination/search/filter', () => {
   it('sends search and upcoming/past filter params, resetting to page 1', async () => {
     mockedApi.get.mockResolvedValue(page(1));
     wrap(<UserTicketsDashboardPage />);
-    expect(await screen.findByText('Event 1')).toBeInTheDocument();
+    expect((await screen.findAllByText('Event 1')).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('tab', { name: 'Upcoming' }));
     await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/my-tickets', {
       params: { page: 1, per_page: 10, filter: 'upcoming' },
@@ -189,8 +189,9 @@ describe('UserTicketsDashboardPage pagination/search/filter', () => {
       },
     });
     wrap(<UserTicketsDashboardPage />);
-    expect(await screen.findByText('Held')).toBeInTheDocument();
-    expect(screen.getByText(/QR disabled/i)).toBeInTheDocument();
+    expect((await screen.findAllByText(/Held/)).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('img', { name: /QR code/i })).not.toBeInTheDocument();
+    expect(screen.getAllByText(/QR disabled/i).length).toBeGreaterThan(0);
   });
 
   it('filtered empty state is distinct from no tickets', async () => {

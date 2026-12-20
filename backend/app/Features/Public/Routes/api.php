@@ -25,3 +25,18 @@ Route::middleware('throttle:discovery')->prefix('public')->group(function () {
     Route::get('/events/{event}/analytics', [EventController::class, 'analytics'])->whereNumber('event');
     Route::get('/events/{event}/availability', [EventController::class, 'availability'])->whereNumber('event');
 });
+
+// PRD step 145 literal paths, aliasing the same controller/actions as
+// /api/public/events* above (identical visibility, validation and
+// 30/min-per-IP discovery throttle). Literal segments are registered
+// before {event}; whereNumber keeps /events/public/calendar* (step
+// 146, registered later) reachable.
+Route::middleware('throttle:discovery')->prefix('events/public')->group(function () {
+    Route::get('/list', [EventController::class, 'index']);
+    Route::get('/search', [EventController::class, 'search']);
+    Route::get('/filters', [EventController::class, 'filters']);
+    Route::get('/category/{category}', [EventController::class, 'byCategory']);
+    Route::get('/{event}', [EventController::class, 'show'])->whereNumber('event');
+    Route::get('/{event}/pricing', [EventController::class, 'pricing'])->whereNumber('event');
+    Route::get('/{event}/related', [EventController::class, 'related'])->whereNumber('event');
+});

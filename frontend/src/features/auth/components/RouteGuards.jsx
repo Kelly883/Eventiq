@@ -44,7 +44,9 @@ export const ProtectedRoute = ({ children, requiredRole = null, requiredRoles = 
         ? 'Sign in to view your tickets'
         : path.startsWith('/admin')
           ? 'Sign in to access admin'
-          : 'Sign in to continue';
+          : path.startsWith('/settings')
+            ? 'Sign in to customize your preferences'
+            : 'Sign in to continue';
     const toastTitle = unauthenticatedToast ? destinationTitle : 'Session Expired';
     const toastDescription = unauthenticatedToast ? '' : 'Your session has expired. Please log in again.';
     return (
@@ -99,6 +101,25 @@ export const ProtectedRoute = ({ children, requiredRole = null, requiredRoles = 
 
   if (requiredRole === 'admin' && !checkAdminAccess()) {
     if (deniedPage) return deniedPage;
+    // PRD step 111: non-admins heading for role management land on their
+    // own permissions page (where they can request elevation), not a
+    // dead-end denied page.
+    if (location.pathname === '/admin/roles') {
+      return (
+        <ToastRedirect
+          to="/settings/permissions"
+          state={{
+            deniedByRole: 'admin',
+            attemptedPath: location.pathname,
+            message: 'Access Denied — only admins can manage roles',
+            messageType: 'warning',
+          }}
+          title="Access Denied"
+          description="Only admins can manage roles."
+          type="warning"
+        />
+      );
+    }
     return (
       <ToastRedirect
         to="/access-denied"

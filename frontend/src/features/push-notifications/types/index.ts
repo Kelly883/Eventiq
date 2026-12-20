@@ -1,19 +1,21 @@
 export type PushNotificationPermissionStatus = 'granted' | 'denied' | 'default';
 
+/**
+ * Mirrors PushNotificationDeviceResource: the raw token/hash/secret
+ * are never serialized by the backend, so they are not in this type.
+ */
 export interface PushNotificationDevice {
   readonly id: string;
-  readonly userId: string;
-  readonly token: string;
-  readonly provider: string;
-  readonly deviceType: string;
+  readonly provider: string | null;
+  readonly deviceType: string | null;
+  readonly offlineEnabled: boolean;
+  readonly lastSyncAt: string | null;
   readonly deviceName: string | null;
   readonly model: string | null;
   readonly appVersion: string | null;
   readonly osVersion: string | null;
   readonly locale: string | null;
   readonly timezone: string | null;
-  readonly lastError: string | null;
-  readonly errorCount: number;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -26,11 +28,11 @@ export interface PushNotificationTemplate {
   readonly body: string;
   readonly variables: string[];
   readonly isActive: boolean;
-  readonly priority: number;
-  readonly badge: number;
-  readonly sound: string;
-  readonly clickAction: string;
-  readonly collapseKey: string;
+  readonly priority: number | null;
+  readonly badge: number | null;
+  readonly sound: string | null;
+  readonly clickAction: string | null;
+  readonly collapseKey: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }

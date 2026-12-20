@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import PaymentPageHeader from '../components/PaymentPageHeader';
+import GatewayConnectStatusDisplay from '../components/GatewayConnectStatusDisplay';
 import { useOrganizerPayoutSettings } from '../hooks/useOrganizerPayoutSettings';
 import { showToast } from '../../../lib/api';
 
@@ -23,34 +24,6 @@ const GATEWAY_DEFS = {
     connectedAtKey: 'flutterwaveConnectedAt',
   },
 };
-
-const STATUS_META = {
-  enabled: {
-    label: 'Connected & active',
-    tone: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-    helper: 'Your subaccount is active. Payments are split to your payouts whenever supported.',
-  },
-  pending: {
-    label: 'Pending verification',
-    tone: 'bg-amber-50 text-amber-700 ring-amber-200',
-    helper: 'Setup is in progress with the gateway. Check back after verification completes.',
-  },
-  disabled: {
-    label: 'Disabled',
-    tone: 'bg-rose-50 text-rose-700 ring-rose-200',
-    helper: 'Payments to this subaccount are paused. Contact Eventiq support to re-enable.',
-  },
-  not_connected: {
-    label: 'Not connected',
-    tone: 'bg-slate-100 text-slate-600 ring-slate-200',
-    helper:
-      'No gateway subaccount is configured yet, so ticket payments are not split to you automatically. ' +
-      'Subaccounts are set up by Eventiq during organizer onboarding — there is no self-serve connect flow yet. ' +
-      'Email support@eventiq.com to request onboarding. You can still add the bank account payouts are sent to below.',
-  },
-};
-
-const statusMeta = (status) => STATUS_META[status] ?? STATUS_META.not_connected;
 
 // The API only ever returns account_number_last4.
 const maskLast4 = (last4) => (last4 ? `••••••${last4}` : '—');
@@ -262,58 +235,23 @@ export default function OrganizerPaymentSettingsPage() {
               {Object.entries(GATEWAY_DEFS).map(([gateway, def]) => {
                 const rawStatus = settings?.[def.statusKey] ?? null;
                 const normalizedStatus = rawStatus === 'enabled' ? 'enabled' : rawStatus || 'not_connected';
-                const meta = statusMeta(normalizedStatus);
                 const businessName = settings?.[def.businessNameKey];
                 const subaccountCode = settings?.[def.subaccountCodeKey];
                 const recipientCode = settings?.[def.recipientCodeKey];
                 const connectedAt = settings?.[def.connectedAtKey];
 
                 return (
-                  <div key={gateway} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${def.badge}`}
-                      >
-                        {def.name}
-                      </span>
-                      <span
-                        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${meta.tone}`}
-                      >
-                        {meta.label}
-                      </span>
-                    </div>
-
-                    <dl className="mt-4 space-y-2 text-sm">
-                      <div className="flex items-center justify-between gap-3">
-                        <dt className="text-slate-500">Business name</dt>
-                        <dd className="font-semibold text-slate-900">{businessName || '—'}</dd>
-                      </div>
-                      <div className="flex items-center justify-between gap-3">
-                        <dt className="text-slate-500">Subaccount</dt>
-                        <dd className="font-mono text-xs text-slate-700">{subaccountCode || '—'}</dd>
-                      </div>
-                      {recipientCode && def.recipientCodeKey === 'paystackRecipientCode' && (
-                        <div className="flex items-center justify-between gap-3">
-                          <dt className="text-slate-500">Recipient</dt>
-                          <dd className="font-mono text-xs text-slate-700">{recipientCode}</dd>
-                        </div>
-                      )}
-                      {recipientCode && def.recipientCodeKey === 'flutterwaveBusinessReference' && (
-                        <div className="flex items-center justify-between gap-3">
-                          <dt className="text-slate-500">Reference</dt>
-                          <dd className="font-mono text-xs text-slate-700">{recipientCode}</dd>
-                        </div>
-                      )}
-                      {connectedAt && (
-                        <div className="flex items-center justify-between gap-3">
-                          <dt className="text-slate-500">Connected at</dt>
-                          <dd className="text-slate-700">{new Date(connectedAt).toLocaleDateString()}</dd>
-                        </div>
-                      )}
-                    </dl>
-
-                    <p className="mt-4 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">{meta.helper}</p>
-                  </div>
+                  <GatewayConnectStatusDisplay
+                    key={gateway}
+                    gatewayName={def.name}
+                    badgeClass={def.badge}
+                    status={normalizedStatus}
+                    businessName={businessName}
+                    subaccountCode={subaccountCode}
+                    recipientCode={recipientCode}
+                    recipientLabel={def.recipientCodeKey === 'flutterwaveBusinessReference' ? 'Reference' : 'Recipient'}
+                    connectedAt={connectedAt}
+                  />
                 );
               })}
             </div>

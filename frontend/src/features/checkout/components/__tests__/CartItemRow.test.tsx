@@ -161,7 +161,7 @@ describe('CartItemRow', () => {
     
     // The quantity display has aria-live="polite" and id="cart-item-quantity"
     const quantityDisplay = screen.getByRole('status');
-    expect(quantityDisplay).toHaveAttribute('id', 'cart-item-quantity');
+    expect(quantityDisplay.id).toMatch(/^cart-item-quantity-/);
     expect(quantityDisplay).toHaveAttribute('aria-live', 'polite');
   });
 

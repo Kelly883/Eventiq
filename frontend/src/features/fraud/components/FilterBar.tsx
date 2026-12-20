@@ -19,7 +19,7 @@ interface FilterBarProps {
  * risk level, exactly the filters the backend contract accepts.
  */
 const FilterBar: React.FC<FilterBarProps> = ({ filters, onFilterChange }) => {
-  const hasActiveFilters = Boolean(filters.search || filters.status || filters.risk_level);
+  const hasActiveFilters = Boolean(filters.search || filters.status || filters.risk_level || filters.start_date || filters.end_date || filters.gateway);
   const selectClass =
     'w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500';
 
@@ -91,6 +91,28 @@ const FilterBar: React.FC<FilterBarProps> = ({ filters, onFilterChange }) => {
               </option>
             ))}
           </select>
+        </div>
+        <div>
+          <label htmlFor="fraud-gateway" className="block text-sm font-medium text-slate-600 mb-1">Payment method</label>
+          <select id="fraud-gateway" className={selectClass} value={filters.gateway ?? ''}
+            onChange={(e) => onFilterChange({ ...filters, gateway: e.target.value || undefined })}
+            aria-label="Filter by payment gateway">
+            <option value="">All gateways</option>
+            <option value="paystack">Paystack</option>
+            <option value="flutterwave">Flutterwave</option>
+          </select>
+        </div>
+        <div>
+          <label htmlFor="fraud-start-date" className="block text-sm font-medium text-slate-600 mb-1">From date</label>
+          <input id="fraud-start-date" type="date" className={selectClass} value={filters.start_date ?? ''}
+            max={filters.end_date || undefined}
+            onChange={(e) => onFilterChange({ ...filters, start_date: e.target.value || undefined })} />
+        </div>
+        <div>
+          <label htmlFor="fraud-end-date" className="block text-sm font-medium text-slate-600 mb-1">To date</label>
+          <input id="fraud-end-date" type="date" className={selectClass} value={filters.end_date ?? ''}
+            min={filters.start_date || undefined}
+            onChange={(e) => onFilterChange({ ...filters, end_date: e.target.value || undefined })} />
         </div>
       </div>
 

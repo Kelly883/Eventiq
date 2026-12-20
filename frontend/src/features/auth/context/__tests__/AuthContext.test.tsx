@@ -143,4 +143,20 @@ describe('AuthContext organizerId + password reset contracts', () => {
       newPassword: 'brand-new-password-456',
     });
   });
+
+  it('resetPassword also accepts the PRD (token, newPassword) signature', async () => {
+    mockedApi.post.mockResolvedValue({ data: { message: 'Password reset successfully' } });
+    render(
+      <AuthProvider>
+        <Capture />
+      </AuthProvider>,
+    );
+    await act(async () => {
+      await ctx.resetPassword('reset-token-789', 'another-new-password-1');
+    });
+    expect(mockedApi.post).toHaveBeenCalledWith('/auth/reset-password', {
+      token: 'reset-token-789',
+      newPassword: 'another-new-password-1',
+    });
+  });
 });

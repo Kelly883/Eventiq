@@ -800,10 +800,10 @@ class OrganizerEventControllerTest extends TestCase
         $this->withHeader('Authorization', 'Bearer ' . $this->token)
             ->postJson('/api/organizer/events', $payload)
             ->assertStatus(422)
-            ->assertJsonValidationErrors([
-                'ticket_tiers.0.currency', 'ticket_tiers.0.status',
-                'ticket_tiers.0.tier_image_url', 'ticket_tiers.0.is_active',
-            ]);
+            // Custom validation renderer nests array errors
+            // (errors.ticket_tiers[0].currency), not flat dot keys.
+            ->assertJsonPath('errors.ticket_tiers.0.currency.0', 'The ticket_tiers.0.currency field must be 3 characters.')
+            ->assertJsonStructure(['errors' => ['ticket_tiers' => [['currency', 'status', 'tier_image_url', 'is_active']]]]);
     }
 
     public function test_upload_banner_accepts_compat_field_and_rejects_huge_dimensions(): void

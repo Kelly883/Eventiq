@@ -94,6 +94,9 @@ enum AuditLogAction: string
     case ADMIN_USER_VIEWED = 'admin_user_viewed';
     case ADMIN_TICKETS_VIEWED = 'admin_tickets_viewed';
     case ADMIN_TICKET_VIEWED = 'admin_ticket_viewed';
+    case PAYOUT_LIST_VIEWED = 'payout_list_viewed';
+    case ACCESSIBILITY_PREFERENCES_UPDATED = 'accessibility_preferences_updated';
+    case LANGUAGE_PREFERENCES_UPDATED = 'language_preferences_updated';
 
     /**
      * Canonicalize legacy/dot-name aliases to the stored enum value so

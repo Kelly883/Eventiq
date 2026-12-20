@@ -62,6 +62,16 @@ trait UserPreference
     }
 
     /**
+     * Public validation rules (PRD step 106) so controllers/requests
+     * reuse the model's single source of truth instead of copying
+     * ranges/enums that can drift.
+     */
+    public static function validationRules(): array
+    {
+        return static::preferenceRules();
+    }
+
+    /**
      * Return the user's preferences, creating them with DEFAULTS when none
      * exist. A soft-deleted row is restored with its previous values kept
      * (not reset to defaults), so deleting preferences never permanently

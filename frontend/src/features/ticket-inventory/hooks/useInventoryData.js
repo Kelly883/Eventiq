@@ -1,35 +1,27 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { inventoryService, inventoryErrorMessage } from '../services/inventoryService';
 
-/** Loads summary + detailed inventory for an event; refetch() re-runs both. */
+/** Summary + detailed inventory via TanStack Query (30s stale: near-real-time). */
 export const useInventoryData = (eventId) => {
-  const [summary, setSummary] = useState(null);
-  const [tiers, setTiers] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [status, setStatus] = useState(null);
-
-  const refetch = useCallback(async () => {
-    if (!eventId) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const [summaryData, inventoryData] = await Promise.all([
+  const query = useQuery({
+    queryKey: ['inventory', eventId],
+    enabled: Boolean(eventId),
+    staleTime: 30 * 1000,
+    queryFn: async () => {
+      const [summary, inventoryData] = await Promise.all([
         inventoryService.getSummary(eventId),
         inventoryService.getInventory(eventId),
       ]);
-      setSummary(summaryData);
-      setTiers(inventoryData?.tiers ?? []);
-      setStatus(null);
-    } catch (err) {
-      setStatus(err?.response?.status ?? null);
-      setError(inventoryErrorMessage(err, 'Failed to load inventory'));
-    } finally {
-      setLoading(false);
-    }
-  }, [eventId]);
-
-  useEffect(() => { void refetch(); }, [refetch]);
-
-  return { summary, tiers, inventory: tiers, loading, error, status, refetch };
+      return { summary, tiers: inventoryData?.tiers ?? [] };
+    },
+  });
+  return {
+    summary: query.data?.summary ?? null,
+    tiers: query.data?.tiers ?? [],
+    inventory: query.data?.tiers ?? [],
+    loading: query.isLoading,
+    error: query.error ? inventoryErrorMessage(query.error, 'Failed to load inventory') : null,
+    status: query.error?.response?.status ?? null,
+    refetch: query.refetch,
+  };
 };

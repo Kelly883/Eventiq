@@ -109,7 +109,9 @@ const unwrapList = (response) => {
 export const settlementParams = (filters = {}) => {
   const params = {};
   const put = (key, value) => { if (value !== '' && value != null) params[key] = value; };
-  put('status', filters.status);
+  // Multi-status wins; single status kept for older callers.
+  if (Array.isArray(filters.statuses) && filters.statuses.length > 1) params.statuses = filters.statuses;
+  else put('status', filters.status ?? filters.statuses?.[0]);
   put('currency', filters.currency);
   put('event_id', filters.event_id ?? filters.eventId);
   put('organizer_id', filters.organizer_id ?? filters.organizerId);
@@ -136,6 +138,50 @@ export const payoutsToCsv = (rows = []) => {
       p.created_at, p.processed_at].map(csvCell).join(',');
   });
   return [header.join(','), ...lines].join('\n');
+};
+
+/** Minimal valid single/multi-page text PDF (no dependency). */
+export const payoutsToPdf = (rows = [], title = 'Payout history') => {
+  const esc = (v) => String(v ?? '').replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)').replace(/[^\x20-\x7E]/g, '?');
+  const lines = [title, `Generated ${new Date().toISOString().slice(0, 10)} · ${rows.length} payouts`, ''];
+  for (const raw of rows) {
+    const p = mapPayout(raw);
+    lines.push(`#${p.id}  ${p.organizer_name ?? p.organizer_id ?? ''}  ${p.status ?? ''}  ${p.currency} ${Number(p.amount || 0).toFixed(2)}  ${String(p.created_at ?? '').slice(0, 10)}`);
+  }
+  const perPage = 45;
+  const pages = [];
+  for (let i = 0; i < lines.length; i += perPage) pages.push(lines.slice(i, i + perPage));
+  if (!pages.length) pages.push([]);
+  let objects = [];
+  const add = (body) => { objects.push(body); return objects.length; };
+  const fontId = 3;
+  const pageIds = pages.map((_, i) => 4 + i * 2);
+  const contentIds = pages.map((_, i) => 5 + i * 2);
+  objects[0] = '<< /Type /Catalog /Pages 2 0 R >>';
+  objects[1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pages.length} >>`;
+  objects[2] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+  pages.forEach((pageLines, i) => {
+    objects[pageIds[i] - 1] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${contentIds[i]} 0 R /Resources << /Font << /F1 ${fontId} 0 R >> >> >>`;
+    const stream = ['BT /F1 11 Tf 40 800 Td 14 TL', ...pageLines.map((l) => `(${esc(l)}) Tj T*`), 'ET'].join('\n');
+    objects[contentIds[i] - 1] = `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`;
+  });
+  let pdf = '%PDF-1.4\n';
+  const offsets = [];
+  objects.forEach((body, i) => { offsets[i] = pdf.length; pdf += `${i + 1} 0 obj\n${body}\nendobj\n`; });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  offsets.forEach((off) => { pdf += `${String(off).padStart(10, '0')} 00000 n \n`; });
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return pdf;
+};
+
+const downloadBlob = (content, type, filename) => {
+  if (typeof document === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) return;
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const link = document.createElement('a');
+  link.href = url; link.download = filename;
+  document.body.appendChild(link); link.click(); link.remove();
+  URL.revokeObjectURL(url);
 };
 
 export const payoutService = {
@@ -216,25 +262,34 @@ export const payoutService = {
    * Export endpoint returns JSON rows, not a file — build the CSV here
    * and trigger the download. Returns {filename, count, csv} for tests.
    */
-  exportPayouts: async (filters = {}) => {
-    const response = await api.get('/admin/settlements/export', {
-      params: settlementParams({ per_page: 500, ...filters }),
-    });
-    const body = response.data ?? {};
-    const isCsvText = typeof body === 'string';
-    const rows = isCsvText ? [] : (Array.isArray(body) ? body : body.data ?? []);
-    const csv = isCsvText ? body : payoutsToCsv(rows);
-    const filename = (!isCsvText && body.filename) || 'payouts_export.csv';
-    if (typeof document !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL) {
-      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename.endsWith('.csv') ? filename : `${filename}.csv`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
+  exportPayouts: async (filters = {}, { format = 'csv', filename: wanted, payouts: givenRows } = {}) => {
+    let rows = givenRows;
+    let serverFilename = null;
+    let serverCsv = null;
+    let count = null;
+    if (!rows) {
+      const response = await api.get('/admin/settlements/export', {
+        params: settlementParams({ per_page: 500, ...filters }),
+      });
+      const body = response.data ?? {};
+      if (typeof body === 'string') { serverCsv = body; rows = []; }
+      else {
+        rows = Array.isArray(body) ? body : body.data ?? [];
+        serverFilename = body.filename ?? null;
+        serverCsv = body.csv ?? null;
+        count = body.count ?? rows.length;
+      }
+    } else count = rows.length;
+    const base = (wanted || serverFilename || 'payouts_export').replace(/\.(csv|pdf)$/i, '');
+    if (format === 'pdf') {
+      const pdf = payoutsToPdf(rows);
+      const filename = `${base}.pdf`;
+      downloadBlob(pdf, 'application/pdf', filename);
+      return { filename, count, pdf };
     }
-    return { filename, count: isCsvText ? null : (body.count ?? rows.length), csv };
+    const csv = serverCsv ?? payoutsToCsv(rows);
+    const filename = `${base}.csv`;
+    downloadBlob(csv, 'text/csv;charset=utf-8', filename);
+    return { filename, count, csv };
   },
 };

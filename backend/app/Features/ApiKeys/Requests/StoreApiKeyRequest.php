@@ -13,11 +13,19 @@ class StoreApiKeyRequest extends FormRequest
         return $this->user()?->organizer !== null;
     }
 
+    protected function prepareForValidation(): void
+    {
+        // PRD step 161 names the field expiresAt; canonical is expires_at.
+        if (! $this->has('expires_at') && $this->has('expiresAt')) {
+            $this->merge(['expires_at' => $this->input('expiresAt')]);
+        }
+    }
+
     public function rules(): array
     {
         return [
             'name' => ['required', 'string', 'max:255'],
-            'scopes' => ['nullable', 'array'],
+            'scopes' => ['required', 'array', 'min:1'],
             'scopes.*' => [
                 'string',
                 Rule::in(ApiKeyScope::availableValues()),

@@ -51,7 +51,7 @@ const daysFromNow = (days: number) =>
 
 const baseOrganizer: Organizer = {
   id: 1,
-  user_id: 1,
+  user_id: '1',
   userId: '1',
   displayName: 'Amaka Okonkwo',
   bio: 'Award-winning producer curating live music experiences across West Africa since 2016.',
@@ -91,7 +91,7 @@ const baseTier = {
   available_count: 160,
   is_visible: true,
   is_sold_out: false,
-} as unknown as Event['ticket_tiers'][number];
+} as unknown as NonNullable<Event['ticket_tiers']>[number];
 
 type MockEventInput = {
   id: number;
@@ -112,7 +112,7 @@ type MockEventInput = {
 function makeEvent(input: MockEventInput): Event {
   return {
     id: input.id,
-    user_id: 1,
+    user_id: '1',
     organizer_id: 1,
     title: input.title,
     description: 'A fantastic event you will not want to miss.',

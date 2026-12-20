@@ -18,7 +18,8 @@ class AdminRefundController extends Controller
     }
 
     /**
-     * GET /api/admin/refunds?status=&event_id=&search=&page=&per_page=
+     * GET /api/admin/refunds?status=&event_id=&search=&reason=&date_from=
+     * &date_to=&amount_min=&amount_max=&page=&per_page=
      * search matches reference number, requester name/email, guest
      * email, ticket id. Invalid filters are 422, not silent ignores.
      */
@@ -28,6 +29,11 @@ class AdminRefundController extends Controller
             'status' => ['nullable', 'string', 'in:pending,approved,rejected,processing,completed,failed'],
             'event_id' => ['nullable', 'integer', 'min:1'],
             'search' => ['nullable', 'string', 'max:100'],
+            'reason' => ['nullable', 'string', 'in:event_cancelled,personal_circumstances,duplicate_purchase,other,payment_issue,policy_violation'],
+            'date_from' => ['nullable', 'date'],
+            'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
+            'amount_min' => ['nullable', 'numeric', 'min:0'],
+            'amount_max' => ['nullable', 'numeric', 'min:0', 'gte:amount_min'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
@@ -38,6 +44,21 @@ class AdminRefundController extends Controller
         }
         if (! empty($validated['event_id'])) {
             $query->where('event_id', $validated['event_id']);
+        }
+        if (! empty($validated['reason'])) {
+            $query->where('reason', $validated['reason']);
+        }
+        if (! empty($validated['date_from'])) {
+            $query->whereDate('created_at', '>=', $validated['date_from']);
+        }
+        if (! empty($validated['date_to'])) {
+            $query->whereDate('created_at', '<=', $validated['date_to']);
+        }
+        if (isset($validated['amount_min'])) {
+            $query->where('refund_amount', '>=', $validated['amount_min']);
+        }
+        if (isset($validated['amount_max'])) {
+            $query->where('refund_amount', '<=', $validated['amount_max']);
         }
         if (! empty($validated['search'])) {
             $search = $validated['search'];

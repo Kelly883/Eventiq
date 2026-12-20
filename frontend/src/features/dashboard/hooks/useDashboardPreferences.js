@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { api } from '../../../lib/api';
+import { fetchOrganizerEvents } from '../services/dashboardService';
 
 export const useDashboardPreferences = create(
   persist(
@@ -27,8 +27,8 @@ export const useDashboardPreferences = create(
       
       fetchEvents: async () => {
         try {
-          const res = await api.get('/organizer/events');
-          set({ events: res.data.data || [] });
+          const data = await fetchOrganizerEvents();
+          set({ events: data.data || [] });
         } catch (err) {
           console.error('Failed to fetch events', err);
           set({ events: [] });
@@ -37,6 +37,13 @@ export const useDashboardPreferences = create(
     }),
     {
       name: 'dashboard-ui-preferences',
+      // UI preferences only — never persist server data (events) to
+      // localStorage: stale on reload and needlessly exposes organizer data.
+      partialize: (state) => ({
+        expandedEventId: state.expandedEventId,
+        filters: state.filters,
+        isActivityFeedVisible: state.isActivityFeedVisible,
+      }),
     }
   )
 );

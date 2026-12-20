@@ -2,13 +2,35 @@
 
 namespace App\Features\Ticketing\Requests;
 
+use App\Models\Event;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
 class UpdateTicketTiersRequest extends FormRequest
 {
     public function authorize(): bool
     {
+        // 401/404/403 precede 422 (ownership before validation, so
+        // a non-owner cannot probe tier validation/existence).
+        $user = $this->user();
+        if (! $user) {
+            throw new HttpResponseException(response()->json(['message' => 'Unauthenticated'], 401));
+        }
+        $eventId = $this->route('event') ?? $this->route('eventId') ?? $this->route('id');
+        if ($eventId instanceof Event) {
+            $eventId = $eventId->id;
+        }
+        $event = \App\Support\IdGuard::isBigintId($eventId)
+            ? Event::without('analyticsEventsMetric')->find($eventId) : null;
+        if (! $event) {
+            throw new HttpResponseException(response()->json(['message' => 'Event not found'], 404));
+        }
+        if (! Gate::forUser($user)->allows('update', $event)) {
+            throw new HttpResponseException(response()->json(['message' => 'Forbidden — you are not the event organizer'], 403));
+        }
+
         return true;
     }
 
@@ -49,7 +71,7 @@ class UpdateTicketTiersRequest extends FormRequest
             'ticketTiers.*.early_bird_price' => ['nullable', 'numeric', 'decimal:0,2', 'gt:0'],
             'ticketTiers.*.early_bird_end_date' => ['nullable', 'date'],
             'ticketTiers.*.max_per_customer' => ['nullable', 'integer', 'gt:0'],
-            'ticketTiers.*.currency' => ['sometimes', 'string', 'max:10'],
+            'ticketTiers.*.currency' => ['sometimes', 'string', 'size:3', 'alpha'],
             'ticketTiers.*.status' => ['sometimes', 'string', 'in:published,draft,archived'],
             'ticketTiers.*.is_active' => ['sometimes', 'boolean'],
             'ticketTiers.*.tier_order' => ['sometimes', 'integer', 'min:0'],
@@ -66,12 +88,29 @@ class UpdateTicketTiersRequest extends FormRequest
                 return;
             }
 
+            $seenIds = [];
+            foreach ($tiers as $index => $tier) {
+                if (! is_array($tier)) {
+                    $v->errors()->add("ticketTiers.{$index}", 'Each ticket tier must be an object.');
+                    continue;
+                }
+                if (! empty($tier['id'])) {
+                    if (in_array((int) $tier['id'], $seenIds, true)) {
+                        $v->errors()->add("ticketTiers.{$index}.id", 'Duplicate ticket tier in request.');
+                    }
+                    $seenIds[] = (int) $tier['id'];
+                }
+            }
+
             // Application-level duplicate name detection — SQLite considers NULL
             // distinct in unique indexes so a DB constraint alone is unreliable.
             $seenNames = [];
             foreach ($tiers as $index => $tier) {
+                if (! is_array($tier)) {
+                    continue;
+                }
                 $name = $tier['name'] ?? null;
-                if ($name !== null && trim((string) $name) !== '') {
+                if (is_string($name) && trim($name) !== '') {
                     $normalized = strtolower(trim((string) $name));
                     if (in_array($normalized, $seenNames, true)) {
                         $v->errors()->add("ticketTiers.{$index}.name", 'A tier with this name already exists for this event.');
@@ -81,6 +120,9 @@ class UpdateTicketTiersRequest extends FormRequest
             }
 
             foreach ($tiers as $index => $tier) {
+                if (! is_array($tier)) {
+                    continue;
+                }
                 $id = $tier['id'] ?? null;
                 $isNew = empty($id);
 
@@ -93,7 +135,7 @@ class UpdateTicketTiersRequest extends FormRequest
                 $earlyBirdEnd = $tier['early_bird_end_date'] ?? $tier['earlyBirdEndDate'] ?? null;
 
                 if ($isNew) {
-                    if ($name === null || trim((string) $name) === '') {
+                    if (! is_string($name) || trim($name) === '') {
                         $v->errors()->add("ticketTiers.{$index}.name", 'The name field is required.');
                     }
                     if ($price === null || $price === '') {
@@ -104,7 +146,7 @@ class UpdateTicketTiersRequest extends FormRequest
                     }
                 }
 
-                if ($name !== null && !$isNew && trim((string) $name) === '') {
+                if (is_string($name) && !$isNew && trim($name) === '') {
                     $v->errors()->add("ticketTiers.{$index}.name", 'The name field cannot be empty.');
                 }
 

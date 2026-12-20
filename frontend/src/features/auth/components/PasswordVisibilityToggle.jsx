@@ -7,12 +7,8 @@ import './AuthComponents.css';
  */
 const PasswordVisibilityToggle = ({ onClick, visible, disabled = false, dataTestId }) => {
   const generatedId = useId();
-  const handleKeyDown = (event) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      onClick();
-    }
-  };
+  // No onKeyDown handler: a native <button> already fires click on
+  // Enter/Space, so handling keys here toggled twice (net no-op).
 
   const statusId = `${generatedId}-password-visibility-status`;
 
@@ -21,7 +17,6 @@ const PasswordVisibilityToggle = ({ onClick, visible, disabled = false, dataTest
       <button
         type="button"
         onClick={onClick}
-        onKeyDown={handleKeyDown}
         disabled={disabled}
         title={visible ? 'Hide password' : 'Show password'}
         aria-label={visible ? 'Hide password' : 'Show password'}
@@ -75,9 +70,5 @@ const PasswordVisibilityToggle = ({ onClick, visible, disabled = false, dataTest
   );
 };
 
-PasswordVisibilityToggle.defaultProps = {
-  disabled: false,
-  dataTestId: undefined,
-};
 
 export default PasswordVisibilityToggle;

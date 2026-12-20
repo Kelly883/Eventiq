@@ -30,3 +30,22 @@ export interface ComplianceChecklistItem {
   readonly description: string;
   readonly lastChecked: string;
 }
+
+// Runtime constants for UI selects/filters (types above are compile-time only).
+export const REPORT_TYPES: readonly ReportType[] = [
+  'data_access',
+  'user_activity',
+  'payment_audit',
+  'refund_audit',
+  'data_retention',
+  'incident_report',
+];
+
+export const REPORT_FORMATS: readonly ReportFormat[] = ['pdf', 'csv', 'json'];
+
+export const REPORT_STATUSES: readonly ReportStatus[] = [
+  'queued',
+  'generating',
+  'completed',
+  'failed',
+];

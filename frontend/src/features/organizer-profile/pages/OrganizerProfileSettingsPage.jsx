@@ -41,6 +41,20 @@ const OrganizerProfileSettingsPage = () => {
   const [loadError, setLoadError] = useState(null);
   const [notSetUp, setNotSetUp] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [auditLogs, setAuditLogs] = useState(null);
+  const [auditError, setAuditError] = useState(null);
+
+  const openAudit = async () => {
+    setAuditOpen((open) => !open);
+    if (auditLogs !== null) return;
+    try {
+      setAuditLogs(await organizerService.getProfileAuditLog());
+    } catch (err) {
+      setAuditError(organizerApiError(err, 'Could not load profile change history.'));
+      setAuditLogs([]);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -193,10 +207,49 @@ const OrganizerProfileSettingsPage = () => {
             <hr style={{ border: 'none', borderTop: '1px solid #E3E4E6', margin: '20px 0' }} />
             <h2>Your activity</h2>
             <p style={{ fontSize: '14px', color: '#334155' }}>
+              Profile status: <strong>{settings.isPublic ? 'Public' : 'Private'}</strong>
+              {settings.verificationStatus && (
+                <>{' · '}Verification: <strong>{settings.verificationStatus}</strong></>
+              )}
+              {settings.memberSince && (
+                <>{' · '}Member since:{' '}
+                  <strong>{new Date(settings.memberSince).toLocaleDateString()}</strong></>
+              )}
+              <br />
               Total events created: <strong>{settings.totalEventsCreated ?? 0}</strong>
               {' · '}
               Total tickets sold: <strong>{settings.totalTicketsSold ?? 0}</strong>
             </p>
+            <p style={{ fontSize: '14px', marginTop: '8px' }}>
+              <Link to="/organizer/profile/edit" style={{ color: '#4f46e5', fontWeight: 600 }}>
+                Edit profile →
+              </Link>
+            </p>
+
+            <hr style={{ border: 'none', borderTop: '1px solid #E3E4E6', margin: '20px 0' }} />
+            <button type="button" aria-expanded={auditOpen} onClick={() => void openAudit()}
+              style={{ fontSize: '15px', fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
+              {auditOpen ? '▾' : '▸'} Profile change history
+            </button>
+            {auditOpen && (
+              auditError ? (
+                <p role="alert" style={{ fontSize: '14px', color: '#b91c1c' }}>{auditError}</p>
+              ) : auditLogs === null ? (
+                <p style={{ fontSize: '14px', color: '#64748b' }}>Loading history…</p>
+              ) : auditLogs.length === 0 ? (
+                <p style={{ fontSize: '14px', color: '#64748b' }}>No changes yet.</p>
+              ) : (
+                <ul style={{ fontSize: '14px', color: '#334155', paddingLeft: '18px' }}>
+                  {auditLogs.map((log) => (
+                    <li key={log.id}>
+                      {log.action}
+                      {(log.created_at || log.createdAt)
+                        ? ` · ${new Date(log.created_at || log.createdAt).toLocaleString()}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              )
+            )}
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '8px', marginTop: '16px' }}>
               {dirty && <span style={{ fontSize: '13px', color: '#b45309', marginRight: 'auto' }}>Unsaved changes</span>}

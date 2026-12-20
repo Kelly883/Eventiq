@@ -20,8 +20,8 @@ use App\Features\Payment\Controllers\TransactionController;
 // had no frontend/backend callers, so they were removed.
 // Callback endpoints are called by the payment provider after user completes payment.
 
-Route::post('/payments/paystack/webhook', [PaystackController::class, 'webhook']);
-Route::post('/payments/flutterwave/webhook', [FlutterwaveController::class, 'webhook']);
+Route::post('/payments/paystack/webhook', [PaystackController::class, 'webhook'])->middleware('throttle:webhooks');
+Route::post('/payments/flutterwave/webhook', [FlutterwaveController::class, 'webhook'])->middleware('throttle:webhooks');
 
 Route::get('/payments/paystack/callback', [PaystackCallbackController::class, 'handle']);
 Route::get('/payments/flutterwave/callback', [FlutterwaveCallbackController::class, 'handle']);
@@ -39,7 +39,13 @@ Route::middleware(['bearer', 'role:organizer'])->prefix('organizer/payout-method
 Route::middleware(['bearer', 'throttle:payment-action'])
     ->post('/user/payment-methods/charges/{paymentId}/submit-action', \App\Features\Payment\Controllers\SavedMethodChargeActionController::class);
 
-// User payment methods
+// User payment methods. PRD step 162 (Stripe-shaped) maps onto these
+// canonical Paystack/Flutterwave routes: GET/POST /user/payment-methods,
+// DELETE /user/payment-methods/{id}, POST /user/payment-methods/{id}/set-default.
+// Saved chargeable tokens are captured server-side from verified gateway
+// payments (PaymentMethodCaptureService); a client-created row is never
+// reusable/chargeable. Organizer "connect" is payout-methods onboarding +
+// read-only payment-settings below; there is no Stripe Connect redirect.
 Route::middleware('bearer')->prefix('user/payment-methods')->group(function () {
     Route::get('/', [PaymentMethodController::class, 'index']);
     Route::post('/', [PaymentMethodController::class, 'store'])->middleware('throttle:payment-method-write');

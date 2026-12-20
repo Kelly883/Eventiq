@@ -337,3 +337,5 @@
     animation: none;
   }
 }
+
+.register-page__terms{display:flex;gap:.5rem;align-items:flex-start;font-size:.875rem;margin:.75rem 0}

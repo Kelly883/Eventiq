@@ -29,7 +29,7 @@ function log(component: string, action: string, data?: unknown) {
 
 const galleryOrganizer = {
   id: 1,
-  user_id: 1,
+  user_id: '1',
   userId: '1',
   displayName: 'Blue Note Entertainment',
   bio: null,
@@ -67,7 +67,7 @@ type GalleryTier = {
   available_count: number;
 };
 
-function makeTier(tier: GalleryTier): Event['ticket_tiers'][number] {
+function makeTier(tier: GalleryTier): NonNullable<Event['ticket_tiers']>[number] {
   return {
     ...tier,
     event_id: 1,
@@ -118,7 +118,7 @@ function makeEvent(input: GalleryEventInput): Event {
   const remaining = tiers.reduce((sum, tier) => sum + (tier.available_count ?? 0), 0);
   return {
     id: input.id,
-    user_id: 1,
+    user_id: '1',
     organizer_id: 1,
     title: input.title,
     description: 'Gallery mock event.',
@@ -143,7 +143,7 @@ function makeEvent(input: GalleryEventInput): Event {
     updated_at: '2026-01-01T00:00:00Z',
     rating: input.rating ?? 4.5,
     ratingCount: input.ratingCount ?? 128,
-    ticket_price: tiers.length ? Math.min(...tiers.map((tier) => tier.price)) : null,
+    ticket_price: tiers.length ? Math.min(...tiers.map((tier) => Number(tier.price))) : null,
     tickets_remaining: tiers.length ? remaining : null,
   };
 }
@@ -368,7 +368,7 @@ export default function ComponentsGallery() {
       <section aria-labelledby="sec-ticket-tier-card" className="border border-slate-200 rounded-xl p-6">
         <h2 id="sec-ticket-tier-card" className="text-lg font-bold text-slate-900 mb-4">TicketTierCard</h2>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {mockEvent.ticket_tiers.map((tier) => (
+          {(mockEvent.ticket_tiers ?? []).map((tier) => (
             <TicketTierCard
               key={tier.id}
               tier={tier}
@@ -377,11 +377,11 @@ export default function ComponentsGallery() {
             />
           ))}
           <TicketTierCard
-            tier={{ ...mockEvent.ticket_tiers[0], available_count: 0, is_sold_out: true }}
+            tier={{ ...(mockEvent.ticket_tiers ?? [])[0], available_count: 0, is_sold_out: true }}
             onSelect={() => handleTierSelect('VIP (Sold Out)')}
           />
           <TicketTierCard
-            tier={{ ...mockEvent.ticket_tiers[1], available_count: 5, quantity: 100 }}
+            tier={{ ...(mockEvent.ticket_tiers ?? [])[1], available_count: 5, quantity: 100 }}
             onSelect={() => handleTierSelect('Low Stock')}
           />
           <TicketTierCard tier={null} onSelect={() => {}} />

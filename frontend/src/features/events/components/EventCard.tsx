@@ -2,6 +2,7 @@ import React, { useState, useRef } from 'react';
 import type { Event } from '../types/shared';
 import { api, showToast } from '../../../lib/api';
 import AvailabilityIndicator from '../../events-calendar/components/events/AvailabilityIndicator';
+import AvailabilityBadge from './AvailabilityBadge';
 
 const fallbackImage =
   'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?w=600&h=400&fit=crop';
@@ -36,6 +37,9 @@ export interface EventCardProps {
   loading?: boolean;
   onCheckFavorite?: (eventId: number) => Promise<boolean>;
   onAddToCart?: (event: Event) => void;
+  /** Organizer list mode: status badge, sales progress, Edit/Delete. */
+  onEdit?: (event: Event) => void;
+  onDelete?: (event: Event) => void;
 }
 
 /**
@@ -55,6 +59,8 @@ const EventCard = ({
   loading = false,
   onCheckFavorite,
   onAddToCart,
+  onEdit,
+  onDelete,
 }: EventCardProps) => {
   const [favoriteState, setFavoriteState] = useState(isFavorite ?? false);
   const [isToggling, setIsToggling] = useState(false);
@@ -77,6 +83,8 @@ const EventCard = ({
     if (isFavorite !== undefined) setFavoriteState(isFavorite);
   }, [isFavorite]);
 
+  React.useEffect(() => () => clearTimeout(previewTimeout.current), []);
+
   const handleFavoriteToggle = async () => {
     if (isToggling) return;
     const previous = favoriteState;
@@ -98,9 +106,25 @@ const EventCard = ({
     }
   };
 
+  const title = event.title || 'Untitled event';
   const venueName = event.venue_name || event.venue || 'Unknown venue';
   const dateValue = event.start_datetime || event.start_date || null;
-  const dateLabel = dateValue ? dateValue.split('T')[0] : 'Date TBA';
+  const parsedDate = dateValue ? new Date(dateValue) : null;
+  const dateLabel = parsedDate && !Number.isNaN(parsedDate.getTime())
+    ? parsedDate.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+    : 'Date TBA';
+  const organizerRaw = (event as { organizer?: unknown }).organizer;
+  const organizerName = typeof organizerRaw === 'string' ? organizerRaw
+    : organizerRaw && typeof organizerRaw === 'object'
+      ? ((organizerRaw as { name?: string; displayName?: string }).name ||
+         (organizerRaw as { displayName?: string }).displayName || null)
+      : null;
+  const organizerAvatar = organizerRaw && typeof organizerRaw === 'object'
+    ? ((organizerRaw as { avatar?: string; avatarUrl?: string }).avatar ||
+       (organizerRaw as { avatarUrl?: string }).avatarUrl || null)
+    : null;
+  const isTrending = (event as { is_trending?: boolean; trending?: boolean }).is_trending === true ||
+    (event as { trending?: boolean }).trending === true;
   const imageUrl = event.banner_image_url || event.image_url || fallbackImage;
 
   const tiers = event.ticket_tiers ?? [];
@@ -146,7 +170,7 @@ const EventCard = ({
       availability =
         ticketsRemaining <= 0
           ? 'sold_out'
-          : event.capacity > 0 && ticketsRemaining / event.capacity <= 0.2
+          : (event.capacity ?? 0) > 0 && ticketsRemaining / (event.capacity as number) <= 0.2
             ? 'low'
             : 'available';
     }
@@ -215,9 +239,12 @@ const EventCard = ({
       <div className="event-image-container relative h-48 w-full">
         <img
           src={imageUrl}
-          alt={event.title || 'Event preview'}
+          alt={title}
           className="event-image w-full h-full object-cover transition-opacity duration-300 group-hover:opacity-80"
           loading="lazy"
+          onError={(e) => {
+            if (e.currentTarget.src !== fallbackImage) e.currentTarget.src = fallbackImage;
+          }}
         />
         {showPreview && (
           <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-200">
@@ -228,9 +255,9 @@ const EventCard = ({
           <h3
             className="line-clamp-2 text-white text-sm font-medium"
             style={{ lineHeight: '1.2em' }}
-            title={event.title}
+            title={title}
           >
-            {event.title.length > 40 ? event.title.slice(0, 40) + '...' : event.title}
+            {title.length > 40 ? title.slice(0, 40) + '...' : title}
           </h3>
           <p className="text-xs text-white/80 mt-1" title={venueName}>
             {venueName}
@@ -242,12 +269,14 @@ const EventCard = ({
               {formatPrice(price ?? 0, currency, isFree)}
             </span>
           )}
-          {availability !== null && availability !== 'available' && (
-            <AvailabilityIndicator
-              availability={availability}
-              ticketsRemaining={ticketsRemaining}
-            />
+          {isTrending && (
+            <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">Trending</span>
           )}
+          {availability !== null && ticketsRemaining !== undefined && (event.capacity ?? 0) > 0 ? (
+            <AvailabilityBadge ticketsAvailable={ticketsRemaining} ticketsTotal={event.capacity as number} />
+          ) : availability !== null && availability !== 'available' ? (
+            <AvailabilityIndicator availability={availability} ticketsRemaining={ticketsRemaining} />
+          ) : null}
         </div>
         {showFavorite && (
           <button
@@ -286,6 +315,41 @@ const EventCard = ({
       <div className="p-4 flex flex-col gap-2 min-h-[160px]">
         <span className="text-sm text-gray-700">{venueName}</span>
         <p className="text-xs text-gray-500">{dateLabel}</p>
+        {organizerName && (
+          <p className="flex items-center gap-2 text-xs text-gray-600">
+            {organizerAvatar ? (
+              <img src={organizerAvatar} alt="" loading="lazy" className="h-5 w-5 rounded-full object-cover" />
+            ) : (
+              <span aria-hidden="true" className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-100 text-[10px] font-bold text-indigo-700">{organizerName.charAt(0).toUpperCase()}</span>
+            )}
+            <span>{organizerName}</span>
+          </p>
+        )}
+        {(onEdit || onDelete) && (
+          <>
+            <span className="inline-flex w-fit rounded-full border border-gray-200 px-2 py-0.5 text-xs font-medium capitalize text-gray-700">
+              {({ live: 'Published', past: 'Archived' } as Record<string, string>)[event.status] || event.status || 'Draft'}
+            </span>
+            {tiers.some((t) => t.quantity != null) && (
+              <p className="text-xs text-gray-500">
+                {tiers.reduce((sum, t) => sum + (t.sold_count ?? 0), 0)}/
+                {tiers.reduce((sum, t) => sum + (t.quantity ?? 0), 0)} tickets sold
+              </p>
+            )}
+            <div className="flex gap-2">
+              {onEdit && (
+                <button type="button" onClick={(e) => { e.stopPropagation(); onEdit(event); }}
+                  className="px-3 py-1.5 rounded-md border border-gray-300 text-sm font-medium"
+                  aria-label={`Edit ${title}`}>Edit</button>
+              )}
+              {onDelete && (
+                <button type="button" onClick={(e) => { e.stopPropagation(); onDelete(event); }}
+                  className="px-3 py-1.5 rounded-md border border-rose-300 text-sm font-medium text-rose-700"
+                  aria-label={`Delete ${title}`}>Delete</button>
+              )}
+            </div>
+          </>
+        )}
         {onAddToCart && (
           <button
             type="button"

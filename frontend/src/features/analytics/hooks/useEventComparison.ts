@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { analyticsKeys } from '../../../lib/queryKeys';
+import { ANALYTICS_STALE_TIME_MS } from '../constants/analytics';
 import { analyticsService } from '../services/analyticsService';
 import type { AnalyticsRangeParams } from '../utils/analyticsParams';
 
@@ -9,7 +10,7 @@ export function useEventComparison(eventIds: number[], params: AnalyticsRangePar
     queryFn: () => analyticsService.getComparison(eventIds, params),
     enabled: eventIds.length > 0,
     retry: false,
-    staleTime: 60_000,
+    staleTime: ANALYTICS_STALE_TIME_MS,
   });
 }
 
@@ -19,6 +20,6 @@ export function useOrganizerEventOptions() {
     queryKey: [...analyticsKeys.all, 'organizer-events'] as const,
     queryFn: () => analyticsService.getOrganizerEvents(),
     retry: false,
-    staleTime: 60_000,
+    staleTime: ANALYTICS_STALE_TIME_MS,
   });
 }

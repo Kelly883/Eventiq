@@ -72,7 +72,7 @@ const addRecentEvent = (eventId) => {
  * desk after 3 picks). onSelect receives one id string, or null when
  * cleared.
  */
-const EventSelector = ({
+const SingleEventSelector = ({
   compact = false,
   showLabel = true,
   selectedEventId,
@@ -347,4 +347,45 @@ const EventSelector = ({
   );
 };
 
+
+/**
+ * Analytics comparison mode: pass `events` + `selectedEvents` +
+ * `onSelectionChange` for checkbox multi-select (max 3 by default).
+ * Without `events`, the check-in single-event selector above is used.
+ */
+const MultiEventSelector = ({ events = [], selectedEvents = [], onSelectionChange, maxSelectable = 3 }) => {
+  const selectedIds = selectedEvents.map((e) => String(e?.id ?? e));
+  const toggle = (event, checked) => {
+    if (checked && selectedIds.length >= maxSelectable) return;
+    const next = checked
+      ? [...selectedEvents, event]
+      : selectedEvents.filter((e) => String(e?.id ?? e) !== String(event.id));
+    onSelectionChange?.(next);
+  };
+  return (
+    <fieldset className="event-selector">
+      <legend className="text-sm font-semibold text-slate-800">
+        Select events to compare (max {maxSelectable})
+      </legend>
+      {events.length === 0 && <p className="text-sm text-slate-500">No events available.</p>}
+      {events.map((event) => {
+        const checked = selectedIds.includes(String(event.id));
+        const disabled = !checked && selectedIds.length >= maxSelectable;
+        return (
+          <label key={event.id} className={`flex items-center gap-2 py-1 text-sm ${disabled ? 'opacity-50' : ''}`}>
+            <input type="checkbox" checked={checked} disabled={disabled}
+              onChange={(e) => toggle(event, e.target.checked)} />
+            {event.title || event.name || `Event #${event.id}`}
+          </label>
+        );
+      })}
+      <p role="status" className="text-xs text-slate-500">{selectedIds.length}/{maxSelectable} selected</p>
+    </fieldset>
+  );
+};
+
+const EventSelector = (props) =>
+  props.events !== undefined ? <MultiEventSelector {...props} /> : <SingleEventSelector {...props} />;
+
 export default EventSelector;
+

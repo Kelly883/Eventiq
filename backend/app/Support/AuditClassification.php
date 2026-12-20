@@ -45,7 +45,7 @@ class AuditClassification
         'event_unflagged', 'event_cancelled', 'event_approved',
         'admin_tickets_viewed', 'admin_ticket_viewed',
         'compliance.audit_logs.viewed', 'compliance.audit_logs.bulk_tag',
-        'fraud_approved', 'fraud_flagged',
+        'fraud_approved', 'fraud_flagged', 'payout_list_viewed',
     ];
 
     public static function forAction(string $action): string

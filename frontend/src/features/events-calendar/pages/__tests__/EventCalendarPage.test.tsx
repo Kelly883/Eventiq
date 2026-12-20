@@ -105,8 +105,9 @@ describe('EventCalendarPage', () => {
       </MemoryRouter>,
     );
     await waitFor(() => expect(gridProps.current?.events).toHaveLength(2));
-    expect(mockedGet).toHaveBeenCalledTimes(2);
-    expect(mockedGet.mock.calls[1][1].params.page).toBe(2);
+    const calendarCalls = mockedGet.mock.calls.filter(([url]) => url === '/events/public/calendar');
+    expect(calendarCalls).toHaveLength(2);
+    expect(calendarCalls[1][1].params.page).toBe(2);
   });
 
   it('filters the day panel to the selected date only', async () => {

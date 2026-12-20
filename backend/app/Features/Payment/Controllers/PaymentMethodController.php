@@ -44,7 +44,23 @@ class PaymentMethodController
                 $trashed->fill($data)->save();
                 $method = $trashed;
             } else {
-                $method = $user->paymentMethods()->create($data);
+                // Idempotent re-add (double submit / retry): the partial
+                // unique index would otherwise turn this into a 500.
+                $existing = PaymentMethod::forUser($user->id)
+                    ->where('gateway', $data['gateway'])
+                    ->where('gateway_payment_method_id', $data['gateway_payment_method_id'])
+                    ->first();
+                if ($existing) {
+                    $existing->fill($data)->save();
+                    $method = $existing;
+                } else {
+                    // Client-supplied identifiers are never chargeable:
+                    // reusable tokens come only from server-side capture
+                    // of a verified gateway payment.
+                    $method = $user->paymentMethods()->create(
+                        array_merge($data, ['reusable' => false])
+                    );
+                }
             }
 
             if (! empty($data['is_default'])) {

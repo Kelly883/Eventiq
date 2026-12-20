@@ -82,13 +82,16 @@ const PermissionRequestModal: React.FC<PermissionRequestModalProps> = ({
       }
     };
 
-    const modalElement = modalRef.current;
-    modalElement?.addEventListener('keydown', handleEscape);
-    modalElement?.addEventListener('keydown', handleTab);
+    // Listen on document: focus may still be outside the modal when
+    // it opens, and Escape must close regardless. Move focus in.
+    document.addEventListener('keydown', handleEscape);
+    document.addEventListener('keydown', handleTab);
+    const firstFocusable = modalRef.current?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+    firstFocusable?.focus();
 
     return () => {
-      modalElement?.removeEventListener('keydown', handleEscape);
-      modalElement?.removeEventListener('keydown', handleTab);
+      document.removeEventListener('keydown', handleEscape);
+      document.removeEventListener('keydown', handleTab);
       previousActiveElement.current?.focus();
     };
   }, [isOpen, onClose, isInsideModal]);
@@ -214,12 +217,5 @@ const PermissionRequestModal: React.FC<PermissionRequestModalProps> = ({
   );
 };
 
-PermissionRequestModal.defaultProps = {
-  permissions: [],
-  isOpen: false,
-  isLoading: false,
-  error: undefined,
-  onRetry: undefined,
-};
 
 export default PermissionRequestModal;

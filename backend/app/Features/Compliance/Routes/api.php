@@ -6,6 +6,9 @@ use App\Features\Compliance\Controllers\ComplianceReportController;
 
 Route::middleware(['bearer', 'role:admin', 'throttle:compliance-list'])->prefix('admin/compliance')->group(function () {
     Route::get('/audit-logs', [AuditLogController::class, 'index']);
+    // PRD step 158 spellings, same handlers.
+    Route::get('/audit-logs/list', [AuditLogController::class, 'index']);
+    Route::get('/audit-logs/{logId}/details', [AuditLogController::class, 'show'])->whereUuid('logId');
     Route::get('/audit-logs/summary', [AuditLogController::class, 'summary']);
     Route::get('/audit-logs/export', [AuditLogController::class, 'export'])->middleware('throttle:compliance-export');
     Route::get('/audit-logs/{logId}', [AuditLogController::class, 'show'])->whereUuid('logId');

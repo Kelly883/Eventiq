@@ -92,21 +92,37 @@ export async function getLatestRefundForTicket(ticketId, { guestEmail } = {}) {
 }
 
 export const REFUND_STATUSES = ['pending', 'approved', 'rejected', 'processing', 'completed', 'failed'];
+export const REFUND_REASONS = ['event_cancelled', 'personal_circumstances', 'duplicate_purchase', 'other', 'payment_issue', 'policy_violation'];
+
+/** GET /refunds/eligibility/{ticketId} — policy, amounts, allowed reasons/methods. */
+export async function getRefundEligibility(ticketId, { guestEmail } = {}) {
+  const params = guestEmail ? { guest_email: guestEmail } : undefined;
+  return unwrap(await api.get(`/refunds/eligibility/${encodeURIComponent(ticketId)}`, { params }));
+}
 
 /** Validate admin list filters before they reach the API. */
-export function validateAdminRefundFilters({ status = '', eventId = '', search = '', page = 1 } = {}) {
+export function validateAdminRefundFilters({ status = '', eventId = '', search = '', reason = '', dateFrom = '', dateTo = '', amountMin = '', amountMax = '', page = 1 } = {}) {
   const errors = {};
   if (status && !REFUND_STATUSES.includes(status)) errors.status = 'Unknown refund status.';
   if (eventId !== '' && eventId != null && (!/^\d+$/.test(String(eventId)) || Number(eventId) < 1)) {
     errors.eventId = 'Event ID must be a positive whole number.';
   }
   if (search && String(search).trim().length > 100) errors.search = 'Search must be 100 characters or fewer.';
+  if (reason && !REFUND_REASONS.includes(reason)) errors.reason = 'Unknown refund reason.';
+  const validDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v)) && !Number.isNaN(Date.parse(v));
+  if (dateFrom && !validDate(dateFrom)) errors.dateFrom = 'Enter a valid start date.';
+  if (dateTo && !validDate(dateTo)) errors.dateTo = 'Enter a valid end date.';
+  if (!errors.dateFrom && !errors.dateTo && dateFrom && dateTo && dateTo < dateFrom) errors.dateTo = 'End date must be on or after the start date.';
+  const amount = (v) => v === '' || v == null ? null : Number(v);
+  if (amount(amountMin) != null && (!Number.isFinite(amount(amountMin)) || amount(amountMin) < 0)) errors.amountMin = 'Minimum amount must be zero or more.';
+  if (amount(amountMax) != null && (!Number.isFinite(amount(amountMax)) || amount(amountMax) < 0)) errors.amountMax = 'Maximum amount must be zero or more.';
+  if (!errors.amountMin && !errors.amountMax && amount(amountMin) != null && amount(amountMax) != null && amount(amountMax) < amount(amountMin)) errors.amountMax = 'Maximum amount must be at least the minimum.';
   if (page != null && (!Number.isInteger(Number(page)) || Number(page) < 1)) errors.page = 'Page must be a positive whole number.';
   return errors;
 }
 
-export async function listAdminRefunds({ status, eventId, search, page, perPage } = {}) {
-  const errors = validateAdminRefundFilters({ status, eventId, search, page });
+export async function listAdminRefunds({ status, eventId, search, reason, dateFrom, dateTo, amountMin, amountMax, page, perPage } = {}) {
+  const errors = validateAdminRefundFilters({ status, eventId, search, reason, dateFrom, dateTo, amountMin, amountMax, page });
   if (Object.keys(errors).length) {
     const err = new Error(Object.values(errors)[0]);
     err.validationErrors = errors;
@@ -116,6 +132,11 @@ export async function listAdminRefunds({ status, eventId, search, page, perPage 
   if (status) params.status = status;
   if (eventId !== '' && eventId != null) params.event_id = Number(eventId);
   if (search?.trim()) params.search = search.trim();
+  if (reason) params.reason = reason;
+  if (dateFrom) params.date_from = dateFrom;
+  if (dateTo) params.date_to = dateTo;
+  if (amountMin !== '' && amountMin != null) params.amount_min = Number(amountMin);
+  if (amountMax !== '' && amountMax != null) params.amount_max = Number(amountMax);
   if (page) params.page = page;
   if (perPage) params.per_page = perPage;
   const res = await api.get('/admin/refunds', { params });
@@ -152,5 +173,5 @@ export const refundService = {
   requestRefund, getRefundStatus, appealRefund, listAdminRefunds,
   approveRefund, rejectRefund, retryRefund,
   getTicketForRefund, getLatestRefundForTicket, getAdminRefund,
-  validateAdminRefundFilters,
+  validateAdminRefundFilters, getRefundEligibility,
 };

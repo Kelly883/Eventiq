@@ -75,6 +75,11 @@ describe('SettingsLayout', () => {
     );
   });
 
+  it('preference pages carry an explicit back link to the settings menu (step 133)', () => {
+    renderLayout('/settings/device-localization');
+    expect(screen.getByRole('link', { name: /Back to Settings/ })).toHaveAttribute('href', '/settings');
+  });
+
   it('signs out from settings', async () => {
     renderLayout();
     const buttons = screen.getAllByRole('button', { name: /sign out|log out/i });

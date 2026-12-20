@@ -48,7 +48,7 @@ class PricingEndpointTest extends TestCase
             'organizer_id' => $this->organizer->id,
             'status' => 'draft',
             'start_datetime' => now()->addDays(10),
-            'end_datetime' => now()->addDays(10)->addHours(4),
+            'end_datetime' => now()->addDays(90),
         ]);
 
         $this->event->load('organizer');
@@ -57,7 +57,7 @@ class PricingEndpointTest extends TestCase
             'organizer_id' => $this->organizer->id,
             'status' => 'live',
             'start_datetime' => now()->addDays(5),
-            'end_datetime' => now()->addDays(5)->addHours(4),
+            'end_datetime' => now()->addDays(90),
         ]);
 
         $this->tier1 = TicketTier::factory()->create(['event_id' => $this->event->id, 'name' => 'VIP', 'price' => 5000]);
@@ -228,10 +228,11 @@ class PricingEndpointTest extends TestCase
     public function test_create_pricing_window_returns_422_when_tier_does_not_belong_to_event(): void
     {
         $otherEvent = Event::factory()->create(['organizer_id' => $this->otherOrganizer->id]);
+        $foreignTier = TicketTier::factory()->create(['event_id' => $otherEvent->id]);
 
         $payload = [
             'window_name' => 'Stolen Window',
-            'ticket_category_id' => $this->tier1->id,
+            'ticket_category_id' => $foreignTier->id,
             'start_date_time' => now()->addDays(1)->toDateTimeString(),
             'end_date_time' => now()->addDays(5)->toDateTimeString(),
             'price' => 1000,
@@ -239,7 +240,7 @@ class PricingEndpointTest extends TestCase
         ];
 
         $response = $this->withHeader('Authorization', 'Bearer ' . $this->token)
-            ->postJson("/api/organizer/events/{$otherEvent->id}/pricing-windows", $payload);
+            ->postJson("/api/organizer/events/{$this->event->id}/pricing-windows", $payload);
 
         $response->assertStatus(422)
             ->assertJsonValidationErrors(['ticket_category_id']);

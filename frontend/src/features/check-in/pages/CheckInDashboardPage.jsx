@@ -6,6 +6,7 @@ import {
   CheckInSearchBar,
   CheckInNavigation,
   VenueDeskHeader,
+  OfflineIndicator,
 } from '../components';
 import { isEventEnded } from '../../analytics/components/EventSelector';
 import { isValidEventId } from '../hooks/useVenueEvent';
@@ -27,6 +28,7 @@ const CheckInDashboardPage = () => {
   const history = useOfflineSyncStore((state) => state.history);
   const isSyncing = useOfflineSyncStore((state) => state.isSyncing);
   const syncQueue = useOfflineSyncStore((state) => state.syncQueue);
+  const lastSyncAt = useOfflineSyncStore((state) => state.lastSyncAt);
   const loadOfflineQueue = useOfflineSyncStore((state) => state.loadOfflineQueue);
   const clearSyncedHistory = useOfflineSyncStore((state) => state.clearSyncedHistory);
   // Restore queued scans from encrypted IndexedDB (survives reload).
@@ -163,91 +165,8 @@ const CheckInDashboardPage = () => {
           </div>
         )}
 
-        {/* Connection Status Banner */}
-        <div
-          className="spa-card"
-          style={{
-            padding: '16px',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'flex-start',
-            justifyContent: 'space-between',
-            gap: '12px',
-            marginBottom: '32px',
-            background: isOnline ? '#f0fdf4' : '#fffbeb',
-            borderColor: isOnline ? '#bbf7d0' : '#fde68a',
-            color: isOnline ? '#16a34a' : '#d97706',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <span style={{ position: 'relative', display: 'inline-flex', width: '12px', height: '12px' }}>
-              <span
-                style={{
-                  position: 'absolute',
-                  display: 'inline-flex',
-                  width: '100%',
-                  height: '100%',
-                  borderRadius: '50%',
-                  opacity: 0.75,
-                  background: isOnline ? '#16a34a' : '#d97706',
-                  animation: 'spaPing 1.5s cubic-bezier(0, 0, 0.2, 1) infinite',
-                }}
-              />
-              <span
-                style={{
-                  position: 'relative',
-                  display: 'inline-flex',
-                  width: '12px',
-                  height: '12px',
-                  borderRadius: '50%',
-                  background: isOnline ? '#16a34a' : '#d97706',
-                }}
-              />
-            </span>
-            <div>
-              <p style={{ fontSize: '14px', fontWeight: 800 }}>
-                {isOnline ? 'Connection Status: Online Mode' : 'Connection Status: Offline Buffer Mode'}
-              </p>
-              <p style={{ fontSize: '12px', opacity: 0.85, marginTop: '2px' }}>
-                {isOnline 
-                  ? 'Real-time validations are synchronized instantly with the cloud backend.' 
-                  : 'Scans are saved securely in local storage and will sync automatically upon reconnection.'}
-              </p>
-            </div>
-          </div>
-          
-          {queue.length > 0 && isOnline && (
-            <button
-              onClick={syncQueue}
-              disabled={isSyncing}
-              className="spa-btn"
-              style={{
-                background: isSyncing ? '#94a3b8' : '#4f46e5',
-                color: '#fff',
-                fontSize: '12px',
-                padding: '6px 16px',
-              }}
-            >
-              {isSyncing ? (
-                <>
-                  <span
-                    style={{
-                      width: '12px',
-                      height: '12px',
-                      border: '2px solid #fff',
-                      borderTopColor: 'transparent',
-                      borderRadius: '50%',
-                      animation: 'spaSpin 1s linear infinite',
-                      display: 'inline-block',
-                    }}
-                  />
-                  Syncing...
-                </>
-              ) : (
-                <>🔄 Sync Now ({queue.length})</>
-              )}
-            </button>
-          )}
+        <div style={{ marginBottom: '32px' }}>
+          <OfflineIndicator isOnline={isOnline} lastSyncAt={lastSyncAt} queueCount={queue.length} isSyncing={isSyncing} onSync={syncQueue} />
         </div>
 
         {/* Dashboard Header */}
@@ -406,8 +325,10 @@ const CheckInDashboardPage = () => {
 
         {/* Metrics display */}
         <CheckInStatsDisplay
-          total={eventDetails?.tickets_sold ?? eventDetails?.total_expected ?? 0}
+          total={eventDetails?.capacity ?? eventDetails?.tickets_sold ?? eventDetails?.total_expected ?? 0}
           checkedIn={eventDetails?.checked_in ?? 0}
+          stats={{ totalCapacity: eventDetails?.capacity ?? eventDetails?.tickets_sold ?? 0, totalCheckedIn: eventDetails?.checked_in ?? 0, totalRemaining: Math.max(0, (eventDetails?.tickets_sold ?? 0) - (eventDetails?.checked_in ?? 0)), totalVoid: eventDetails?.void_count ?? null }}
+          isLoading={Boolean(eventId) && eventLoading}
         />
 
         {/* Core Layout Grid — locked until the event is validated and open */}

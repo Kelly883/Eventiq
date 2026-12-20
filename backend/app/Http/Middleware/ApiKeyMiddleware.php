@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\ApiKey;
+use App\Models\AuditLog;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -29,12 +30,20 @@ class ApiKeyMiddleware
         $request->attributes->set('organizer', $apiKey->organizer);
 
         if ($this->isRateLimited($apiKey)) {
-            return $this->rateLimited();
+            $response = $this->rateLimited();
+            $this->logApiCall($request, $apiKey, $response->getStatusCode());
+
+            return $response;
         }
 
         $apiKey->use($request->ip());
 
-        return $next($request);
+        $response = $next($request);
+        // Step 161: GET /developer/api-logs reads action='api_call' rows;
+        // without this writer the logs tab was permanently empty.
+        $this->logApiCall($request, $apiKey, $response->getStatusCode());
+
+        return $response;
     }
 
     private function findMatchingKey(string $rawKey): ?ApiKey
@@ -68,6 +77,31 @@ class ApiKeyMiddleware
         $current = Cache::increment($key);
 
         return $apiKey->isRateLimited($current);
+    }
+
+    private function logApiCall(Request $request, ApiKey $apiKey, int $statusCode): void
+    {
+        try {
+            AuditLog::create([
+                'user_id' => $apiKey->organizer->user_id,
+                'action' => 'api_call',
+                'target_type' => ApiKey::class,
+                'target_id' => $apiKey->id,
+                'target_name' => $apiKey->name,
+                'status' => $statusCode < 400 ? 'success' : 'failure',
+                'source' => 'public_api',
+                'ip_address' => $request->ip(),
+                'compliance_classification' => 'internal',
+                'retention_date' => now()->addYears(7),
+                'metadata' => [
+                    'method' => $request->method(),
+                    'path' => '/'.$request->path(),
+                    'status_code' => $statusCode,
+                ],
+            ]);
+        } catch (\Throwable) {
+            // Logging must never break the API response.
+        }
     }
 
     private function unauthorized(): Response

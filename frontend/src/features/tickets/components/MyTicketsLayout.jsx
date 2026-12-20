@@ -6,10 +6,14 @@ const MyTicketsLayout = () => {
   const { ticketId } = useParams();
 
   const isDetailView = location.pathname.includes('/my-tickets/') && ticketId;
-  const isStatusView = location.pathname.endsWith('/status');
+  const isRefundRequestView = location.pathname.endsWith('/refund-request');
+  const isRefundStatusView = location.pathname.endsWith('/refund-status');
+  const isStatusView = location.pathname.endsWith('/status') && !isRefundStatusView;
   const isDeliveryView = location.pathname.endsWith('/delivery');
 
   const getPageTitle = () => {
+    if (isRefundRequestView) return 'Request Refund';
+    if (isRefundStatusView) return 'Refund Status';
     if (isDeliveryView) return 'Delivery Status';
     if (isStatusView) return 'Ticket Status';
     if (isDetailView) return 'Ticket Details';
@@ -19,7 +23,7 @@ const MyTicketsLayout = () => {
   const getBreadcrumbs = () => {
     const crumbs = [{ to: '/my-tickets', label: 'My Tickets' }];
 
-    if (isDetailView || isStatusView || isDeliveryView) {
+    if (isDetailView || isStatusView || isDeliveryView || isRefundRequestView || isRefundStatusView) {
       if (isStatusView && !ticketId) {
         crumbs.push({ to: null, label: 'Status Lookup' });
       } else {
@@ -27,7 +31,11 @@ const MyTicketsLayout = () => {
           to: `/my-tickets/${ticketId}`,
           label: `Ticket ${ticketId}`,
         });
-        if (isStatusView) {
+        if (isRefundRequestView) {
+          crumbs.push({ to: null, label: 'Request Refund' });
+        } else if (isRefundStatusView) {
+          crumbs.push({ to: null, label: 'Refund Status' });
+        } else if (isStatusView) {
           crumbs.push({ to: null, label: 'Status' });
         } else if (isDeliveryView) {
           crumbs.push({ to: null, label: 'Delivery' });

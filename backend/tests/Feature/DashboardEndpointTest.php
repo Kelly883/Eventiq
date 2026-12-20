@@ -576,4 +576,105 @@ class DashboardEndpointTest extends TestCase
         $response->assertStatus(200)
             ->assertJsonPath('success', true);
     }
+
+    // -------------------------------------------------------------------------
+    // STEP 9 SCAFFOLDING HARDENING: preferences + activity id guards
+    // -------------------------------------------------------------------------
+
+    public function test_partial_first_preferences_update_uses_documented_defaults(): void
+    {
+        // The table DB defaults disagree with the API ('30days',
+        // auto-refresh on); a partial first write must not leak them.
+        $response = $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->patchJson('/api/organizer/dashboard/preferences', [
+                'show_activity_feed' => false,
+            ]);
+
+        $response->assertStatus(200)
+            ->assertJsonPath('preferences.defaultEventFilter', 'all')
+            ->assertJsonPath('preferences.defaultDateRange', 'last_30_days')
+            ->assertJsonPath('preferences.expandedEventId', null)
+            ->assertJsonPath('preferences.showActivityFeed', false)
+            ->assertJsonPath('preferences.autoRefreshEnabled', false);
+    }
+
+    public function test_update_preferences_explicit_nulls_leave_fields_unchanged(): void
+    {
+        OrganizerDashboardPreferences::create([
+            'organizer_id' => $this->organizer->id,
+            'default_event_filter' => 'upcoming',
+            'default_date_range' => 'last_7_days',
+            'show_activity_feed' => true,
+            'auto_refresh_enabled' => true,
+        ]);
+
+        $response = $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->patchJson('/api/organizer/dashboard/preferences', [
+                'default_event_filter' => null,
+                'default_date_range' => null,
+                'show_activity_feed' => null,
+                'auto_refresh_enabled' => null,
+            ]);
+
+        $response->assertStatus(200)
+            ->assertJsonPath('preferences.defaultEventFilter', 'upcoming')
+            ->assertJsonPath('preferences.defaultDateRange', 'last_7_days')
+            ->assertJsonPath('preferences.showActivityFeed', true)
+            ->assertJsonPath('preferences.autoRefreshEnabled', true);
+    }
+
+    public function test_expanded_event_id_round_trips_and_clears(): void
+    {
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->patchJson('/api/organizer/dashboard/preferences', [
+                'expanded_event_id' => $this->event->id,
+            ])
+            ->assertStatus(200)
+            ->assertJsonPath('preferences.expandedEventId', $this->event->id);
+
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->patchJson('/api/organizer/dashboard/preferences', [
+                'expanded_event_id' => null,
+            ])
+            ->assertStatus(200)
+            ->assertJsonPath('preferences.expandedEventId', null);
+    }
+
+    public function test_expanded_event_id_rejects_other_organizers_event(): void
+    {
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->patchJson('/api/organizer/dashboard/preferences', [
+                'expanded_event_id' => $this->otherEvent->id,
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('expanded_event_id');
+    }
+
+    public function test_legacy_stored_date_range_is_reported_canonically(): void
+    {
+        OrganizerDashboardPreferences::create([
+            'organizer_id' => $this->organizer->id,
+            'default_date_range' => '30days',
+        ]);
+
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->getJson('/api/organizer/dashboard/preferences')
+            ->assertStatus(200)
+            ->assertJsonPath('preferences.defaultDateRange', 'last_30_days');
+    }
+
+    public function test_activity_feed_non_bigint_ids_return_empty_not_error(): void
+    {
+        // Postgres raises 22P02 comparing a UUID-ish string to the
+        // bigint FK columns; the feed must answer empty instead.
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->getJson('/api/organizer/dashboard/activity-feed?eventId=not-an-id')
+            ->assertStatus(200)
+            ->assertJsonPath('activities', []);
+
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->getJson('/api/organizer/dashboard/activity-feed?tierId=not-an-id')
+            ->assertStatus(200)
+            ->assertJsonPath('activities', []);
+    }
 }

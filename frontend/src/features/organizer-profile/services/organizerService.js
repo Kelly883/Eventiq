@@ -26,6 +26,32 @@ export const organizerService = {
     const res = await api.put('/organizers/me/profile-settings', payload);
     return res.data?.data ?? res.data;
   },
+
+  /** Public events for /o/:id (published+public only, server-enforced). */
+  getPublicEvents: async (organizerId, status = 'upcoming') => {
+    const res = await api.get(`/organizers/${organizerId}/events`, {
+      params: { status, limit: 20, offset: 0 },
+    });
+    return res.data?.events ?? [];
+  },
+
+  /** Avatar upload (jpeg/png/webp, 5MB; server resizes to 400px). */
+  uploadAvatar: async (file) => {
+    const fd = new FormData();
+    fd.append('avatar', file);
+    const res = await api.post('/organizers/me/upload-avatar', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return res.data?.avatarUrl ?? res.data?.data?.avatarUrl ?? null;
+  },
+
+  /** Own profile change history. */
+  getProfileAuditLog: async () => {
+    const res = await api.get('/organizer/profile/audit-log', {
+      params: { per_page: 10 },
+    });
+    return res.data?.data ?? [];
+  },
 };
 
 /** Human-readable message from an axios/Laravel error response. */

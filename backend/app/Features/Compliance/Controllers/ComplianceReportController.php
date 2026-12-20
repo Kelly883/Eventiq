@@ -193,6 +193,8 @@ class ComplianceReportController extends Controller
             'description' => $description,
             'done' => $done,
             'status' => $done ? 'completed' : 'attention',
+            'complianceStatus' => $done ? 'compliant' : 'warning',
+            'lastCheckedAt' => now()->toIso8601String(),
         ];
 
         return response()->json([

@@ -1,6 +1,13 @@
 import React, { useState } from 'react';
 import './OrganizerProfileComponents.css';
 
+const formatValue = (value) => {
+  if (value == null || value === '') return '—';
+  if (Array.isArray(value)) return value.join(', ') || '—';
+  if (typeof value === 'object') return Object.keys(value).join(', ') || '—';
+  return String(value);
+};
+
 const AuditLogViewer = ({ auditLogs = [], isLoading = false, error, onRetry }) => {
   const [isOpen, setIsOpen] = useState(true);
 
@@ -66,9 +73,9 @@ const AuditLogViewer = ({ auditLogs = [], isLoading = false, error, onRetry }) =
                           {String(log.action || '').replace(/_/g, ' ')}
                         </span>
                       </td>
-                      <td>{log.changedFields?.join(', ') || '—'}</td>
-                      <td className="org-audit-log-viewer__muted">{log.oldValue ?? '—'}</td>
-                      <td className="org-audit-log-viewer__muted">{log.newValue ?? '—'}</td>
+                      <td>{formatValue(log.changedFields)}</td>
+                      <td className="org-audit-log-viewer__muted">{formatValue(log.oldValue)}</td>
+                      <td className="org-audit-log-viewer__muted">{formatValue(log.newValue)}</td>
                     </tr>
                   ))}
                 </tbody>

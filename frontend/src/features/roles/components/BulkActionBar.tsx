@@ -16,6 +16,8 @@ export interface BulkActionBarProps {
   error?: string;
   onRetry?: () => void;
   conflictMessage?: string;
+  /** Real roles from the API (numeric ids). Defaults to name values. */
+  roles?: Array<{ id: string | number; name: string }>;
 }
 
 const BulkActionBar: React.FC<BulkActionBarProps> = ({
@@ -27,6 +29,7 @@ const BulkActionBar: React.FC<BulkActionBarProps> = ({
   error,
   onRetry,
   conflictMessage,
+  roles,
 }) => {
   const [roleId, setRoleId] = useState('');
   const [reason, setReason] = useState('');
@@ -105,10 +108,19 @@ const BulkActionBar: React.FC<BulkActionBarProps> = ({
             data-testid="bulk-action-role-select"
           >
             <option value="">Assign role…</option>
-            <option value="admin">Admin</option>
-            <option value="organizer">Organizer</option>
-            <option value="attendee">Attendee</option>
-            <option value="support">Support</option>
+            {(roles && roles.length > 0
+              ? roles
+              : [
+                  { id: 'admin', name: 'Admin' },
+                  { id: 'organizer', name: 'Organizer' },
+                  { id: 'attendee', name: 'Attendee' },
+                  { id: 'support', name: 'Support' },
+                ]
+            ).map((role) => (
+              <option key={String(role.id)} value={String(role.id)}>
+                {role.name}
+              </option>
+            ))}
           </select>
           <label className="bulk-action-bar__reason-label" htmlFor="bulk-action-reason">
             Reason <span className="bulk-action-bar__optional">(optional)</span>

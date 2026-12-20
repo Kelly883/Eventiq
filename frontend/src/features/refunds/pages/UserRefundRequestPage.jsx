@@ -2,7 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { LoadingSpinner } from '../../common';
-import { getTicketForRefund, refundApiError, requestRefund } from '../services/refundService';
+import { getRefundEligibility, getTicketForRefund, refundApiError, requestRefund } from '../services/refundService';
+import RefundCalculationCard from '../components/RefundCalculationCard';
+import RefundPolicyInfoCard from '../components/RefundPolicyInfoCard';
+import RefundReasonSelect from '../components/RefundReasonSelect';
+import RefundMethodRadioGroup from '../components/RefundMethodRadioGroup';
 
 const UserRefundRequestPage = () => {
   const { ticketId } = useParams();
@@ -17,6 +21,9 @@ const UserRefundRequestPage = () => {
   // Ownership/eligibility prefetch: the form is only shown for a ticket
   // the user owns (403 other owner, 404 unknown) that is refund-eligible.
   const [prefetch, setPrefetch] = useState({ state: ticketId ? 'loading' : 'missing', info: null, message: null });
+  // Policy/amounts/allowed options from GET /refunds/eligibility/{id};
+  // null until loaded (or if it fails — the POST stays authoritative).
+  const [eligibility, setEligibility] = useState(null);
   useEffect(() => {
     if (!ticketId) { setPrefetch({ state: 'missing', info: null, message: null }); return undefined; }
     let cancelled = false;
@@ -41,6 +48,21 @@ const UserRefundRequestPage = () => {
       });
     return () => { cancelled = true; };
   }, [ticketId]);
+  useEffect(() => {
+    if (prefetch.state !== 'ready' || !ticketId) return undefined;
+    let cancelled = false;
+    getRefundEligibility(ticketId)
+      .then((data) => { if (!cancelled && data) setEligibility(data); })
+      .catch(() => { /* generic policy card + all options; server validates */ });
+    return () => { cancelled = true; };
+  }, [prefetch.state, ticketId]);
+  // Keep the selected method within the policy's allowed set.
+  useEffect(() => {
+    const allowed = eligibility?.allowedRefundMethods;
+    if (Array.isArray(allowed) && allowed.length && !allowed.includes(form.refundMethod)) {
+      setForm((f) => ({ ...f, refundMethod: allowed[0] }));
+    }
+  }, [eligibility]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const idempotencyKey = useRef(
     globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `refund-${Date.now()}-${Math.random()}`,
@@ -144,23 +166,8 @@ const UserRefundRequestPage = () => {
       )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <label className="mb-2 block text-sm font-medium text-slate-700" htmlFor="refund-reason">
-            Refund Reason <span className="text-red-500">*</span>
-          </label>
-          <select id="refund-reason" value={form.reason}
-            onChange={(e) => setForm({ ...form, reason: e.target.value })}
-            className="w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" required>
-            <option value="" disabled>Select a reason</option>
-            <option value="event_cancelled">Event was cancelled</option>
-            <option value="personal_circumstances">Personal circumstances</option>
-            <option value="duplicate_purchase">Duplicate purchase</option>
-            <option value="payment_issue">Payment issue</option>
-            <option value="policy_violation">Policy violation</option>
-            <option value="other">Other</option>
-          </select>
-          {errors.reason && <p className="mt-1 text-xs text-red-600">{errors.reason}</p>}
-        </div>
+        <RefundReasonSelect reasons={eligibility?.allowedReasons} value={form.reason}
+          error={errors.reason} onChange={(reason) => setForm({ ...form, reason })} />
 
         <div>
           <label className="mb-2 block text-sm font-medium text-slate-700" htmlFor="refund-explanation">
@@ -172,17 +179,8 @@ const UserRefundRequestPage = () => {
             rows={3} placeholder="Enter any additional details about your refund request" />
         </div>
 
-        <div>
-          <label className="mb-2 block text-sm font-medium text-slate-700" htmlFor="refund-method">Refund Method</label>
-          <select id="refund-method" value={form.refundMethod}
-            onChange={(e) => setForm({ ...form, refundMethod: e.target.value })}
-            className="w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" required>
-            <option value="original_payment_method">Original payment method</option>
-            <option value="store_credit">Store credit</option>
-            <option value="alternative_payment_method">Alternative payment method</option>
-          </select>
-          {errors.refundMethod && <p className="mt-1 text-xs text-red-600">{errors.refundMethod}</p>}
-        </div>
+        <RefundMethodRadioGroup methods={eligibility?.allowedRefundMethods} value={form.refundMethod}
+          error={errors.refundMethod} onChange={(refundMethod) => setForm({ ...form, refundMethod })} />
 
         <button type="submit" disabled={isSubmitting}
           className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
@@ -190,10 +188,14 @@ const UserRefundRequestPage = () => {
         </button>
       </form>
 
-      <div className="mt-6 rounded-lg border border-slate-200 bg-slate-50 p-4">
-        <h3 className="mb-2 font-medium text-slate-800">Refund Policy</h3>
+      <div className="mt-6 space-y-4">
+        {eligibility?.originalAmount != null && (
+          <RefundCalculationCard originalAmount={eligibility.originalAmount}
+            refundPercentage={eligibility.refundPercentage} refundMethod={form.refundMethod}
+            currency={eligibility.currency ?? 'NGN'} />
+        )}
+        <RefundPolicyInfoCard policy={eligibility?.policy ?? null} />
         <p className="text-sm text-slate-500">
-          Refunds are subject to the event organizer&apos;s refund policy.{' '}
           <Link to="/refund-policy" className="font-medium text-indigo-600 underline">View full refund policy</Link>
         </p>
       </div>

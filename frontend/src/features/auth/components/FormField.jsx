@@ -92,8 +92,6 @@ const FormField = ({
       {!error && minLength !== undefined && (
         <p
           id={`${inputId}-minlength-error`}
-          role="alert"
-          aria-live="polite"
           className="auth-field__helper auth-field__minlength-error"
         >
           minimum {minLength} character{minLength !== 1 ? 's' : ''}

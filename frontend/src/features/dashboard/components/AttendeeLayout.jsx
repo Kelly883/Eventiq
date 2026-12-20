@@ -37,7 +37,10 @@ const AttendeeLayout = ({ children }) => {
       ? [{ to: '/dashboard/organizer', label: 'Organizer Dashboard', end: false }]
       : []),
     ...(roles.includes('venue_staff') || roles.includes('organizer') || roles.includes('admin')
-      ? [{ to: '/venue/dashboard', label: 'Venue Dashboard', end: false }]
+      ? [
+          { to: '/venue/dashboard', label: 'Venue Dashboard', end: false },
+          { to: '/check-in', label: 'Check-In', end: false },
+        ]
       : []),
     ...(roles.includes('admin') ? [{ to: '/admin', label: 'Admin', end: false }] : []),
     { to: '/settings', label: t('settings.title', { defaultValue: 'Settings' }), end: false },

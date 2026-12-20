@@ -12,6 +12,7 @@ use App\Features\Refunds\Enums\RefundStatusEnum;
 use App\Features\Refunds\Jobs\ProcessRefundJob;
 use App\Features\Refunds\Models\RefundAppeal;
 use App\Features\Refunds\Models\RefundPolicy;
+use App\Features\Refunds\Resources\RefundPolicyResource;
 use App\Features\Refunds\Models\RefundRequest;
 use App\Mail\RefundRequested;
 use App\Mail\RefundRequestedOrganizer;
@@ -50,11 +51,14 @@ class RefundService
         ?string $idempotencyKey = null,
         ?string $guestEmail = null
     ): RefundRequest {
-        // Fast-path idempotent replay (also re-checked under lock below).
+        // Fast-path idempotent replay (also re-checked under lock
+        // below). Replay is scoped to the same owner + ticket: a
+        // key belonging to someone else is a generic 409, never
+        // their refund request (keys are globally unique in DB).
         if ($idempotencyKey) {
             $existing = RefundRequest::where('idempotency_key', $idempotencyKey)->first();
             if ($existing) {
-                return $existing;
+                return $this->scopedReplay($existing, $userId, $ticketId, $guestEmail);
             }
         }
 
@@ -98,7 +102,7 @@ class RefundService
                     $existingIdempotent = RefundRequest::where('idempotency_key', $idempotencyKey)
                         ->lockForUpdate()->first();
                     if ($existingIdempotent) {
-                        return $existingIdempotent;
+                        return $this->scopedReplay($existingIdempotent, $userId, $ticketId, $guestEmail);
                     }
                 }
 
@@ -201,7 +205,7 @@ class RefundService
             if ($idempotencyKey) {
                 $existing = RefundRequest::where('idempotency_key', $idempotencyKey)->first();
                 if ($existing) {
-                    return $existing;
+                    return $this->scopedReplay($existing, $userId, $ticketId, $guestEmail);
                 }
             }
             if ($this->isUniqueViolation($e)) {
@@ -209,6 +213,25 @@ class RefundService
             }
             throw $e;
         }
+    }
+
+    /**
+     * Return the original request only when the replaying caller
+     * owns it (same user, or guest-email match) for the same
+     * ticket; otherwise a generic conflict with no data leak.
+     */
+    private function scopedReplay(RefundRequest $existing, string $userId, string $ticketId, ?string $guestEmail): RefundRequest
+    {
+        $sameTicket = (string) $existing->ticket_id === $ticketId;
+        $sameOwner = $existing->user_id !== null
+            ? (string) $existing->user_id === $userId
+            : ($guestEmail !== null && $existing->guest_email !== null
+                && strcasecmp($existing->guest_email, $guestEmail) === 0);
+        if ($sameTicket && $sameOwner) {
+            return $existing;
+        }
+
+        throw new \RuntimeException('This idempotency key has already been used.', 409);
     }
 
     /**
@@ -346,6 +369,7 @@ class RefundService
             'refundPercentage' => $percentage,
             'estimatedRefundAmount' => number_format(round($originalAmount * $percentage / 100, 2), 2, '.', ''),
             'currency' => $ticket->order?->currency ?? $event?->currency ?? 'NGN',
+            'policy' => $policy ? (new RefundPolicyResource($policy))->resolve() : null,
             'allowedRefundMethods' => $policy?->allowed_refund_methods,
             'allowedReasons' => $policy?->refund_reasons,
             'existingRefund' => $latest ? [

@@ -113,6 +113,11 @@ const DashboardLayout = () => {
       label: 'Check-In Events',
       icon: 'calendar',
     });
+    staffSectionItems.push({
+      to: '/check-in',
+      label: 'Check-In',
+      icon: 'ticket',
+    });
   }
 
   // ── Mobile bottom nav ──
@@ -144,6 +149,7 @@ const DashboardLayout = () => {
   if (isVenueStaff || isOrganizer || isAdmin) {
     mobileNavItems.push({ to: '/venue/dashboard', label: 'Venue Dashboard', icon: 'ticket' });
     mobileNavItems.push({ to: '/venue/events', label: 'Check-In Events', icon: 'calendar' });
+    mobileNavItems.push({ to: '/check-in', label: 'Check-In', icon: 'ticket' });
   }
 
   const getPageTitle = () => {

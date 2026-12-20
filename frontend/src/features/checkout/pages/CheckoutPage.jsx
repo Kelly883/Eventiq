@@ -3,6 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { useCartContext } from '../context/CartContext';
 import { CheckoutSkeleton } from '../components/Skeletons';
+import OrderSummary from '../components/OrderSummary';
+import PaymentForm from '../components/PaymentForm';
 import { checkoutService } from '../services/checkoutService';
 import SavedPaymentMethodCard from '../../payment/components/SavedPaymentMethodCard';
 import {
@@ -248,7 +250,7 @@ const CheckoutPage = () => {
     return () => window.clearInterval(interval);
   }, [pendingCharge?.orderId, pollTimedOut, checkOrderStatus]);
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (gatewayOverride) => {
     if (submittingRef.current || pendingCharge) return; // double-click guard
     submittingRef.current = true;
     setLoading(true);
@@ -296,7 +298,7 @@ const CheckoutPage = () => {
           ticket_tier_id: cartItemTierId(item),
           quantity: cartItemQuantity(item),
         })),
-        gateway,
+        gateway: gatewayOverride || gateway,
         paymentMethod,
         savePaymentMethod: saveConsent,
         idempotencyKey: getOrCreateIdempotencyKey(cart),
@@ -438,40 +440,39 @@ const CheckoutPage = () => {
     loading || methodsLoading || verifyLoading || mixedEvents || eventId == null ||
     !verify || !verify.valid || !priceChangeConfirmed || Boolean(pendingCharge) || unknownOutcome;
 
+  const summaryItems = cart.map((item, index) => {
+    const line = verify?.items.find((i) => String(i.ticketTierId) === String(cartItemTierId(item)));
+    return {
+      id: String(item.id ?? `${cartItemTierId(item)}-${index}`),
+      ticketTierId: String(cartItemTierId(item) ?? ''),
+      quantity: cartItemQuantity(item),
+      unitPrice: line?.unitPrice ?? cartItemUnitPrice(item) ?? 0,
+      tierName: cartItemTierName(item) || cartItemTitle(item),
+      eventTitle: cartItemTitle(item),
+      note: line && !line.valid ? line.reason || 'unavailable' : undefined,
+    };
+  });
+  const summarySubtotal = summaryItems.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
   const summary = (
     <div style={{ marginBottom: 20 }}>
-      {groups.map((group) => (
-        <section key={String(group.eventId ?? group.title)} aria-label={group.title} style={{ marginBottom: 12 }}>
-          <h4 style={{ margin: '0 0 6px', fontSize: 15, fontWeight: 700 }}>{group.title}</h4>
-          <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-            {group.items.map((item, index) => {
-              const line = verify?.items.find((i) => String(i.ticketTierId) === String(cartItemTierId(item)));
-              const unitPrice = line?.unitPrice ?? cartItemUnitPrice(item);
-              return (
-                <li key={item.id ?? `${cartItemTierId(item)}-${index}`} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, padding: '4px 0' }}>
-                  <span>
-                    {cartItemQuantity(item)}x {cartItemTierName(item) || cartItemTitle(item)}
-                    {line && !line.valid && (
-                      <span style={{ color: '#b91c1c' }}> — {line.reason || 'unavailable'}</span>
-                    )}
-                  </span>
-                  <span>{unitPrice != null ? formatMoney(unitPrice * cartItemQuantity(item), displayCurrency) : ''}</span>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
-      <p style={{ fontSize: 15, fontWeight: 700, marginTop: 8 }}>
-        Total: {formatMoney(displayTotal, displayCurrency)}
-        {!verify && ' (estimated — server total confirmed before payment)'}
-        {verifyLoading && ' (verifying…)'}
-      </p>
-      {orderResponse?.total != null && (
-        <p style={{ fontSize: 13, color: '#666' }}>
-          Order total from server: {formatMoney(orderResponse.total, orderResponse.currency || displayCurrency)}
-        </p>
-      )}
+      <OrderSummary
+        items={summaryItems}
+        subtotal={summarySubtotal}
+        fees={verify ? Math.max(0, displayTotal - summarySubtotal) : 0}
+        total={displayTotal}
+        currency={displayCurrency || 'NGN'}
+        isLoading={verifyLoading && !verify}
+        footer={
+          <>
+            {!verify && <p style={{ fontSize: 13, color: '#666' }}>Estimated — server total confirmed before payment.</p>}
+            {orderResponse?.total != null && (
+              <p style={{ fontSize: 13, color: '#666' }}>
+                Order total from server: {formatMoney(orderResponse.total, orderResponse.currency || displayCurrency)}
+              </p>
+            )}
+          </>
+        }
+      />
     </div>
   );
 
@@ -703,18 +704,23 @@ const CheckoutPage = () => {
 
               {selection === 'new' && (
                 <div style={{ marginBottom: 16 }}>
-                  <fieldset style={{ border: 'none', padding: 0, margin: '0 0 12px' }}>
-                    <legend style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Payment gateway</legend>
-                    <div style={{ display: 'flex', gap: 16 }}>
-                      {[{ value: 'paystack', label: 'Paystack' }, { value: 'flutterwave', label: 'Flutterwave' }].map((g) => (
-                        <label key={g.value} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 14 }}>
-                          <input type="radio" name="gateway" value={g.value}
-                            checked={gateway === g.value} onChange={() => setGateway(g.value)} />
-                          {g.label}
-                        </label>
-                      ))}
-                    </div>
-                  </fieldset>
+                  <PaymentForm
+                    amount={displayTotal}
+                    currency={displayCurrency || 'NGN'}
+                    email={billingDetails.email}
+                    gateway={gateway}
+                    isLoading={loading}
+                    disabled={payDisabled}
+                    submitLabel={`Pay ${formatMoney(displayTotal, displayCurrency)} and Complete Order`}
+                    onSuccess={() => {}}
+                    onError={(message) => setError(message)}
+                    onGatewayChange={setGateway}
+                    onEmailChange={(email) => setBillingDetails((d) => ({ ...d, email }))}
+                    onSubmit={({ gateway: chosen }) => {
+                      setGateway(chosen);
+                      void handleSubmit(chosen);
+                    }}
+                  />
                   <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 14 }}>
                     <input type="checkbox" checked={saveConsent}
                       onChange={(e) => setSaveConsent(e.target.checked)} style={{ marginTop: 3 }} />
@@ -730,9 +736,11 @@ const CheckoutPage = () => {
                 <button type="button" onClick={() => setStep(2)} disabled={loading} className="spa-btn spa-btn--secondary">
                   ← Back
                 </button>
-                <button type="button" onClick={handleSubmit} disabled={payDisabled} className="spa-btn spa-btn--primary">
-                  {loading ? 'Processing payment...' : `Pay ${formatMoney(displayTotal, displayCurrency)} and Complete Order`}
-                </button>
+                {selection !== 'new' && (
+                  <button type="button" onClick={() => void handleSubmit()} disabled={payDisabled} className="spa-btn spa-btn--primary">
+                    {loading ? 'Processing payment...' : `Pay ${formatMoney(displayTotal, displayCurrency)} and Complete Order`}
+                  </button>
+                )}
               </div>
               {!priceChangeConfirmed && (
                 <p style={{ fontSize: 13, color: '#666', marginTop: 8 }}>

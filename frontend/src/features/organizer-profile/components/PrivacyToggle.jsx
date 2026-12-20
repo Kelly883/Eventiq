@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useId } from 'react';
 import './OrganizerProfileComponents.css';
 
-const PrivacyToggle = ({ label, description = '', checked = false, onChange, disabled = false }) => {
-  const switchId = `privacy-toggle-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+const PrivacyToggle = ({ label = '', description = '', checked = false, onChange, disabled = false }) => {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const switchId = `privacy-toggle-${String(label).toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${uid}`;
   return (
     <div className="privacy-toggle">
       <div className="privacy-toggle__info">

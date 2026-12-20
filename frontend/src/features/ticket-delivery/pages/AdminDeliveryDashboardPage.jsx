@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../lib/api';
+import { MetricCard } from '../../delivery/components/MetricCard';
+import { DeliveryStatusBadge } from '../../delivery/components/DeliveryStatusBadge';
 
 /**
  * Admin ticket-delivery dashboard.
@@ -58,21 +60,6 @@ const normalizeRow = (row) => ({
   lastError: row?.last_error ?? row?.error ?? row?.failure_reason ?? null,
   updatedAt: row?.updated_at ?? row?.sent_at ?? row?.delivered_at ?? row?.created_at ?? null,
 });
-
-const statusBadge = (status) => {
-  switch (status) {
-    case 'delivered':
-    case 'sent':
-      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-    case 'failed':
-      return 'bg-red-50 text-red-700 border-red-200';
-    case 'pending':
-    case 'queued':
-      return 'bg-amber-50 text-amber-700 border-amber-200';
-    default:
-      return 'bg-slate-50 text-slate-600 border-slate-200';
-  }
-};
 
 const AdminDeliveryDashboardPage = () => {
   const queryClient = useQueryClient();
@@ -175,10 +162,7 @@ const AdminDeliveryDashboardPage = () => {
       {statsQuery.isLoading ? (
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4" aria-busy="true" aria-label="Loading delivery stats">
           {STAT_CARDS.map((card) => (
-            <div key={card.key} className="bg-white rounded-xl border border-slate-200 p-4">
-              <div className="h-4 w-20 bg-slate-200 rounded animate-pulse mb-2" />
-              <div className="h-7 w-12 bg-slate-200 rounded animate-pulse" />
-            </div>
+            <MetricCard key={card.key} label={card.label} value={0} loading />
           ))}
         </div>
       ) : statsQuery.isError ? (
@@ -191,10 +175,7 @@ const AdminDeliveryDashboardPage = () => {
       ) : visibleStats.length > 0 ? (
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
           {visibleStats.map((card) => (
-            <div key={card.key} className="bg-white rounded-xl border border-slate-200 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">{card.label}</p>
-              <p className="text-2xl font-extrabold text-slate-900 mt-1">{card.value}</p>
-            </div>
+            <MetricCard key={card.key} label={card.label} value={card.value} />
           ))}
         </div>
       ) : null}
@@ -295,9 +276,7 @@ const AdminDeliveryDashboardPage = () => {
                       <td className="px-4 py-3 text-slate-600">{row.recipient ?? '—'}</td>
                       <td className="px-4 py-3 text-slate-600 capitalize">{row.channel ?? '—'}</td>
                       <td className="px-4 py-3">
-                        <span className={`inline-flex px-2 py-0.5 rounded text-[11px] font-bold border ${statusBadge(row.status)}`}>
-                          {row.status ?? 'unknown'}
-                        </span>
+                        <DeliveryStatusBadge status={row.status || 'unknown'} label={row.status ?? 'unknown'} size="sm" />
                       </td>
                       <td className="px-4 py-3 text-slate-600">{row.attempts ?? '—'}</td>
                       <td className="px-4 py-3 text-slate-600">

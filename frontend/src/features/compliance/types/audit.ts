@@ -275,6 +275,7 @@ export interface AuditLog {
   readonly id: string;
   readonly userId: string | null;
   readonly performedByName?: string | null;
+  readonly performedByEmail?: string | null;
   /** Known action or verbatim legacy/unknown value. */
   readonly action: AuditLogAction | string;
   readonly targetType: AuditLogTargetType | string;
@@ -370,6 +371,7 @@ export function normalizeAuditLog(raw: Partial<AuditLog> & { id: string }): Audi
     id: raw.id,
     userId: raw.userId ?? null,
     performedByName: raw.performedByName ?? null,
+    performedByEmail: raw.performedByEmail ?? null,
     action: raw.action ?? '',
     targetType: raw.targetType ?? '',
     targetId: raw.targetId ?? null,

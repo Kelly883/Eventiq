@@ -53,6 +53,8 @@ class AdminSettlementController extends Controller
     {
         $request->validate([
             'status' => ['nullable', 'string', 'in:pending,calculated,approved,processing,completed,failed,cancelled'],
+            'statuses' => ['nullable', 'array', 'max:7'],
+            'statuses.*' => ['string', 'in:pending,calculated,approved,processing,completed,failed,cancelled'],
             'organizer_id' => ['nullable', 'integer'],
             'currency' => ['nullable', 'string', 'size:3'],
             'event_id' => ['nullable', 'integer', 'min:1'],
@@ -65,6 +67,9 @@ class AdminSettlementController extends Controller
         $query = Payout::with(['calculation', 'organizer', 'settlementPolicy', 'payoutMethod']);
         if ($request->filled('status')) {
             $query->where('status', $request->status);
+        }
+        if ($request->filled('statuses')) {
+            $query->whereIn('status', $request->input('statuses'));
         }
         if ($request->filled('organizer_id')) {
             $query->where('organizer_id', $request->organizer_id);

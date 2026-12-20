@@ -48,6 +48,7 @@ type CalendarGridProps = {
   onSelectEvent?: (event: CalendarGridEvent) => void;
   view?: CalendarView;
   onViewChange?: (view: CalendarView) => void;
+  filters?: Record<string, unknown>;
 };
 
 const CalendarGrid = ({
@@ -132,6 +133,28 @@ const CalendarGrid = ({
     return map;
   }, [events]);
 
+  // Month cells show the day number plus an event-count badge.
+  const MonthDateHeader = useCallback(
+    ({ label, date: cellDate }: { label: string; date: Date }) => {
+      const count = (eventsByDate[localDateKey(cellDate)] ?? []).length;
+      return (
+        <span className="flex items-center justify-between px-1">
+          <span>{label}</span>
+          {count > 0 && (
+            <span
+              className="rounded-full bg-indigo-100 px-1.5 text-[10px] font-semibold text-indigo-700"
+              aria-label={`${count} event${count === 1 ? '' : 's'}`}
+              title={`${count} event${count === 1 ? '' : 's'}`}
+            >
+              {count}
+            </span>
+          )}
+        </span>
+      );
+    },
+    [eventsByDate],
+  );
+
   // react-big-calendar only honours { className, style } from
   // dayPropGetter — aria/role/keyboard props returned here are dropped
   // by the library, so none are faked.
@@ -164,7 +187,7 @@ const CalendarGrid = ({
     <div>
       {isLoading && (
         <div
-          className="skeleton-grid animate-pulse"
+          className="skeleton-grid h-24 animate-pulse rounded bg-slate-100"
           role="status"
           aria-label="Loading events"
         />
@@ -174,7 +197,19 @@ const CalendarGrid = ({
           No published events in this period.
         </p>
       )}
-      <ViewToggle currentView={currentView} onViewChange={handleViewChange} />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <ViewToggle currentView={currentView} onViewChange={handleViewChange} />
+        <ul className="mb-4 flex flex-wrap gap-3 text-xs text-slate-600" aria-label="Availability legend">
+          {([['available', 'Available'], ['low_stock', 'Low stock'], ['sold_out', 'Sold out']] as const).map(
+            ([status, label]) => (
+              <li key={status} className="flex items-center gap-1.5">
+                <span aria-hidden="true" className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: AVAILABILITY_COLORS[status] }} />
+                {label}
+              </li>
+            ),
+          )}
+        </ul>
+      </div>
       <div
         style={{ height: 600, marginTop: '16px' }}
         role="region"
@@ -196,6 +231,7 @@ const CalendarGrid = ({
           onSelectSlot={handleSlotSelect}
           dayPropGetter={dayPropGetter}
           eventPropGetter={eventPropGetter}
+          components={{ month: { dateHeader: MonthDateHeader } }}
           style={{ height: '100%' }}
         />
       </div>

@@ -1,4 +1,5 @@
 import { api } from '../../../lib/api';
+import { localInputToIso } from '../../pricing/utils';
 
 const numOrNull = (v) => (v === '' || v == null ? null : Number(v));
 
@@ -29,8 +30,8 @@ export const ticketingService = {
         benefits_description: t.description?.trim() ? t.description : null,
         price: Number(t.price),
         ...(t.id ? {} : { quantity: numOrNull(t.quantity) }),
-        sales_start_date: t.sales_start_date || null,
-        sales_end_date: t.sales_end_date || null,
+        sales_start_date: localInputToIso(t.sales_start_date),
+        sales_end_date: localInputToIso(t.sales_end_date),
         is_active: t.is_active ?? true,
         tier_order: idx,
         status: t.status || 'published',
@@ -42,7 +43,7 @@ export const ticketingService = {
         // preserved the stored value, so early-bird pricing / tier image
         // could never be cleared once set.
         early_bird_price: numOrNull(t.early_bird_price),
-        early_bird_end_date: t.early_bird_end_date || null,
+        early_bird_end_date: localInputToIso(t.early_bird_end_date),
         tier_image_url: t.tier_image_url || null,
       })),
     };

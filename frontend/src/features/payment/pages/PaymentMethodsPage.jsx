@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, showToast } from '../../../lib/api';
 import PaymentPageHeader from '../components/PaymentPageHeader';
-import SavedPaymentMethodCard from '../components/SavedPaymentMethodCard';
+import PaymentMethodCard from '../components/PaymentMethodCard';
+import PaymentMethodSkeleton from '../components/PaymentMethodSkeleton';
 
 const GATEWAYS = [
   {
@@ -55,9 +56,7 @@ export default function PaymentMethodsPage() {
   };
 
   const handleRemove = async (id) => {
-    if (!window.confirm('Remove this payment method?')) {
-      return;
-    }
+    // Confirmation happens inline in PaymentMethodCard.
     setBusyId(id);
     try {
       await api.delete(`/user/payment-methods/${id}`);
@@ -103,9 +102,7 @@ export default function PaymentMethodsPage() {
       </div>
 
       {loading ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500" role="status">
-          Loading your payment methods…
-        </div>
+        <PaymentMethodSkeleton />
       ) : error ? (
         <div className="rounded-xl border border-rose-200 bg-rose-50 p-5">
           <p className="text-sm font-medium text-rose-900">{error}</p>
@@ -123,35 +120,16 @@ export default function PaymentMethodsPage() {
         </div>
       ) : (
         <ul className="space-y-3" aria-label="Saved payment methods">
-          {methods.map((method) => {
-            const isBusy = busyId === method.id;
-            const chargeable = method.chargeable === true && !method.isExpired;
-            return (
-              <li key={method.id}>
-                <SavedPaymentMethodCard method={method}>
-                  {!method.isDefault && (
-                    <button
-                      type="button"
-                      onClick={() => handleSetDefault(method.id)}
-                      disabled={isBusy || !chargeable}
-                      title={chargeable ? undefined : 'Only a chargeable method can be your default'}
-                      className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50 transition-colors"
-                    >
-                      Set as default
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => handleRemove(method.id)}
-                    disabled={isBusy}
-                    className="rounded-lg px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50 transition-colors"
-                  >
-                    Remove
-                  </button>
-                </SavedPaymentMethodCard>
-              </li>
-            );
-          })}
+          {methods.map((method) => (
+            <li key={method.id}>
+              <PaymentMethodCard
+                method={method}
+                busy={busyId === method.id}
+                onSetDefault={handleSetDefault}
+                onRemove={handleRemove}
+              />
+            </li>
+          ))}
         </ul>
       )}
     </div>

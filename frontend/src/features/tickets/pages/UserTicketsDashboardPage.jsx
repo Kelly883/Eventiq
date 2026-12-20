@@ -1,9 +1,12 @@
-import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ticketKeys } from '../../../lib/queryKeys';
 import { api } from '../../../lib/api';
-import { normalizeTicket, formatEventDate } from '../../checkout/utils/checkoutFlow';
+import { normalizeTicket } from '../../checkout/utils/checkoutFlow';
+import TicketCard from '../../checkout/components/TicketCard';
+import EventSection from '../components/EventSection';
+import { OfflineTicketsPanel } from '../../offline/components/OfflineTicketsPanel';
 
 const PER_PAGE = 10;
 const FILTERS = [
@@ -20,6 +23,7 @@ const FILTERS = [
  * array is tolerated defensively.
  */
 const UserTicketsDashboardPage = () => {
+  const navigate = useNavigate();
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState('all');
   const [searchInput, setSearchInput] = useState('');
@@ -55,9 +59,25 @@ const UserTicketsDashboardPage = () => {
   const lastPage = meta.last_page ?? data?.last_page ?? 1;
   const currentPage = meta.current_page ?? data?.current_page ?? page;
   const isFiltered = Boolean(search) || filter !== 'all';
+  // PRD 176: group the returned page by event for EventSection.
+  const groups = useMemo(() => {
+    const map = new Map();
+    for (const ticket of tickets) {
+      const key = String(ticket.eventId ?? ticket.eventTitle ?? ticket.id);
+      if (!map.has(key)) map.set(key, { event: { id: ticket.eventId, title: ticket.eventTitle || 'Event', date: ticket.eventStart, venue: ticket.eventVenue }, tickets: [] });
+      map.get(key).tickets.push(ticket);
+    }
+    return [...map.values()];
+  }, [tickets]);
+  const resendTicket = async (ticket) => {
+    const ref = ticket.code ?? ticket.id;
+    const response = await api.post(`/tickets/${encodeURIComponent(ref)}/resend-delivery`, {});
+    return response.data?.message || 'Ticket resend queued.';
+  };
 
   const controls = (
     <div className="space-y-3 mb-4">
+      <OfflineTicketsPanel />
       <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
         <label className="sr-only" htmlFor="my-tickets-search">Search tickets</label>
         <input
@@ -191,50 +211,22 @@ const UserTicketsDashboardPage = () => {
           {total} ticket{total !== 1 ? 's' : ''}
           {isFetching ? ' · updating…' : ''}
         </p>
-        {tickets.map((ticket) => (
-          <Link
-            key={ticket.id}
-            to={`/my-tickets/${ticket.id}`}
-            className="block bg-white rounded-xl border border-slate-200 p-5 shadow-sm hover:border-indigo-300 hover:shadow-md transition-all group"
-          >
-            <div className="flex items-start gap-4">
-              <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-indigo-50 text-2xl group-hover:bg-indigo-100 transition-colors">
-                🎫
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-semibold text-slate-900 group-hover:text-indigo-700 transition-colors truncate">
-                    {ticket.eventTitle || 'Event'}
-                  </h3>
-                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                    ticket.fraudHeld ? 'bg-amber-100 text-amber-800' :
-                    ticket.checkedIn ? 'bg-slate-100 text-slate-800' :
-                    ticket.status === 'active' || ticket.status === 'valid' || ticket.status === 'confirmed' ? 'bg-green-100 text-green-800' :
-                    ticket.status === 'used' ? 'bg-slate-100 text-slate-800' :
-                    ticket.status === 'cancelled' || ticket.status === 'refunded' || ticket.status === 'void' ? 'bg-red-100 text-red-800' :
-                    'bg-blue-100 text-blue-800'
-                  }`}>
-                    {ticket.fraudHeld ? 'Held' : ticket.checkedIn ? 'Checked in' : ticket.status || 'Unknown'}
-                  </span>
-                </div>
-                <p className="text-sm text-slate-500 mt-1 truncate">
-                  {[ticket.tierName, formatEventDate(ticket.eventStart), ticket.eventVenue]
-                    .filter(Boolean)
-                    .join(' · ') || 'Ticket details'}
+        {groups.map((group) => (
+          <EventSection key={String(group.event.id ?? group.event.title)} event={group.event} tickets={group.tickets}>
+            {group.tickets.map((ticket) => (
+              <div key={ticket.id}>
+                <TicketCard
+                  ticket={{ id: String(ticket.id), eventId: String(ticket.eventId ?? ''), eventTitle: ticket.eventTitle || 'Event', eventDate: ticket.eventStart || '', eventVenue: ticket.eventVenue || '', qrCodeData: ticket.qrValue || '', status: ticket.fraudHeld ? 'Held' : ticket.checkedIn ? 'Checked in' : ticket.status || 'unknown', fraudHeld: ticket.fraudHeld, code: ticket.code, deliveryStatus: ticket.deliveryStatus }}
+                  ticketTier={{ id: 0, name: ticket.tierName || 'Ticket', price: Number(ticket.tierPrice) || 0, currency: ticket.tierCurrency || 'NGN' }}
+                  onResend={() => resendTicket(ticket)}
+                  onViewDetails={() => navigate(`/my-tickets/${ticket.id}`)}
+                />
+                <p className="mt-1 text-xs text-slate-500">
+                  {[ticket.attendeeName, ticket.fraudHeld ? 'Held for review — QR disabled' : null, !ticket.fraudHeld && ticket.refundEligible ? 'Refund available' : null, ticket.refundStatus ? `Refund: ${ticket.refundStatus}` : null].filter(Boolean).join(' · ')}
                 </p>
-                <div className="flex items-center gap-4 mt-2 text-xs text-slate-400">
-                  {ticket.code && <span>Code: {ticket.code}</span>}
-                  {ticket.attendeeName && <span>{ticket.attendeeName}</span>}
-                  {ticket.fraudHeld && <span className="text-amber-600">Held for review — QR disabled</span>}
-                  {!ticket.fraudHeld && ticket.refundEligible && <span>Refund available</span>}
-                  {ticket.refundStatus && <span>Refund: {ticket.refundStatus}</span>}
-                </div>
               </div>
-              <div className="text-slate-300 group-hover:text-indigo-500 transition-colors">
-                →
-              </div>
-            </div>
-          </Link>
+            ))}
+          </EventSection>
         ))}
 
         {lastPage > 1 && (

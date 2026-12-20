@@ -45,14 +45,5 @@ const SubmitButton = ({ loading = false, disabled = false, children, type = 'sub
   );
 };
 
-SubmitButton.defaultProps = {
-  loading: false,
-  disabled: false,
-  type: 'submit',
-  className: '',
-  variant: 'primary',
-  dataTestId: undefined,
-  label: undefined,
-};
 
 export default SubmitButton;

@@ -39,14 +39,12 @@ class FraudEventFactory extends Factory
             ]),
             'risk_score' => $riskScore,
             'risk_level' => FraudEvent::riskLevelForScore((int) round($riskScore)),
+            // Only detection methods the app actually writes
+            // (FraudDetectionService: rule_based; QR flow: qr_validation).
             'detection_method' => $this->faker->randomElement([
-                'sift_science',
-                'stripe_radar',
-                'duplicate_detection',
-                'velocity_check',
                 'rule_based',
                 'qr_validation',
-                'manual_review',
+                'manual',
             ]),
             'fraud_factors' => [],
             'payment_details' => [],

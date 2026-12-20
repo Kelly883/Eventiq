@@ -1,9 +1,20 @@
 import React from 'react';
-import type { FraudFactor } from '../types/fraud';
+import type { FraudFactor, FraudFactors } from '../types/fraud';
 
 interface FraudFactorsDisplayProps {
-  factors?: FraudFactor[] | null;
+  factors?: FraudFactor[] | FraudFactors | null;
+  fraudFactors?: FraudFactor[] | FraudFactors | null;
+  detectionMethod?: string | null;
 }
+const FLAG_LABELS: Record<string, string> = {
+  duplicateTicketDetected: 'Duplicate ticket detected',
+  velocityCheckFailed: 'Velocity check failed',
+  paymentPatternSuspicious: 'Suspicious payment pattern',
+  deviceFingerprintMismatch: 'Device fingerprint mismatch',
+  geolocationAnomaly: 'Geolocation anomaly',
+  cardTestingPattern: 'Card testing pattern',
+  highRiskPaymentMethod: 'High-risk payment method',
+};
 
 function factorText(factor: FraudFactor): { label: string; points?: number | null } {
   if (typeof factor === 'string') {
@@ -19,8 +30,13 @@ function factorText(factor: FraudFactor): { label: string; points?: number | nul
  * Renders the alert's risk factors, which the backend may send as
  * plain strings or { code, label, points } objects.
  */
-const FraudFactorsDisplay: React.FC<FraudFactorsDisplayProps> = ({ factors }) => {
-  const list = Array.isArray(factors) ? factors : [];
+const FraudFactorsDisplay: React.FC<FraudFactorsDisplayProps> = ({ factors, fraudFactors, detectionMethod }) => {
+  const raw = factors ?? fraudFactors;
+  const list: FraudFactor[] = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object'
+      ? Object.entries(raw).filter(([, v]) => v === true).map(([k]) => FLAG_LABELS[k] || k.replace(/([A-Z])/g, ' $1').toLowerCase())
+      : [];
 
   if (list.length === 0) {
     return (
@@ -31,6 +47,10 @@ const FraudFactorsDisplay: React.FC<FraudFactorsDisplayProps> = ({ factors }) =>
   }
 
   return (
+    <>
+    {detectionMethod && (
+      <p className="mb-2 text-xs text-slate-500">Detection: {detectionMethod.replace(/_/g, ' ')}</p>
+    )}
     <ul className="space-y-1.5 text-sm" aria-label="Fraud factors">
       {list.map((factor, index) => {
         const { label, points } = factorText(factor);
@@ -49,6 +69,7 @@ const FraudFactorsDisplay: React.FC<FraudFactorsDisplayProps> = ({ factors }) =>
         );
       })}
     </ul>
+    </>
   );
 };
 

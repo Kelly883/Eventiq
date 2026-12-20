@@ -30,56 +30,5 @@
  * @property {string} updated_at
  */
 
-import {
-  isEarlyBirdActiveForTier,
-  getEffectivePriceForTier,
-  isAvailableForTier,
-  getRemainingQuantity,
-  formatSalesWindow,
-  isSalesWindowActive,
-  validateSalesWindowDates,
-  normalizeSalesDate,
-} from '../../lib/dateUtils';
-
-/**
- * @param {TicketTier} tier
- * @returns {boolean}
- */
-export function isEarlyBirdActive(tier) {
-  return isEarlyBirdActiveForTier(tier);
-}
-
-/**
- * @param {TicketTier} tier
- * @returns {number}
- */
-export function getEffectivePrice(tier) {
-  return getEffectivePriceForTier(tier);
-}
-
-/**
- * @param {TicketTier} tier
- * @returns {boolean}
- */
-export function isAvailable(tier) {
-  return isAvailableForTier(tier);
-}
-
-/**
- * @param {TicketTier} tier
- * @returns {number}
- */
-export function getRemainingQuantity(tier) {
-  return getRemainingQuantity(tier);
-}
-
-/**
- * @param {number} price
- * @returns {string}
- */
-export function formatPrice(price) {
-  return new Intl.NumberFormat('en-NG', {
-    style: 'currency',
-    currency: 'NGN',
-  }).format(price);
-}
+// Type definitions only — runtime helpers live in ../utils.
+export {};

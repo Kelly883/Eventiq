@@ -25,16 +25,25 @@ const AvatarUploadField = ({ currentAvatarUrl, onUpload, isLoading = false }) =>
   const cropModalRef = useRef(null);
   const previousActiveElement = useRef(null);
 
+  const blobUrlsRef = useRef(new Set());
+  const trackBlobUrl = (url) => { if (url?.startsWith('blob:')) blobUrlsRef.current.add(url); return url; };
+  useEffect(() => () => {
+    blobUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+  }, []);
+  // Follow server avatar when it changes (e.g. after upload completes)
+  // unless the user has a local cropped preview pending.
+  const localPreviewRef = useRef(false);
   useEffect(() => {
-    return () => {
-      if (preview && preview !== currentAvatarUrl) {
-        URL.revokeObjectURL(preview);
-      }
-      if (cropModalSrc && cropModalSrc !== currentAvatarUrl) {
-        URL.revokeObjectURL(cropModalSrc);
-      }
-    };
-  }, [preview, currentAvatarUrl, cropModalSrc]);
+    if (!localPreviewRef.current) setPreview(currentAvatarUrl || null);
+  }, [currentAvatarUrl]);
+
+  const handleCancelCrop = useCallback(() => {
+    if (cropModalSrc) {
+      URL.revokeObjectURL(cropModalSrc);
+    }
+    setCropModalSrc(null);
+    setCrop(null);
+  }, [cropModalSrc]);
 
   useEffect(() => {
     if (!cropModalSrc) return;
@@ -54,7 +63,7 @@ const AvatarUploadField = ({ currentAvatarUrl, onUpload, isLoading = false }) =>
       if (!modal) return;
 
       const focusableSelector = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
-      const focusableElements = Array.from(modal.querySelectorAll<HTMLElement>(focusableSelector));
+      const focusableElements = Array.from(modal.querySelectorAll(focusableSelector));
       if (focusableElements.length === 0) return;
 
       const firstFocusable = focusableElements[0];
@@ -73,7 +82,7 @@ const AvatarUploadField = ({ currentAvatarUrl, onUpload, isLoading = false }) =>
       }
     };
 
-    const firstButton = cropModalRef.current?.querySelector<HTMLElement>('button');
+    const firstButton = cropModalRef.current?.querySelector('button');
     firstButton?.focus();
 
     document.addEventListener('keydown', handleKeyDown);
@@ -99,7 +108,7 @@ const AvatarUploadField = ({ currentAvatarUrl, onUpload, isLoading = false }) =>
       return;
     }
 
-    const objectUrl = URL.createObjectURL(file);
+    const objectUrl = trackBlobUrl(URL.createObjectURL(file));
     setCropModalSrc(objectUrl);
     setCrop(null);
   }, []);
@@ -173,7 +182,8 @@ const AvatarUploadField = ({ currentAvatarUrl, onUpload, isLoading = false }) =>
           URL.revokeObjectURL(cropModalSrc);
         }
         const croppedFile = new File([blob], 'avatar.jpg', { type: blob.type || 'image/jpeg' });
-        const previewUrl = URL.createObjectURL(blob);
+        const previewUrl = trackBlobUrl(URL.createObjectURL(blob));
+        localPreviewRef.current = true;
         setPreview(previewUrl);
         onUpload?.(croppedFile);
         setCropModalSrc(null);
@@ -183,14 +193,6 @@ const AvatarUploadField = ({ currentAvatarUrl, onUpload, isLoading = false }) =>
       setError('Failed to crop image. Please try again.');
     }
   };
-
-  const handleCancelCrop = useCallback(() => {
-    if (cropModalSrc) {
-      URL.revokeObjectURL(cropModalSrc);
-    }
-    setCropModalSrc(null);
-    setCrop(null);
-  }, [cropModalSrc]);
 
   return (
     <div className="avatar-upload">
@@ -232,7 +234,7 @@ const AvatarUploadField = ({ currentAvatarUrl, onUpload, isLoading = false }) =>
         <input
           id="avatar-file-input"
           type="file"
-          accept="image/*"
+          accept="image/jpeg,image/png,image/webp,image/gif"
           onChange={handleFileSelect}
           className="avatar-upload__input"
           disabled={isLoading}

@@ -5,7 +5,13 @@ import {
   useQueryClient,
   type InfiniteData,
 } from '@tanstack/react-query';
-import { api } from '../../../lib/api';
+import {
+  createOrganizerEvent,
+  deleteOrganizerEvent,
+  fetchDashboardEventDetail,
+  fetchDashboardEvents,
+  updateOrganizerEvent,
+} from '../services/dashboardService';
 
 export interface EventTier {
   tier: string;
@@ -18,6 +24,9 @@ export interface EventPricingPoint {
   label: string;
   price: number;
   date: string;
+  endDate?: string;
+  isActive?: boolean;
+  countdownSeconds?: number | null;
 }
 
 /** One currency's orders-based totals; never sum across currencies. */
@@ -247,11 +256,11 @@ export function useEvents(filters: EventListFilters = {}) {
     // instead of flashing skeletons on every keystroke pause.
     placeholderData: (previousData) => previousData,
     queryFn: async ({ pageParam }): Promise<EventsPage> => {
-      const res = await api.get('/organizer/dashboard/events', {
-        params: toEventListParams(normalized, pageParam),
-      });
-      const rows = res.data?.events ?? res.data?.data ?? res.data ?? [];
-      const rawPagination = res.data?.pagination ?? res.data?.meta ?? {};
+      const data = await fetchDashboardEvents(
+        toEventListParams(normalized, pageParam),
+      );
+      const rows = data?.events ?? data?.data ?? data ?? [];
+      const rawPagination = data?.pagination ?? data?.meta ?? {};
       const events = Array.isArray(rows) ? rows.map(normalizeEvent) : [];
       return {
         events,
@@ -311,7 +320,10 @@ export const normalizeEventDetail = (raw: any): EventData => {
     (point: any) => ({
       label: point?.label ?? point?.windowName ?? 'Price change',
       price: toNumber(point?.price),
-      date: point?.date ?? point?.startDate ?? '',
+      date: point?.date ?? point?.startDateTime ?? point?.startDate ?? '',
+      endDate: point?.endDateTime ?? point?.endDate ?? '',
+      isActive: point?.isActive === true,
+      countdownSeconds: point?.countdownSeconds ?? null,
     }),
   );
 
@@ -348,8 +360,8 @@ export function useEventDetail(eventId: string | number | null, enabled = true) 
   return useQuery({
     queryKey: EVENT_DETAIL_QUERY_KEY(eventId!),
     queryFn: async (): Promise<EventData> => {
-      const res = await api.get(`/organizer/dashboard/events/${eventId}`);
-      return normalizeEventDetail(res.data);
+      const data = await fetchDashboardEventDetail(eventId!);
+      return normalizeEventDetail(data);
     },
     enabled: !!eventId && enabled,
     staleTime: 1000 * 60 * 5,
@@ -363,8 +375,7 @@ export function useCreateEvent() {
 
   return useMutation({
     mutationFn: async (data: Partial<EventData>) => {
-      const res = await api.post('/organizer/events', data);
-      return res.data;
+      return createOrganizerEvent(data as Record<string, unknown>);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY });
@@ -377,8 +388,7 @@ export function useUpdateEvent() {
 
   return useMutation({
     mutationFn: async ({ id, data }: { id: string | number; data: Partial<EventData> }) => {
-      const res = await api.put(`/organizer/events/${id}`, data);
-      return res.data;
+      return updateOrganizerEvent(id, data as Record<string, unknown>);
     },
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY });
@@ -392,8 +402,7 @@ export function useDeleteEvent() {
 
   return useMutation({
     mutationFn: async (id: string | number) => {
-      const res = await api.delete(`/organizer/events/${id}`);
-      return res.data;
+      return deleteOrganizerEvent(id);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY });
@@ -408,8 +417,8 @@ export function usePrefetchEvent(eventId: string | number) {
     queryClient.prefetchQuery({
       queryKey: EVENT_DETAIL_QUERY_KEY(eventId),
       queryFn: async () => {
-        const res = await api.get(`/organizer/dashboard/events/${eventId}`);
-        return normalizeEventDetail(res.data);
+        const data = await fetchDashboardEventDetail(eventId);
+        return normalizeEventDetail(data);
       },
       staleTime: 1000 * 60 * 5,
     });

@@ -130,6 +130,9 @@ class EventPublicResource extends JsonResource
                 'avatar' => null,
                 'displayName' => null,
                 'avatarUrl' => null,
+                'bio' => null,
+                'brandingColors' => null,
+                'socialLinks' => null,
                 'is_public' => false,
                 'isPublic' => false,
             ];
@@ -141,6 +144,11 @@ class EventPublicResource extends JsonResource
             'avatar' => $organizer->avatarUrl,
             'displayName' => $organizer->displayName,
             'avatarUrl' => $organizer->avatarUrl,
+            // PRD step 145 detail fields, honoring the organizer's
+            // own hide toggles; contact details are never included.
+            'bio' => $organizer->bio,
+            'brandingColors' => $organizer->hideBrandingColors ? null : $organizer->brandingColors,
+            'socialLinks' => $organizer->hideSocialLinks ? null : $organizer->socialLinks,
             'is_public' => true,
             'isPublic' => true,
         ];

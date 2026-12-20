@@ -81,6 +81,7 @@ class Session extends Model
     public function isValid(): bool
     {
         return $this->revokedAt === null
+            && $this->expiresAt !== null
             && $this->expiresAt->isFuture()
             && !$this->isIdleExpired();
     }

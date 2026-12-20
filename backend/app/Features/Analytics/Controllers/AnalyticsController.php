@@ -72,7 +72,7 @@ class AnalyticsController extends Controller
         $range = $this->analytics->parseRange($request, $this->organizerTimezone($request));
         $aggregate = $this->analytics->aggregate([(int) $event->id], $range);
 
-        return response()->json(['data' => $this->summaryPayload($event, $range, $aggregate)]);
+        return response()->json(['data' => $this->summaryPayload($event, $range, $aggregate, withTrends: true)]);
     }
 
     /**
@@ -85,21 +85,68 @@ class AnalyticsController extends Controller
         $range = $this->analytics->parseRange($request, $this->organizerTimezone($request));
         $aggregate = $this->analytics->aggregate([(int) $event->id], $range);
 
-        $data = $this->summaryPayload($event, $range, $aggregate);
+        $data = $this->summaryPayload($event, $range, $aggregate, withTrends: true);
         $data['breakdowns'] = $this->analytics->breakdowns((int) $event->id, $range);
 
         return response()->json(['data' => $data]);
     }
 
-    private function summaryPayload(Event $event, array $range, array $aggregate): array
+    private function summaryPayload(Event $event, array $range, array $aggregate, bool $withTrends = false): array
     {
-        return [
+        $payload = [
             'event' => ['id' => (int) $event->id, 'title' => $event->title],
             'range' => $this->analytics->rangePayload($range),
             'totals_by_currency' => $this->analytics->totalsFor($aggregate, (int) $event->id),
             'timeline' => $this->analytics->timelineFor($aggregate, (int) $event->id),
             'tiers' => $this->analytics->tiersFor($aggregate, (int) $event->id),
+            // PRD step 143 lastUpdatedAt: aggregates are computed live
+            // (no cache), so this is the computation instant.
+            'lastUpdatedAt' => now()->toIso8601String(),
         ];
+        if ($withTrends) {
+            $payload['trends_by_currency'] = $this->trends($event, $range, $payload['totals_by_currency']);
+        }
+
+        return $payload;
+    }
+
+    /**
+     * Trend vs the previous period of equal length (PRD step 143),
+     * per currency — currencies are never summed. Revenue trend uses
+     * net (gross - refunds); tickets trend uses net tickets. A currency
+     * present in only one period trends up/down from/to zero; equal
+     * values are 'flat'. Conversion/page-view trends are omitted: no
+     * page-view writer exists, so they would be fabricated.
+     */
+    private function trends(Event $event, array $range, array $currentTotals): array
+    {
+        $lengthSeconds = $range['end_exclusive_utc']->getTimestamp() - $range['start_utc']->getTimestamp();
+        $previousRange = $this->analytics->rangeBetween(
+            $range['start_utc']->copy()->subSeconds($lengthSeconds),
+            $range['start_utc']->copy(),
+            $range['timezone'],
+            $range['interval'],
+        );
+        $previous = collect($this->analytics->totalsFor(
+            $this->analytics->aggregate([(int) $event->id], $previousRange),
+            (int) $event->id,
+        ))->keyBy('currency');
+        $current = collect($currentTotals)->keyBy('currency');
+
+        $trend = fn (float $now, float $before) => abs($now - $before) < 0.005 ? 'flat' : ($now > $before ? 'up' : 'down');
+
+        return $current->keys()->merge($previous->keys())->unique()->sort()->map(function ($currency) use ($current, $previous, $trend) {
+            $now = $current->get($currency, ['net' => 0.0, 'net_tickets' => 0]);
+            $before = $previous->get($currency, ['net' => 0.0, 'net_tickets' => 0]);
+
+            return [
+                'currency' => $currency,
+                'revenueTrend' => $trend((float) $now['net'], (float) $before['net']),
+                'ticketsTrend' => $trend((float) $now['net_tickets'], (float) $before['net_tickets']),
+                'previousNet' => (float) $before['net'],
+                'previousNetTickets' => (int) $before['net_tickets'],
+            ];
+        })->values()->all();
     }
 
     /**
@@ -111,7 +158,9 @@ class AnalyticsController extends Controller
     {
         $event = $this->authorizeEventAccess($request, $eventId);
 
-        $rawInterval = $request->query('interval', 'daily');
+        // PRD names the param granularity=hour|day|week; the frontend
+        // contract is interval=hourly|daily|weekly. Accept both.
+        $rawInterval = $request->query('interval', $request->query('granularity', 'daily'));
         $interval = is_string($rawInterval)
             ? (['hourly' => 'hour', 'daily' => 'day', 'weekly' => 'week', 'day' => 'day', 'week' => 'week', 'hour' => 'hour'][$rawInterval] ?? null)
             : null;
@@ -137,13 +186,38 @@ class AnalyticsController extends Controller
                 'netTickets' => $row['net_tickets'],
             ])->values();
 
+        // PRD step 143 shape, additive to the frontend contract above:
+        // cumulative sales/revenue per currency across the period.
+        $cumulative = [];
+        $dataPoints = $rows->map(function ($row) use (&$cumulative) {
+            $c = $row['currency'];
+            $cumulative[$c] = [
+                'sales' => ($cumulative[$c]['sales'] ?? 0) + $row['netTickets'],
+                'revenue' => round(($cumulative[$c]['revenue'] ?? 0) + $row['net'], 2),
+            ];
+
+            return [
+                'timestamp' => $row['date'],
+                'currency' => $c,
+                'cumulativeSales' => $cumulative[$c]['sales'],
+                'cumulativeRevenue' => $cumulative[$c]['revenue'],
+                'periodSales' => $row['netTickets'],
+                'periodRevenue' => $row['net'],
+            ];
+        })->values();
+
         return response()->json([
             'success' => true,
             'interval' => $rawInterval,
+            'granularity' => $interval,
             'range' => $this->analytics->rangePayload(array_merge($range, ['interval' => $interval])),
+            'startDate' => $range['start_date'],
+            'endDate' => $range['end_date'],
             'data' => $rows,
+            'dataPoints' => $dataPoints,
             'hasData' => $rows->isNotEmpty(),
             'aggregated_on_server' => true,
+            'lastUpdatedAt' => now()->toIso8601String(),
         ]);
     }
 

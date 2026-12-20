@@ -41,7 +41,20 @@ class CalendarEventResource extends JsonResource
             'venue' => $resource->venue_name,
             'location' => $resource->venue_address,
             'banner_image_url' => $resource->banner_image_url ?? null,
+            'bannerUrl' => $resource->banner_image_url ?? null,
             'image_url' => $resource->banner_image_url ?? null,
+            // PRD step 146 field aliases.
+            'startTime' => $resource->start_datetime,
+            'endTime' => $resource->end_datetime,
+            'startingPrice' => $minPrice,
+            'ticketsAvailable' => (int) $resource->total_available,
+            'ticketsSold' => (int) $resource->total_sold,
+            'ticketTiers' => $resource->relationLoaded('ticketTiers')
+                ? $resource->ticketTiers
+                    ->filter(fn ($tier) => $tier->status === 'published' && $tier->is_active && $tier->is_visible !== false)
+                    ->map(fn ($tier) => \App\Http\Resources\EventPublicResource::tierArray($tier))
+                    ->values()->all()
+                : [],
             'status' => $resource->status,
             'is_public' => (bool) ($resource->is_public ?? true),
             'category' => $resource->category,
@@ -62,6 +75,8 @@ class CalendarEventResource extends JsonResource
                 'avatarUrl' => $resource->organizer->avatarUrl,
                 'is_public' => (bool) $resource->organizer->isPublic,
                 'isPublic' => (bool) $resource->organizer->isPublic,
+                'brandingColors' => $resource->organizer->hideBrandingColors
+                    ? null : $resource->organizer->brandingColors,
             ] : null,
         ];
     }

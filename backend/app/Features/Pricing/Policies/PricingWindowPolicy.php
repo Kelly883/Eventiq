@@ -16,7 +16,8 @@ class PricingWindowPolicy
             return true;
         }
 
-        return (string) $user->getAttribute('role') === 'organizer';
+        return (string) $user->getAttribute('role') === 'organizer'
+            || (bool) $user->organizer?->id;
     }
 
     /**
@@ -38,8 +39,8 @@ class PricingWindowPolicy
      */
     public function viewAny(User $user): bool
     {
-        // Any authenticated user can view pricing windows (for browsing events)
-        return true;
+        // Organizer surface only; attendee pricing is the public endpoint.
+        return $this->isOrganizerOrAdmin($user);
     }
 
     /**
@@ -47,8 +48,11 @@ class PricingWindowPolicy
      */
     public function view(User $user, $pricingWindow): bool
     {
-        // Any authenticated user can view
-        return true;
+        if (! $this->isOrganizerOrAdmin($user)) {
+            return false;
+        }
+
+        return $this->ownsEvent($user, $pricingWindow->event);
     }
 
     /**

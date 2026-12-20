@@ -55,6 +55,11 @@ const getCategoryInfo = (category?: string) => {
 
 const STATUS_COLORS: Record<string, string> = {
   active: 'bg-emerald-100 text-emerald-700 border-emerald-200',
+  live: 'bg-emerald-100 text-emerald-700 border-emerald-200',
+  published: 'bg-blue-100 text-blue-700 border-blue-200',
+  upcoming: 'bg-blue-100 text-blue-700 border-blue-200',
+  past: 'bg-slate-100 text-slate-500 border-slate-200',
+  archived: 'bg-slate-100 text-slate-500 border-slate-200',
   completed: 'bg-blue-100 text-blue-700 border-blue-200',
   cancelled: 'bg-rose-100 text-rose-700 border-rose-200',
   draft: 'bg-slate-100 text-slate-700 border-slate-200',
@@ -87,8 +92,9 @@ const formatDate = (value?: string): string => {
 };
 
 const getStatusBadge = (status?: string) => {
-  const normalized = (status || 'active').toLowerCase();
-  const classes = STATUS_COLORS[normalized] || STATUS_COLORS.active;
+  // Unknown/missing status is shown as-is, never relabelled "Active".
+  const normalized = (status || 'unknown').toLowerCase();
+  const classes = STATUS_COLORS[normalized] || STATUS_COLORS.draft;
   return (
     <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border shadow-sm ${classes}`}>
       {normalized.charAt(0).toUpperCase() + normalized.slice(1)}
@@ -185,21 +191,10 @@ export const DashboardEventCard = React.memo(function DashboardEventCard({
 
   const revenue = event.revenue ?? 0;
   const attendees = event.attendeeCount ?? event.ticketsSold ?? 0;
-  // Persist expand/collapse state to localStorage for user preference
-  useEffect(() => {
-    try {
-      localStorage.setItem('event-card-expanded', JSON.stringify(isExpanded));
-    } catch {
-      // Ignore localStorage errors
-    }
-  }, [isExpanded]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      onToggle();
-    }
-    // Close expanded details on Escape key
+    // Enter/Space activate the native button (click) — handling them here
+    // too would toggle twice. Only Escape needs custom handling.
     if (e.key === 'Escape' && isExpanded) {
       e.preventDefault();
       onToggle();

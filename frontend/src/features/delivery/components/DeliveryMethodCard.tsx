@@ -1,169 +1,86 @@
 import React from 'react';
+import { DeliveryStatusBadge, type DeliveryStatus } from './DeliveryStatusBadge';
+import { DeliveryMethodToggle, type DeliveryMethod } from './DeliveryMethodToggle';
 
-/**
- * DeliveryMethodCard – Shows a single delivery method (email, SMS, or dashboard)
- * with its current status.
- *
- * Used on TicketStatusPage.
- */
 interface DeliveryMethodCardProps {
-  method: 'email' | 'sms' | 'dashboard';
-  isEnabled: boolean;
-  isVerified: boolean;
-  recipient: string;
+  method: DeliveryMethod;
+  isEnabled?: boolean;
+  isVerified?: boolean;
+  recipient?: string | null;
+  /** Live delivery status for this channel (sent/pending/unknown…). */
+  deliveryStatus?: DeliveryStatus | null;
+  deliveryStatusLabel?: string;
+  detail?: string | null;
   onToggle?: (enabled: boolean) => void;
   onVerify?: () => void;
+  actionLabel?: string;
+  onAction?: () => void;
+  actionDisabled?: boolean;
+  loading?: boolean;
   className?: string;
 }
+const NAMES: Record<DeliveryMethod, string> = { email: 'Email', sms: 'SMS', dashboard: 'Dashboard' };
+const RECIPIENT_LABELS: Record<DeliveryMethod, string> = { email: 'Email', sms: 'Phone', dashboard: 'Account' };
 
-const MethodIcon = ({
-  method,
-  isVerified,
-}: {
-  method: 'email' | 'sms' | 'dashboard';
-  isVerified: boolean;
-}) => {
-  const baseClass = 'w-6 h-6 rounded-md flex-shrink-0';
-  const verifiedClass = 'bg-green-100 text-green-600';
-  const unverifiedClass = 'bg-slate-200 text-slate-400';
-
-  const icons = {
-    email: isVerified ? (
-      <svg className={`${verifiedClass} ${baseClass}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
-        <polyline points="20 6 9 17 4 12" />
-      </svg>
-    ) : (
-      <svg className={`${unverifiedClass} ${baseClass}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="9" cy="21" r="1" />
-        <circle cx="20" cy="21" r="1" />
-        <line x1="1" y1="1" x2="23" y2="23" />
-      </svg>
-    ),
-    sms: isVerified ? (
-      <svg className={`${verifiedClass} ${baseClass}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
-        <polyline points="20 6 9 17 4 12" />
-      </svg>
-    ) : (
-      <svg className={`${unverifiedClass} ${baseClass}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="9" cy="21" r="1" />
-        <circle cx="20" cy="21" r="1" />
-        <line x1="1" y1="1" x2="23" y2="23" />
-      </svg>
-    ),
-    dashboard: isVerified ? (
-      <svg className={`${verifiedClass} ${baseClass}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-      </svg>
-    ) : (
-      <svg className={`${unverifiedClass} ${baseClass}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-      </svg>
-    ),
-  };
-
-  return icons[method];
+const MethodIcon = ({ method }: { method: DeliveryMethod }) => {
+  const cls = 'h-6 w-6 text-indigo-600';
+  const common = { className: cls, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
+  if (method === 'email') return (<svg {...common}><rect x="2" y="4" width="20" height="16" rx="2" /><path d="m22 7-10 6L2 7" /></svg>);
+  if (method === 'sms') return (<svg {...common}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>);
+  return (<svg {...common}><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 21V9" /></svg>);
 };
 
+/** One delivery channel: icon, recipient, verification/delivery status, actions. */
 export const DeliveryMethodCard: React.FC<DeliveryMethodCardProps> = ({
-  method,
-  isEnabled,
-  isVerified,
-  recipient,
-  onToggle,
-  onVerify,
-  className,
+  method, isEnabled = true, isVerified, recipient, deliveryStatus, deliveryStatusLabel, detail,
+  onToggle, onVerify, actionLabel, onAction, actionDisabled = false, loading = false, className = '',
 }) => {
-  const handleToggle = () => {
-    if (onToggle) onToggle(!isEnabled);
-  };
-
-  const handleVerify = () => {
-    if (onVerify) onVerify();
-  };
-
-  const methodDisplay = {
-    email: isEnabled ? 'Email' : 'Email (disabled)',
-    sms: isEnabled ? 'SMS' : 'SMS (disabled)',
-    dashboard: isEnabled ? 'Dashboard' : 'Dashboard (disabled)',
-  }[method];
-
-  const recipientLabel = method === 'email' ? 'Email' : 'Phone';
-
-  const isMethodDisabled = !isEnabled;
-  const statusBg = isMethodDisabled
-    ? 'slate-200'
-    : isVerified
-      ? 'green-100'
-      : 'warning-100';
-
-  const statusText = isMethodDisabled
-    ? 'Disabled'
-    : isVerified
-      ? 'Verified'
-      : 'Unverified';
-
+  if (loading) {
+    return (
+      <div role="status" aria-label={`Loading ${NAMES[method]} delivery`} className={`rounded-xl border border-slate-200 bg-white p-4 ${className}`}>
+        <div className="h-4 w-1/3 animate-pulse rounded bg-slate-200" />
+        <div className="mt-2 h-3 w-1/2 animate-pulse rounded bg-slate-200" />
+      </div>
+    );
+  }
   return (
-    <div
-      className={`flex items-center gap-3 px-4 py-3 bg-white border border-slate-100 rounded-xl ${className}`}
-    >
-      <div className="w-10 h-10 flex-shrink-0 rounded-md flex items-center justify-center">
-        {MethodIcon({ method, isVerified })}
+    <div className={`flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 ${className}`}>
+      <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-indigo-50">
+        <MethodIcon method={method} />
       </div>
-
-      <div className="flex-1 min-w-0">
-        <p className="font-medium text-slate-900 truncate">{methodDisplay}</p>
-        <p className="text-slate-500 text-sm truncate">
-          {recipientLabel}: {recipient}
+      <div className="min-w-0 flex-1">
+        <p className="font-medium text-slate-900">{NAMES[method]}{!isEnabled ? ' (disabled)' : ''}</p>
+        <p className="truncate text-sm text-slate-500">
+          {recipient ? `${RECIPIENT_LABELS[method]}: ${recipient}` : detail || 'Status not reported'}
         </p>
+        {recipient && detail && <p className="truncate text-xs text-slate-400">{detail}</p>}
       </div>
-
-      <div className="flex items-center gap-2">
-        <span
-          className={`inline-flex items-center rounded-md px-2 py-1 text-xs font-medium ${isMethodDisabled ? 'bg-slate-100 text-slate-600' : isVerified ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'}`}
-        >
-          {statusText}
-        </span>
-
-        {isEnabled && (
-          <button
-            onClick={handleToggle}
-            className="p-1 rounded-md hover:bg-slate-100 transition-colors"
-            aria-label={`Toggle ${method} delivery method`}
-          >
-            <svg
-              className="w-4 h-4"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              {isVerified ? (
-                <path d="M5 12h14M12 5l7 7-7 7" />
-              ) : (
-                <path d="M12 20V10M5 12h14" />
-              )}
-            </svg>
+      <div className="flex flex-wrap items-center gap-2">
+        {deliveryStatus !== undefined && (
+          <DeliveryStatusBadge status={deliveryStatus} label={deliveryStatusLabel} size="sm" />
+        )}
+        {isVerified !== undefined && deliveryStatus === undefined && (
+          <span className={`inline-flex items-center rounded-md px-2 py-1 text-xs font-medium ${!isEnabled ? 'bg-slate-100 text-slate-600' : isVerified ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'}`}>
+            {!isEnabled ? 'Disabled' : isVerified ? 'Verified' : 'Unverified'}
+          </span>
+        )}
+        {onToggle && (
+          <DeliveryMethodToggle method={method} isEnabled={isEnabled} isVerified={isVerified ?? true}
+            onChange={onToggle} onVerify={onVerify} />
+        )}
+        {!onToggle && isVerified === false && isEnabled && onVerify && (
+          <button type="button" onClick={onVerify} className="text-xs font-medium text-indigo-600 hover:text-indigo-800">
+            Verify Now
           </button>
         )}
-
-        {!isVerified && isEnabled && (
-          <button
-            onClick={handleVerify}
-            className="px-3 py-1 text-xs font-medium text-indigo-600 hover:text-indigo-800 rounded-md transition-colors"
-            aria-label="Verify delivery method"
-          >
-            Verify
+        {actionLabel && onAction && (
+          <button type="button" onClick={onAction} disabled={actionDisabled}
+            className="text-xs font-bold text-indigo-600 hover:text-indigo-800 disabled:opacity-50">
+            {actionLabel}
           </button>
         )}
       </div>
     </div>
   );
 };
-
 export default DeliveryMethodCard;

@@ -84,6 +84,25 @@ class PricingWindowController extends Controller
     }
 
     /**
+     * PRD step 141: a window must end no later than the event ends.
+     * Checked in the controller (after ownership) rather than the
+     * FormRequest so non-owners get 403, never a probing 422.
+     * Returns an error response, or null when the end is acceptable.
+     */
+    private function windowEndExceedsEvent($event, $endDateTime): ?JsonResponse
+    {
+        $eventEnd = \App\Models\Event::where('id', $event)->value('end_datetime');
+        if ($eventEnd && \Carbon\Carbon::parse($endDateTime)->gt(\Carbon\Carbon::parse($eventEnd))) {
+            return response()->json([
+                'message' => 'The pricing window must end no later than the event ends.',
+                'errors' => ['end_date_time' => ['The pricing window must end no later than the event ends.']],
+            ], 422);
+        }
+
+        return null;
+    }
+
+    /**
      * List pricing windows for an event.
      *
      * Query params:
@@ -95,6 +114,14 @@ class PricingWindowController extends Controller
     public function index(Request $request, $event): AnonymousResourceCollection
     {
         $this->authorizeEventAccess($request, $event);
+
+        $request->validate([
+            'categoryId' => ['nullable', 'integer'],
+            'ticket_category_id' => ['nullable', 'integer'],
+            'per_page' => ['nullable', 'integer', 'min:1'],
+            'active_only' => ['nullable', 'boolean'],
+            'include_deleted' => ['nullable', 'boolean'],
+        ]);
 
         $includeDeleted = $request->boolean('include_deleted');
 
@@ -113,11 +140,17 @@ class PricingWindowController extends Controller
             $query->active();
         }
 
-        if ($request->has('ticket_category_id')) {
-            $query->forTicketTier($request->input('ticket_category_id'));
+        // PRD names the filter categoryId; the frontend contract uses
+        // ticket_category_id. Accept both (ticket_category_id wins).
+        $categoryId = $request->input('ticket_category_id', $request->input('categoryId'));
+        if ($categoryId !== null && $categoryId !== '') {
+            $query->forTicketTier($categoryId);
         }
 
-        $windows = $query->prioritized()->paginate($request->input('per_page', 50));
+        // Priority-then-start ordering is the established product contract
+        // (precedence display); PRD's start-only sort is a noted deviation.
+        // per_page is capped at the frontend-documented 50.
+        $windows = $query->prioritized()->paginate(min(50, max(1, (int) $request->input('per_page', 50))));
 
         return PricingWindowResource::collection($windows);
     }
@@ -134,6 +167,11 @@ class PricingWindowController extends Controller
         $this->authorizeEventOwner($request, $event);
 
         $data = $request->validated();
+
+        if ($error = $this->windowEndExceedsEvent($event, $data['end_date_time'])) {
+            return $error;
+        }
+
         $data['event_id'] = $event;
         $data['quantity_sold'] = 0; // Always start at 0, managed atomically via incrementSold()
 
@@ -181,18 +219,12 @@ class PricingWindowController extends Controller
      */
     public function show($event, $pricingWindow): PricingWindowResource
     {
+        // Ownership first (no existence probing), then scope the window
+        // to the URL event: a window from another event is a 404 here,
+        // even for an admin or the owner of both events.
+        $this->authorizeEventAccess(request(), $event);
         $window = PricingWindow::withTrashed()->findOrFail($pricingWindow);
-        $user = request()->user();
-        if (!$user) {
-            abort(401, 'Unauthenticated');
-        }
-
-        if (!$user->hasRole('admin') && !$user->hasRole('super-admin')) {
-            $ownsEvent = \App\Support\IdGuard::isBigintId($event) && \App\Models\Event::where('id', $event)
-                ->whereHas('organizer', fn ($q) => $q->where('user_id', $user->id))
-                ->exists();
-            abort_unless($ownsEvent, 403, 'You do not own this event.');
-        }
+        abort_unless((string) $window->event_id === (string) $event, 404);
 
         return new PricingWindowResource($window->load(['event', 'ticketTier']));
     }
@@ -202,11 +234,26 @@ class PricingWindowController extends Controller
      */
     public function update(UpdatePricingWindowRequest $request, $event, $pricingWindow): JsonResponse
     {
-        $window = PricingWindow::withTrashed()->findOrFail($pricingWindow);
         $this->authorizeEventOwner($request, $event);
+        $window = PricingWindow::withTrashed()->findOrFail($pricingWindow);
         abort_unless((string) $window->event_id === (string) $event, 404);
 
         $validated = $request->validated();
+
+        // Merged-window date invariants for partial PATCHes: the resulting
+        // start must precede the resulting end, and the end must not pass
+        // the event end (PRD step 141).
+        $mergedStart = $validated['start_date_time'] ?? $window->start_date_time;
+        $mergedEnd = $validated['end_date_time'] ?? $window->end_date_time;
+        if (\Carbon\Carbon::parse($mergedEnd)->lte(\Carbon\Carbon::parse($mergedStart))) {
+            return response()->json([
+                'message' => 'The window end date must be after the start date.',
+                'errors' => ['end_date_time' => ['The window end date must be after the start date.']],
+            ], 422);
+        }
+        if ($error = $this->windowEndExceedsEvent($event, $mergedEnd)) {
+            return $error;
+        }
 
         if (array_key_exists('quantity_limit', $validated) && $validated['quantity_limit'] < $window->quantity_sold) {
             return response()->json([
@@ -277,8 +324,8 @@ class PricingWindowController extends Controller
      */
     public function destroy($event, $pricingWindow): JsonResponse
     {
-        $window = PricingWindow::withTrashed()->findOrFail($pricingWindow);
         $this->authorizeEventOwner(request(), $event);
+        $window = PricingWindow::withTrashed()->findOrFail($pricingWindow);
         abort_unless((string) $window->event_id === (string) $event, 404);
 
         if ($window->quantity_sold > 0) {
@@ -300,8 +347,8 @@ class PricingWindowController extends Controller
      */
     public function restore($event, $pricingWindow): JsonResponse
     {
-        $window = PricingWindow::withTrashed()->findOrFail($pricingWindow);
         $this->authorizeEventOwner(request(), $event);
+        $window = PricingWindow::withTrashed()->findOrFail($pricingWindow);
         abort_unless((string) $window->event_id === (string) $event, 404);
 
         // Overlap check on restore: only enforce for active windows.
@@ -354,7 +401,9 @@ class PricingWindowController extends Controller
         // pathological event (thousands of windows) would build one giant
         // JSON payload. The cap keeps the response bounded; organizers with
         // more windows than the cap should use the paginated index endpoint.
-        $maxWindows = (int) ($request->integer('max_windows') ?: self::PREVIEW_MAX_WINDOWS);
+        // Caller may ask for fewer, never more than the cap (and never a
+        // negative limit, which some engines treat as unlimited).
+        $maxWindows = min(self::PREVIEW_MAX_WINDOWS, max(1, (int) ($request->integer('max_windows') ?: self::PREVIEW_MAX_WINDOWS)));
 
         $query = PricingWindow::forEvent($event)
             ->with(['ticketTier'])

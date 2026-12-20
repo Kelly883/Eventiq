@@ -19,12 +19,12 @@ export interface NotificationPreferences {
 export interface OrganizerStats {
   totalEventsCreated: number;
   totalTicketsSold: number;
-  memberSince: Date;
+  memberSince: string;
 }
 
 export interface Organizer {
   id: number;
-  user_id: number;
+  user_id: string;
   userId: string;
   displayName: string;
   bio: string | null;
@@ -39,7 +39,7 @@ export interface Organizer {
   country: string | null;
   verificationStatus: string | null;
   paymentDefault: string | null;
-  commissionRate: number | null;
+  commissionRate: number | string | null;
   isPublic: boolean;
   emailPublic: boolean;
   phonePublic: boolean;
@@ -48,8 +48,8 @@ export interface Organizer {
   notificationPreferences: NotificationPreferences | null;
   totalEventsCreated: number;
   totalTicketsSold: number;
-  createdAt: string;
-  updatedAt: string;
+  created_at: string;
+  updated_at: string;
   deletedAt: string | null;
 }
 
@@ -64,6 +64,7 @@ export interface OrganizerPublic {
   brandingColors?: BrandingColors | null;
   totalEventsCreated: number;
   totalTicketsSold: number;
+  isPublic?: boolean;
   createdAt: string;
   email?: string | null;
   phone?: string | null;

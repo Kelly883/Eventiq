@@ -387,9 +387,25 @@ class CheckoutController extends Controller
     {
         $order->loadMissing('items.ticketTier');
         $total = (float) $order->total_amount;
+        // PRD steps 147-148 vocabulary alongside the canonical
+        // snake_case contract the frontend consumes. No clientSecret:
+        // Paystack/Flutterwave are redirect flows (gateway_data carries
+        // authorization_url/link), there is no Stripe-style secret.
+        $fraud = \App\Features\Fraud\Models\FraudEvent::where('order_id', $order->id)
+            ->latest('created_at')->first();
+        $fraudScore = $fraud ? (int) round((float) $fraud->risk_score) : null;
 
         return array_merge([
             'order_id' => $order->id,
+            'orderId' => $order->id,
+            'payment_intent_id' => $order->payment_intent_id,
+            'paymentIntentId' => $order->payment_intent_id,
+            'fraud_risk_score' => $fraudScore,
+            'fraudRiskScore' => $fraudScore,
+            'requires_additional_verification' => $fraud !== null
+                && in_array($fraud->status, ['pending', 'flagged', 'reviewed', 'escalated'], true),
+            'requiresAdditionalVerification' => $fraud !== null
+                && in_array($fraud->status, ['pending', 'flagged', 'reviewed', 'escalated'], true),
             'status' => $order->status,
             'total_amount' => $total,
             'currency' => $order->currency,

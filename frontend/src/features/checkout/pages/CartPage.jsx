@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useCartContext } from '../context/CartContext';
 import { checkoutService } from '../services/checkoutService';
 import { CartSkeleton } from '../components/Skeletons';
+import CartItemRow from '../components/CartItemRow';
 import {
   groupCartByEvent,
   detectPriceChanges,
@@ -17,7 +18,7 @@ import '../../../styles/shared-pages.css';
 
 const CartPage = () => {
   const navigate = useNavigate();
-  const { cart, removeFromCart } = useCartContext();
+  const { cart, removeFromCart, updateQuantity } = useCartContext();
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState(null);
   const [verify, setVerify] = useState(null);
@@ -140,25 +141,26 @@ const CartPage = () => {
                 <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
                   {group.items.map((item, index) => {
                     const line = serverLine(item);
-                    const unitPrice = line?.unitPrice ?? cartItemUnitPrice(item);
+                    const unitPrice = line?.unitPrice ?? cartItemUnitPrice(item) ?? 0;
                     return (
-                      <li key={item.id ?? `${cartItemTierId(item)}-${index}`} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0', borderBottom: '1px solid #E3E4E6' }}>
-                        <span style={{ fontWeight: 500 }}>
-                          {cartItemTitle(item)}
-                          {cartItemTierName(item) ? ` — ${cartItemTierName(item)}` : ''}
-                        </span>
-                        <span style={{ color: '#999' }}>{cartItemQuantity(item)}x</span>
-                        {unitPrice != null && (
-                          <span style={{ color: '#666' }}>
-                            {formatMoney(unitPrice * cartItemQuantity(item), displayCurrency)}
-                          </span>
-                        )}
-                        {line && !line.valid && (
-                          <span style={{ color: '#b91c1c', fontSize: 13 }}>{line.reason || 'Unavailable'}</span>
-                        )}
-                        <button onClick={() => removeFromCart(item)} className="spa-btn spa-btn--danger" style={{ marginLeft: 'auto', padding: '4px 12px', fontSize: 12 }}>
-                          Remove
-                        </button>
+                      <li key={item.id ?? `${cartItemTierId(item)}-${index}`}>
+                        <CartItemRow
+                          item={{
+                            ticketTierId: String(cartItemTierId(item) ?? ''),
+                            quantity: cartItemQuantity(item),
+                            unitPrice,
+                            eventTitle: cartItemTitle(item) || group.title,
+                            eventDate: item.eventDate || item.event_date || '',
+                            eventVenue: item.eventVenue || item.venue_name || '',
+                            tierName: cartItemTierName(item) || cartItemTitle(item) || 'Ticket',
+                            currency: displayCurrency || item.currency || undefined,
+                          }}
+                          quantity={cartItemQuantity(item)}
+                          maxQuantity={item.max_per_customer ?? item.maxPerCustomer ?? undefined}
+                          note={line && !line.valid ? line.reason || 'Unavailable' : undefined}
+                          onQuantityChange={(q) => void updateQuantity(item, q)}
+                          onRemove={() => void removeFromCart(item)}
+                        />
                       </li>
                     );
                   })}

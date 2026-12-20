@@ -11,6 +11,7 @@ import {
   TimelineSection,
   analyticsButtonClass,
 } from '../components/AnalyticsShared';
+import { RevenueBreakdownChart, SalesVelocityChart } from '../components/AnalyticsCharts';
 import { useAnalyticsRangeParams } from '../hooks/useAnalyticsRangeParams';
 import { useAnalyticsSummary } from '../hooks/useAnalyticsSummary';
 import { analyticsSearch } from '../utils/analyticsParams';
@@ -56,6 +57,9 @@ const SalesAnalyticsDashboardPage = () => {
               >
                 Compare events
               </Link>
+              <button type="button" onClick={() => refetch()} className={analyticsButtonClass}>
+                Refresh
+              </button>
               <ExportCsvButton eventId={eventId} params={params} />
             </div>
           )}
@@ -76,10 +80,36 @@ const SalesAnalyticsDashboardPage = () => {
                 <AnalyticsEmpty message="No sales yet in this date range." />
               </div>
             )}
+            <p className="mb-4 flex items-center gap-2 text-xs text-slate-500" role="status">
+              <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+              Live — refreshes every 30 seconds
+              {data.lastUpdatedAt
+                ? ` · last updated ${new Date(data.lastUpdatedAt).toLocaleTimeString()}`
+                : ''}
+              {' · '}Conversion rate unavailable: page views are not tracked.
+            </p>
             {data.totals_by_currency.length > 0 && (
-              <CurrencyTotalsCards totals={data.totals_by_currency} />
+              <CurrencyTotalsCards
+                totals={data.totals_by_currency}
+                trends={data.trends_by_currency}
+              />
             )}
             <TimelineSection timeline={data.timeline} />
+            {[...new Set(data.timeline.map((row) => row.currency))].map((currency) => (
+              <div key={currency} className="mt-8">
+                <SalesVelocityChart
+                  granularity={params.interval}
+                  dataPoints={data.timeline
+                    .filter((row) => row.currency === currency)
+                    .map((row) => ({ bucket: `${row.bucket} (${currency})`, tickets_sold: row.net_tickets }))}
+                />
+              </div>
+            ))}
+            {data.tiers.length > 0 && (
+              <div className="mt-8">
+                <RevenueBreakdownChart tierData={data.tiers} />
+              </div>
+            )}
             <TiersSection tiers={data.tiers} />
           </>
         ) : null}

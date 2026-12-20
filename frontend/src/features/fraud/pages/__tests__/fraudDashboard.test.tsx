@@ -234,6 +234,8 @@ describe('review modal', () => {
     api.reviewAlert.mockReturnValue(new Promise((_, reject) => { rejectReview = reject; }));
     const { dialog } = await openModal();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Reject this alert' }));
+    // Reject is destructive: confirmation dialog first.
+    fireEvent.click(await screen.findByRole('button', { name: 'Reject alert' }));
     await waitFor(() =>
       expect(within(dialog).getByRole('button', { name: 'Approve this alert' })).toBeDisabled(),
     );

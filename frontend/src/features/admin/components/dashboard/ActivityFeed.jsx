@@ -1,11 +1,14 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 
 /**
  * Activity feed. The filter input is always mounted — including during
  * loading, empty and no-match states — so 30s polling refreshes never
  * unmount it and steal focus or lose the typed filter.
  */
-export const ActivityFeed = ({ loading, data, filter = '', onFilterChange, onClearFilter }) => {
+export const ActivityFeed = ({ loading, isLoading, data, activities, error, onRefresh, filter = '', onFilterChange, onClearFilter, collapsible = true }) => {
+  const [open, setOpen] = useState(true);
+  loading = loading ?? isLoading;
+  data = data ?? activities;
   const filteredActivity = useMemo(() => {
     const rows = data || [];
     if (!filter) return rows;
@@ -24,7 +27,15 @@ export const ActivityFeed = ({ loading, data, filter = '', onFilterChange, onCle
 
   return (
     <div className="p-4" aria-label="Activity feed">
-      <h2 className="font-semibold text-gray-900">Recent admin activity</h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="font-semibold text-gray-900">Recent admin activity</h2>
+        <span className="flex gap-2">
+          {onRefresh && <button type="button" onClick={onRefresh} className="min-h-[44px] rounded border px-3 py-1 text-xs hover:bg-gray-100 sm:min-h-0">Refresh</button>}
+          {collapsible && <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="min-h-[44px] rounded border px-3 py-1 text-xs hover:bg-gray-100 sm:min-h-0">{open ? 'Collapse' : 'Expand'}</button>}
+        </span>
+      </div>
+      {error && <p className="mt-2 rounded bg-red-50 p-3 text-sm text-red-800" role="alert">{typeof error === 'string' ? error : error.message}</p>}
+      <div className={open ? '' : 'hidden'}>
       <div className="mt-2 flex items-center gap-2">
         <input
           type="text"
@@ -88,6 +99,7 @@ export const ActivityFeed = ({ loading, data, filter = '', onFilterChange, onCle
           </p>
         </>
       )}
+      </div>
     </div>
   );
 };

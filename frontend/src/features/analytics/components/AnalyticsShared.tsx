@@ -139,7 +139,19 @@ export function AnalyticsEmpty({ message = 'No sales yet in this date range.' }:
 }
 
 /** One card per currency. Currencies are never summed together. */
-export function CurrencyTotalsCards({ totals }: { totals: CurrencyTotals[] }) {
+export function CurrencyTotalsCards({
+  totals,
+  trends = [],
+}: {
+  totals: CurrencyTotals[];
+  trends?: Array<{
+    currency: string;
+    revenueTrend: 'up' | 'down' | 'flat';
+    ticketsTrend: 'up' | 'down' | 'flat';
+    previousNet: number;
+    previousNetTickets: number;
+  }>;
+}) {
   if (totals.length === 0) return <AnalyticsEmpty />;
   return (
     <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
@@ -182,6 +194,25 @@ export function CurrencyTotalsCards({ totals }: { totals: CurrencyTotals[] }) {
               <dd className="font-semibold text-slate-800">{total.net_tickets}</dd>
             </div>
           </dl>
+          {(() => {
+            const trend = trends.find((t) => t.currency === total.currency);
+            if (!trend) return null;
+            const arrow = (dir: string) => (dir === 'up' ? '▲' : dir === 'down' ? '▼' : '■');
+            const cls = (dir: string) =>
+              dir === 'up' ? 'text-emerald-600' : dir === 'down' ? 'text-rose-600' : 'text-slate-500';
+            return (
+              <div className="mt-4 space-y-1 border-t border-slate-100 pt-3 text-xs">
+                <p className={cls(trend.revenueTrend)}>
+                  {arrow(trend.revenueTrend)} Revenue {trend.revenueTrend} vs previous period
+                  {' '}(was {money(trend.previousNet, total.currency)})
+                </p>
+                <p className={cls(trend.ticketsTrend)}>
+                  {arrow(trend.ticketsTrend)} Tickets {trend.ticketsTrend} vs previous period
+                  {' '}(was {trend.previousNetTickets})
+                </p>
+              </div>
+            );
+          })()}
         </section>
       ))}
     </div>
@@ -260,10 +291,24 @@ export function TimelineSection({ timeline }: { timeline: TimelineBucket[] }) {
 }
 
 export function TiersSection({ tiers }: { tiers: TierTotals[] }) {
+  const [tierFilter, setTierFilter] = useState('');
   if (tiers.length === 0) return null;
+  const visible = tiers.filter((tier) =>
+    !tierFilter || tier.name.toLowerCase().includes(tierFilter.toLowerCase()));
   return (
     <section className="mt-8">
-      <h2 className="mb-3 text-lg font-bold text-slate-800">Ticket tiers</h2>
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <h2 className="text-lg font-bold text-slate-800">Ticket tiers</h2>
+        <input type="search" aria-label="Filter tiers by name" placeholder="Filter tiers…"
+          value={tierFilter} onChange={(e) => setTierFilter(e.target.value)}
+          className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm" />
+        <span className="text-xs text-slate-400">
+          Filters this table only; headline totals cover all tiers.
+        </span>
+      </div>
+      {visible.length === 0 ? (
+        <AnalyticsEmpty message="No tiers match this filter." />
+      ) : (
       <div className="overflow-x-auto rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
         <table className="w-full text-left text-sm">
           <thead>
@@ -279,7 +324,7 @@ export function TiersSection({ tiers }: { tiers: TierTotals[] }) {
             </tr>
           </thead>
           <tbody>
-            {tiers.map((tier, index) => (
+            {visible.map((tier, index) => (
               <tr key={`${tier.tier_id}-${tier.currency}-${index}`} className="border-b border-slate-50 text-slate-700">
                 <td className="py-2 pr-4 font-medium">{tier.name}</td>
                 <td className="py-2 pr-4">{tier.currency}</td>
@@ -294,6 +339,7 @@ export function TiersSection({ tiers }: { tiers: TierTotals[] }) {
           </tbody>
         </table>
       </div>
+      )}
     </section>
   );
 }

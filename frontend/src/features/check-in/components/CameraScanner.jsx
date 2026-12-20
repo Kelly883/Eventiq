@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 
 /*
@@ -13,10 +13,12 @@ import jsQR from 'jsqr';
  * The camera never starts on its own — staff press "Start Camera" (avoids a
  * surprise permission prompt and saves battery at quiet gates).
  */
-const CameraScanner = ({ onScan }) => {
+const CameraScanner = forwardRef(({ onScan, debounceMs = 1500 }, ref) => {
   const [activeCamera, setActiveCamera] = useState(false);
   // null = not yet requested, true = granted, false = denied/unavailable
   const [hasPermission, setHasPermission] = useState(null);
+  const [initializing, setInitializing] = useState(false);
+  const lastScanRef = useRef({ data: null, at: 0 });
 
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -53,6 +55,13 @@ const CameraScanner = ({ onScan }) => {
         });
 
         if (code && code.data) {
+          // Debounce rapid duplicate detections of the same badge.
+          const now = Date.now();
+          if (lastScanRef.current.data === code.data && now - lastScanRef.current.at < debounceMs) {
+            requestRef.current = requestAnimationFrame(scanFrame);
+            return;
+          }
+          lastScanRef.current = { data: code.data, at: now };
           setActiveCamera(false);
           onScan(code.data);
           return;
@@ -61,7 +70,7 @@ const CameraScanner = ({ onScan }) => {
     }
 
     requestRef.current = requestAnimationFrame(scanFrame);
-  }, [onScan]);
+  }, [onScan, debounceMs]);
 
   useEffect(() => {
     if (!activeCamera) {
@@ -76,9 +85,11 @@ const CameraScanner = ({ onScan }) => {
       return;
     }
 
+    setInitializing(true);
     navigator.mediaDevices
       .getUserMedia({ video: { facingMode: 'environment' } })
       .then((stream) => {
+        setInitializing(false);
         if (cancelled) {
           stream.getTracks().forEach((track) => track.stop());
           return;
@@ -92,6 +103,7 @@ const CameraScanner = ({ onScan }) => {
         }
       })
       .catch(() => {
+        setInitializing(false);
         if (!cancelled) setHasPermission(false);
       });
 
@@ -102,6 +114,13 @@ const CameraScanner = ({ onScan }) => {
   }, [activeCamera, scanFrame, stopCamera]);
 
   useEffect(() => stopCamera, [stopCamera]);
+
+  // PRD 177 imperative API: start/stop + manual scanned-data injection.
+  useImperativeHandle(ref, () => ({
+    start: () => setActiveCamera(true),
+    stop: () => setActiveCamera(false),
+    setScannedData: (data) => { if (data) onScan(data); },
+  }), [onScan]);
 
   return (
     <div>
@@ -117,11 +136,17 @@ const CameraScanner = ({ onScan }) => {
         {/* Viewfinder guides — visible whenever the preview is live */}
         {activeCamera && hasPermission && (
           <>
-            <div className="absolute inset-4 border-2 border-dashed border-white/40 rounded-xl pointer-events-none" />
+            <div className="absolute inset-4 border-2 border-dashed border-white/40 rounded-xl pointer-events-none" aria-hidden="true" />
+            {['top-3 left-3 border-t-4 border-l-4 rounded-tl-xl','top-3 right-3 border-t-4 border-r-4 rounded-tr-xl','bottom-3 left-3 border-b-4 border-l-4 rounded-bl-xl','bottom-3 right-3 border-b-4 border-r-4 rounded-br-xl'].map((c) => (
+              <div key={c} aria-hidden="true" className={`absolute h-10 w-10 border-white pointer-events-none ${c}`} />
+            ))}
             <div className="absolute left-0 right-0 h-1 bg-rose-500 opacity-80 shadow-md shadow-rose-500/50 animate-bounce top-1/2 pointer-events-none" />
           </>
         )}
 
+        {initializing && (
+          <div role="status" className="absolute inset-0 flex items-center justify-center bg-slate-900/80 text-base font-bold text-white">Initializing camera…</div>
+        )}
         {/* Idle: invite the staff member to start scanning */}
         {!activeCamera && hasPermission !== false && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-6">
@@ -132,7 +157,7 @@ const CameraScanner = ({ onScan }) => {
             <button
               type="button"
               onClick={() => setActiveCamera(true)}
-              className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-lg shadow transition-colors"
+              className="min-h-[48px] px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white text-base font-bold rounded-lg shadow transition-colors"
             >
               ▶ Start Camera
             </button>
@@ -144,7 +169,7 @@ const CameraScanner = ({ onScan }) => {
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
             <span className="text-4xl opacity-70 select-none">🚫</span>
             <p className="text-xs text-amber-300 font-medium leading-relaxed">
-              Camera unavailable or permission denied.
+              Camera unavailable or permission denied. Allow camera access in your browser site settings, or use manual entry.
             </p>
             <p className="text-[10px] text-slate-400">
               Use manual ticket entry below — it works exactly the same.
@@ -152,7 +177,7 @@ const CameraScanner = ({ onScan }) => {
             <button
               type="button"
               onClick={() => { setHasPermission(null); setActiveCamera(true); }}
-              className="mt-1 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold rounded-lg border border-slate-600 transition-colors"
+              className="mt-1 min-h-[48px] px-5 py-3 bg-slate-800 hover:bg-slate-700 text-slate-100 text-base font-bold rounded-lg border border-slate-600 transition-colors"
             >
               Try again
             </button>
@@ -175,6 +200,7 @@ const CameraScanner = ({ onScan }) => {
       </div>
     </div>
   );
-};
+});
+CameraScanner.displayName = 'CameraScanner';
 
 export default CameraScanner;

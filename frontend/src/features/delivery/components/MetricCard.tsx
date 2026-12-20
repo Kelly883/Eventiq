@@ -1,107 +1,39 @@
 import React from 'react';
 
-/**
- * MetricCard – A reusable card for displaying a single metric
- * (e.g., 'Tickets Delivered: 1,234').
- *
- * Takes a label, value, and optional trend indicator (up/down/neutral).
- *
- * Used on AdminDeliveryDashboardPage for summary metrics.
- */
 interface MetricCardProps {
-  /** Label/description of the metric */
   label: string;
-  /** Value of the metric */
   value: string | number;
-  /** Optional trend indicator */
   trend?: 'up' | 'down' | 'neutral';
-  /** Optional className override */
+  trendPercent?: number;
+  loading?: boolean;
   className?: string;
 }
 
-/** Get the trend SVG/icon */
-const TrendIcon = ({
-  trend,
-  className,
-}: {
-  trend?: 'up' | 'down' | 'neutral';
-  className?: string;
-}) => {
-  switch (trend) {
-    case 'up':
-      return (
-        <svg
-          className={`w-4 h-4 ${className} text-success`}
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={2}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M5 12h14M12 5l7 7-7 7" />
-        </svg>
-      );
-    case 'down':
-      return (
-        <svg
-          className={`w-4 h-4 ${className} text-error`}
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={2}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M12 20V10M5 12h14" />
-        </svg>
-      );
-    case 'neutral':
-    default:
-      return null;
+/** Single delivery metric with optional trend; skeleton while loading. */
+export const MetricCard: React.FC<MetricCardProps> = ({ label, value, trend, trendPercent, loading = false, className = '' }) => {
+  if (loading) {
+    return (
+      <div role="status" aria-label={`Loading ${label}`} className={`rounded-xl border border-slate-200 bg-white p-4 shadow-sm ${className}`}>
+        <div className="h-3 w-1/2 animate-pulse rounded bg-slate-200" />
+        <div className="mt-2 h-7 w-1/3 animate-pulse rounded bg-slate-200" />
+      </div>
+    );
   }
-};
-
-/** Get the trend badge color classes */
-const getTrendClasses = (trend?: 'up' | 'down' | 'neutral'): string => {
-  switch (trend) {
-    case 'up':
-      return 'bg-success-100 text-success-800';
-    case 'down':
-      return 'bg-error-100 text-error-800';
-    case 'neutral':
-    default:
-      return 'bg-slate-100 text-slate-600';
-  }
-};
-
-export const MetricCard: React.FC<MetricCardProps> = ({
-  label,
-  value,
-  trend,
-  className,
-}) => {
   const valueStr = typeof value === 'number' ? value.toLocaleString() : String(value);
-
   return (
-    <div
-      className={`bg-white border border-slate-100 rounded-xl p-6 md:p-8 shadow-sm ${className}`}
-    >
-      <div className="flex flex-col gap-2">
-        <p className="text-slate-500 text-sm font-medium truncate">{label}</p>
-
-        <div className="flex items-baseline gap-2">
-          <span className="text-3xl font-bold text-slate-900">{valueStr}</span>
-
-          {trend && (
-            <div className={`flex items-center gap-1 p-2 rounded-md ${getTrendClasses(trend)}`}>
-              <TrendIcon trend={trend} />
-            </div>
-          )}
-        </div>
+    <div className={`rounded-xl border border-slate-200 bg-white p-4 shadow-sm ${className}`}>
+      <p className="truncate text-xs font-semibold uppercase tracking-wider text-slate-500">{label}</p>
+      <div className="mt-1 flex flex-wrap items-baseline gap-2">
+        <span className="text-2xl font-extrabold text-slate-900">{valueStr}</span>
+        {trend && (
+          <span aria-label={`Trend ${trend}${trendPercent != null ? ` ${Math.abs(trendPercent)} percent` : ''}`}
+            className={`rounded-md px-1.5 py-0.5 text-xs font-medium ${trend === 'up' ? 'bg-green-100 text-green-800' : trend === 'down' ? 'bg-red-100 text-red-800' : 'bg-slate-100 text-slate-600'}`}>
+            {trend === 'up' ? '▲' : trend === 'down' ? '▼' : '—'}
+            {trendPercent != null ? ` ${Math.abs(trendPercent)}%` : ''}
+          </span>
+        )}
       </div>
     </div>
   );
 };
-
 export default MetricCard;

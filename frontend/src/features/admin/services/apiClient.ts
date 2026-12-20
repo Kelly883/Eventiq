@@ -52,10 +52,10 @@ const cleanParams = (filters: AdminListFilters = {}): Record<string, string | nu
 
 export const adminApi = {
   // Dashboard
-  getMetrics: async (period = '30d'): Promise<DashboardMetrics> => {
+  getMetrics: async (period = '30d', range?: { start?: string; end?: string }): Promise<DashboardMetrics> => {
     const response = await api.get<ApiResponse<DashboardMetrics & { revenue_by_currency?: unknown }>>(
       '/admin/dashboard/metrics',
-      { params: { period } },
+      { params: range?.start && range?.end ? { start_date: range.start, end_date: range.end } : { period } },
     );
     const data = response.data.data;
     // Backend sends revenue_by_currency (snake) alongside camelCase

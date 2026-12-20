@@ -9,7 +9,8 @@ export type ConnectStatus = 'not_connected' | 'pending' | 'enabled' | 'disabled'
 export interface PaymentMethod {
   readonly id: string;
   readonly gateway: PaymentGateway;
-  readonly gatewayPaymentMethodId: string;
+  // gateway_payment_method_id is deliberately NOT exposed by the API:
+  // it is a secret-equivalent charge token fallback.
   readonly type: PaymentMethodType;
   readonly status: PaymentMethodStatus;
   readonly reusable: boolean;

@@ -1,7 +1,10 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 
-const QRCodeDisplay = ({ data, size = 200, label = 'QR Code', lazy = false }) => {
+const SIZE_MAP = { sm: 192, md: 224, lg: 256 };
+const QRCodeDisplay = ({ data, qrCodeData, size = 200, label = 'QR Code', lazy = false, showDownload = false, onDownload, downloadName = 'ticket-qr.svg', loading = false }) => {
+  const value = data ?? qrCodeData;
+  const px = typeof size === 'number' ? size : (SIZE_MAP[size] ?? 200);
   const containerRef = useRef(null);
   const [render, setRender] = useState(!lazy);
 
@@ -22,11 +25,15 @@ const QRCodeDisplay = ({ data, size = 200, label = 'QR Code', lazy = false }) =>
     return () => observer.disconnect();
   }, [lazy]);
 
-  if (!data) {
+  if (loading) {
+    return <div role="status" aria-label="Loading QR code" className="animate-pulse rounded-lg bg-slate-100" style={{ width: px, height: px }} />;
+  }
+  if (!value) {
     return (
       <div
         ref={containerRef}
-        className="h-[200px] w-[200px] flex items-center justify-center text-sm text-gray-500"
+        className="flex items-center justify-center text-sm text-gray-500"
+        style={{ width: px, height: px }}
         role="img"
         aria-label={label}
       >
@@ -40,7 +47,7 @@ const QRCodeDisplay = ({ data, size = 200, label = 'QR Code', lazy = false }) =>
       <div
         ref={containerRef}
         className="relative"
-        style={{ width: size, height: size }}
+        style={{ width: px, height: px }}
         role="img"
         aria-label={label}
       >
@@ -51,25 +58,43 @@ const QRCodeDisplay = ({ data, size = 200, label = 'QR Code', lazy = false }) =>
     );
   }
 
+  const handleDownload = () => {
+    const svg = containerRef.current?.querySelector('svg');
+    if (svg) {
+      const blob = new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = downloadName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    }
+    onDownload?.(value);
+  };
   return (
+    <div className="flex flex-col items-center gap-3">
     <div
       ref={containerRef}
       className="relative"
-      style={{ width: size, height: size }}
+      style={{ width: px, height: px }}
     >
       <QRCodeSVG
-        value={data}
-        size={size}
+        value={value}
+        size={px}
         level="M"
         includeMargin
         aria-label={label}
         title={label}
       />
-      {data.length > 0 && (
-        <span className="absolute bottom-1 left-1 text-xs text-slate-700 capitalize">
-          {label}
-        </span>
-      )}
+    </div>
+    {showDownload && (
+      <button type="button" onClick={handleDownload} aria-label="Download QR code"
+        className="rounded-md px-4 py-2 text-sm font-medium text-indigo-600 hover:text-indigo-800">
+        Download QR code
+      </button>
+    )}
     </div>
   );
 };

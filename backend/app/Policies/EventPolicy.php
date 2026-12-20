@@ -30,7 +30,7 @@ class EventPolicy
         // Secondary check: if organizer relation is loaded and has user_id, verify it matches
         // This handles legacy user_id column mismatches
         if ($event->relationLoaded('organizer') && $event->organizer && $event->organizer->user_id !== null) {
-            return (int) $user->id === (int) $event->organizer->user_id;
+            return (string) $user->id === (string) $event->organizer->user_id; // UUIDs: (int) cast collides on numeric prefix
         }
 
         // If organizer relation is not loaded or user_id is null, fall back to organizer_id match

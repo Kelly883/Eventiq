@@ -53,11 +53,40 @@ class AuditLog extends BaseAuditLog
         );
     }
 
+    /** Brief field names mapped onto the real audit_logs schema. */
+    public function getEventIdAttribute(): ?string
+    {
+        $id = $this->metadata['event_id'] ?? ($this->target_type === 'event' ? $this->target_id : null);
+
+        return $id !== null ? (string) $id : null;
+    }
+
+    public function getTicketIdAttribute(): ?string
+    {
+        return $this->target_type === 'ticket' && $this->target_id !== null
+            ? (string) $this->target_id : null;
+    }
+
+    public function getDetailsAttribute(): array
+    {
+        return is_array($this->metadata) ? $this->metadata : [];
+    }
+
+    /** Event row for metadata.event_id (no event_id column exists,
+     *  so this cannot be a belongsTo relation). */
+    public function eventRecord(): ?\App\Models\Event
+    {
+        return $this->event_id ? \App\Models\Event::query()->find($this->event_id) : null;
+    }
+
     public function scopeByEvent($query, string $eventId)
     {
         return $query->where(function ($q) use ($eventId) {
             $q->where(fn ($w) => $w->where('target_type', 'event')->where('target_id', $eventId))
-                ->orWhere('metadata->event_id', $eventId);
+                ->orWhere('metadata->event_id', $eventId)
+                // metadata may hold the id as a JSON number (int PKs);
+                // JSON extraction then never equals the string form.
+                ->when(ctype_digit($eventId), fn ($w) => $w->orWhere('metadata->event_id', (int) $eventId));
         });
     }
 }

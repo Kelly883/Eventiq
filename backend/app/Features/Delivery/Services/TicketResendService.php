@@ -78,8 +78,11 @@ class TicketResendService
         if ($channel === 'sms' && ! $recipient) {
             return $this->fail(422, 'no_phone_number', 'No phone number on file for SMS delivery.');
         }
+        if ($channel === 'sms' && ! preg_match('/^\+[1-9]\d{7,14}$/', (string) $recipient)) {
+            return $this->fail(400, 'invalid_phone', 'Phone number must be in E.164 format (e.g. +2348012345678).');
+        }
 
-        $event = DB::transaction(function () use ($ticket, $channel, $recipient) {
+        $event = DB::transaction(function () use ($ticket, $channel, $recipient, $actor) {
             $latest = DeliveryEvent::where('ticket_id', $ticket->id)
                 ->where('channel', $channel)
                 ->orderByDesc('created_at')
@@ -90,8 +93,18 @@ class TicketResendService
                 && in_array($latest->status, ['failed', 'pending'], true)) {
                 return null;
             }
+            // PRD step 149: 409 while a delivery attempt is in flight
+            // (admins may deliberately override via the admin surface).
+            if ($latest && $latest->status === 'pending'
+                && ! ($actor && method_exists($actor, 'hasRole') && $actor->hasRole('admin'))
+                && $latest->last_attempt_at
+                && $latest->last_attempt_at->greaterThan(now()->subMinutes(2))) {
+                return 'in_progress';
+            }
 
-            $nextRetryAt = now()->addMinutes(5);
+            // Exponential backoff: 5, 10, 20... capped at 60 minutes.
+            $attempt = $latest ? $latest->attempt_count + 1 : 1;
+            $nextRetryAt = now()->addMinutes(min(60, 5 * (2 ** max(0, $attempt - 1))));
             if ($latest && in_array($latest->status, ['failed', 'pending'], true)) {
                 $latest->update([
                     'status' => 'pending',
@@ -128,9 +141,29 @@ class TicketResendService
         if ($event === null) {
             return $this->fail(400, 'max_attempts_exceeded', 'Maximum delivery attempts exceeded. Contact support.');
         }
+        if ($event === 'in_progress') {
+            return $this->fail(409, 'delivery_in_progress', 'A delivery attempt is already in progress for this ticket.');
+        }
 
         SendTicketDeliveryJob::dispatch($channel, $this->jobPayload($ticket, $channel, $recipient, $event))
             ->afterCommit();
+
+        // PRD step 149: audit every resend with actor + timestamp.
+        if ($actor) {
+            \App\Models\AuditLog::create([
+                'user_id' => $actor->id,
+                'action' => 'ticket_delivery_resend',
+                'target_type' => 'ticket',
+                'target_id' => (string) $ticket->id,
+                'status' => 'success',
+                'description' => "Ticket delivery resend via {$channel}",
+                'metadata' => [
+                    'delivery_event_id' => $event->id,
+                    'channel' => $channel,
+                    'attempt_count' => $event->attempt_count,
+                ],
+            ]);
+        }
 
         // Truthful status: 'pending' when queued async, the actual
         // outcome when the queue ran inline (sync).

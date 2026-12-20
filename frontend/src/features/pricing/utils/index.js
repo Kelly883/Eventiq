@@ -157,7 +157,7 @@ export function mapPricingErrors(err) {
  * free pricing windows are not supported (consistent with ticketing).
  * Returns a fieldErrors object (empty when valid).
  */
-export function validateWindowForm(form) {
+export function validateWindowForm(form, { existingWindows = [], editingId = null, eventEnd = null } = {}) {
   const errors = {};
   if (!form.window_name?.trim()) errors.window_name = 'Window name is required';
   if (!form.ticket_category_id) errors.ticket_category_id = 'Select a ticket tier';
@@ -187,6 +187,27 @@ export function validateWindowForm(form) {
     if (!Number.isInteger(priority) || priority < 0) {
       errors.priority = 'Priority must be a whole number of 0 or more';
     }
+  }
+  // Step 195: mirror the server overlap rule client-side so the
+  // organizer sees it before submit (server still enforces + 422s).
+  // Only active windows for the same tier can overlap; editing a
+  // window never overlaps itself.
+  const start = form.start_date_time ? new Date(form.start_date_time) : null;
+  const end = form.end_date_time ? new Date(form.end_date_time) : null;
+  if (form.is_active && start && end && !errors.end_date_time) {
+    const clash = existingWindows.find((win) =>
+      win.is_active && !win.deleted_at
+      && String(win.ticket_category_id) === String(form.ticket_category_id)
+      && String(win.id) !== String(editingId)
+      && new Date(win.start_date_time) < end
+      && start < new Date(win.end_date_time));
+    if (clash) {
+      errors.start_date_time =
+        `Overlaps active window "${clash.window_name || clash.id}" for this tier`;
+    }
+  }
+  if (eventEnd && end && end > new Date(eventEnd)) {
+    errors.end_date_time = 'Window must end before the event ends';
   }
   return errors;
 }
@@ -246,7 +267,10 @@ export function effectiveTierPrice(tier, windows = [], now = new Date()) {
   if (
     tier.early_bird_price != null &&
     Number(tier.early_bird_price) > 0 &&
-    (!earlyBirdEnd || Number.isNaN(earlyBirdEnd.getTime()) || now <= earlyBirdEnd)
+    Number(tier.early_bird_price) < Number(tier.price) &&
+    // Backend contract: early bird needs an end date and applies only
+    // before it (EffectivePricingService); no end date = not active.
+    earlyBirdEnd && !Number.isNaN(earlyBirdEnd.getTime()) && now < earlyBirdEnd
   ) {
     return { price: Number(tier.early_bird_price), source: 'early_bird', window: null };
   }

@@ -60,8 +60,8 @@ class EventController extends Controller
         $validated = $request->validate([
             'status' => ['nullable', 'string', 'in:upcoming,past,draft,published'],
             'search' => ['nullable', 'string', 'max:255'],
-            'page' => ['nullable', 'integer', 'min:1'],
-            'per_page' => ['nullable', 'integer', 'min:1'],
+            'page' => ['nullable', 'integer', 'min:1', 'max:100000'],
+            'per_page' => ['nullable', 'integer', 'min:1'], // clamped to 100 below (existing contract)
         ]);
 
         $status = $validated['status'] ?? null;
@@ -206,6 +206,14 @@ class EventController extends Controller
                 } catch (\Throwable $e) {}
             }
             $idempotencyLock?->release();
+            // PRD step 139: queued counter update (recount job,
+            // unique per organizer). Idempotent replays returned
+            // above, so this fires once per created event.
+            try {
+                IncrementTotalEventsCreated::dispatch($organizer->id);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed to dispatch IncrementTotalEventsCreated', ['error' => $e->getMessage()]);
+            }
             return $response;
         } catch (\Throwable $e) {
             $idempotencyLock?->release();
@@ -534,6 +542,12 @@ AuditLogger::forEvent(
         }
 
         $event->restore();
+
+        try {
+            IncrementTotalEventsCreated::dispatch($event->organizer_id);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Failed to dispatch IncrementTotalEventsCreated on restore', ['error' => $e->getMessage()]);
+        }
 
         AuditLogger::forEvent(
             action: 'event.restored',

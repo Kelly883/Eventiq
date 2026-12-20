@@ -702,4 +702,38 @@ class PayoutListEndpointTest extends TestCase
         $response->assertJsonPath('meta.per_page', 5);
         $response->assertJsonPath('meta.total', 10);
     }
+
+    public function test_list_accepts_prd_camel_case_params(): void
+    {
+        $organizer = $this->makeOrganizerUser();
+        $this->makePayout($organizer, ['created_at' => '2025-06-10 10:00:00', 'payout_amount' => 100]);
+        $this->makePayout($organizer, ['created_at' => '2025-06-20 10:00:00', 'payout_amount' => 900]);
+
+        // PRD step 156 names: startDate/endDate/sortBy/sortOrder (ISO8601).
+        $r = $this->getJson('/api/organizer/payouts/list?startDate=2025-06-15T00:00:00Z&endDate=2025-06-25&sortBy=payoutAmount&sortOrder=asc', $this->bearer($organizer))
+            ->assertStatus(200);
+        $this->assertCount(1, $r->json('data'));
+
+        $sorted = $this->getJson('/api/organizer/payouts/list?sortBy=payoutAmount&sortOrder=asc', $this->bearer($organizer))
+            ->assertStatus(200);
+        $this->assertSame(100.0, (float) $sorted->json('data.0.payoutAmount'));
+
+        // Invalid camelCase values must be rejected, not silently ignored.
+        $this->getJson('/api/organizer/payouts/list?sortBy=evil', $this->bearer($organizer))->assertStatus(400);
+        $this->getJson('/api/organizer/payouts/list?startDate=not-a-date', $this->bearer($organizer))->assertStatus(400);
+        // Conflicting alias + canonical values are ambiguous -> 400.
+        $this->getJson('/api/organizer/payouts/list?startDate=2025-06-01&start_date=2025-06-02', $this->bearer($organizer))->assertStatus(400);
+    }
+
+    public function test_list_writes_payout_list_viewed_audit_row(): void
+    {
+        $organizer = $this->makeOrganizerUser();
+        $this->makePayout($organizer);
+        $this->getJson('/api/organizer/payouts/list?status=pending', $this->bearer($organizer))->assertStatus(200);
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'payout_list_viewed',
+            'target_type' => 'payout',
+            'user_id' => $organizer->user_id,
+        ]);
+    }
 }

@@ -17,7 +17,7 @@ class ApiLogController extends Controller
             return response()->json(['message' => 'Unauthorized'], 401);
         }
 
-        $perPage = min((int) $request->query('per_page', 20), 100);
+        $perPage = max(1, min((int) $request->query('per_page', 20), 100));
 
         $logs = AuditLog::where('user_id', $userId)
             ->where('action', 'api_call')

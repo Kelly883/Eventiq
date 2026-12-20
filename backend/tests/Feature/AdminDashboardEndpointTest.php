@@ -710,4 +710,56 @@ class AdminDashboardEndpointTest extends TestCase
             'action' => 'admin.dashboard.alerts',
         ]);
     }
+
+    // ── PRD step 157 additive contract ──────────────────────────────
+    public function test_overview_includes_prd_fields(): void
+    {
+        $this->createEventAt(Carbon::now());
+        $r = $this->withHeader('Authorization', 'Bearer ' . $this->adminToken)
+            ->getJson('/api/admin/dashboard/overview?period=7d')->assertStatus(200);
+        foreach (['totalRevenue','activeEvents','pendingApprovals','flaggedTransactions','failedPayouts','revenueTrend','eventsTrend','transactionsTrend'] as $k) {
+            $this->assertArrayHasKey($k, $r->json(), "missing {$k}");
+        }
+        $this->assertSame(1, $r->json('activeEvents'));
+        $this->assertContains($r->json('revenueTrend'), ['up','down','flat']);
+    }
+
+    public function test_activity_feed_includes_prd_aliases(): void
+    {
+        AuditLog::create(['user_id' => $this->adminUser->id, 'action' => 'user_suspended',
+            'target_type' => 'user', 'target_id' => (string) $this->regularUser->id, 'status' => 'success']);
+        $r = $this->withHeader('Authorization', 'Bearer ' . $this->adminToken)
+            ->getJson('/api/admin/dashboard/activity-feed?limit=5&offset=0')->assertStatus(200);
+        $this->assertSame($r->json('data'), $r->json('activities'));
+        $this->assertSame($r->json('pagination.total'), $r->json('total'));
+        $this->assertSame(5, $r->json('limit'));
+        $first = collect($r->json('activities'))->firstWhere('action', 'user_suspended');
+        $this->assertNotNull($first);
+        $this->assertSame($this->adminUser->name, $first['performedBy']);
+        $this->assertNotEmpty($first['timestamp']);
+        $this->assertNotEmpty($first['description']);
+    }
+
+    public function test_alerts_include_prd_aliases_and_payment_and_inventory_sources(): void
+    {
+        \App\Features\Checkout\Models\Payment::factory()->create(['status' => 'failed', 'amount' => 500]);
+        $eventId = $this->createEventAt(Carbon::now());
+        $tier = \App\Models\TicketTier::factory()->create(['event_id' => $eventId]);
+        \App\Features\Inventory\Models\TicketInventory::factory()->create([
+            'event_id' => $eventId, 'ticket_tier_id' => $tier->id,
+            'total_allocated' => 100, 'total_sold' => 95, 'low_stock_threshold' => 10,
+        ]);
+        $r = $this->withHeader('Authorization', 'Bearer ' . $this->adminToken)
+            ->getJson('/api/admin/dashboard/alerts?limit=50')->assertStatus(200);
+        $this->assertSame($r->json('data'), $r->json('alerts'));
+        $this->assertSame($r->json('pagination.total'), $r->json('total'));
+        $types = collect($r->json('alerts'))->pluck('type');
+        $this->assertContains('payment_failure', $types);
+        $this->assertContains('low_inventory', $types);
+        foreach ($r->json('alerts') as $a) {
+            foreach (['id','type','severity','title','description','actionUrl','timestamp'] as $k) {
+                $this->assertArrayHasKey($k, $a);
+            }
+        }
+    }
 }

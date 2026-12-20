@@ -5,8 +5,8 @@ export interface EmailTemplate {
   readonly subject: string;
   readonly fromName: string | null;
   readonly fromEmail: string | null;
-  readonly htmlBody: string;
-  readonly mjmlBody: string;
+  readonly htmlBody: string | null;
+  readonly mjmlBody: string | null;
   readonly variables: string[];
   readonly isActive: boolean;
   readonly publishedAt: string | null;

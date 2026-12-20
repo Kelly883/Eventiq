@@ -5,6 +5,9 @@ import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { useCartContext } from '../../../features/checkout/context/CartContext';
 import { toast } from '@/lib/toast';
 import Breadcrumb from '../components/Breadcrumb';
+import OrganizerCard from '../components/OrganizerCard';
+import PricingWindow from '../components/PricingWindow';
+import TicketTierCard from '../components/TicketTierCard';
 import {
   buildCartItem,
   cartQuantityForTier,
@@ -147,6 +150,7 @@ const EventDetailPage = () => {
   const [addedTierId, setAddedTierId] = useState(null);
   const [isFavorite, setIsFavorite] = useState(false);
   const [favoriteBusy, setFavoriteBusy] = useState(false);
+  const [pricing, setPricing] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -212,6 +216,31 @@ const EventDetailPage = () => {
       cancelled = true;
     };
   }, [user, eventId, status]);
+
+  // Current/next pricing window (optional enhancement: failure hides it).
+  useEffect(() => {
+    if (status !== 'ready') return undefined;
+    let cancelled = false;
+    api
+      .get(`/events/public/${eventId}/pricing`)
+      .then((res) => {
+        if (cancelled) return;
+        const data = res.data?.data ?? res.data ?? {};
+        const current = data.current_pricing ?? data.fallback_pricing ?? null;
+        const next = data.next_pricing ?? null;
+        if (current?.price != null || next?.price != null) {
+          setPricing({
+            currentPrice: current?.price ?? null,
+            nextPrice: next?.price ?? null,
+            nextPriceChangeAt: next?.start_date_time ?? current?.end_date_time ?? null,
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [eventId, status]);
 
   useEventSeo(event);
 
@@ -377,31 +406,30 @@ const EventDetailPage = () => {
                   </dd>
                 </div>
               )}
-              {organizerName && (
-                <div className="flex items-center gap-2">
-                  <dt className="font-semibold text-slate-800">Organizer</dt>
-                  <dd className="flex items-center gap-2">
-                    {organizerAvatar && (
-                      <img
-                        src={organizerAvatar}
-                        alt=""
-                        className="h-6 w-6 rounded-full object-cover"
-                      />
-                    )}
-                    {organizer?.id != null ? (
-                      <Link
-                        to={`/o/${organizer.id}`}
-                        className="font-medium text-indigo-600 underline hover:text-indigo-800"
-                      >
-                        {organizerName}
-                      </Link>
-                    ) : (
-                      <span>{organizerName}</span>
-                    )}
-                  </dd>
-                </div>
-              )}
             </dl>
+
+            {organizerName && (
+              <div className="mb-6">
+                <h2 className="mb-2 text-sm font-semibold text-slate-800">Organizer</h2>
+                <OrganizerCard
+                  organizer={{
+                    id: organizer?.id,
+                    name: organizerName,
+                    avatar: organizerAvatar,
+                    bio: organizer?.bio ?? null,
+                  }}
+                />
+              </div>
+            )}
+
+            {pricing && (
+              <div className="mb-6">
+                <PricingWindow
+                  pricing={pricing}
+                  currency={tiers[0]?.currency ?? event.currency ?? 'NGN'}
+                />
+              </div>
+            )}
 
             {event.description && (
               <p className="text-sm text-slate-600 mb-6 whitespace-pre-line">
@@ -447,148 +475,53 @@ const EventDetailPage = () => {
                     const bounds = tierQuantityBounds(tier, inCart);
                     const quantity = clampQuantity(quantities[tier.id] ?? bounds.min, bounds);
                     const cannotBuy = soldOut || bounds.max < bounds.min;
-                    const price = tierUnitPrice(tier);
                     const currency = tier.currency ?? event.currency ?? null;
-                    const qtyInputId = `tier-${tier.id}-quantity`;
                     return (
                       <li key={tier.id} className="rounded-lg border border-slate-200 p-4">
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div>
-                            <h3 className="font-semibold text-slate-800">
-                              {tier.name || 'General Admission'}
-                            </h3>
-                            {tier.description && (
-                              <p className="text-sm text-slate-500">{tier.description}</p>
-                            )}
-                            <p className="mt-1 text-sm text-slate-500">
-                              {soldOut
-                                ? 'Sold out'
-                                : remaining != null
-                                  ? `${remaining} ticket${remaining === 1 ? '' : 's'} remaining`
-                                  : 'Tickets available'}
-                              {tier.max_per_customer != null
-                                ? ` · Max ${tier.max_per_customer} per customer`
-                                : ''}
-                              {inCart > 0 ? ` · ${inCart} already in your cart` : ''}
-                            </p>
-                          </div>
-                          <p className="text-lg font-bold text-slate-900">
-                            {price != null && price === 0
-                              ? 'Free'
-                              : formatMoney(price, currency)}
-                          </p>
-                        </div>
-
-                        {cannotBuy ? (
-                          <p className="mt-3 text-sm font-medium text-red-600">
-                            {soldOut
-                              ? 'This ticket tier is sold out.'
-                              : inCart > 0 &&
-                                  tier.max_per_customer != null &&
-                                  inCart >= tier.max_per_customer
-                                ? 'You already have the maximum allowed for this tier in your cart.'
-                                : 'Not enough tickets remaining for the minimum purchase.'}
-                          </p>
-                        ) : (
-                          <div className="mt-3 flex flex-wrap items-end gap-3">
-                            <div>
-                              <label
-                                htmlFor={qtyInputId}
-                                className="mb-1 block text-xs font-medium text-slate-600"
+                        <TicketTierCard
+                          tier={{ ...tier, currency, remaining, sold_out: soldOut }}
+                          quantity={quantity}
+                          onQuantityChange={(v) =>
+                            setQuantities((prev) => ({ ...prev, [tier.id]: clampQuantity(v, bounds) }))
+                          }
+                          minQuantity={bounds.min}
+                          maxQuantity={bounds.max}
+                          selectLabel="Add to cart"
+                          inCartCount={inCart}
+                          disabledReason={
+                            cannotBuy
+                              ? soldOut
+                                ? 'This ticket tier is sold out.'
+                                : inCart > 0 && tier.max_per_customer != null && inCart >= tier.max_per_customer
+                                  ? 'You already have the maximum allowed for this tier in your cart.'
+                                  : 'Not enough tickets remaining for the minimum purchase.'
+                              : null
+                          }
+                          onSelect={() => handleAddToCart(tier, quantity)}
+                          footer={
+                            addedTierId === tier.id ? (
+                              <div
+                                role="status"
+                                className="mt-3 flex flex-wrap items-center gap-3 rounded-lg bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-800"
                               >
-                                Quantity
-                                {bounds.min > 1 ? ` (min ${bounds.min})` : ''}
-                                {Number.isFinite(bounds.max) ? ` (max ${bounds.max})` : ''}
-                              </label>
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  aria-label={`Decrease quantity for ${tier.name || 'ticket'}`}
-                                  disabled={quantity <= bounds.min}
-                                  onClick={() =>
-                                    setQuantities((prev) => ({
-                                      ...prev,
-                                      [tier.id]: clampQuantity(quantity - 1, bounds),
-                                    }))
-                                  }
-                                  className="h-9 w-9 rounded border border-slate-300 disabled:opacity-40"
-                                >
-                                  −
-                                </button>
-                                <input
-                                  id={qtyInputId}
-                                  type="number"
-                                  min={bounds.min}
-                                  max={Number.isFinite(bounds.max) ? bounds.max : undefined}
-                                  value={quantity}
-                                  onChange={(e) =>
-                                    setQuantities((prev) => ({
-                                      ...prev,
-                                      [tier.id]: clampQuantity(e.target.value, bounds),
-                                    }))
-                                  }
-                                  className="h-9 w-16 rounded border border-slate-300 text-center"
-                                />
-                                <button
-                                  type="button"
-                                  aria-label={`Increase quantity for ${tier.name || 'ticket'}`}
-                                  disabled={quantity >= bounds.max}
-                                  onClick={() =>
-                                    setQuantities((prev) => ({
-                                      ...prev,
-                                      [tier.id]: clampQuantity(quantity + 1, bounds),
-                                    }))
-                                  }
-                                  className="h-9 w-9 rounded border border-slate-300 disabled:opacity-40"
-                                >
-                                  +
-                                </button>
+                                <span>Added to your cart.</span>
+                                <Link to="/cart" className="font-semibold underline">View cart</Link>
+                                {user ? (
+                                  <Link to="/checkout" className="font-semibold underline">Go to checkout</Link>
+                                ) : (
+                                  <Link to="/login" state={{ from: '/checkout' }} className="font-semibold underline">
+                                    Sign in to check out
+                                  </Link>
+                                )}
+                                {!user && (
+                                  <span className="text-green-700">
+                                    Your cart is saved on this device while you sign in.
+                                  </span>
+                                )}
                               </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleAddToCart(tier, quantity)}
-                              className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition"
-                            >
-                              Add to cart
-                            </button>
-                            {price != null && (
-                              <p className="text-sm text-slate-500">
-                                Total: {formatMoney(price * quantity, currency)}
-                              </p>
-                            )}
-                          </div>
-                        )}
-
-                        {addedTierId === tier.id && (
-                          <div
-                            role="status"
-                            className="mt-3 flex flex-wrap items-center gap-3 rounded-lg bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-800"
-                          >
-                            <span>Added to your cart.</span>
-                            <Link to="/cart" className="font-semibold underline">
-                              View cart
-                            </Link>
-                            {user ? (
-                              <Link to="/checkout" className="font-semibold underline">
-                                Go to checkout
-                              </Link>
-                            ) : (
-                              <Link
-                                to="/login"
-                                state={{ from: '/checkout' }}
-                                className="font-semibold underline"
-                              >
-                                Sign in to check out
-                              </Link>
-                            )}
-                            {!user && (
-                              <span className="text-green-700">
-                                Your cart is saved on this device while you sign in.
-                              </span>
-                            )}
-                          </div>
-                        )}
+                            ) : null
+                          }
+                        />
                       </li>
                     );
                   })}

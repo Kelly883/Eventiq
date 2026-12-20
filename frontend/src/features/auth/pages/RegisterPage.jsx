@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuthContext } from '../context/AuthContext';
 import { showToast, clearToasts } from '../../../lib/api';
 import BrandLogo from '../../common/components/BrandLogo';
+import PasswordStrengthMeter from '../components/PasswordStrengthMeter';
 import './RegisterPage.css';
 
 const RegisterPage = () => {
@@ -14,6 +15,8 @@ const RegisterPage = () => {
   const [showPasswordConfirm, setShowPasswordConfirm] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
   const { register } = useAuthContext();
@@ -29,20 +32,14 @@ const RegisterPage = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    if (!name.trim()) {
-      setError('Please enter your full name.');
-      return;
-    }
-
-    if (password !== passwordConfirm) {
-      setError('Passwords do not match.');
-      return;
-    }
-
-    if (password.length < 8) {
-      setError('Password must be at least 8 characters.');
-      return;
-    }
+    const errors = {};
+    if (!name.trim()) errors.name = 'Please enter your full name.';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) errors.email = 'Enter a valid email address.';
+    if (password.length < 8) errors.password = 'Password must be at least 8 characters.';
+    else if (password !== passwordConfirm) errors.passwordConfirm = 'Passwords do not match.';
+    if (!termsAccepted) errors.terms = 'Please accept the Terms & Conditions.';
+    setFieldErrors(errors);
+    if (Object.keys(errors).length) return;
 
     setLoading(true);
     setError('');
@@ -73,13 +70,17 @@ const RegisterPage = () => {
         setError(msg);
         showToast('Too many attempts', msg, 'warning');
       } else if (status === 422) {
-        const validationMsg =
-          err.response?.data?.errors?.email?.[0] ||
-          err.response?.data?.errors?.password?.[0] ||
-          err.response?.data?.errors?.name?.[0] ||
-          err.response?.data?.message ||
-          'Please check your details and try again.';
-        setError(validationMsg);
+        // Validation errors map to fields. (No 409/email-exists state:
+        // register returns a generic 200 to prevent enumeration.)
+        const errors = err.response?.data?.errors ?? {};
+        setFieldErrors({
+          name: errors.name?.[0],
+          email: errors.email?.[0],
+          password: errors.password?.[0],
+        });
+        if (!errors.name && !errors.email && !errors.password) {
+          setError(err.response?.data?.message || 'Please check your details and try again.');
+        }
       } else {
         setError(
           err.response?.data?.message ||
@@ -126,11 +127,15 @@ const RegisterPage = () => {
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
+                onBlur={() => setFieldErrors((prev) => ({ ...prev, name: name.trim() ? undefined : 'Please enter your full name.' }))}
+                aria-invalid={Boolean(fieldErrors.name)}
+                disabled={loading}
                 className="register-page__input"
                 required
                 autoComplete="name"
                 placeholder="Jane Doe"
               />
+              {fieldErrors.name && <p role="alert" className="register-page__error">{fieldErrors.name}</p>}
             </div>
 
             <div className="register-page__field">
@@ -143,11 +148,15 @@ const RegisterPage = () => {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                onBlur={() => setFieldErrors((prev) => ({ ...prev, email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? undefined : 'Enter a valid email address.' }))}
+                aria-invalid={Boolean(fieldErrors.email)}
+                disabled={loading}
                 className="register-page__input"
                 required
                 autoComplete="email"
                 placeholder="you@example.com"
               />
+              {fieldErrors.email && <p role="alert" className="register-page__error">{fieldErrors.email}</p>}
             </div>
 
             <div className="register-page__field">
@@ -163,6 +172,9 @@ const RegisterPage = () => {
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  onBlur={() => setFieldErrors((prev) => ({ ...prev, password: password.length >= 8 ? undefined : 'Password must be at least 8 characters.' }))}
+                  aria-invalid={Boolean(fieldErrors.password)}
+                  disabled={loading}
                   className="register-page__input"
                   required
                   minLength={8}
@@ -182,6 +194,10 @@ const RegisterPage = () => {
               </div>
             </div>
 
+            <PasswordStrengthMeter password={password} />
+            {fieldErrors.password && <p role="alert" className="register-page__error">{fieldErrors.password}</p>}
+
+            {password.length >= 8 && (
             <div className="register-page__field">
               <div className="register-page__field-header">
                 <label htmlFor="register-password-confirm">
@@ -195,6 +211,9 @@ const RegisterPage = () => {
                   type={showPasswordConfirm ? 'text' : 'password'}
                   value={passwordConfirm}
                   onChange={(e) => setPasswordConfirm(e.target.value)}
+                  onBlur={() => setFieldErrors((prev) => ({ ...prev, passwordConfirm: password === passwordConfirm ? undefined : 'Passwords do not match.' }))}
+                  aria-invalid={Boolean(fieldErrors.passwordConfirm)}
+                  disabled={loading}
                   className="register-page__input"
                   required
                   minLength={8}
@@ -212,7 +231,21 @@ const RegisterPage = () => {
                   {showPasswordConfirm ? 'Hide' : 'Show'}
                 </button>
               </div>
+              {fieldErrors.passwordConfirm && <p role="alert" className="register-page__error">{fieldErrors.passwordConfirm}</p>}
             </div>
+            )}
+
+            <label className="register-page__terms">
+              <input
+                type="checkbox"
+                checked={termsAccepted}
+                onChange={(e) => setTermsAccepted(e.target.checked)}
+                disabled={loading}
+                aria-invalid={Boolean(fieldErrors.terms)}
+              />{' '}
+              I agree to the <Link to="/terms" className="register-page__text-link">Terms &amp; Conditions</Link>
+            </label>
+            {fieldErrors.terms && <p role="alert" className="register-page__error">{fieldErrors.terms}</p>}
 
             {error && (
               <p id="register-error" role="alert" className="register-page__error">

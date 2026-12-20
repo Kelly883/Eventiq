@@ -8,7 +8,7 @@ import {
  * plus search for reference/user when the backend supports it). Approve/reject/retry hit
  * the real endpoints and refetch so the list reflects server state.
  */
-export function useRefunds({ status = '', eventId = '', search = '', page = 1, perPage, enabled = true } = {}) {
+export function useRefunds({ status = '', eventId = '', search = '', reason = '', dateFrom = '', dateTo = '', amountMin = '', amountMax = '', page = 1, perPage, enabled = true } = {}) {
   const [refunds, setRefunds] = useState([]);
   const [meta, setMeta] = useState(null);
   const [loading, setLoading] = useState(enabled);
@@ -27,7 +27,7 @@ export function useRefunds({ status = '', eventId = '', search = '', page = 1, p
     else setLoading(true);
     setError(null);
     try {
-      const result = await listAdminRefunds({ status, eventId, search, page, perPage });
+      const result = await listAdminRefunds({ status, eventId, search, reason, dateFrom, dateTo, amountMin, amountMax, page, perPage });
       if (seq !== requestSeq.current) return;
       setRefunds(result.refunds);
       setMeta(result.meta);
@@ -45,7 +45,7 @@ export function useRefunds({ status = '', eventId = '', search = '', page = 1, p
         setIsRefetching(false);
       }
     }
-  }, [enabled, status, eventId, search, page, perPage]);
+  }, [enabled, status, eventId, search, reason, dateFrom, dateTo, amountMin, amountMax, page, perPage]);
 
   useEffect(() => { refetch(); }, [refetch]);
 

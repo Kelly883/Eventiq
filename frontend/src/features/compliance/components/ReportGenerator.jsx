@@ -1,68 +1,126 @@
 import React, { useState } from 'react';
-
+export const REPORT_TYPES = [
+  ['data_access', 'Data access'], ['user_activity', 'User activity'],
+  ['payment_audit', 'Payment audit'], ['refund_audit', 'Refund audit'],
+  ['data_retention', 'Data retention'], ['incident_report', 'Incident report'],
+];
 /**
- * Pick a report definition (by code) + optional date range and generate.
- * onGenerate(reportCode, filters) — filters use the backend's
- * created_from/created_to keys and are omitted when blank.
+ * Generate a compliance report. Two real backend paths:
+ *  - report type (PRD): POST {reportType,startDate,endDate,classification,format:csv}
+ *  - definition code: POST {reportCode, filters:{created_from,created_to}}
+ * Server generates CSV only — PDF/JSON are shown disabled, never faked.
+ * onGenerate(payload) receives {reportType,...} or (code, filters) legacy
+ * via onGenerateDefinition when supplied.
  */
-const ReportGenerator = ({ loading, definitions = [], reports, selectedReportCode, selectedReportId, onSelect, onGenerate }) => {
+const ReportGenerator = ({ loading, definitions = [], reports, selectedReportCode, selectedReportId, onSelect, onGenerate, onReportGenerated, onError }) => {
   const options = definitions.length ? definitions : (reports ?? []).map((r) => ({
-    code: r.code ?? r.report_code ?? r.id,
-    name: r.name ?? r.title ?? r.code ?? r.report_code ?? 'Report',
-    description: r.description ?? '',
+    code: r.code ?? r.report_code ?? r.id, name: r.name ?? r.title ?? r.code ?? r.report_code ?? 'Report', description: r.description ?? '',
   })).filter((d) => d.code);
-  const selected = selectedReportCode ?? selectedReportId ?? '';
+  const [mode, setMode] = useState('type');
+  const [reportType, setReportType] = useState('data_access');
+  const [classification, setClassification] = useState('');
+  const [format, setFormat] = useState('csv');
   const [createdFrom, setCreatedFrom] = useState('');
   const [createdTo, setCreatedTo] = useState('');
   const [rangeError, setRangeError] = useState(null);
-  const selectedDef = options.find((d) => d.code === selected);
+  const [submitted, setSubmitted] = useState(null);
+  const selected = selectedReportCode ?? selectedReportId ?? '';
+  const today = new Date().toISOString().slice(0, 10);
 
-  const handleGenerate = () => {
-    if (createdFrom && createdTo && createdFrom > createdTo) {
-      setRangeError('Start date must be on or before the end date.');
-      return;
-    }
-    setRangeError(null);
-    const filters = {};
-    if (createdFrom) filters.created_from = createdFrom;
-    if (createdTo) filters.created_to = createdTo;
-    onGenerate?.(selected, filters);
+  const validate = () => {
+    if (mode === 'type' && (!createdFrom || !createdTo)) return 'Start and end dates are required.';
+    if (createdFrom && createdTo && createdTo <= createdFrom) return 'End date must be after the start date.';
+    if (createdTo && createdTo > today) return 'Dates cannot be in the future.';
+    if (createdFrom && createdFrom > today) return 'Dates cannot be in the future.';
+    return null;
   };
-
+  const handleGenerate = async () => {
+    const err = validate();
+    if (err) { setRangeError(err); onError?.(err); return; }
+    setRangeError(null);
+    try {
+      let result;
+      if (mode === 'type') {
+        result = await onGenerate?.({ reportType, startDate: createdFrom, endDate: createdTo, classification: classification || undefined, format });
+      } else {
+        const filters = {};
+        if (createdFrom) filters.created_from = createdFrom;
+        if (createdTo) filters.created_to = createdTo;
+        result = await onGenerate?.(selected, filters);
+      }
+      const jobId = result?.id ?? result?.jobId ?? null;
+      setSubmitted({ jobId, at: new Date() });
+      onReportGenerated?.(jobId, result);
+    } catch (e) {
+      const message = e?.response?.data?.message ?? e?.message ?? 'Report generation failed.';
+      setRangeError(message);
+      onError?.(message);
+    }
+  };
+  const input = 'mt-1 block min-h-[44px] rounded border px-3 py-2 text-sm';
   return (
-    <div className="bg-white shadow rounded-lg p-4">
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-        <div>
-          <div className="text-sm font-semibold text-gray-900">Generate a report</div>
-          <div className="text-sm text-gray-500 mt-1">Generation runs asynchronously; download it from the generations list once ready</div>
-          {selectedDef?.description && <div className="text-sm text-gray-500 mt-1">{selectedDef.description}</div>}
+    <div className="rounded-lg bg-white p-4 shadow">
+      <div className="text-sm font-semibold text-gray-900">Generate a report</div>
+      <p className="mt-1 text-sm text-gray-500">Generation runs asynchronously; download it from the generations list once ready.</p>
+      <fieldset className="mt-3">
+        <legend className="text-sm font-medium text-gray-700">Report type</legend>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {REPORT_TYPES.map(([value, labelText]) => (
+            <label key={value} className={`flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-sm ${mode === 'type' && reportType === value ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200'}`}>
+              <input type="radio" name="report-type" value={value} checked={mode === 'type' && reportType === value}
+                onChange={() => { setMode('type'); setReportType(value); }} className="h-4 w-4 accent-indigo-600" />
+              {labelText}
+            </label>))}
+          {options.length > 0 && (
+            <label className={`flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-sm ${mode === 'definition' ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200'}`}>
+              <input type="radio" name="report-type" value="definition" checked={mode === 'definition'}
+                onChange={() => setMode('definition')} className="h-4 w-4 accent-indigo-600" />
+              Saved definition
+            </label>)}
         </div>
-        <div className="flex gap-2 flex-wrap items-end">
-          <label className="text-xs text-gray-500">
-            Report
-            <select aria-label="Report" className="block border rounded px-3 py-2 text-sm mt-1" value={selected} onChange={(e) => onSelect?.(e.target.value)} disabled={loading}>
+      </fieldset>
+      <div className="mt-3 flex flex-wrap items-end gap-3">
+        {mode === 'definition' && (
+          <label className="text-xs text-gray-500">Report
+            <select aria-label="Report" className={input} value={selected} onChange={(e) => onSelect?.(e.target.value)} disabled={loading}>
               {options.length === 0 && <option value="">No reports available</option>}
-              {options.map((d) => (
-                <option key={d.code} value={d.code}>{d.name}</option>
-              ))}
-            </select>
-          </label>
-          <label className="text-xs text-gray-500">
-            From
-            <input aria-label="Created from" type="date" className="block border rounded px-3 py-2 text-sm mt-1" value={createdFrom} onChange={(e) => setCreatedFrom(e.target.value)} disabled={loading} />
-          </label>
-          <label className="text-xs text-gray-500">
-            To
-            <input aria-label="Created to" type="date" className="block border rounded px-3 py-2 text-sm mt-1" value={createdTo} onChange={(e) => setCreatedTo(e.target.value)} disabled={loading} />
-          </label>
-          <button type="button" className="px-3 py-2 rounded bg-gray-900 text-white text-sm disabled:opacity-50" disabled={loading || !selected || !options.length} onClick={handleGenerate}>
-            {loading ? 'Generating…' : 'Generate'}
-          </button>
-        </div>
+              {options.map((d) => <option key={d.code} value={d.code}>{d.name}</option>)}
+            </select></label>)}
+        <label className="text-xs text-gray-500">From{mode === 'type' ? ' *' : ''}
+          <input aria-label="Created from" type="date" max={today} className={input} value={createdFrom}
+            onChange={(e) => setCreatedFrom(e.target.value)} disabled={loading} /></label>
+        <label className="text-xs text-gray-500">To{mode === 'type' ? ' *' : ''}
+          <input aria-label="Created to" type="date" max={today} className={input} value={createdTo}
+            onChange={(e) => setCreatedTo(e.target.value)} disabled={loading} /></label>
+        {mode === 'type' && (
+          <label className="text-xs text-gray-500">Classification (optional)
+            <select aria-label="Classification" className={input} value={classification}
+              onChange={(e) => setClassification(e.target.value)} disabled={loading}>
+              <option value="">All classifications</option>
+              {['public', 'internal', 'confidential', 'restricted'].map((c) => <option key={c} value={c}>{c}</option>)}
+            </select></label>)}
+        <label className="text-xs text-gray-500">Format
+          <select aria-label="Format" className={input} value={format} onChange={(e) => setFormat(e.target.value)} disabled={loading}>
+            <option value="csv">CSV</option>
+            <option value="pdf" disabled>PDF (not generated by server)</option>
+            <option value="json" disabled>JSON (not generated by server)</option>
+          </select></label>
+        <button type="button" onClick={handleGenerate}
+          disabled={loading || (mode === 'definition' && (!selected || !options.length))}
+          className="min-h-[44px] rounded bg-gray-900 px-4 py-2 text-sm text-white disabled:opacity-50">
+          {loading ? 'Generating…' : 'Generate Report'}</button>
       </div>
       {rangeError && <p role="alert" className="mt-2 text-sm text-red-600">{rangeError}</p>}
-    </div>
-  );
+      {(loading || submitted) && (
+        <div className="mt-3" role="status" aria-live="polite">
+          <span role="progressbar" aria-label="Report generation progress" className="block h-1.5 w-full overflow-hidden rounded bg-slate-200">
+            <span className={`block h-full bg-indigo-500 ${loading ? 'w-1/2 animate-pulse' : 'w-full'}`} /></span>
+          <p className="mt-1 text-xs text-gray-500">
+            {loading ? 'Generating… estimated completion under a minute for typical ranges.'
+              : `Queued${submitted.jobId ? ` (job ${submitted.jobId})` : ''} — estimated completion under a minute; refresh the generations list to download.`}
+          </p>
+        </div>)}
+    </div>);
 };
-
 export { ReportGenerator };
+export default ReportGenerator;

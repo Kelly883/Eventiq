@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { analyticsKeys } from '../../../lib/queryKeys';
+import { ANALYTICS_STALE_TIME_MS } from '../constants/analytics';
 import { analyticsService } from '../services/analyticsService';
 import type { AnalyticsRangeParams } from '../utils/analyticsParams';
 
@@ -12,6 +13,6 @@ export function useDetailedAnalytics(
     queryFn: () => analyticsService.getDetailed(eventId as string, params),
     enabled: Boolean(eventId),
     retry: false,
-    staleTime: 60_000,
+    staleTime: ANALYTICS_STALE_TIME_MS,
   });
 }

@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api } from '../../../lib/api';
+import { DeliveryMethodCard } from '../../delivery/components/DeliveryMethodCard';
+import { DeliveryTimeline } from '../../delivery/components/DeliveryTimeline';
 
 const DeliveryStatusPage = () => {
   const { ticketId } = useParams();
@@ -116,43 +118,27 @@ const DeliveryStatusPage = () => {
             <div className="space-y-4">
               {['email', 'sms', 'dashboard'].map((channel) => {
                 const reported = ticket.deliveryStatus?.[channel] ?? ticket.delivery_status?.[channel] ?? null;
-                const status = reported
-                  ? { sent: Boolean(reported.sent ?? reported.delivered), recipient: reported.recipient ?? reported.to ?? null, timestamp: reported.timestamp ?? reported.sent_at ?? null }
+                const status = reported && typeof reported === 'object'
+                  ? { sent: Boolean(reported.sent ?? reported.delivered), raw: reported.status ?? null, recipient: reported.recipient ?? reported.to ?? null, timestamp: reported.timestamp ?? reported.sent_at ?? null }
                   : null;
                 return (
-                  <div key={channel} className="flex items-center justify-between p-4 rounded-xl border border-slate-200 hover:bg-slate-50">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2 bg-slate-100 rounded-lg text-lg">
-                        {channel === 'email' ? '✉️' : channel === 'sms' ? '📱' : '🖥️'}
-                      </div>
-                      <div>
-                        <h4 className="text-sm font-semibold text-slate-800 capitalize">{channel}</h4>
-                        <p className="text-xs text-slate-500">{status?.recipient || (status ? '' : 'Status not reported')}</p>
-                        {status?.timestamp && (
-                          <p className="text-xs text-slate-400">Receipt: {status.timestamp}</p>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <span className={`px-2 py-1 rounded text-xs font-bold ${
-                        status?.sent
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : 'bg-amber-50 text-amber-700 border border-amber-200'
-                      }`}>
-                        {status ? (status.sent ? 'Dispatched' : 'Pending') : 'Unknown'}
-                      </span>
-                      <button
-                        onClick={() => triggerRedelivery(channel)}
-                        disabled={resendingChannel !== null}
-                        className="text-xs font-bold text-indigo-600 hover:text-indigo-800 disabled:opacity-50"
-                      >
-                        {resendingChannel === channel ? 'Sending...' : 'Resend'}
-                      </button>
-                    </div>
-                  </div>
+                  <DeliveryMethodCard
+                    key={channel}
+                    method={channel}
+                    recipient={status?.recipient}
+                    detail={status?.timestamp ? `Receipt: ${status.timestamp}` : status ? null : 'Status not reported'}
+                    deliveryStatus={status ? (status.raw || (status.sent ? 'sent' : 'pending')) : 'unknown'}
+                    deliveryStatusLabel={status ? (status.sent ? 'Dispatched' : 'Pending') : 'Unknown'}
+                    actionLabel={resendingChannel === channel ? 'Sending...' : 'Resend'}
+                    actionDisabled={resendingChannel !== null}
+                    onAction={() => triggerRedelivery(channel)}
+                  />
                 );
               })}
             </div>
+
+            <h2 className="text-lg font-bold text-slate-900 mt-8 mb-4">Delivery attempts</h2>
+            <DeliveryTimeline deliveryHistory={Array.isArray(ticket.events) ? ticket.events : []} />
 
             <div className="mt-6 pt-6 border-t border-slate-200">
               <Link

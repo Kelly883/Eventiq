@@ -225,10 +225,10 @@ class AuditLogService
             return 0;
         }
 
-        // Unique (audit_log_id, tag) index: ignore duplicates.
-        AuditLogTag::insertOrIgnore($records);
-
-        return count($records);
+        // Unique (audit_log_id, tag) index: ignore duplicates and
+        // report only rows actually inserted, so re-tagging the same
+        // logs does not overstate the count.
+        return AuditLogTag::insertOrIgnore($records);
     }
 
     public function summary(array $filters = [], ?User $viewer = null): array

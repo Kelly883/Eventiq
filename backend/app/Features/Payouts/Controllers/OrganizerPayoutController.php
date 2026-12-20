@@ -36,6 +36,9 @@ class OrganizerPayoutController extends Controller
         if ($request->filled('status')) {
             $query->where('status', $request->input('status'));
         }
+        if ($request->filled('statuses')) {
+            $query->whereIn('status', $request->input('statuses'));
+        }
         if ($request->filled('currency')) {
             $query->where('currency', strtoupper($request->input('currency')));
         }
@@ -85,6 +88,23 @@ class OrganizerPayoutController extends Controller
         $page = (int) $request->input('page', 1);
 
         $payouts = $query->paginate($perPage, ['*'], 'page', $page);
+
+        // Audit trail (PRD step 156): who viewed payout history, with
+        // the validated filter params only — never raw query input.
+        app(\App\Features\Compliance\Services\AuditLogService::class)->log(
+            'payout_list_viewed',
+            'payout',
+            $user->isAdmin() ? $user->id : $user->organizer?->id,
+            [
+                'status' => $request->input('status'),
+                'start_date' => $request->input('start_date'),
+                'end_date' => $request->input('end_date'),
+                'page' => $page,
+                'limit' => $perPage,
+                'total' => $payouts->total(),
+            ],
+            $user->id,
+        );
 
         return PayoutResource::collection($payouts);
     }

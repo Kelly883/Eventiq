@@ -221,15 +221,19 @@ const EventDetailWidgetContent = ({
   const pricingTimeline: PricingPoint[] = Array.isArray(event.pricing_timeline)
     ? event.pricing_timeline.map((point, index) => {
         const now = Date.now();
-        const date = point.date ? new Date(point.date) : null;
+        const start = point.date ? new Date(point.date).getTime() : NaN;
+        const end = (point as any).endDate
+          ? new Date((point as any).endDate).getTime() : NaN;
+        // Step 198: a window is active for its whole span, not only
+        // at its start instant. Trust the server flag, fall back to
+        // the start/end span.
         const status: PricingPoint['status'] =
-          date && !Number.isNaN(date.getTime())
-            ? now > date.getTime()
-              ? 'past'
-              : now < date.getTime()
-                ? 'upcoming'
-                : 'active'
-            : 'past';
+          (point as any).isActive === true
+            || (Number.isFinite(start) && Number.isFinite(end) && start <= now && now <= end)
+            ? 'active'
+            : Number.isFinite(start) && start > now
+              ? 'upcoming'
+              : 'past';
 
         return {
           ...point,
@@ -299,9 +303,16 @@ const EventDetailWidgetContent = ({
                       <div className="h-full rounded-full bg-indigo-600" style={{ width: `${pct}%` }} />
                     </div>
                     <div className="flex justify-between gap-2 text-[11px] text-slate-500">
-                      <span>{formatCurrency(revenue)}</span>
-                      <span>{conversionRate}% conversion</span>
+                      <span title="Current tier price × tickets sold; excludes pricing-window prices and refunds">
+                        ≈ {formatCurrency(revenue)} gross
+                      </span>
+                      <span>{conversionRate}% sold through</span>
                     </div>
+                    {tier.capacity > 0 && tier.capacity - tier.sold <= Math.max(5, tier.capacity * 0.1) && (
+                      <p role="alert" className="text-[11px] font-semibold text-rose-600">
+                        Low stock: {Math.max(0, tier.capacity - tier.sold)} remaining
+                      </p>
+                    )}
                   </li>
                 );
               })}
@@ -329,6 +340,9 @@ const EventDetailWidgetContent = ({
                       <span className="block font-semibold truncate">{point.label}</span>
                       <span className="block text-[10px] opacity-80">
                         {point.date ? formatDate(point.date) : 'Date TBD'}
+                        {point.status === 'upcoming' && point.date
+                          ? ` · in ${Math.max(1, Math.ceil((new Date(point.date).getTime() - Date.now()) / 86400000))}d`
+                          : point.status === 'active' ? ' · active now' : ''}
                       </span>
                     </div>
                     <span className="font-semibold text-slate-800 flex-shrink-0">{formatCurrency(point.price)}</span>

@@ -272,3 +272,5 @@
     font-size: 24px;
   }
 }
+
+.auth-page__requirements{font-size:.8125rem;color:#64748b;margin:0 0 1rem;padding-left:1.25rem}

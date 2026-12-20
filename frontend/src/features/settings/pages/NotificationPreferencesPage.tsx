@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { showToast } from '../../../lib/api';
 import EnablePushButton from '../../push-notifications/components/EnablePushButton';
+import NotificationToggle from '../../push-notifications/components/NotificationToggle';
 import {
   extractErrorMessage,
   fetchNotificationPreferences,
@@ -19,36 +20,6 @@ import {
  * truth: toggles apply optimistically and roll back with an error
  * toast when the PATCH fails.
  */
-
-const Toggle = ({
-  checked,
-  onChange,
-  disabled,
-  label,
-}: {
-  checked: boolean;
-  onChange: (value: boolean) => void;
-  disabled?: boolean;
-  label: string;
-}) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    aria-label={label}
-    disabled={disabled}
-    onClick={() => onChange(!checked)}
-    className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 ${
-      checked ? 'bg-indigo-600' : 'bg-slate-200'
-    } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
-  >
-    <span
-      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-        checked ? 'translate-x-5' : 'translate-x-0'
-      }`}
-    />
-  </button>
-);
 
 interface PreferenceRow {
   key: keyof NotificationPreferences;
@@ -141,18 +112,14 @@ const NotificationPreferencesPage: React.FC = () => {
   const renderRows = (rows: PreferenceRow[]) => (
     <div className="divide-y divide-slate-100">
       {rows.map((row) => (
-        <div key={row.key} className="flex items-start justify-between gap-4 py-4">
-          <div>
-            <div className="text-sm font-medium text-slate-800">{row.label}</div>
-            <div className="text-xs mt-0.5 text-slate-500">{row.description}</div>
-          </div>
-          <Toggle
-            label={row.label}
-            checked={Boolean(preferences?.[row.key])}
-            disabled={savingKey !== null}
-            onChange={(value) => void handleToggle(row.key, value)}
-          />
-        </div>
+        <NotificationToggle
+          key={row.key}
+          label={row.label}
+          description={row.description}
+          checked={Boolean(preferences?.[row.key])}
+          disabled={savingKey !== null}
+          onChange={(value) => void handleToggle(row.key, value)}
+        />
       ))}
     </div>
   );

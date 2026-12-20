@@ -13,6 +13,8 @@ const LoginPage = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [networkError, setNetworkError] = useState(false);
   const [captchaRequired, setCaptchaRequired] = useState(false);
   const [captchaToken, setCaptchaToken] = useState('');
   const navigate = useNavigate();
@@ -102,10 +104,23 @@ const LoginPage = () => {
     };
   }, []);
 
+  const validateEmail = () => {
+    const valid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+    setFieldErrors((prev) => ({ ...prev, email: valid ? undefined : 'Enter a valid email address.' }));
+    return valid;
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!validateEmail()) return;
+    if (!password) {
+      setFieldErrors((prev) => ({ ...prev, password: 'Enter your password.' }));
+      return;
+    }
     setLoading(true);
     setError('');
+    setFieldErrors({});
+    setNetworkError(false);
 
     try {
       const { user: authenticatedUser } = await login(email, password, rememberMe, captchaToken || undefined);
@@ -120,7 +135,27 @@ const LoginPage = () => {
       );
       navigate(redirectTo, { replace: true });
     } catch (err) {
-      if (err.response?.status === 419) {
+      if (!err.response) {
+        setNetworkError(true);
+        showToast('Network error', 'Please check your connection and try again.', 'error');
+      } else if (err.response?.status === 401) {
+        setFieldErrors({ password: 'Invalid email or password' });
+      } else if (err.response?.status === 429) {
+        const retryAfter = Number(err.response.headers?.['retry-after']);
+        const minutes = Number.isFinite(retryAfter) && retryAfter > 0
+          ? Math.max(1, Math.ceil(retryAfter / 60)) : null;
+        showToast('Too many attempts',
+          minutes ? `Too many attempts, try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`
+            : (err.response?.data?.message || 'Too many attempts. Please wait and try again.'),
+          'warning');
+        if (err.response?.data?.captcha_required) setCaptchaRequired(true);
+      } else if (err.response?.status === 422) {
+        const errors = err.response.data?.errors ?? {};
+        setFieldErrors({
+          email: errors.email?.[0],
+          password: errors.password?.[0] || err.response.data?.message,
+        });
+      } else if (err.response?.status === 419) {
         setError('Security token expired. Please refresh the page and try again.');
       } else if (err.response?.status === 428) {
         setCaptchaRequired(true);
@@ -137,10 +172,6 @@ const LoginPage = () => {
           err.message ||
           'Invalid email or password.'
         );
-        // If backend ever returns 429 for login throttle, also show captcha next time
-        if (err.response?.status === 429 && err.response?.data?.captcha_required) {
-          setCaptchaRequired(true);
-        }
       }
     } finally {
       setLoading(false);
@@ -180,13 +211,19 @@ const LoginPage = () => {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                onBlur={validateEmail}
                 className="login-page__input"
                 required
                 disabled={loading}
+                aria-invalid={Boolean(fieldErrors.email)}
+                aria-describedby={fieldErrors.email ? 'login-email-error' : undefined}
                 autoComplete="email"
                 spellCheck={false}
                 placeholder="you@example.com…"
               />
+              {fieldErrors.email && (
+                <p id="login-email-error" role="alert" className="login-page__error">{fieldErrors.email}</p>
+              )}
             </div>
 
             <div className="login-page__field">
@@ -209,8 +246,8 @@ const LoginPage = () => {
                   required
                   disabled={loading}
                   autoComplete="current-password"
-                  aria-invalid={Boolean(error)}
-                  aria-describedby={error ? 'login-error' : undefined}
+                  aria-invalid={Boolean(error || fieldErrors.password)}
+                  aria-describedby={error || fieldErrors.password ? 'login-error' : undefined}
                   placeholder="Enter your password…"
                 />
                 <button
@@ -224,9 +261,9 @@ const LoginPage = () => {
                   {showPassword ? 'Hide' : 'Show'}
                 </button>
               </div>
-              {error && (
+              {(error || fieldErrors.password) && (
                 <p id="login-error" role="alert" className="login-page__error">
-                  {error}
+                  {fieldErrors.password || error}
                 </p>
               )}
             </div>
@@ -263,6 +300,14 @@ const LoginPage = () => {
                     />
                   </p>
                 )}
+              </div>
+            )}
+
+            {networkError && (
+              <div role="alert" className="login-page__error">
+                Network error. Please check your connection.{' '}
+                <button type="submit" className="login-page__text-link">Retry</button>{' '}
+                <button type="button" className="login-page__text-link" onClick={() => setNetworkError(false)}>Dismiss</button>
               </div>
             )}
 

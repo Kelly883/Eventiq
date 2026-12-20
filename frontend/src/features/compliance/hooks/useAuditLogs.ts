@@ -9,20 +9,25 @@ export interface AuditLogUiFilters {
   start: string;
   end: string;
   action: string;
+  actions?: string;
   targetType: string;
+  targetTypes?: string;
   status: string;
+  statuses?: string;
   classification: string;
+  classifications?: string;
   page: number;
   perPage: number;
 }
+const splitMulti = (v?: string) => (v ? v.split(',').filter(Boolean) : []);
 
 const toQueryParams = (filters: AuditLogUiFilters) => ({
   page: filters.page,
   per_page: filters.perPage,
-  ...(filters.action && { action: filters.action }),
-  ...(filters.targetType && { targetType: filters.targetType }),
-  ...(filters.status && { status: filters.status }),
-  ...(filters.classification && { classification: filters.classification }),
+  ...(splitMulti(filters.actions).length > 1 ? { actions: splitMulti(filters.actions) } : filters.action && { action: filters.action }),
+  ...(splitMulti(filters.targetTypes).length > 1 ? { targetTypes: splitMulti(filters.targetTypes) } : filters.targetType && { targetType: filters.targetType }),
+  ...(splitMulti(filters.statuses).length > 1 ? { statuses: splitMulti(filters.statuses) } : filters.status && { status: filters.status }),
+  ...(splitMulti(filters.classifications).length > 1 ? { classifications: splitMulti(filters.classifications) } : filters.classification && { classification: filters.classification }),
   ...(filters.start && { from: filters.start }),
   ...(filters.end && { to: filters.end }),
   ...(filters.query && { search: filters.query }),
@@ -98,14 +103,15 @@ export const useAuditLogs = (filters: AuditLogUiFilters) => {
   }, [fetchLogs]);
 
   /** Download CSV for the current filters (all matching rows). */
-  const exportCsv = useCallback(async (): Promise<{ source: string; rows: number | null; truncated: boolean }> => {
+  const exportCsv = useCallback(async (format: 'csv' | 'json' = 'csv'): Promise<{ source: string; rows: number | null; truncated: boolean }> => {
     const parsed = JSON.parse(filtersKey) as AuditLogUiFilters;
     setExporting(true);
     try {
       try {
-        const response = await complianceService.exportAuditLogs(toQueryParams(parsed));
-        const result = await downloadBlobResponse(response, datedFilename('audit-logs'));
+        const response = await complianceService.exportAuditLogs(toQueryParams(parsed), format);
+        const result = await downloadBlobResponse(response, datedFilename('audit-logs', format));
         if (result.ok) return { source: 'server', rows: null, truncated: false };
+        if (format === 'json') throw new Error('Server did not return a JSON export.');
       } catch (e: any) {
         if (![404, 405, 501].includes(e?.response?.status)) throw e;
       }
@@ -137,17 +143,18 @@ export const useAuditLogs = (filters: AuditLogUiFilters) => {
     }
   }, [filtersKey]);
 
-  const bulkAction = async (action: string): Promise<void> => {
+  const bulkTag = async (tag: string, notes?: string): Promise<void> => {
     if (!selectedIds.length) return;
+    await complianceService.bulkTagAuditLogs(selectedIds, tag, notes);
+    setSelectedIds([]);
+    await fetchLogs();
+  };
+  const bulkAction = async (action: string): Promise<void> => {
+    if (!selectedIds.length && action !== 'clear') return;
     setError(null);
     try {
-      if (action === 'tag') {
-        const tag = prompt('Enter tag name:');
-        if (tag) {
-          await complianceService.bulkTagAuditLogs(selectedIds, tag);
-          setSelectedIds([]);
-          await fetchLogs();
-        }
+      if (action === 'clear') {
+        setSelectedIds([]);
       } else if (action === 'export') {
         // Real download of the selected rows (current page selection).
         const selected = logs.filter((log) => selectedIds.includes(log.id));
@@ -169,6 +176,8 @@ export const useAuditLogs = (filters: AuditLogUiFilters) => {
     selectedIds,
     setSelectedIds,
     bulkAction,
+    bulkTag,
+    clearSelection: () => setSelectedIds([]),
     exportCsv,
     refetch: fetchLogs,
   };

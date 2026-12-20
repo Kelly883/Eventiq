@@ -1,2 +1,1 @@
-export * from './templateValidation'
-export * from './placeholderParsing'
+export * from './tiptapConfig'

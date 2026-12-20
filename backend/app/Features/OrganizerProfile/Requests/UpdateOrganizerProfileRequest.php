@@ -2,12 +2,31 @@
 
 namespace App\Features\OrganizerProfile\Requests;
 
+use App\Models\Organizer;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Http\Exceptions\HttpResponseException;
 
 class UpdateOrganizerProfileRequest extends FormRequest
 {
     public function authorize(): bool
     {
+        // Authorization precedes validation: a non-organizer gets
+        // 403 and an organizer without a profile gets 404, never a
+        // 422 that leaks the validation contract first.
+        $user = $this->user();
+        if (! $user) {
+            throw new HttpResponseException(response()->json(['message' => 'Unauthenticated'], 401));
+        }
+        $hasProfile = Organizer::where('user_id', $user->id)->orWhere('userId', $user->id)->exists();
+        $isOrganizer = $hasProfile || $user->hasRole('organizer') || $user->hasRole('Organizer')
+            || $user->roles()->whereIn('name', ['organizer', 'Organizer'])->exists();
+        if (! $isOrganizer) {
+            throw new HttpResponseException(response()->json(['message' => 'Forbidden — organizer role required'], 403));
+        }
+        if (! $hasProfile) {
+            throw new HttpResponseException(response()->json(['message' => 'Organizer profile not found'], 404));
+        }
+
         return true;
     }
 
@@ -16,16 +35,22 @@ class UpdateOrganizerProfileRequest extends FormRequest
         return [
             'displayName' => 'sometimes|required|string|max:255',
             'bio' => 'nullable|string|max:500',
-            'avatarUrl' => 'nullable|string|max:2048',
+            // http(s) or our own /storage path only — never
+            // javascript:/data: URLs rendered into <img src>/href.
+            'avatarUrl' => ['nullable', 'string', 'max:2048', function ($attribute, $value, $fail) {
+                if ($value !== null && ! preg_match('#^(https?://|/storage/)#i', $value)) {
+                    $fail('The avatar url must be a valid URL.');
+                }
+            }],
             'email' => 'nullable|email|max:255',
             'phone' => 'nullable|string|max:50',
             'website' => 'nullable|url|max:2048',
-            'socialLinks' => 'nullable|array',
+            'socialLinks' => 'nullable|array|max:10',
             'socialLinks.twitter' => 'nullable|url|max:2048',
             'socialLinks.instagram' => 'nullable|url|max:2048',
             'socialLinks.linkedin' => 'nullable|url|max:2048',
             'socialLinks.youtube' => 'nullable|url|max:2048',
-            'brandingColors' => 'nullable|array',
+            'brandingColors' => 'nullable|array|max:10',
             'brandingColors.primaryColor' => ['nullable', 'string', 'regex:/^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/'],
             'brandingColors.accentColor' => ['nullable', 'string', 'regex:/^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/'],
             'timezone' => 'nullable|string|max:100',
@@ -40,7 +65,7 @@ class UpdateOrganizerProfileRequest extends FormRequest
             'phonePublic' => 'sometimes|boolean',
             'hideSocialLinks' => 'sometimes|boolean',
             'hideBrandingColors' => 'sometimes|boolean',
-            'notificationPreferences' => 'nullable|array',
+            'notificationPreferences' => 'nullable|array|max:10',
             'notificationPreferences.ticketSales' => 'boolean',
             'notificationPreferences.eventReminders' => 'boolean',
             'notificationPreferences.platformUpdates' => 'boolean',

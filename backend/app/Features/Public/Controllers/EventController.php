@@ -42,11 +42,61 @@ class EventController extends Controller
             'end_date' => ['sometimes', 'nullable', 'date'],
             'min_price' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'max_price' => ['sometimes', 'nullable', 'numeric', 'min:0'],
-            'sort' => ['sometimes', 'nullable', 'string', 'in:date,date_asc,date_desc,upcoming,price_asc,price_desc,popularity,popular,trending,newest'],
+            'sort' => ['sometimes', 'nullable', 'string', 'in:date,date_asc,date_desc,upcoming,price_asc,price_desc,popularity,popular,popularity_asc,trending,newest'],
             'per_page' => ['sometimes', 'integer'],
             'page' => ['sometimes', 'integer', 'min:1'],
             'include_past' => ['sometimes', 'boolean'],
+            'location' => ['sometimes', 'nullable', 'string', 'max:255'],
+            // PRD step 145 parameter vocabulary (aliases; canonical
+            // names win when both are sent).
+            'limit' => ['sometimes', 'integer'],
+            'dateRange' => ['sometimes', 'nullable', 'string', 'in:upcoming,this-week,this-month,custom,today,week,month,past,all'],
+            'priceMin' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'priceMax' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'sortBy' => ['sometimes', 'nullable', 'string', 'in:date,price,popularity'],
+            'sortOrder' => ['sometimes', 'nullable', 'string', 'in:asc,desc'],
+            'startDate' => ['sometimes', 'nullable', 'date'],
+            'endDate' => ['sometimes', 'nullable', 'date'],
         ]);
+
+        // Normalize PRD aliases into the canonical vocabulary.
+        $validated['date_range'] ??= [
+            'this-week' => 'week', 'this-month' => 'month',
+        ][$validated['dateRange'] ?? ''] ?? ($validated['dateRange'] ?? null);
+        $validated['min_price'] ??= $validated['priceMin'] ?? null;
+        $validated['max_price'] ??= $validated['priceMax'] ?? null;
+        $validated['start_date'] ??= $validated['startDate'] ?? null;
+        $validated['end_date'] ??= $validated['endDate'] ?? null;
+        if (! isset($validated['sort']) && isset($validated['sortBy'])) {
+            $order = $validated['sortOrder'] ?? ($validated['sortBy'] === 'popularity' ? 'desc' : 'asc');
+            $validated['sort'] = match ($validated['sortBy']) {
+                'price' => $order === 'desc' ? 'price_desc' : 'price_asc',
+                'popularity' => $order === 'asc' ? 'popularity_asc' : 'popularity',
+                default => $order === 'desc' ? 'date_desc' : 'date',
+            };
+        }
+
+        if (($validated['min_price'] ?? null) !== null && ($validated['max_price'] ?? null) !== null
+            && (float) $validated['min_price'] > (float) $validated['max_price']) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'max_price' => 'The maximum price must be greater than or equal to the minimum price.',
+            ]);
+        }
+        if (($validated['date_range'] ?? null) === 'custom') {
+            // An unbounded "custom" range previously skipped the
+            // not-ended default and listed every past event.
+            if (empty($validated['start_date']) && empty($validated['end_date'])) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'start_date' => 'A custom date range requires a start or end date.',
+                ]);
+            }
+            if (! empty($validated['start_date']) && ! empty($validated['end_date'])
+                && Carbon::parse($validated['end_date'])->lt(Carbon::parse($validated['start_date']))) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'end_date' => 'The end date must be on or after the start date.',
+                ]);
+            }
+        }
 
         $query = Event::query()
             ->publiclyVisible()
@@ -57,11 +107,25 @@ class EventController extends Controller
             if (strlen($search) < 2) {
                 return response()->json(['message' => 'Search query must be at least 2 characters.'], 400);
             }
+            if (strlen($search) > 100) {
+                return response()->json(['message' => 'Search query must be at most 100 characters.'], 400);
+            }
             $query->search($search);
         }
 
         if (! empty($validated['category'])) {
             $query->byCategory($validated['category']);
+        }
+
+        // Location filter (discovery FilterSidebar): venue name/address
+        // substring, case-insensitive on SQLite and Postgres alike.
+        $location = trim((string) ($validated['location'] ?? ''));
+        if ($location !== '') {
+            $like = '%'.strtolower($location).'%';
+            $query->where(function ($q) use ($like) {
+                $q->whereRaw('LOWER(events.venue_name) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(events.venue_address) LIKE ?', [$like]);
+            });
         }
 
         $dateRange = $validated['date_range'] ?? null;
@@ -77,7 +141,7 @@ class EventController extends Controller
 
         $this->applySorting($query, $validated['sort'] ?? 'date');
 
-        $perPage = max(1, min((int) ($validated['per_page'] ?? 20), 50));
+        $perPage = max(1, min((int) ($validated['per_page'] ?? $validated['limit'] ?? 20), 50));
 
         return EventResource::collection($query->paginate($perPage));
     }
@@ -92,12 +156,16 @@ class EventController extends Controller
         if (! is_string($q) || strlen(trim($q)) < 2) {
             return response()->json(['message' => 'Search query must be at least 2 characters.'], 400);
         }
+        if (strlen(trim($q)) > 100) {
+            return response()->json(['message' => 'Search query must be at most 100 characters.'], 400);
+        }
 
         $results = Event::query()
             ->publiclyVisible()
             ->notEnded()
             ->search(trim($q))
-            ->select('id', 'title', 'slug', 'category', 'start_datetime', 'end_datetime', 'banner_image_url')
+            ->with('organizer:id,displayName,isPublic')
+            ->select('id', 'organizer_id', 'title', 'slug', 'category', 'start_datetime', 'end_datetime', 'banner_image_url')
             ->orderBy('start_datetime')
             ->limit(10)
             ->get()
@@ -108,6 +176,13 @@ class EventController extends Controller
                 'category' => $event->category,
                 'start_datetime' => $event->start_datetime,
                 'start_date' => $event->start_datetime,
+                'date' => $event->start_datetime,
+                // Private organizers stay anonymous even in search.
+                'organizer' => $event->organizer && $event->organizer->isPublic
+                    ? ['id' => $event->organizer->id, 'name' => $event->organizer->displayName]
+                    : null,
+                'organizer_name' => $event->organizer && $event->organizer->isPublic
+                    ? $event->organizer->displayName : null,
                 'banner_image_url' => $event->banner_image_url,
                 'image_url' => $event->banner_image_url,
             ]);
@@ -143,6 +218,14 @@ class EventController extends Controller
                 'price_range' => [
                     'min' => $priceRange && $priceRange->min_price !== null ? (float) $priceRange->min_price : 0,
                     'max' => $priceRange && $priceRange->max_price !== null ? (float) $priceRange->max_price : 0,
+                ],
+                // PRD step 145 hardcoded date-range options (values
+                // are the dateRange vocabulary index() accepts).
+                'date_ranges' => [
+                    ['value' => 'upcoming', 'label' => 'Upcoming'],
+                    ['value' => 'this-week', 'label' => 'This week'],
+                    ['value' => 'this-month', 'label' => 'This month'],
+                    ['value' => 'custom', 'label' => 'Custom range'],
                 ],
             ],
         ]);
@@ -183,6 +266,10 @@ class EventController extends Controller
                         ->whereColumn('ticket_tiers.id', 'pricing_windows.ticket_category_id')
                         ->where('ticket_tiers.status', 'published')
                         ->where('ticket_tiers.is_active', true)
+                        ->where(function ($t) {
+                            $t->whereNull('ticket_tiers.is_visible')
+                                ->orWhere('ticket_tiers.is_visible', true);
+                        })
                         ->whereNull('ticket_tiers.deleted_at');
                 });
         });
@@ -208,16 +295,52 @@ class EventController extends Controller
             ->where('is_active', true)
             ->where('start_date_time', '>', $now)
             ->whereNull('deleted_at')
+            ->where('price', '>', 0)
+            ->where(function ($q) {
+                $q->whereNull('quantity_limit')
+                    ->orWhereRaw('quantity_sold < quantity_limit');
+            })
             ->tap($visibleWindow)
             ->orderBy('start_date_time', 'asc')
             ->first();
+
+        // PRD step 145 fallback: with no live window, surface the most
+        // recent one -- labelled as fallback, never as current, so a
+        // stale price cannot be mistaken for a chargeable one.
+        $fallbackWindow = $currentWindow ? null : PricingWindow::where('event_id', $event->id)
+            ->where('is_active', true)
+            ->where('end_date_time', '<', $now)
+            ->whereNull('deleted_at')
+            ->where('price', '>', 0)
+            ->tap($visibleWindow)
+            ->orderBy('end_date_time', 'desc')
+            ->first();
+
+        $nextChangeAt = collect([
+            $currentWindow?->end_date_time,
+            $nextWindow?->start_date_time,
+        ])->filter(fn ($t) => $t !== null && $t->gt($now))->min();
 
         $tiers = $event->ticketTiers()
             ->publiclyVisible()
             ->with('pricingWindows')
             ->orderBy('tier_order')->orderBy('id')
             ->get()
-            ->map(fn ($tier) => EventPublicResource::tierArray($tier));
+            ->map(function ($tier) use ($now) {
+                $nextTierWindow = $tier->pricingWindows
+                    ->filter(fn ($w) => $w->is_active && $w->start_date_time !== null && $w->start_date_time->gt($now))
+                    ->sortBy('start_date_time')->first();
+
+                return EventPublicResource::tierArray($tier) + [
+                    'current_price' => $tier->getEffectivePrice(),
+                    'next_price_change' => $nextTierWindow ? [
+                        'window_id' => $nextTierWindow->id,
+                        'price' => (float) $nextTierWindow->price,
+                        'start_date_time' => $nextTierWindow->start_date_time,
+                        'countdown_seconds' => max(0, $now->diffInSeconds($nextTierWindow->start_date_time, false)),
+                    ] : null,
+                ];
+            });
 
         return response()->json([
             'data' => [
@@ -237,6 +360,17 @@ class EventController extends Controller
                     'start_date_time' => $nextWindow->start_date_time,
                     'end_date_time' => $nextWindow->end_date_time,
                 ] : null,
+                'fallback_pricing' => $fallbackWindow ? [
+                    'window_id' => $fallbackWindow->id,
+                    'window_name' => $fallbackWindow->window_name,
+                    'price' => (float) $fallbackWindow->price,
+                    'start_date_time' => $fallbackWindow->start_date_time,
+                    'end_date_time' => $fallbackWindow->end_date_time,
+                    'is_fallback' => true,
+                ] : null,
+                'next_price_change_at' => $nextChangeAt?->toIso8601String(),
+                'countdown_seconds' => $nextChangeAt !== null
+                    ? max(0, $now->diffInSeconds($nextChangeAt, false)) : null,
                 'ticket_tiers' => $tiers,
             ],
         ]);
@@ -271,6 +405,7 @@ class EventController extends Controller
                 'image_url' => $e->banner_image_url,
                 'category' => $e->category,
                 'venue_name' => $e->venue_name,
+                'organizer' => EventPublicResource::organizerArray($e->organizer),
             ])
             ->values();
 
@@ -289,7 +424,11 @@ class EventController extends Controller
 
         $validated = $request->validate([
             'per_page' => ['sometimes', 'integer'],
+            'limit' => ['sometimes', 'integer'],
             'page' => ['sometimes', 'integer', 'min:1'],
+            'sort' => ['sometimes', 'nullable', 'string', 'in:date,date_asc,date_desc,popularity,popular,price_asc,price_desc'],
+            'sortBy' => ['sometimes', 'nullable', 'string', 'in:date,price,popularity'],
+            'sortOrder' => ['sometimes', 'nullable', 'string', 'in:asc,desc'],
         ]);
 
         $exists = Event::query()
@@ -302,15 +441,31 @@ class EventController extends Controller
             return response()->json(['message' => 'No events found for this category.'], 404);
         }
 
-        $events = Event::query()
+        $sort = $validated['sort'] ?? null;
+        if ($sort === null && isset($validated['sortBy'])) {
+            $order = $validated['sortOrder'] ?? ($validated['sortBy'] === 'popularity' ? 'desc' : 'asc');
+            $sort = match ($validated['sortBy']) {
+                'price' => $order === 'desc' ? 'price_desc' : 'price_asc',
+                'popularity' => $order === 'asc' ? 'popularity_asc' : 'popularity',
+                default => $order === 'desc' ? 'date_desc' : 'date',
+            };
+        }
+
+        $query = Event::query()
             ->publiclyVisible()
             ->notEnded()
             ->byCategory($category)
-            ->with($this->publicEagerLoads())
-            ->orderBy('events.start_datetime')
-            ->paginate(max(1, min((int) ($validated['per_page'] ?? 20), 50)));
+            ->with($this->publicEagerLoads());
+        $this->applySorting($query, $sort ?? 'date');
+        $events = $query->paginate(max(1, min((int) ($validated['per_page'] ?? $validated['limit'] ?? 20), 50)));
 
-        return EventResource::collection($events);
+        return EventResource::collection($events)->additional([
+            'category' => [
+                'id' => strtolower($category),
+                'slug' => strtolower($category),
+                'name' => ucwords(strtolower($category)),
+            ],
+        ]);
     }
 
     /**
@@ -366,6 +521,10 @@ class EventController extends Controller
                             ->whereColumn('ticket_tiers.id', 'pricing_windows.ticket_category_id')
                             ->where('ticket_tiers.status', 'published')
                             ->where('ticket_tiers.is_active', true)
+                            ->where(function ($t) {
+                                $t->whereNull('ticket_tiers.is_visible')
+                                    ->orWhere('ticket_tiers.is_visible', true);
+                            })
                             ->whereNull('ticket_tiers.deleted_at');
                     });
             })
@@ -522,6 +681,9 @@ class EventController extends Controller
                     ->select(['event_id', DB::raw('MIN(price) as min_price')])
                     ->where('status', 'published')
                     ->where('is_active', true)
+                    ->where(function ($t) {
+                        $t->whereNull('is_visible')->orWhere('is_visible', true);
+                    })
                     ->whereNull('deleted_at')
                     ->groupBy('event_id');
                 $query->leftJoinSub($tierMin, 'tier_min', fn ($join) => $join->on('tier_min.event_id', '=', 'events.id'))
@@ -532,15 +694,23 @@ class EventController extends Controller
                 break;
             case 'popularity':
             case 'popular':
+            case 'popularity_asc':
                 // Page views are not tracked; rank by real tickets sold
                 // on publicly visible tiers.
-                $query->orderByDesc(
-                    DB::table('ticket_tiers')
-                        ->selectRaw('COALESCE(SUM(sold_count), 0)')
-                        ->whereColumn('ticket_tiers.event_id', 'events.id')
-                        ->where('ticket_tiers.status', 'published')
-                        ->where('ticket_tiers.is_active', true)
-                )->orderBy('events.start_datetime')->orderBy('events.id');
+                $soldSub = DB::table('ticket_tiers')
+                    ->selectRaw('COALESCE(SUM(sold_count), 0)')
+                    ->whereColumn('ticket_tiers.event_id', 'events.id')
+                    ->where('ticket_tiers.status', 'published')
+                    ->where('ticket_tiers.is_active', true)
+                    ->where(function ($t) {
+                        $t->whereNull('ticket_tiers.is_visible')
+                            ->orWhere('ticket_tiers.is_visible', true);
+                    })
+                    ->whereNull('ticket_tiers.deleted_at');
+                $sort === 'popularity_asc'
+                    ? $query->orderBy($soldSub)
+                    : $query->orderByDesc($soldSub);
+                $query->orderBy('events.start_datetime')->orderBy('events.id');
                 break;
             case 'trending':
                 $query->available()->orderBy('events.start_datetime')->orderBy('events.id');

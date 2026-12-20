@@ -92,4 +92,4 @@ export async function downloadBlobResponse(
   return { ok: true };
 }
 
-export const datedFilename = (base: string): string => `${base}-${new Date().toISOString().slice(0, 10)}.csv`;
+export const datedFilename = (base: string, ext = 'csv'): string => `${base}-${new Date().toISOString().slice(0, 10)}.${ext}`;

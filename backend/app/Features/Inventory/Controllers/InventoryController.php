@@ -16,6 +16,50 @@ use Illuminate\Support\Facades\Log;
 class InventoryController extends Controller
 {
     /**
+     * Materialise ticket_inventory rows for tiers that lack one.
+     *
+     * Nothing in the ticketing flow creates these rows (only the original
+     * backfill migration did), so a real event's inventory endpoints
+     * returned empty until now. Rows are derived from the tier's own
+     * counters (quantity = allocated cap, sold_count = sold), inside a
+     * transaction that locks the event row so concurrent first-reads
+     * cannot create duplicates. Owner-only endpoints call this after
+     * authorization.
+     */
+    private function ensureInventoryRows(Event $event): void
+    {
+        DB::transaction(function () use ($event) {
+            Event::where('id', $event->id)->lockForUpdate()->first();
+            $existing = TicketInventory::where('event_id', $event->id)
+                ->pluck('ticket_tier_id')->map(fn ($id) => (string) $id)->all();
+            foreach (TicketTier::where('event_id', $event->id)->get() as $tier) {
+                if (in_array((string) $tier->id, $existing, true)) {
+                    continue;
+                }
+                $sold = max(0, (int) $tier->sold_count);
+                TicketInventory::create([
+                    'event_id' => $event->id,
+                    'ticket_tier_id' => $tier->id,
+                    'total_allocated' => max($sold, (int) ($tier->quantity ?? 0)),
+                    'total_sold' => $sold,
+                    'low_stock_threshold' => 10,
+                    'last_updated_at' => now(),
+                ]);
+            }
+        });
+    }
+
+    /** Neutralise spreadsheet formula injection in CSV text cells. */
+    private function escapeCsvCell(mixed $cell): mixed
+    {
+        if (is_string($cell) && $cell !== '' && !is_numeric($cell) && preg_match('/^[=+\-@\t\r]/', $cell)) {
+            return "'" . $cell;
+        }
+
+        return $cell;
+    }
+
+    /**
      * GET /api/organizer/events/:eventId/inventory/summary
      * Returns high-level overview: totals, utilization, low-stock count
      * Optimized: uses DB aggregates for large inventories
@@ -39,8 +83,12 @@ class InventoryController extends Controller
         }
 
         try {
+            $this->ensureInventoryRows($event);
+            // Rows whose tier was deleted are not sellable inventory.
+            $liveRows = fn () => TicketInventory::where('event_id', $eventId)
+                ->whereHas('ticketTier');
             // Performance: Use DB aggregates instead of collection sums for large inventories (10k+ tiers)
-            $aggregates = TicketInventory::where('event_id', $eventId)
+            $aggregates = $liveRows()
                 ->selectRaw('COALESCE(SUM(total_allocated),0) as total_capacity')
                 ->selectRaw('COALESCE(SUM(total_sold),0) as total_sold')
                 ->selectRaw('COALESCE(SUM(total_allocated - total_sold),0) as total_available')
@@ -53,12 +101,13 @@ class InventoryController extends Controller
             $utilizationPercentage = $totalCapacity > 0 ? round(($totalSold / $totalCapacity) * 100, 2) : 0;
 
             // Low stock count via DB query to avoid loading all rows
-            $lowStockTierCount = TicketInventory::where('event_id', $eventId)
+            $lowStockTierCount = $liveRows()
                 ->whereRaw('total_allocated - total_sold > 0 AND total_allocated - total_sold <= COALESCE(low_stock_threshold, 10)')
                 ->count();
 
             // Still need tier details, but paginate if huge (spec doesn't paginate summary, but we limit to 100 for safety)
-            $inventories = TicketInventory::where('event_id', $eventId)
+            $totalTierRows = $liveRows()->count();
+            $inventories = $liveRows()
                 ->with('ticketTier')
                 ->limit(100)
                 ->get();
@@ -75,12 +124,19 @@ class InventoryController extends Controller
             })->values();
 
             return response()->json([
+                // totalCapacity = allocated stock (sum of tiers);
+                // eventCapacity = the event's own cap, which is what
+                // adjust validation enforces. The adjust modal must
+                // not compare a tier against allocated stock.
+                'eventCapacity' => $event->capacity !== null ? (int) $event->capacity : null,
                 'totalCapacity' => $totalCapacity,
                 'totalSold' => $totalSold,
                 'totalAvailable' => $totalAvailable,
                 'utilizationPercentage' => $utilizationPercentage,
                 'lowStockTierCount' => $lowStockTierCount,
                 'tiers' => $tiers,
+                'totalTiers' => $totalTierRows,
+                'tiersTruncated' => $totalTierRows > $tiers->count(),
             ]);
         } catch (\Throwable $e) {
             Log::error('Inventory summary failed', ['event_id' => $eventId, 'error' => $e->getMessage()]);
@@ -142,7 +198,9 @@ class InventoryController extends Controller
         }
 
         try {
+            $this->ensureInventoryRows($event);
             $query = TicketInventory::where('event_id', $eventId)
+                ->whereHas('ticketTier')
                 ->with('ticketTier');
 
             if ($tierFilter) {
@@ -250,7 +308,7 @@ class InventoryController extends Controller
 
         $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
             'tierIdOrWindowId' => 'required|string',
-            'newQuantity' => 'required|integer|min:0',
+            'newQuantity' => 'required|integer|min:0|max:1000000000',
             'reason' => 'nullable|string|max:500',
         ]);
 
@@ -272,18 +330,28 @@ class InventoryController extends Controller
 
         // Idempotency: check for duplicate request via Idempotency-Key header
         $idempotencyKey = $request->header('Idempotency-Key');
+        $payloadHash = hash('sha256', json_encode([$tierIdOrWindowId, $newQuantity, $reason]));
         if ($idempotencyKey) {
             $cacheKey = "inventory_adjust:{$eventId}:{$user->id}:" . hash('sha256', $idempotencyKey);
             $cached = \Illuminate\Support\Facades\Cache::get($cacheKey);
             if ($cached) {
-                return response()->json($cached);
+                // A key reused with a different payload is a client bug,
+                // not a replay: never answer it with the first response.
+                if (($cached['payload_hash'] ?? null) !== $payloadHash) {
+                    return response()->json(['message' => 'Idempotency-Key already used with a different payload'], 409);
+                }
+                return response()->json($cached['response']);
             }
         }
 
         // Also check total allocated after adjustment doesn't exceed capacity
         try {
+            $this->ensureInventoryRows($event);
             $result = DB::transaction(function () use ($event, $eventId, $user, $tierIdOrWindowId, $newQuantity, $reason) {
-                // FIX: Lock all inventories for this event FIRST to prevent race where two concurrent adjusts on different tiers both pass capacity check
+                // Lock the event row, then all inventories, FIRST to prevent
+                // race where two concurrent adjusts on different tiers both
+                // pass the capacity check.
+                Event::where('id', $eventId)->lockForUpdate()->first();
                 $allInventories = TicketInventory::where('event_id', $eventId)->lockForUpdate()->get();
                 
                 // Tier ids are bigint, pricing-window ids are UUIDs:
@@ -324,13 +392,16 @@ class InventoryController extends Controller
                         );
                     }
 
-                    // Check sold not exceed new allocated
-                    if ($inventory->total_sold > $newQuantity) {
+                    // Sold floor is the higher of both counters: inventory
+                    // total_sold (fulfilment) and tier sold_count (live
+                    // reservations + fulfilment). Either alone can lag.
+                    $soldFloor = max((int) $inventory->total_sold, (int) $tier->sold_count);
+                    if ($soldFloor > $newQuantity) {
                         throw new \Illuminate\Validation\ValidationException(
                             \Illuminate\Support\Facades\Validator::make([], []),
                             response()->json([
                                 'message' => 'New quantity cannot be less than sold quantity',
-                                'errors' => ['newQuantity' => ['New quantity cannot be less than already sold (' . $inventory->total_sold . ')']]
+                                'errors' => ['newQuantity' => ['New quantity cannot be less than already sold (' . $soldFloor . ')']]
                             ], 400)
                         );
                     }
@@ -339,6 +410,11 @@ class InventoryController extends Controller
                         'total_allocated' => $newQuantity,
                         'last_updated_at' => now(),
                     ]);
+                    // Checkout caps sales on ticket_tiers.quantity, so the
+                    // adjustment must land there too or it changes nothing
+                    // a buyer can purchase. Lock the tier row first.
+                    TicketTier::where('id', $tier->id)->lockForUpdate()->first()
+                        ?->update(['quantity' => $newQuantity]);
 
                     // Ensure quantity consistency: if tier has pricing windows, warn if sum exceeds newQuantity
                     // The inventory's total_allocated should ideally equal sum of pricing windows limits
@@ -416,17 +492,10 @@ class InventoryController extends Controller
 
                     $window->update(['quantity_limit' => $newQuantity]);
 
-                    // Ensure quantity consistency: update related inventory atomically
-                    $relatedInventory = $allInventories->firstWhere('ticket_tier_id', $window->ticket_category_id);
-                    if (!$relatedInventory) {
-                        $relatedInventory = TicketInventory::where('event_id', $eventId)
-                            ->where('ticket_tier_id', $window->ticket_category_id)
-                            ->lockForUpdate()
-                            ->first();
-                    }
-                    if ($relatedInventory) {
-                        $relatedInventory->updateFromPricingWindows();
-                    }
+                    // Deliberately NOT updateFromPricingWindows(): a window
+                    // limit is a price-allocation cap, not the tier's total
+                    // allocation. Summing window limits into total_allocated
+                    // would shrink a 100-ticket tier to a 10-ticket window.
 
                     $adjustmentType = $quantityDelta > 0 ? 'manual_increase' : ($quantityDelta < 0 ? 'manual_decrease' : 'system_correction');
 
@@ -484,7 +553,7 @@ class InventoryController extends Controller
             // Store idempotency cache for 24h if key was provided
             if ($idempotencyKey) {
                 $cacheKey = "inventory_adjust:{$eventId}:{$user->id}:" . hash('sha256', $idempotencyKey);
-                \Illuminate\Support\Facades\Cache::put($cacheKey, $responseData, now()->addHours(24));
+                \Illuminate\Support\Facades\Cache::put($cacheKey, ['payload_hash' => $payloadHash, 'response' => $responseData], now()->addHours(24));
             }
 
             return response()->json($responseData);
@@ -536,20 +605,24 @@ class InventoryController extends Controller
         $includeHistory = filter_var($request->query('includeHistory', 'false'), FILTER_VALIDATE_BOOLEAN);
 
         try {
-            // Performance: Use cursor for large inventories to avoid memory issues
+            $this->ensureInventoryRows($event);
             $inventories = TicketInventory::where('event_id', $eventId)
+                ->whereHas('ticketTier')
                 ->with('ticketTier')
                 ->get();
 
             $adjustments = collect();
+            $historyTruncated = false;
             if ($includeHistory) {
                 // Limit history to 1000 most recent to prevent large exports from crashing
                 // For larger histories, use audit-log endpoint with pagination
                 $adjustments = InventoryAdjustment::where('event_id', $eventId)
                     ->with(['ticketTier', 'organizer'])
-                    ->orderBy('created_at', 'desc')
-                    ->limit(1000)
+                    ->orderBy('created_at', 'desc')->orderBy('id', 'desc')
+                    ->limit(1001)
                     ->get();
+                $historyTruncated = $adjustments->count() > 1000;
+                $adjustments = $adjustments->take(1000);
             }
 
             if ($format === 'json') {
@@ -577,6 +650,7 @@ class InventoryController extends Controller
                         'reason' => $adj->reason,
                         'createdAt' => $adj->created_at?->toIso8601String(),
                     ]);
+                    $data['historyTruncated'] = $historyTruncated;
                 }
 
                 $json = json_encode($data, JSON_PRETTY_PRINT);
@@ -594,12 +668,12 @@ class InventoryController extends Controller
                     'Content-Disposition' => "attachment; filename=\"{$filename}\"",
                 ];
 
-                $callback = function () use ($inventories, $adjustments, $includeHistory) {
+                $callback = function () use ($inventories, $adjustments, $includeHistory) { // bound: escapeCsvCell via $this
                     $file = fopen('php://output', 'w');
                     // Inventory header
                     fputcsv($file, ['Tier ID', 'Tier Name', 'Allocated', 'Sold', 'Available', 'Is Low Stock', 'Low Stock Threshold']);
                     foreach ($inventories as $inv) {
-                        fputcsv($file, [
+                        fputcsv($file, array_map(fn ($c) => $this->escapeCsvCell($c), [
                             $inv->ticket_tier_id,
                             $inv->ticketTier?->name ?? '',
                             $inv->total_allocated,
@@ -607,14 +681,14 @@ class InventoryController extends Controller
                             $inv->total_available,
                             $inv->is_low_stock ? 'yes' : 'no',
                             $inv->low_stock_threshold,
-                        ]);
+                        ]));
                     }
 
                     if ($includeHistory) {
                         fputcsv($file, []);
                         fputcsv($file, ['History: Adjustment ID', 'Tier ID', 'Type', 'Before', 'After', 'Delta', 'Reason', 'Created At']);
                         foreach ($adjustments as $adj) {
-                            fputcsv($file, [
+                            fputcsv($file, array_map(fn ($c) => $this->escapeCsvCell($c), [
                                 $adj->id,
                                 $adj->ticket_tier_id,
                                 $adj->adjustment_type,
@@ -623,7 +697,7 @@ class InventoryController extends Controller
                                 $adj->quantity_delta,
                                 $adj->reason ?? '',
                                 $adj->created_at?->toDateTimeString(),
-                            ]);
+                            ]));
                         }
                     }
 
@@ -674,6 +748,15 @@ class InventoryController extends Controller
 
         $tierFilter = $request->query('tierFilter');
         $organizerFilter = $request->query('organizerFilter');
+        // Shape-check before querying: ticket_tier_id is bigint and
+        // organizer_id is uuid, so a malformed filter is a Postgres
+        // type error (500), not an empty result.
+        if ($tierFilter && !\App\Support\IdGuard::isBigintId($tierFilter)) {
+            return response()->json(['message' => 'Invalid query parameters', 'errors' => ['tierFilter' => ['tierFilter must be a tier id']]], 400);
+        }
+        if ($organizerFilter && !\App\Support\IdGuard::isUuid($organizerFilter)) {
+            return response()->json(['message' => 'Invalid query parameters', 'errors' => ['organizerFilter' => ['organizerFilter must be a user id']]], 400);
+        }
         $adjustmentType = $request->query('adjustmentType');
         $page = (int) $request->query('page', 1);
         $limit = (int) $request->query('limit', 50);
@@ -697,7 +780,7 @@ class InventoryController extends Controller
 
             $total = $query->count();
 
-            $adjustments = $query->orderBy('created_at', 'desc')
+            $adjustments = $query->orderBy('created_at', 'desc')->orderBy('id', 'desc')
                 ->skip(($page - 1) * $limit)
                 ->take($limit)
                 ->get();

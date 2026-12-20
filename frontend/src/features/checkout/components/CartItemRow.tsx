@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { formatCurrency } from '../../../lib/currencyUtils';
 
 interface CartItem {
@@ -19,6 +19,8 @@ interface CartItemRowProps {
   onRemove: () => void;
   /** Disables quantity controls while a cart update is in flight. */
   isLoading?: boolean;
+  maxQuantity?: number;
+  note?: string;
 }
 
 const buttonBase =
@@ -40,7 +42,10 @@ const CartItemRow: React.FC<CartItemRowProps> = ({
   onQuantityChange,
   onRemove,
   isLoading = false,
+  maxQuantity,
+  note,
 }) => {
+  const qtyId = `cart-item-quantity-${useId().replace(/:/g, '')}`;
   const handleIncrement = () => onQuantityChange(quantity + 1);
   const handleDecrement = () => {
     if (quantity <= 1) return;
@@ -61,7 +66,11 @@ const CartItemRow: React.FC<CartItemRowProps> = ({
             {item.eventTitle}
           </p>
           <p className="text-slate-500 text-xs">
-            {item.eventDate} · {item.eventVenue}
+            {[item.eventDate, item.eventVenue].filter(Boolean).join(' · ')}
+          </p>
+          <p className="text-slate-500 text-xs">
+            {formatCurrency(item.unitPrice, currency)} each
+            {note ? <span className="block text-red-600">{note}</span> : null}
           </p>
         </div>
       </div>
@@ -71,13 +80,13 @@ const CartItemRow: React.FC<CartItemRowProps> = ({
           onClick={handleDecrement}
           disabled={quantity <= 1 || isLoading}
           aria-label={`Decrease ${item.tierName} quantity`}
-          aria-controls="cart-item-quantity"
+          aria-controls={qtyId}
           className={getDecrementClass(quantity, isLoading)}
         >
           -
         </button>
         <span
-          id="cart-item-quantity"
+          id={qtyId}
           role="status"
           className="text-slate-800 font-medium text-sm min-w-[30px] text-center"
           aria-live="polite"
@@ -86,9 +95,9 @@ const CartItemRow: React.FC<CartItemRowProps> = ({
         </span>
         <button
           onClick={handleIncrement}
-          disabled={isLoading}
+          disabled={isLoading || (maxQuantity != null && quantity >= maxQuantity)}
           aria-label={`Increase ${item.tierName} quantity`}
-          aria-controls="cart-item-quantity"
+          aria-controls={qtyId}
           className={getIncrementClass(quantity, isLoading)}
         >
           +

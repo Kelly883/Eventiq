@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthContext } from '../context/AuthContext';
 import BrandLogo from '../../common/components/BrandLogo';
+import { showToast } from '../../../lib/api';
 import './AuthPage.css';
 
 const ForgotPasswordPage = () => {
@@ -9,23 +10,39 @@ const ForgotPasswordPage = () => {
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
+  const [emailError, setEmailError] = useState('');
+  const [networkError, setNetworkError] = useState(false);
   const navigate = useNavigate();
   const { forgotPassword } = useAuthContext();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setEmailError('Enter a valid email address.');
+      return;
+    }
+    setEmailError('');
     setLoading(true);
     setError('');
+    setNetworkError(false);
 
     try {
+      // Backend always returns the same generic success whether or not
+      // the email exists (anti-enumeration) — mirror that here.
       await forgotPassword(email);
       setSubmitted(true);
     } catch (err) {
-      setError(
-        err.response?.data?.message ||
-        err.message ||
-        'Failed to send reset email.'
-      );
+      const status = err.response?.status;
+      if (!err.response) {
+        setNetworkError(true);
+        showToast('Network error', 'Please check your connection and try again.', 'error');
+      } else if (status === 429) {
+        setError('Too many requests. Please try again later.');
+      } else if (status === 422) {
+        setEmailError(err.response?.data?.errors?.email?.[0] || 'Enter a valid email address.');
+      } else {
+        setError(err.response?.data?.message || 'Failed to send reset email.');
+      }
     } finally {
       setLoading(false);
     }
@@ -58,16 +75,19 @@ const ForgotPasswordPage = () => {
           )}
 
           {submitted ? (
-            <div className="auth-page__success">
+            <div className="auth-page__success" role="status">
+              <div aria-hidden="true" style={{ fontSize: 40, textAlign: 'center' }}>✉</div>
+              <h2 style={{ textAlign: 'center' }}>Check your email</h2>
               <div className="auth-page__alert auth-page__alert--success">
-                Password reset instructions have been sent to <strong>{email}</strong>. Check your inbox (and spam folder).
+                If an account exists for <strong>{email}</strong>, password reset instructions
+                have been sent. Check your inbox and spam folder — the link expires in 1 hour.
               </div>
               <button
                 type="button"
                 className="auth-page__submit"
                 onClick={() => navigate('/login')}
               >
-                Back to Login
+                Back to Sign In
               </button>
             </div>
           ) : (
@@ -79,13 +99,24 @@ const ForgotPasswordPage = () => {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  onBlur={() => setEmailError(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? '' : 'Enter a valid email address.')}
+                  aria-invalid={Boolean(emailError)}
                   className="auth-page__input"
                   required
                   autoComplete="email"
                   placeholder="you@example.com"
                   disabled={loading}
                 />
+                {emailError && <p role="alert" className="auth-page__alert auth-page__alert--error">{emailError}</p>}
               </div>
+
+              {networkError && (
+                <div role="alert" className="auth-page__alert auth-page__alert--error">
+                  Network error. Please check your connection.{' '}
+                  <button type="submit" className="auth-page__text-link">Retry</button>{' '}
+                  <button type="button" className="auth-page__text-link" onClick={() => setNetworkError(false)}>Dismiss</button>
+                </div>
+              )}
 
               <button
                 type="submit"
@@ -112,7 +143,7 @@ const ForgotPasswordPage = () => {
                 className="auth-page__text-link"
                 onClick={() => navigate('/login')}
               >
-                Back to Login
+                Back to Sign In
               </button>
             </div>
           )}

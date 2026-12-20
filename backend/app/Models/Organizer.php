@@ -82,6 +82,12 @@ class Organizer extends Model
         'paystack_recipient_code',
         'flutterwave_subaccount_id',
         'flutterwave_business_reference',
+        // Fraud-hold internals never serialize on the raw model;
+        // admin surfaces expose them deliberately.
+        'fraud_hold',
+        'fraud_hold_reason',
+        'fraud_hold_at',
+        'fraud_hold_by',
     ];
 
     protected static function booted(): void

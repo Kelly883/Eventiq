@@ -42,6 +42,10 @@ class Ticket extends Model
         });
 
         static::updating(function (Ticket $ticket) {
+            // created_at is immutable after creation.
+            if ($ticket->isDirty('created_at') && $ticket->getOriginal('created_at') !== null) {
+                $ticket->forceFill(['created_at' => $ticket->getOriginal('created_at')]);
+            }
             $originalCheckedInAt = $ticket->getOriginal('checked_in_at');
             if ($ticket->isDirty('checked_in_at') && $originalCheckedInAt !== null) {
                 $ticket->forceFill([
@@ -392,7 +396,11 @@ class Ticket extends Model
 
     public function isCheckedIn(): bool
     {
-        return $this->checked_in_at !== null;
+        // Three writers set different markers (QR flow: checked_in_at,
+        // offline/manual: checked_in flag, legacy: status); any counts.
+        return $this->checked_in_at !== null
+            || (bool) $this->checked_in
+            || $this->status === 'checked_in';
     }
 
     public function isVoid(): bool
@@ -402,7 +410,7 @@ class Ticket extends Model
 
     public function getQrStatus(): string
     {
-        if ($this->isVoid()) {
+        if ($this->isVoid() || $this->status === 'purged') {
             return 'void';
         }
 
@@ -410,12 +418,13 @@ class Ticket extends Model
             return 'checked_in';
         }
 
-        if ($this->qr_code_expires_at !== null && $this->isQrExpired()) {
-            return 'expired';
+        if (in_array($this->status, ['fraud_flagged', 'suspicious'], true)
+            || ($this->id !== null && $this->fraudHeld())) {
+            return 'fraud_flagged';
         }
 
-        if (in_array($this->status, ['fraud_flagged', 'suspicious'], true)) {
-            return 'fraud_flagged';
+        if ($this->isQrExpired()) {
+            return 'expired';
         }
 
         return 'valid';
@@ -423,15 +432,49 @@ class Ticket extends Model
 
     public function incrementScanCount(): void
     {
-        \Illuminate\Support\Facades\DB::table($this->getTable())
-            ->where('id', $this->id)
-            ->increment('qr_code_scanned_count');
-            
-        \Illuminate\Support\Facades\DB::table($this->getTable())
-            ->where('id', $this->id)
-            ->update(['last_qr_scan_at' => now()]);
+        if (! $this->exists) {
+            $this->qr_code_scanned_count = (int) $this->qr_code_scanned_count + 1;
+            $this->last_qr_scan_at = now();
 
-        $this->refresh();
+            return;
+        }
+        // Single atomic UPDATE (count + timestamp together).
+        $this->increment('qr_code_scanned_count', 1, ['last_qr_scan_at' => now()]);
+    }
+
+    public function deliveryEvents(): HasMany
+    {
+        return $this->hasMany(\App\Features\Delivery\Models\DeliveryEvent::class, 'ticket_id');
+    }
+
+    /** Latest delivery attempt (eager-loaded relation when available). */
+    public function latestDeliveryEvent(): ?\App\Features\Delivery\Models\DeliveryEvent
+    {
+        if ($this->relationLoaded('deliveryEvents')) {
+            return $this->deliveryEvents->sortByDesc('created_at')->first();
+        }
+        if ($this->id === null) {
+            return null;
+        }
+
+        return $this->deliveryEvents()->latest('created_at')->first();
+    }
+
+    public function getDeliveryStatusAttribute(): ?string
+    {
+        return $this->latestDeliveryEvent()?->status;
+    }
+
+    public function getDeliveryMethodAttribute(): ?string
+    {
+        return $this->latestDeliveryEvent()?->channel;
+    }
+
+    public function getDeliveryTimestampAttribute(): ?string
+    {
+        $latest = $this->latestDeliveryEvent();
+
+        return ($latest?->delivered_at ?? $latest?->created_at)?->toIso8601String();
     }
 
     /**

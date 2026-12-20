@@ -1,0 +1,45 @@
+import React, { useMemo, useState } from 'react';
+import { useOfflineSync } from '../hooks/useOfflineSync';
+import { getDeviceSecret } from '../services/deviceToken';
+import { OfflineTicketCard } from './OfflineTicketCard';
+import { DeviceOfflineToggle } from './DeviceOfflineToggle';
+import { OfflineSyncStatus } from './OfflineSyncStatus';
+
+/**
+ * My Tickets offline section: device toggle + sync status + cached
+ * ticket cards (available with no connection once synced).
+ */
+export const OfflineTicketsPanel: React.FC = () => {
+  const { tickets, events, tiers, lastSyncedAt, isSyncing, syncError, sync } = useOfflineSync();
+  const [enabled, setEnabled] = useState<boolean>(() => Boolean(getDeviceSecret()));
+  const eventById = useMemo(() => new Map(events.map((e) => [String(e.id), e])), [events]);
+  const tierById = useMemo(() => new Map(tiers.map((t) => [String(t.id), t])), [tiers]);
+  return (
+    <section aria-label="Offline tickets" className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <DeviceOfflineToggle initialEnabled={enabled} lastSyncAt={lastSyncedAt}
+          onChange={(next) => { setEnabled(next); if (next) void sync(); }} />
+        <OfflineSyncStatus isSyncing={isSyncing} lastSyncedAt={lastSyncedAt} syncError={syncError}
+          onSync={() => void sync()} />
+      </div>
+      {tickets.length > 0 ? (
+        <div className="mt-4 space-y-3">
+          <h2 className="text-sm font-semibold text-slate-900">
+            Cached tickets ({tickets.length}) — available offline
+          </h2>
+          {tickets.map((ticket) => (
+            <OfflineTicketCard key={ticket.id} ticket={ticket}
+              event={eventById.get(String(ticket.eventId)) ?? null}
+              tier={ticket.ticketTierId ? tierById.get(String(ticket.ticketTierId)) ?? null : null}
+              lastSyncedAt={lastSyncedAt} onRefresh={() => void sync()} />
+          ))}
+        </div>
+      ) : (
+        <p className="mt-3 text-sm text-slate-500">
+          {enabled
+            ? 'No tickets cached yet — tap Sync Now while online to save them for offline use.'
+            : 'Turn on offline tickets, then sync while online to view them without a connection.'}
+        </p>)}
+    </section>);
+};
+export default OfflineTicketsPanel;

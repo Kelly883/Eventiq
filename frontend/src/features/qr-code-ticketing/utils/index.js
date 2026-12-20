@@ -1,2 +1,2 @@
-export * from './encryptionHelpers'
-export * from './validationFunctions'
+// QR payloads are server-signed; never fake client-side encryption.
+export {}

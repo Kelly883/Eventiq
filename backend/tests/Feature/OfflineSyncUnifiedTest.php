@@ -400,4 +400,50 @@ class OfflineSyncUnifiedTest extends TestCase
         [$token2, $secret2] = $this->registerDevice($user);
         $this->sync($user, $token2, $secret2)->assertOk();
     }
+
+    // ── PRD step 159 ────────────────────────────────────────────────
+    public function test_uppercase_hex_device_token_can_sync_and_patch(): void
+    {
+        [$user, $event, $tier] = $this->organizerWithEvent();
+        $this->makeTicket($event, $tier);
+        $token = strtoupper(bin2hex(random_bytes(32)));
+        [, $secret] = $this->registerDevice($user, $token);
+
+        // Sync lowercases the header before hashing; registration did
+        // not, so an uppercase-registered device could never sync.
+        $this->sync($user, $token, $secret)->assertOk();
+        $this->sync($user, strtolower($token), $secret)->assertOk();
+
+        $this->actingAs($user, 'sanctum')
+            ->patchJson("/api/notifications/device-tokens/{$token}/offline-status", ['offline_enabled' => false])
+            ->assertOk()->assertJsonPath('offline_enabled', false);
+        // Other user's device / unknown token: 404 (anti-enumeration).
+        $other = User::factory()->create();
+        $this->actingAs($other, 'sanctum')
+            ->patchJson("/api/notifications/device-tokens/{$token}/offline-status", ['offline_enabled' => true])
+            ->assertNotFound();
+        // Invalid body and absurd token length: 422.
+        $this->actingAs($user, 'sanctum')
+            ->patchJson("/api/notifications/device-tokens/{$token}/offline-status", ['offline_enabled' => 'yes-please'])
+            ->assertStatus(422);
+        $this->actingAs($user, 'sanctum')
+            ->patchJson('/api/notifications/device-tokens/' . str_repeat('a', 600) . '/offline-status', ['offline_enabled' => true])
+            ->assertStatus(422);
+    }
+
+    public function test_sync_includes_tickets_grouped_by_event_and_updates_last_sync(): void
+    {
+        [$user, $event, $tier] = $this->organizerWithEvent();
+        $t1 = $this->makeTicket($event, $tier);
+        $t2 = $this->makeTicket($event, $tier);
+        [$token, $secret] = $this->registerDevice($user);
+
+        $r = $this->sync($user, $token, $secret)->assertOk();
+        $grouped = $r->json('data.ticketsByEvent');
+        $this->assertIsArray($grouped);
+        $ids = collect($grouped)->firstWhere('eventId', $event->id)['ticketIds'] ?? [];
+        $this->assertEqualsCanonicalizing([(string) $t1->id, (string) $t2->id], array_map('strval', $ids));
+        $device = PushNotificationDevice::where('user_id', $user->id)->first();
+        $this->assertNotNull($device->last_sync_at);
+    }
 }

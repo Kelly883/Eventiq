@@ -104,6 +104,9 @@ Route::middleware('bearer')->group(function () {
 
     // User-facing permission routes
     Route::post('/permissions/request', [PermissionController::class, 'submitPermissionRequest']);
+    // Step 191: own role/permissions + own access requests.
+    Route::get('/users/me/permissions', [PermissionController::class, 'myPermissions']);
+    Route::get('/users/me/permission-requests', [PermissionController::class, 'myPermissionRequests']);
 
     // Favorites/Wishlist routes
     Route::prefix('favorites')->group(function () {
@@ -146,10 +149,16 @@ Route::middleware('bearer')->group(function () {
 
             // Event pricing (organizer)
             Route::middleware('throttle:organizer-pricing')->group(function () {
-                Route::apiResource('pricing-windows', PricingWindowController::class);
+                Route::get('pricing-windows', [PricingWindowController::class, 'index']);
+                Route::get('pricing-windows/{pricing_window}', [PricingWindowController::class, 'show']);
+            });
+            Route::middleware('throttle:organizer-pricing-write')->group(function () {
+                Route::post('pricing-windows', [PricingWindowController::class, 'store']);
+                Route::match(['put', 'patch'], 'pricing-windows/{pricing_window}', [PricingWindowController::class, 'update']);
+                Route::delete('pricing-windows/{pricing_window}', [PricingWindowController::class, 'destroy']);
                 Route::post('pricing-windows/{pricing_window}/restore', [PricingWindowController::class, 'restore']);
             });
-            Route::get('pricing/preview', [PricingWindowController::class, 'preview'])->middleware('throttle:organizer-pricing');
+            Route::get('pricing/preview', [PricingWindowController::class, 'preview'])->middleware('throttle:organizer-pricing-preview');
         });
     });
 });
@@ -285,13 +294,29 @@ Route::middleware(['api.key', 'throttle:public-api'])->prefix('v1')->group(funct
     Route::get('/events', function (\Illuminate\Http\Request $request) {
         abort_unless(in_array('events:read', $request->attributes->get('api_key_scopes', []), true), 403);
 
-        $perPage = min((int) $request->query('per_page', 20), 100);
+        $perPage = max(1, min((int) $request->query('per_page', 20), 100));
+
+        // Public API surface: same visibility as GraphQL events
+        // (published + public + verified public organizer). A key is
+        // scoped to its own organizer; an organizer_id filter naming
+        // anyone else therefore matches nothing, never their events.
+        $query = \App\Models\Event::query()
+            ->where('organizer_id', $request->attributes->get('organizer')->id)
+            ->where('status', 'published')
+            ->where('is_public', true)
+            ->whereExists(function ($q) {
+                $q->selectRaw('1')
+                    ->from('organizers')
+                    ->whereRaw('organizers.id = events.organizer_id')
+                    ->where('organizers.isPublic', true)
+                    ->where('organizers.verificationStatus', 'verified');
+            });
+        if ($request->filled('organizer_id')) {
+            $query->where('organizer_id', $request->query('organizer_id'));
+        }
 
         return \App\Http\Resources\EventResource::collection(
-            \App\Models\Event::query()
-                ->where('organizer_id', $request->attributes->get('organizer')->id)
-                ->latest()
-                ->paginate($perPage)
+            $query->latest()->paginate($perPage)
         );
     });
 });

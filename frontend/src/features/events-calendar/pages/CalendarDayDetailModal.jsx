@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import EventCard from '../components/events/EventCard';
+import DateHeader from '../components/calendar/DateHeader';
 import { formatEventDate } from '../types';
 
 /**
@@ -32,13 +33,7 @@ const CalendarDayDetailModal = ({ selectedDate, events, onClose, onSelectEvent }
       className="mb-6 scroll-mt-4"
     >
       <div className="mb-3 flex items-center justify-between gap-4">
-        <h2
-          ref={headingRef}
-          tabIndex={-1}
-          className="text-xl font-bold text-slate-900 outline-none"
-        >
-          Events on {formatEventDate(selectedDate)}
-        </h2>
+        <DateHeader ref={headingRef} date={selectedDate} eventCount={dateEvents.length} />
         {onClose && (
           <button
             type="button"

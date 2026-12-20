@@ -7,8 +7,12 @@ use App\Features\PushNotifications\Controllers\PushNotificationController;
 
 // Device token routes
 Route::middleware('bearer')->group(function () {
-    Route::post('/device-tokens', [DeviceTokenController::class, 'store']);
-    Route::delete('/device-tokens/{token}', [DeviceTokenController::class, 'destroy']);
+    // Alias device-token routes carry the same throttle as the
+    // canonical /notifications/device-tokens routes.
+    Route::middleware('throttle:push-device-token')->group(function () {
+        Route::post('/device-tokens', [DeviceTokenController::class, 'store']);
+        Route::delete('/device-tokens/{token}', [DeviceTokenController::class, 'destroy']);
+    });
     Route::get('/push-notifications/preferences', [PushNotificationController::class, 'preferences']);
     Route::put('/push-notifications/preferences', [PushNotificationController::class, 'updatePreferences']);
     Route::get('/push-notifications/templates', [PushNotificationController::class, 'templates']);

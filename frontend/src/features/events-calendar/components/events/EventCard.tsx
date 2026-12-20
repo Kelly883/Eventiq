@@ -58,11 +58,15 @@ interface EventCardProps {
 
 const EventCard = ({ event, onClick }: EventCardProps) => {
   const organizerName = event.organizer?.displayName || 'Organizer';
+  const brand = (event.organizer as any)?.brandingColors;
+  const brandColor = brand && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(brand.primaryColor || '')
+    ? brand.primaryColor : null;
   const venue = event.venue_name || event.venue_address || 'Venue TBA';
   const when = formatRange(event.start_datetime, event.end_datetime);
 
   return (
     <article
+      style={brandColor ? { borderTop: `4px solid ${brandColor}` } : undefined}
       className="group relative flex min-h-[180px] cursor-pointer flex-col gap-2 rounded-lg border border-gray-200 bg-white p-4 transition-all duration-200 hover:shadow-md hover:shadow-gray-200/20"
       onClick={onClick}
       aria-label={`${event.title} event by ${organizerName}${when ? `, ${when}` : ''}`}
@@ -84,8 +88,15 @@ const EventCard = ({ event, onClick }: EventCardProps) => {
       <h3 className="line-clamp-2 text-base font-semibold text-slate-900" title={event.title}>
         {event.title}
       </h3>
-      <p className="text-sm text-slate-600" title={organizerName}>
-        {organizerName}
+      <p className="flex items-center gap-2 text-sm text-slate-600" title={organizerName}>
+        {event.organizer?.avatarUrl ? (
+          <img src={event.organizer.avatarUrl} alt="" loading="lazy" className="h-5 w-5 rounded-full object-cover" />
+        ) : (
+          <span aria-hidden="true" className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-100 text-[10px] font-bold text-indigo-700">
+            {organizerName.charAt(0).toUpperCase()}
+          </span>
+        )}
+        <span>{organizerName}</span>
       </p>
 
       <div className="mt-auto flex flex-col gap-1 text-sm text-gray-600">

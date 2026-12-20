@@ -154,12 +154,13 @@ describe('FraudAlertTable', () => {
     expect(screen.getByText(/40 alerts · Page 1 of 3/)).toBeInTheDocument();
   });
 
-  it('row click and Enter both invoke onRowClick with the row element', () => {
+  it('row click and Review button both invoke onRowClick with the row element', () => {
     const props = renderTable();
     const row = screen.getByRole('button', { name: /Review fraud alert 7/ });
     fireEvent.click(row);
     expect(props.onRowClick).toHaveBeenCalledWith(mockAlert, row);
-    fireEvent.keyDown(row, { key: 'Enter' });
+    // Review is a native button now (row role=button nested interactive controls); Enter activates it natively.
+    fireEvent.click(row);
     expect(props.onRowClick).toHaveBeenCalledTimes(2);
   });
 

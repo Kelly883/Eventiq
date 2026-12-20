@@ -33,6 +33,61 @@ class ListPayoutsRequest extends FormRequest
         return $user->organizer !== null || $user->isAdmin();
     }
 
+    /**
+     * PRD step 156 spells the params camelCase (startDate, endDate,
+     * sortBy, sortOrder, ISO8601 dates); the established contract is
+     * snake_case Y-m-d. Accept both spellings by normalising the
+     * camelCase aliases onto the canonical names before validation,
+     * so an invalid alias value is rejected (400) instead of being
+     * silently ignored and returning unfiltered payouts.
+     */
+    protected function prepareForValidation(): void
+    {
+        $aliases = [
+            'startDate' => 'start_date',
+            'endDate' => 'end_date',
+            'sortBy' => 'sort_by',
+            'sortOrder' => 'sort_dir',
+        ];
+        $merge = [];
+        foreach ($aliases as $alias => $canonical) {
+            if (! $this->filled($alias)) {
+                continue;
+            }
+            $value = $this->input($alias);
+            if (in_array($canonical, ['start_date', 'end_date'], true) && is_string($value)) {
+                // ISO8601 datetime -> its calendar date; a bare Y-m-d
+                // passes through. Anything else is left untouched so
+                // the date_format rule rejects it.
+                if (preg_match('/^(\d{4}-\d{2}-\d{2})[T ]/', $value, $m)) {
+                    $value = $m[1];
+                }
+            }
+            if ($this->filled($canonical) && (string) $this->input($canonical) !== (string) $value) {
+                // Both spellings supplied with different values: mark
+                // the conflict for withValidator() to reject as 400.
+                $merge['_alias_conflict'] = $canonical;
+                continue;
+            }
+            $merge[$canonical] = $value;
+        }
+        if ($merge) {
+            $this->merge($merge);
+        }
+    }
+
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator) {
+            if ($this->filled('_alias_conflict')) {
+                $validator->errors()->add(
+                    $this->input('_alias_conflict'),
+                    'Conflicting camelCase and snake_case values for the same parameter.'
+                );
+            }
+        });
+    }
+
     public function rules(): array
     {
         $validStatuses = implode(',', [
@@ -48,6 +103,8 @@ class ListPayoutsRequest extends FormRequest
         return [
             // Filter: payout status (must be a known status).
             'status'     => ['nullable', 'string', "in:{$validStatuses}"],
+            'statuses'   => ['nullable', 'array', 'max:7'],
+            'statuses.*' => ['string', "in:{$validStatuses}"],
             // Filter: created_at date window (ISO Y-m-d), inclusive, start <= end.
             'start_date' => ['nullable', 'date_format:Y-m-d'],
             'end_date'   => ['nullable', 'date_format:Y-m-d', 'after_or_equal:start_date'],
@@ -61,6 +118,7 @@ class ListPayoutsRequest extends FormRequest
             'currency'   => ['nullable', 'string', 'size:3'],
             'event_id'   => ['nullable', 'integer', 'min:1'],
             'search'     => ['nullable', 'string', 'max:100'],
+            '_alias_conflict' => ['nullable', 'string'],
         ];
     }
 

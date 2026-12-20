@@ -9,8 +9,13 @@ class StoreEmailTemplateRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        // Defence in depth; route role:admin + controller policy are primary.
-        return $this->user()?->isAdmin() ?? false;
+        // Via EmailTemplatePolicy (registered in AuthServiceProvider);
+        // route role:admin + controller policy remain defence in depth.
+        $user = $this->user();
+        if (! $user) {
+            return false;
+        }
+        return $user->can('create', \App\Features\EmailNotifications\Models\EmailTemplate::class);
     }
 
     protected function prepareForValidation(): void
@@ -49,8 +54,10 @@ class StoreEmailTemplateRequest extends FormRequest
             'subject' => ['required', 'string', 'max:255', ...$noCrlf],
             'from_name' => ['sometimes', 'nullable', 'string', 'max:255', ...$noCrlf],
             'from_email' => ['sometimes', 'nullable', 'email', 'max:255', ...$noCrlf],
-            'html_body' => ['sometimes', 'nullable', 'string', 'max:500000'],
-            'mjml_body' => ['sometimes', 'nullable', 'string', 'max:500000'],
+            // A template needs a body: HTML or MJML (content alias is
+            // merged into one of these in prepareForValidation).
+            'html_body' => ['required_without:mjml_body', 'nullable', 'string', 'max:500000'],
+            'mjml_body' => ['required_without:html_body', 'nullable', 'string', 'max:500000'],
             'content' => ['sometimes', 'nullable', 'string', 'max:500000'],
             'variables' => ['sometimes', 'nullable', 'array', 'max:100'],
             'variables.*' => ['string', 'max:100', 'regex:/^[A-Za-z_][A-Za-z0-9_.]*$/'],

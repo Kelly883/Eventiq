@@ -322,7 +322,9 @@ export const SalesActivityFeed = ({
   }, []);
 
   const csvCell = (value: string | number | undefined | null): string => {
-    const str = String(value === null || value === undefined ? '' : value);
+    let str = String(value === null || value === undefined ? '' : value);
+    // Neutralize spreadsheet formula injection from buyer/event text.
+    if (/^[=+\-@\t\r]/.test(str)) str = `'${str}`;
     // If value contains comma, quote, or newline, wrap in quotes and escape existing quotes
     if (str.includes(',') || str.includes('"') || str.includes('\n')) {
       return `"${str.replace(/"/g, '""')}"`;
@@ -654,10 +656,10 @@ export const SalesActivityFeed = ({
         </div>
 
         <div className="px-4 py-2 max-h-96 overflow-y-auto" aria-busy={isLoading || isFetching} style={{ maxHeight: '500px' }}>
-        {isLoading || isFetching ? (
+        {isLoading ? (
           <SkeletonRow reducedMotion={reducedMotion} key="skeleton" />
         ) : sseError ? (
-          <li role="alert" className="py-8 text-center bg-rose-50 border border-rose-200">
+          <div role="alert" className="py-8 text-center bg-rose-50 border border-rose-200">
             <svg className="w-10 h-10 mx-auto text-rose-400 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
             </svg>
@@ -670,7 +672,7 @@ export const SalesActivityFeed = ({
               className="px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100">
               Retry
             </button>
-          </li>
+          </div>
         ) : (
           <ul className="text-sm">{renderRows()}</ul>
         )}

@@ -34,11 +34,5 @@ const AuthCard = ({ children, title, gradient = false, loading = false, dataTest
   );
 };
 
-AuthCard.defaultProps = {
-  title: undefined,
-  gradient: false,
-  loading: false,
-  dataTestId: undefined,
-};
 
 export default AuthCard;

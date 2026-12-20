@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 
 import CalendarGrid from '../components/calendar/CalendarGrid';
 import type { CalendarApiEvent } from '../types';
@@ -6,8 +6,8 @@ import { toCalendarGridEvents } from '../utils/calendarEvents';
 import DateHeader from '../components/calendar/DateHeader';
 import EventCard from '../components/events/EventCard';
 import AvailabilityIndicator from '../components/events/AvailabilityIndicator';
-import FilterSidebar from '../components/filters/FilterSidebar';
-import SearchBar from '../components/filters/SearchBar';
+import FilterSidebar from '../../events/components/FilterSidebar';
+import SearchBar from '../../events/components/SearchBar';
 
 /**
  * Dev-only gallery that renders every events-calendar component in isolation
@@ -94,40 +94,8 @@ const apiEvents: CalendarApiEvent[] = [
 const calendarEvents = toCalendarGridEvents(apiEvents);
 const cardEvents = apiEvents.slice(0, 3);
 
-const searchResults = [
-  { id: 1, title: 'Lagos Jazz Night', organizerName: 'Amaka Okonkwo', category: 'Music' },
-  { id: 2, title: 'Jazz Brunch Rooftop', organizerName: 'The Jazz Collective', category: 'Food' },
-  { id: 3, title: 'Tech Summit 2026', organizerName: 'DevCon Africa', category: 'Tech' },
-];
-
 export const CalendarComponentsGallery = () => {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResultsVisible, setSearchResultsVisible] = useState<any[]>([]);
-
-  const handleSearch = useCallback(
-    (query: string) => {
-      log('search:query', { query });
-      const q = query.trim().toLowerCase();
-      if (q.length < 2) {
-        setSearchResultsVisible([]);
-        return;
-      }
-      setSearchResultsVisible(
-        searchResults.filter((r) => r.title.toLowerCase().includes(q))
-      );
-    },
-    []
-  );
-
-  const handleSelectResult = useCallback(
-    (result: any) => {
-      log('search:select', { id: result.id, title: result.title });
-      setSearchQuery(result.title);
-      setSearchResultsVisible([]);
-    },
-    []
-  );
-
+  const [filters, setFilters] = useState<{ category?: string; location?: string; minPrice?: number; maxPrice?: number }>({});
   return (
     <div data-testid="gallery-root" className="space-y-8 p-4 md:p-6 max-w-5xl mx-auto">
       <h1 className="text-2xl font-bold">Calendar Components Gallery</h1>
@@ -235,18 +203,10 @@ export const CalendarComponentsGallery = () => {
         <h2 className="text-lg font-semibold mb-3">FilterSidebar</h2>
         <div style={{ maxWidth: 360 }}>
           <FilterSidebar
-            categories={['Music', 'Tech', 'Food', 'Sports']}
-            selectedCategory={null}
-            onCategoryChange={(category) =>
-              log('filter:category', { category })
-            }
-            priceRange={{ min: 0, max: 200 }}
-            onPriceChange={(range) => log('filter:price', range)}
-            location=""
-            onLocationChange={(location) =>
-              log('filter:location', { location })
-            }
-            onClearFilters={() => log('filter:clear', {})}
+            showDateRange={false}
+            availableCategories={['Music', 'Tech', 'Food', 'Sports'].map((name) => ({ id: name, slug: name.toLowerCase(), name }))}
+            currentFilters={filters}
+            onChange={(next) => { setFilters(next); log('filter:change', next); }}
           />
         </div>
       </section>
@@ -261,14 +221,8 @@ export const CalendarComponentsGallery = () => {
         <div style={{ maxWidth: 420 }}>
           <SearchBar
             placeholder="Search events..."
-            onSearch={handleSearch}
-            onSelectResult={handleSelectResult}
+            onSearch={(s) => log('search:select', { id: s.id, title: s.title })}
           />
-          {searchResultsVisible.length > 0 && (
-            <p className="text-xs text-gray-500 mt-2">
-              Results: {searchResultsVisible.map((r) => r.title).join(', ')}
-            </p>
-          )}
           <p className="text-xs text-gray-500 mt-2">
             Debounced (300 ms), arrow-key navigable, Enter/Escape supported.
           </p>

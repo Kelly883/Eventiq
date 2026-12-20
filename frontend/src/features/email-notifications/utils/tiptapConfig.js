@@ -21,6 +21,9 @@ lowlight.register('mjml', common.xml);
 export const templateEditorExtensions = [
   StarterKit.configure({
     codeBlock: false,
+    // StarterKit v3 bundles Link; the explicit Link below carries our
+    // config, so disable the bundled one (duplicate-extension warning).
+    link: false,
   }),
   Link.configure({
     openOnClick: false,

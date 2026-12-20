@@ -1,9 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { api } from '../../../lib/api';
 import { getUserRoles } from '../../../lib/authRoles';
 import CalendarGrid from '../components/calendar/CalendarGrid';
+import FilterSidebar from '../../events/components/FilterSidebar';
+import SearchBar from '../../events/components/SearchBar';
 import CalendarDayDetailModal from './CalendarDayDetailModal';
 import {
   calendarMonthParams,
@@ -38,6 +40,10 @@ const EventCalendarPage = () => {
   const selectedDateParam = searchParams.get('selectedDate');
   const monthParam = searchParams.get('month');
   const viewParam = searchParams.get('view');
+  const category = searchParams.get('category') || '';
+  const locationFilter = searchParams.get('location') || '';
+  const minPriceParam = searchParams.get('min_price');
+  const maxPriceParam = searchParams.get('max_price');
 
   const selectedDate =
     selectedDateParam && parseLocalDateKey(selectedDateParam) ? selectedDateParam : null;
@@ -60,6 +66,26 @@ const EventCalendarPage = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [retryCount, setRetryCount] = useState(0);
+  const [categories, setCategories] = useState([]);
+  const lastFetchRef = useRef(null);
+
+  // Step 200: a selectedDate outside the visible month (pasted link
+  // with mismatched ?month=, or clicking an adjacent-month day) must
+  // move the visible month, else the day panel reads empty because
+  // only the visible month is loaded. Only reacts to selectedDate
+  // changes, so navigating months away afterwards still works.
+  const prevSelectedDateRef = useRef(undefined);
+  useEffect(() => {
+    if (prevSelectedDateRef.current === selectedDateParam) return;
+    prevSelectedDateRef.current = selectedDateParam;
+    if (!selectedDate) return;
+    const parsed = parseLocalDateKey(selectedDate);
+    if (parsed && monthKeyOf(parsed) !== monthKeyOf(visibleDate)) {
+      setVisibleDate(parsed);
+      updateParams({ month: monthKeyOf(parsed) });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedDateParam]);
 
   // Back/forward navigation or a pasted link changes ?month= — follow it.
   useEffect(() => {
@@ -68,6 +94,18 @@ const EventCalendarPage = () => {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [monthParam]);
+
+  useEffect(() => {
+    let active = true;
+    api.get('/categories')
+      .then((res) => {
+        if (!active) return;
+        const rows = res.data?.data ?? res.data ?? [];
+        setCategories(Array.isArray(rows) ? rows : []);
+      })
+      .catch(() => { if (active) setCategories([]); });
+    return () => { active = false; };
+  }, []);
 
   const updateParams = useCallback(
     (updates) => {
@@ -120,6 +158,11 @@ const EventCalendarPage = () => {
     let cancelled = false;
     const [year, month] = visibleMonthKey.split('-').map(Number);
     const params = calendarMonthParams(new Date(year, month, 1));
+    if (category) params.category = category;
+    if (locationFilter) params.location = locationFilter;
+    if (minPriceParam) params.min_price = Number(minPriceParam);
+    if (maxPriceParam) params.max_price = Number(maxPriceParam);
+    lastFetchRef.current = params;
 
     async function fetchEvents() {
       setIsLoading(true);
@@ -158,7 +201,34 @@ const EventCalendarPage = () => {
     return () => {
       cancelled = true;
     };
-  }, [visibleMonthKey, retryCount]);
+  }, [visibleMonthKey, retryCount, category, locationFilter, minPriceParam, maxPriceParam]);
+
+  // Step 200: silent availability refresh every 30s; transient
+  // failures keep the last good month instead of flashing empty/error.
+  useEffect(() => {
+    const timer = setInterval(async () => {
+      if (document.hidden || !lastFetchRef.current) return;
+      try {
+        const collected = [];
+        let page = 1;
+        let lastPage = 1;
+        do {
+          const res = await api.get('/events/public/calendar', {
+            params: { ...lastFetchRef.current, page },
+          });
+          const parsed = parseCalendarResponse(res.data);
+          collected.push(...parsed.events);
+          lastPage = parsed.lastPage;
+          page += 1;
+          if (parsed.events.length === 0) break;
+        } while (page <= lastPage);
+        setEvents(collected);
+      } catch {
+        /* keep last good results */
+      }
+    }, 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   const gridEvents = useMemo(() => toCalendarGridEvents(events), [events]);
   const dayEvents = useMemo(
@@ -176,6 +246,17 @@ const EventCalendarPage = () => {
   const handleSelectEvent = useCallback(
     (event) => navigate(`/events/${event.id}`),
     [navigate],
+  );
+
+  const hasFilters = Boolean(category || locationFilter || minPriceParam || maxPriceParam);
+  const handleFiltersChange = useCallback(
+    (next) => updateParams({
+      category: next.category || null,
+      location: next.location || null,
+      min_price: next.minPrice != null && next.minPrice > 0 ? next.minPrice : null,
+      max_price: next.maxPrice != null && next.maxPrice < 100000 ? next.maxPrice : null,
+    }),
+    [updateParams],
   );
 
   const todayKey = localDateKey(new Date());
@@ -223,6 +304,10 @@ const EventCalendarPage = () => {
           </div>
         )}
 
+        <div className="mb-6 max-w-xl">
+          <SearchBar label="Search events" placeholder="Search by title or keyword" />
+        </div>
+
         {/* Error, empty and content are mutually exclusive: a failed fetch
             must not also render an empty grid/day panel. */}
         {error ? (
@@ -240,7 +325,9 @@ const EventCalendarPage = () => {
           <>
             {!isLoading && events.length === 0 && (
               <p className="mb-4 rounded border border-slate-200 bg-white p-4 text-sm text-slate-600">
-                No events scheduled this month. Try another month or{' '}
+                {hasFilters
+                  ? 'No events match these filters this month. Clear filters or try another month, or '
+                  : 'No events scheduled this month. Try another month or '}{' '}
                 <Link to="/events" className="font-medium text-indigo-600 underline">
                   browse all events
                 </Link>
@@ -248,7 +335,21 @@ const EventCalendarPage = () => {
               </p>
             )}
 
-            <div style={{ marginBottom: '24px' }}>
+            <div className="mb-6 flex flex-col gap-6 lg:flex-row lg:items-start">
+              <div className="shrink-0 lg:w-72">
+                <FilterSidebar
+                  showDateRange={false}
+                  availableCategories={categories}
+                  currentFilters={{
+                    category: category || undefined,
+                    location: locationFilter || undefined,
+                    minPrice: minPriceParam ? Number(minPriceParam) : undefined,
+                    maxPrice: maxPriceParam ? Number(maxPriceParam) : undefined,
+                  }}
+                  onChange={handleFiltersChange}
+                />
+              </div>
+              <div className="min-w-0 flex-1">
               <CalendarGrid
                 events={gridEvents}
                 isLoading={isLoading}
@@ -258,7 +359,9 @@ const EventCalendarPage = () => {
                 onSelectEvent={handleSelectEvent}
                 view={view}
                 onViewChange={handleViewChange}
+                filters={{ category, location: locationFilter, minPrice: minPriceParam, maxPrice: maxPriceParam }}
               />
+              </div>
             </div>
 
             {selectedDate && (

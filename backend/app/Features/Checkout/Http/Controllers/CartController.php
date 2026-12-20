@@ -68,6 +68,14 @@ class CartController extends Controller
         return response()->json([
             'valid' => $result['valid'],
             'items' => $result['lines'],
+            // PRD step 147 shape: explicit errors array (per-line
+            // valid/reason above remains the canonical detail).
+            'errors' => collect($result['errors'])
+                ->map(fn ($reason, $tierId) => [
+                    'ticket_tier_id' => (int) $tierId,
+                    'reason' => $reason,
+                    'message' => $reason,
+                ])->values(),
             'total' => $result['total'],
             'currency' => $result['currency'],
             'event_id' => $result['event_id'],

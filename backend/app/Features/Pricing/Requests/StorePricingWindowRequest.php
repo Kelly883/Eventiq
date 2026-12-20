@@ -7,9 +7,34 @@ use Illuminate\Validation\Rule;
 
 class StorePricingWindowRequest extends FormRequest
 {
+
+    /**
+     * Ownership is checked before validation runs, so a non-owner cannot
+     * probe tier/event existence through 422-vs-403 differences. Mirrors
+     * PricingWindowController::authorizeEventOwner (admin bypass,
+     * organizer role/profile + event ownership).
+     */
     public function authorize(): bool
     {
-        return true;
+        $user = $this->user();
+        if (! $user) {
+            return false;
+        }
+        if ($user->hasRole('admin') || $user->hasRole('super-admin')) {
+            return true;
+        }
+        $isOrganizer = $user->hasRole('organizer')
+            || (string) $user->getAttribute('role') === 'organizer'
+            || (bool) $user->organizer?->id;
+        if (! $isOrganizer) {
+            return false;
+        }
+        $eventId = $this->route('eventId') ?? $this->route('event_id') ?? $this->route('event');
+
+        return \App\Support\IdGuard::isBigintId($eventId)
+            && \App\Models\Event::where('id', $eventId)
+                ->whereHas('organizer', fn ($q) => $q->where('user_id', $user->id))
+                ->exists();
     }
 
 
@@ -56,9 +81,10 @@ class StorePricingWindowRequest extends FormRequest
             'start_date_time' => ['required', 'date', 'after_or_equal:now'],
             'end_date_time' => ['required', 'date', 'after:start_date_time'],
             'price' => ['required', 'numeric', 'decimal:0,2', 'gt:0', 'max:99999999.99'],
-            'quantity_limit' => ['nullable', 'integer', 'min:1'],
-            'is_active' => ['nullable', 'boolean'],
-            'priority' => ['nullable', 'integer', 'min:0'],
+            'quantity_limit' => ['nullable', 'integer', 'min:1', 'max:1000000000'],
+            // Not nullable: columns are NOT NULL, an explicit null must 422, not 500.
+            'is_active' => ['sometimes', 'boolean'],
+            'priority' => ['sometimes', 'integer', 'min:0'],
         ];
 
         return $rules;

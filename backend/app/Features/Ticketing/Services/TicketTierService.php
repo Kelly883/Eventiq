@@ -118,6 +118,49 @@ class TicketTierService
                     }
                     $oldValues = $tier->toArray();
                     $payload = $this->mapTierDataForUpdate($tierData, $eventId, $index, $tier);
+                    // Cross-field invariants on the MERGED tier: a
+                    // partial PATCH (e.g. early_bird_price alone)
+                    // must not invert against stored values the
+                    // request never sent. Request validation only
+                    // sees fields present in the payload.
+                    $merged = array_merge($tier->only([
+                        'price', 'early_bird_price', 'early_bird_end_date',
+                        'sales_start_date', 'sales_end_date',
+                        'min_purchase', 'max_purchase',
+                    ]), array_intersect_key($payload, array_flip([
+                        'price', 'early_bird_price', 'early_bird_end_date',
+                        'sales_start_date', 'sales_end_date',
+                        'min_purchase', 'max_purchase',
+                    ])));
+                    if ($merged['early_bird_price'] !== null && $merged['price'] !== null
+                        && (float) $merged['early_bird_price'] >= (float) $merged['price']) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            "ticketTiers.{$index}.early_bird_price" => ['Early bird price must be less than regular price.'],
+                        ]);
+                    }
+                    if ($merged['early_bird_price'] !== null && empty($merged['early_bird_end_date'])) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            "ticketTiers.{$index}.early_bird_end_date" => ['The early bird end date field is required when early bird price is present.'],
+                        ]);
+                    }
+                    if (! empty($merged['sales_start_date']) && ! empty($merged['sales_end_date'])
+                        && \Carbon\Carbon::parse($merged['sales_end_date'])->lte(\Carbon\Carbon::parse($merged['sales_start_date']))) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            "ticketTiers.{$index}.sales_end_date" => ['Sales end date must be after sales start date.'],
+                        ]);
+                    }
+                    if (! empty($merged['early_bird_end_date']) && ! empty($merged['sales_end_date'])
+                        && \Carbon\Carbon::parse($merged['early_bird_end_date'])->gte(\Carbon\Carbon::parse($merged['sales_end_date']))) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            "ticketTiers.{$index}.early_bird_end_date" => ['Early bird end date must be before sales end date.'],
+                        ]);
+                    }
+                    if ($merged['min_purchase'] !== null && $merged['max_purchase'] !== null
+                        && (int) $merged['max_purchase'] < (int) $merged['min_purchase']) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            "ticketTiers.{$index}.max_purchase" => ['Max purchase must be at least min purchase.'],
+                        ]);
+                    }
                     if ($tier->trashed()) {
                         // Reactivate and rename in one UPDATE: restoring
                         // first under the old name can collide with an

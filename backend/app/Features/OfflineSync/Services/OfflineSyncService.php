@@ -55,7 +55,14 @@ class OfflineSyncService
             return ['device' => null, 'error' => $this->error(400, 'X-Device-Secret header is required.')];
         }
 
-        $device = PushNotificationDevice::where('token_hash', hash('sha256', strtolower($deviceToken)))
+        // Registration hashes the token as supplied; hex device
+        // tokens are case-insensitive, so match either spelling or
+        // an uppercase-registered device could never sync.
+        $device = PushNotificationDevice::whereIn('token_hash', [
+                hash('sha256', $deviceToken),
+                hash('sha256', strtolower($deviceToken)),
+                hash('sha256', strtoupper($deviceToken)),
+            ])
             ->where('user_id', $request->user()->id)
             ->first();
 
@@ -136,6 +143,13 @@ class OfflineSyncService
                     'events' => OfflineEventResource::collection($events)->toArray($request),
                     'tiers' => OfflineTierResource::collection($tiers)->toArray($request),
                     'tickets' => OfflineTicketResource::collection($tickets)->toArray($request),
+                    // PRD step 159 grouped view (additive; flat
+                    // normalized tickets[] remains canonical).
+                    'ticketsByEvent' => $tickets->groupBy('event_id')
+                        ->map(fn ($group, $eventId) => [
+                            'eventId' => is_numeric($eventId) ? (int) $eventId : $eventId,
+                            'ticketIds' => $group->pluck('id')->map(fn ($id) => (string) $id)->values()->all(),
+                        ])->values()->all(),
                     'deletedTicketIds' => $deletedTicketIds,
                     'hasMore' => $hasMore,
                     'nextCursor' => $nextCursor,

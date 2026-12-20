@@ -1,8 +1,14 @@
-export type EventStatus = 'draft' | 'published' | 'archived';
+/**
+ * API status: EventResource maps published->live, archived->past;
+ * raw_status keeps the DB value. cancelled/flagged pass through.
+ */
+export type EventStatus =
+  | 'draft' | 'published' | 'archived'
+  | 'live' | 'past' | 'cancelled' | 'flagged';
 
 export interface Organizer {
   readonly id: number;
-  readonly user_id: number;
+  readonly user_id: string;
   readonly userId: string;
   readonly displayName: string;
   readonly bio: string | null;
@@ -12,30 +18,39 @@ export interface Organizer {
   readonly website: string | null;
   readonly socialLinks: Record<string, string | null> | null;
   readonly brandingColors: {
-    readonly primary: string;
-    readonly secondary: string;
+    readonly primaryColor?: string | null;
+    readonly accentColor?: string | null;
+    // Legacy keys on older rows.
+    readonly primary?: string;
+    readonly secondary?: string;
   } | null;
   readonly timezone: string | null;
   readonly currency: string | null;
   readonly country: string | null;
   readonly verificationStatus: string | null;
   readonly paymentDefault: string | null;
-  readonly commissionRate: number | null;
+  readonly commissionRate: number | string | null;
   readonly isPublic: boolean;
   readonly emailPublic: boolean;
   readonly phonePublic: boolean;
   readonly hideSocialLinks: boolean;
   readonly hideBrandingColors: boolean;
   readonly notificationPreferences: {
-    readonly emailNotifications: boolean;
-    readonly smsNotifications: boolean;
-    readonly pushNotifications: boolean;
-    readonly marketingEmails: boolean;
+    readonly ticketSales?: boolean;
+    readonly eventReminders?: boolean;
+    readonly platformUpdates?: boolean;
+    // Legacy keys on older rows.
+    readonly emailNotifications?: boolean;
+    readonly smsNotifications?: boolean;
+    readonly pushNotifications?: boolean;
+    readonly marketingEmails?: boolean;
   } | null;
   readonly totalEventsCreated: number;
   readonly totalTicketsSold: number;
-  readonly createdAt: string;
-  readonly updatedAt: string;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+  readonly createdAt?: string;
+  readonly updatedAt?: string;
   readonly deletedAt: string | null;
 }
 
@@ -44,13 +59,13 @@ export interface TicketTier {
   readonly event_id: number;
   readonly name: string;
   readonly description: string | null;
-  readonly price: number;
+  readonly price: number | string;
   readonly min_purchase: number;
   readonly max_purchase: number | null;
   readonly early_bird_price: number | null;
   readonly early_bird_end_date: string | null;
   readonly is_active: boolean;
-  readonly quantity: number;
+  readonly quantity: number | null;
   readonly sales_start_date: string | null;
   readonly sales_end_date: string | null;
   readonly benefits_description: string | null;
@@ -62,8 +77,8 @@ export interface TicketTier {
   readonly voucher_code: string | null;
   readonly sales_channel: string | null;
   readonly published_at: string | null;
-  readonly created_by: number | null;
-  readonly updated_by: number | null;
+  readonly created_by: string | null;
+  readonly updated_by: string | null;
   readonly sold_count: number;
   readonly is_visible: boolean;
   readonly is_sold_out: boolean;
@@ -80,7 +95,7 @@ export interface PricingWindow {
   readonly window_name: string;
   readonly start_date_time: string;
   readonly end_date_time: string;
-  readonly price: number;
+  readonly price: number | string;
   readonly quantity_limit: number | null;
   readonly quantity_sold: number;
   readonly is_active: boolean;
@@ -112,24 +127,27 @@ export interface AnalyticsEventsMetrics {
 
 export interface Event {
   readonly id: number;
-  readonly user_id: number | null;
+  readonly user_id: string | null;
   readonly organizer_id: number;
   readonly title: string;
   readonly description: string;
   readonly banner_image_url: string | null;
   readonly start_datetime: string;
   readonly end_datetime: string;
-  readonly venue_name: string;
+  readonly venue_name: string | null;
   readonly venue_address: string | null;
   readonly latitude: number | null;
   readonly longitude: number | null;
-  readonly capacity: number;
+  readonly capacity: number | null;
   readonly status: EventStatus;
   readonly category: string | null;
   readonly deleted_at: string | null;
-  readonly ticket_tiers: TicketTier[];
-  readonly organizer: Organizer;
-  readonly analyticsMetrics: AnalyticsEventsMetrics | null;
+  // whenLoaded() relations: absent unless the endpoint loaded them.
+  readonly ticket_tiers?: TicketTier[];
+  readonly organizer?: Organizer;
+  readonly analyticsMetrics?: AnalyticsEventsMetrics | null;
+  readonly raw_status?: string;
+  readonly is_public?: boolean;
   readonly created_at: string;
   readonly updated_at: string;
   readonly rating?: number | null;
@@ -175,7 +193,7 @@ export interface PublicOrganizerSummary {
 export interface PublicTicketTier {
   readonly id: number;
   readonly name: string;
-  readonly price: number;
+  readonly price: number | string;
   readonly currency?: string | null;
   readonly quantity?: number | null;
   readonly sold_count?: number | null;
@@ -243,13 +261,15 @@ export interface SearchSuggestion {
   readonly category?: string | null;
   readonly start_datetime?: string | null;
   readonly banner_image_url?: string | null;
+  readonly organizer?: { id?: number; name?: string | null } | null;
+  readonly organizer_name?: string | null;
 }
 
 /** Pricing info from GET /events/public/{event}/pricing (or /events/{id}/pricing). */
 export interface PricingWindowSummary {
   readonly window_id?: string | number;
   readonly window_name?: string | null;
-  readonly price: number;
+  readonly price: number | string;
   readonly start_date_time?: string | null;
   readonly end_date_time?: string | null;
   readonly available_quantity?: number | null;
@@ -306,6 +326,19 @@ export interface SharedTicketTier {
   readonly is_sold_out?: boolean | null;
   readonly is_available?: boolean | null;
   readonly status?: string | null;
+  readonly early_bird_price?: number | string | null;
+  readonly early_bird_end_date?: string | null;
+  readonly is_early_bird_active?: boolean | null;
+  readonly benefits_description?: string | null;
+  readonly description?: string | null;
+  readonly tier_image_url?: string | null;
+  readonly sales_start_date?: string | null;
+  readonly sales_end_date?: string | null;
+  readonly max_per_customer?: number | null;
+  readonly remaining?: number | null;
+  readonly sold_out?: boolean | null;
+  readonly min_purchase?: number | null;
+  readonly max_purchase?: number | null;
 }
 
 export interface PricingWindowData {

@@ -131,7 +131,7 @@ describe('AdminRefundDashboardPage search / detail / filter validation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'View' }));
     expect(await screen.findByText(/Charged twice/)).toBeInTheDocument();
-    expect(screen.getByText(/amina@example.com/)).toBeInTheDocument();
+    expect(screen.getAllByText(/amina@example.com/).length).toBeGreaterThanOrEqual(2); // table buyer-email column + detail
     expect(mockedApi.get).toHaveBeenCalledWith('/admin/refunds/r-7');
   });
 

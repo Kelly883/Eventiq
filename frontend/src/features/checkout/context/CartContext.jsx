@@ -9,6 +9,7 @@ const CartContext = createContext({
   loading: false,
   addToCart: (item) => {},
   removeFromCart: (id) => {},
+  updateQuantity: (item, quantity) => {},
   clearCart: () => {},
   syncCart: () => {},
   loadCartFromServer: () => {},
@@ -174,6 +175,30 @@ export const CartProvider = ({ children }) => {
     [applyCart],
   );
 
+  const updateQuantity = useCallback(
+    async (idOrItem, quantity) => {
+      const next = Math.max(1, Math.min(99, Math.floor(Number(quantity) || 1)));
+      const matches = (item) => {
+        if (idOrItem && typeof idOrItem === 'object') {
+          if (idOrItem.id != null && item.id != null) return item.id === idOrItem.id;
+          return (
+            String(item.event_id ?? item.eventId ?? '') ===
+              String(idOrItem.event_id ?? idOrItem.eventId ?? '') &&
+            String(item.ticket_tier_id ?? item.ticketTierId ?? '') ===
+              String(idOrItem.ticket_tier_id ?? idOrItem.ticketTierId ?? '')
+          );
+        }
+        return item.id === idOrItem;
+      };
+      applyCart(
+        cartRef.current.map((item) =>
+          matches(item) ? { ...item, quantity: next } : item,
+        ),
+      );
+    },
+    [applyCart],
+  );
+
   const clearCart = useCallback(async () => {
     // A completed purchase ends the checkout attempt: the next cart
     // must mint a fresh idempotency key.
@@ -183,7 +208,7 @@ export const CartProvider = ({ children }) => {
 
   return (
     <CartContext.Provider
-      value={{ cart, loading, addToCart, removeFromCart, clearCart, syncCart, loadCartFromServer }}
+      value={{ cart, loading, addToCart, removeFromCart, updateQuantity, clearCart, syncCart, loadCartFromServer }}
     >
       {children}
     </CartContext.Provider>

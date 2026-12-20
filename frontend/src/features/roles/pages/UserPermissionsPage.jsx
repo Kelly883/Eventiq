@@ -3,6 +3,7 @@ import { useLocation, Link } from 'react-router-dom';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { api, showToast } from '../../../lib/api';
 import { getUserRoles } from '../../../lib/authRoles';
+import { roleService } from '../services/roleService';
 
 const ACCESS_OPTIONS = [
   { value: 'admin-access', label: 'Admin access' },
@@ -33,6 +34,33 @@ const UserPermissionsPage = () => {
 
   const userRoles = getUserRoles(user);
   const isAdmin = userRoles.includes('admin');
+
+  // Step 191: effective permissions + own requests from the API
+  // (roles in the auth payload alone don't show permission grants).
+  const [myPerms, setMyPerms] = useState(null);
+  const [myRequests, setMyRequests] = useState(null);
+  const [permsError, setPermsError] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([roleService.myPermissions(), roleService.myPermissionRequests()])
+      .then(([perms, requests]) => {
+        if (cancelled) return;
+        setMyPerms(perms);
+        setMyRequests(requests);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setPermsError(err?.response?.data?.message || 'Could not load your permissions.');
+        }
+      });
+    return () => { cancelled = true; };
+  }, [requestStatus]);
+
+  const permGroups = {};
+  (myPerms?.permissions ?? []).forEach((perm) => {
+    const group = perm.group || 'general';
+    permGroups[group] = [...(permGroups[group] ?? []), perm];
+  });
 
   const handleAccessRequest = async (e) => {
     e.preventDefault();
@@ -120,6 +148,78 @@ const UserPermissionsPage = () => {
                 ? 'You have no roles assigned. Contact an administrator to request access.'
                 : `You have the ${userRoles[0]} role. Contact an administrator to request elevated permissions if needed.`}
           </p>
+        </div>
+
+        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm mb-6">
+          <h2 className="text-lg font-bold text-slate-800 mb-1">Granted permissions</h2>
+          {permsError ? (
+            <p role="alert" className="text-sm text-red-600">{permsError}</p>
+          ) : myPerms === null ? (
+            <p className="text-sm text-slate-500" role="status">Loading your permissions…</p>
+          ) : myPerms.permissionCount === 0 ? (
+            <p className="text-sm text-slate-500">
+              You have no permissions yet. Your role may still let you use the platform;
+              request elevated access below if you need more.
+            </p>
+          ) : (
+            <>
+              <p className="text-sm text-slate-500 mb-4">
+                {myPerms.permissionCount} granted permission{myPerms.permissionCount === 1 ? '' : 's'}
+                {' '}(direct grants and via your role).
+              </p>
+              {Object.entries(permGroups).map(([group, perms]) => (
+                <div key={group} className="mb-4">
+                  <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500 mb-2">
+                    {group}
+                  </h3>
+                  <ul className="space-y-1">
+                    {perms.map((perm) => (
+                      <li key={perm.id} className="flex items-center gap-2 text-sm text-slate-700">
+                        <span aria-hidden="true" className="text-emerald-600 font-bold">✓</span>
+                        <span className="font-medium">{perm.name}</span>
+                        {perm.description && <span className="text-slate-400">— {perm.description}</span>}
+                        <span className="text-xs text-slate-400">({perm.source})</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </>
+          )}
+          {isAdmin && (
+            <Link to="/admin/roles" className="text-sm font-semibold text-indigo-600 hover:text-indigo-800">
+              Manage other users' permissions →
+            </Link>
+          )}
+        </div>
+
+        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm mb-6">
+          <h2 className="text-lg font-bold text-slate-800 mb-3">Your access requests</h2>
+          {myRequests === null && !permsError ? (
+            <p className="text-sm text-slate-500" role="status">Loading your requests…</p>
+          ) : (myRequests ?? []).length === 0 ? (
+            <p className="text-sm text-slate-500">You have not requested elevated access.</p>
+          ) : (
+            <ul className="space-y-2">
+              {myRequests.map((req) => (
+                <li key={req.id} className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+                  <span className="font-medium">{req.permission?.name ?? 'access'}</span>
+                  <span className={`px-2 py-0.5 rounded text-xs font-semibold ${
+                    req.status === 'approved' ? 'bg-emerald-100 text-emerald-800'
+                      : req.status === 'denied' ? 'bg-red-100 text-red-800'
+                        : 'bg-amber-100 text-amber-800'}`}>
+                    {req.status}
+                  </span>
+                  {req.createdAt && (
+                    <span className="text-slate-400">
+                      {new Date(req.createdAt).toLocaleDateString()}
+                    </span>
+                  )}
+                  {req.approvalReason && <span className="text-slate-500">— {req.approvalReason}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
 
         {!isAdmin && (

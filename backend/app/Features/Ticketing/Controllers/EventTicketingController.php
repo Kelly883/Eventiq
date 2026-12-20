@@ -60,10 +60,23 @@ class EventTicketingController extends Controller
 
         $idempotencyKey = $request->header('Idempotency-Key');
         $idempotencyCacheKey = null;
+        $idempotencyLock = null;
+        $payloadHash = hash('sha256', json_encode($tiers));
         if ($idempotencyKey) {
             $idempotencyCacheKey = 'event:ticketing:update:' . $user->id . ':' . $event->id . ':' . sha1($idempotencyKey);
             if ($cached = Cache::get($idempotencyCacheKey)) {
-                return response()->json($cached, 200);
+                return $this->idempotentReplay($cached, $payloadHash);
+            }
+            // Serialize concurrent duplicates (same key): the loser
+            // waits, then replays instead of syncing a second time.
+            $idempotencyLock = Cache::lock($idempotencyCacheKey . ':lock', 30);
+            if (! $idempotencyLock->block(10)) {
+                return response()->json(['message' => 'Duplicate request in progress. Please retry.'], 409);
+            }
+            if ($cached = Cache::get($idempotencyCacheKey)) {
+                $idempotencyLock->release();
+
+                return $this->idempotentReplay($cached, $payloadHash);
             }
         }
 
@@ -78,7 +91,7 @@ class EventTicketingController extends Controller
             $event->setRelation('ticketTiers', $updatedTiers);
 
             $createdTiers = collect($updatedTiers)->filter(fn ($t) => $t->wasRecentlyCreated)->count();
-            $deletedTiers = collect($tiers)->filter(fn ($t) => empty($t['id']))->count();
+            $deletedTiers = 0; // exact count is in per-tier audit entries
 
             AuditLogger::forEvent(
                 action: 'ticket_tier.updated',
@@ -106,16 +119,39 @@ class EventTicketingController extends Controller
 
             if ($idempotencyCacheKey) {
                 try {
-                    Cache::put($idempotencyCacheKey, $response->getData(true), 86400);
+                    Cache::put($idempotencyCacheKey, [
+                        '_payload_hash' => $payloadHash,
+                        'response' => $response->getData(true),
+                    ], 86400);
                 } catch (\Throwable $e) {}
             }
+            $idempotencyLock?->release();
 
             return $response;
         } catch (\Illuminate\Validation\ValidationException $e) {
+            $idempotencyLock?->release();
             throw $e;
         } catch (\Throwable $e) {
+            $idempotencyLock?->release();
             Log::error('Ticket tier sync failed', ['event_id' => $eventId, 'error' => $e->getMessage(), 'trace' => $e->getTraceAsString()]);
-            return response()->json(['message' => 'Failed to update ticket tiers', 'error' => $e->getMessage()], 500);
+
+            return response()->json(['message' => 'Failed to update ticket tiers'], 500);
         }
+    }
+
+    private function idempotentReplay(array $cached, string $payloadHash)
+    {
+        // Legacy entries stored the bare response; new entries bind
+        // the key to one payload — reuse with a different payload
+        // is a conflict, never a stale success.
+        if (isset($cached['_payload_hash'])) {
+            if (! hash_equals($cached['_payload_hash'], $payloadHash)) {
+                return response()->json(['message' => 'Idempotency-Key already used with a different payload.'], 409);
+            }
+
+            return response()->json($cached['response'], 200);
+        }
+
+        return response()->json($cached, 200);
     }
 }

@@ -74,7 +74,18 @@ export interface RefundRequest {
   readonly appeals?: RefundAppeal[];
   readonly ticket?: {
     readonly id: string;
+    readonly status: string | null;
     readonly event: { readonly id: number; readonly title: string } | null;
+  } | null;
+  readonly user?: {
+    readonly id: string;
+    readonly name: string;
+    readonly email: string;
+  } | null;
+  readonly event?: {
+    readonly id: number;
+    readonly title: string;
+    readonly startDatetime: string | null;
   } | null;
   readonly createdAt: string | null;
   readonly updatedAt: string | null;

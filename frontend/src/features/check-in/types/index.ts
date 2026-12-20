@@ -35,11 +35,11 @@ export interface FraudEvent {
 
 export interface AuditLog {
   readonly id: string;
-  readonly eventId: string;
-  readonly userId: string;
+  readonly eventId: string | null;
+  readonly userId: string | null;
   readonly action: string;
   readonly ticketId: string | null;
-  readonly details: Record<string, unknown>;
+  readonly details: Record<string, unknown> | null;
   readonly createdAt: string;
 }
 
@@ -47,8 +47,8 @@ export interface CheckInResult {
   readonly ticketId: string;
   readonly status: 'success' | 'error' | 'warning';
   readonly message: string;
-  readonly previousCheckInAt?: string;
-  readonly riskLevel: string;
+  readonly previousCheckInAt?: string | null;
+  readonly riskLevel?: string | null;
 }
 
 export interface SearchResult {
@@ -73,11 +73,13 @@ export function formatCheckInTime(timestamp: string | null): string {
   }
 
   const date = new Date(timestamp);
-  return date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? 'Not checked in' : date.toLocaleString();
 }
 
 export function getRiskLevelColor(riskLevel: string): string {
   switch (riskLevel) {
+    case 'critical':
+      return 'text-red-700';
     case 'high':
       return 'text-red-600';
     case 'medium':

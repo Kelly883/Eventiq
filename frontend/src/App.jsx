@@ -518,8 +518,10 @@ function App() {
                <Route path="account" element={<AccountSettingsPage />} />
                <Route path="notifications" element={<NotificationPreferencesPage />} />
                <Route path="permissions" element={<UserPermissionsPage />} />
-               {/* Legacy alias: delivery preferences are notification preferences now */}
-               <Route path="delivery-preferences" element={<Navigate to="/settings/notifications" replace />} />
+               {/* Delivery preferences render the unified email+push page in
+                   place (PRD 122/127): the deep link keeps its URL and the
+                   Settings nav active state instead of redirecting away. */}
+               <Route path="delivery-preferences" element={<NotificationPreferencesPage />} />
                <Route path="accessibility" element={<AccessibilitySettingsPage />} />
                <Route path="language" element={<LanguagePreferencePage />} />
                <Route path="device-localization" element={<DeviceLocalizationSyncPage />} />
@@ -558,6 +560,7 @@ function App() {
               <Route index element={<OrganizerEventOverviewPage />} />
               <Route path="edit" element={<EventEditPage />} />
               <Route path="inventory" element={<TicketInventoryDashboardPage />} />
+              <Route path="inventory/adjust" element={<TicketInventoryDashboardPage initialAdjustOpen />} />
               <Route path="ticketing" element={<TicketTierManagementPage />} />
               <Route path="ticketing/tier/:tierId/edit" element={<TicketTierManagementPage />} />
               <Route path="pricing" element={<EventPricingConfigPage />}>
@@ -580,8 +583,8 @@ function App() {
             <Route path="/favorites" element={<ProtectedRoute><AttendeeLayout><FavoritesPage /></AttendeeLayout></ProtectedRoute>} />
             <Route path="/venue/events" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><VenueStaffEventsPage /></ProtectedRoute>} />
             <Route path="/venue/dashboard" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><VenueStaffDashboardPage /></ProtectedRoute>} />
-            <Route path="/venue/check-in" element={<Navigate to="/check-in" replace />} />
-            <Route path="/venue/check-in/:eventId" element={<VenueCheckInRedirect />} />
+            <Route path="/venue/check-in" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><VenueCheckInRedirect /></ProtectedRoute>} />
+            <Route path="/venue/check-in/:eventId" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><VenueCheckInRedirect /></ProtectedRoute>} />
             <Route path="/check-in" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><CheckInDashboardPage /></ProtectedRoute>} />
             <Route path="/check-in/search" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><CheckInSearchPage /></ProtectedRoute>} />
             <Route path="/check-in/stats" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><CheckInStatsPage /></ProtectedRoute>} />

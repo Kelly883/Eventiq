@@ -1,0 +1,20 @@
+import { useQuery } from '@tanstack/react-query';
+import { analyticsKeys } from '../../../lib/queryKeys';
+import { ANALYTICS_STALE_TIME_MS } from '../constants/analytics';
+import { analyticsService } from '../services/analyticsService';
+import type { SalesVelocityInterval } from '../types';
+import type { AnalyticsRangeParams } from '../utils/analyticsParams';
+
+export function useSalesVelocity(
+  eventId: string | undefined,
+  params: AnalyticsRangeParams,
+  interval: SalesVelocityInterval = 'daily',
+) {
+  return useQuery({
+    queryKey: analyticsKeys.velocity({ eventId, ...params, interval }),
+    queryFn: () => analyticsService.getSalesVelocity(eventId as string, params, interval),
+    enabled: Boolean(eventId),
+    retry: false,
+    staleTime: ANALYTICS_STALE_TIME_MS,
+  });
+}

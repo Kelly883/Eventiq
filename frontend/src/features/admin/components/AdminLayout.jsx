@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation, Link, useNavigate } from 'react-router-do
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { isAdminUser } from '../../../lib/authRoles';
 import NotificationBell from '../../notifications/components/NotificationBell';
+import { AdminHeader } from './common/AdminHeader';
 
 const adminNavItems = [
   { to: '/admin', label: 'Dashboard', icon: '📊', description: 'Platform overview & delivery status', group: 'management' },
@@ -47,36 +48,12 @@ const adminNavItems = [
 const AdminLayout = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, sessionExpired } = useAuthContext();
+  const { user, sessionExpired, logout } = useAuthContext();
 
   const isAdmin = isAdminUser(user);
 
-  if (!isAdmin) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-8 shadow-sm text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-amber-50 border border-amber-100 text-2xl">🔒</div>
-          <h2 className="text-xl font-bold text-slate-900">Not Authorized</h2>
-          <p className="mt-2 text-sm text-slate-500">You don't have permission to access the admin panel.</p>
-          <div className="mt-6 flex justify-center gap-3">
-            <a href="/" className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700">← Back to Home</a>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const activeItem = adminNavItems
-    .filter((item) => item.to === location.pathname || location.pathname.startsWith(item.to + '/'))
-    .sort((a, b) => b.to.length - a.to.length)[0];
-
-  // ── Settings section: always rendered inside AdminLayout, which itself sits
-  // behind <ProtectedRoute requiredRole="admin">. Every visitor here is an admin,
-  // so the sub-items are always visible — there's no further role gate.
-  const managementItems = adminNavItems.filter(item => item.group === 'management');
-  const complianceItems = adminNavItems.filter(item => item.group === 'compliance');
-  const settingsItems = adminNavItems.filter(item => item.group === 'settings');
-
+  // Hooks run unconditionally, before the non-admin early return below:
+  // a mid-session role flip must not change the hook count.
   // ── Session-expiry guard ──
   // The axios interceptor dispatches 'session-expired' when a 401 survives the
   // CSRF refresh attempt. The AuthContext clears the local user, but the
@@ -113,6 +90,33 @@ const AdminLayout = () => {
     window.addEventListener('role-change', handleRoleChange);
     return () => window.removeEventListener('role-change', handleRoleChange);
   }, [user, navigate, location]);
+
+
+  if (!isAdmin) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-8 shadow-sm text-center">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-amber-50 border border-amber-100 text-2xl">🔒</div>
+          <h2 className="text-xl font-bold text-slate-900">Not Authorized</h2>
+          <p className="mt-2 text-sm text-slate-500">You don't have permission to access the admin panel.</p>
+          <div className="mt-6 flex justify-center gap-3">
+            <a href="/" className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700">← Back to Home</a>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const activeItem = adminNavItems
+    .filter((item) => item.to === location.pathname || location.pathname.startsWith(item.to + '/'))
+    .sort((a, b) => b.to.length - a.to.length)[0];
+
+  // ── Settings section: always rendered inside AdminLayout, which itself sits
+  // behind <ProtectedRoute requiredRole="admin">. Every visitor here is an admin,
+  // so the sub-items are always visible — there's no further role gate.
+  const managementItems = adminNavItems.filter(item => item.group === 'management');
+  const complianceItems = adminNavItems.filter(item => item.group === 'compliance');
+  const settingsItems = adminNavItems.filter(item => item.group === 'settings');
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -151,6 +155,16 @@ const AdminLayout = () => {
           )}
         </nav>
 
+        <div className="mb-4">
+          <AdminHeader
+            user={user}
+            onLogout={logout ? async () => { await logout(); navigate('/login'); } : undefined}
+            onSearch={(q) => { if (q) navigate(`/admin/users?search=${encodeURIComponent(q)}`); }}
+            onDateRangeChange={(start, end) => {
+              if (start && end && end >= start) navigate(`/admin?start=${start}&end=${end}`);
+            }}
+          />
+        </div>
         <div className="mb-8 flex items-start justify-between gap-4">
           <div>
           <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">

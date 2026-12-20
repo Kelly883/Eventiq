@@ -128,3 +128,15 @@ export function formatEventDate(dateString: string): string {
     year: 'numeric',
   });
 }
+
+/** Day/range endpoints return the same envelope as the calendar endpoint. */
+export type DayDetailResponse = CalendarResponse;
+export type RangeResponse = CalendarResponse;
+
+export function getAvailabilityStatus(event: CalendarApiEvent): CalendarAvailabilityStatus {
+  return event.availability_status;
+}
+
+export function isEventAvailable(event: CalendarApiEvent): boolean {
+  return event.availability_status === 'available' || event.availability_status === 'low_stock';
+}

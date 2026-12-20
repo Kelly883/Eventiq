@@ -60,8 +60,8 @@ describe('EventDetailWidget', () => {
     expect(screen.getByText('100/200')).toBeInTheDocument()
     expect(screen.getByText('100/300')).toBeInTheDocument()
     // Tier revenue = price * sold
-    expect(screen.getByText('₦500,000')).toBeInTheDocument()
-    expect(screen.getByText('₦800,000')).toBeInTheDocument()
+    expect(screen.getByText(/≈ ₦500,000 gross/)).toBeInTheDocument()
+    expect(screen.getByText(/≈ ₦800,000 gross/)).toBeInTheDocument()
 
     // Pricing timeline prices
     expect(screen.getByText('₦5,000')).toBeInTheDocument()

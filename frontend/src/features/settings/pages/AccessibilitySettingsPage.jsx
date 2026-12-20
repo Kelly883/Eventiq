@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { api, showToast } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
 import { applyAccessibilityPreferences } from '../../../lib/userPreferences';
+import AccessibilityPreview from '../../accessibility-localization/components/AccessibilityPreview';
 
 const DEFAULTS = {
   fontSize: 16,
@@ -415,6 +416,7 @@ const AccessibilitySettingsPage = () => {
           </div>
         </div>
       </div>
+      <AccessibilityPreview {...preferences} />
     </div>
   );
 };

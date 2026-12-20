@@ -24,6 +24,8 @@ class FraudEndpointsTest extends TestCase
     {
         parent::setUp();
         RateLimiter::for('discovery', fn () => \Illuminate\Cache\RateLimiting\Limit::perMinute(9999));
+        RateLimiter::for('fraud-check', fn () => \Illuminate\Cache\RateLimiting\Limit::perMinute(9999));
+        RateLimiter::for('fraud-admin', fn () => \Illuminate\Cache\RateLimiting\Limit::perMinute(9999));
         RateLimiter::for('webhooks', fn () => \Illuminate\Cache\RateLimiting\Limit::perMinute(9999));
     }
 
@@ -400,11 +402,12 @@ class FraudEndpointsTest extends TestCase
 
     public function test_fraud_endpoints_are_rate_limited(): void
     {
-        RateLimiter::for('discovery', fn () => \Illuminate\Cache\RateLimiting\Limit::perMinute(30)->by('127.0.0.1'));
+        // PRD step 148: 20/min per user.
+        RateLimiter::for('fraud-check', fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(20)->by($request->user()?->id ?: $request->ip()));
 
         $admin = $this->makeUser('admin');
 
-        for ($i = 0; $i < 30; $i++) {
+        for ($i = 0; $i < 20; $i++) {
             $this->actingAs($admin, 'sanctum')
                 ->postJson('/api/fraud/duplicate-tickets', [
                     'ticket_tier_id' => 1,

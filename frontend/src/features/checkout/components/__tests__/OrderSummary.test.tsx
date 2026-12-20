@@ -69,6 +69,7 @@ describe('OrderSummary', () => {
         total={0}
         currency="USD"
         error="Failed to load order summary"
+        onRetry={() => {}}
       />
     );
     

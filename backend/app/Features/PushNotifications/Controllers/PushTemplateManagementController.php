@@ -193,8 +193,8 @@ class PushTemplateManagementController extends Controller
         $validated = $request->validate([
             'user_id' => ['required', 'string', 'exists:users,id'],
             'template_id' => ['sometimes', 'nullable', 'string'],
-            'title' => ['sometimes', 'nullable', 'string', 'max:255'],
-            'body' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'title' => ['sometimes', 'nullable', 'string', 'max:65'],
+            'body' => ['sometimes', 'nullable', 'string', 'max:178'],
             'bypass_preferences' => ['sometimes', 'boolean'],
             'idempotency_key' => ['sometimes', 'nullable', 'string', 'max:128'],
             'variables' => ['sometimes', 'nullable', 'array'],

@@ -306,6 +306,10 @@ export function normalizeTicket(raw) {
     refundStatus,
     refundRequestId,
     orderId: t.order_id ?? t.orderId ?? null,
+    eventId: t.event_id ?? t.eventId ?? event.id ?? null,
+    deliveryStatus: t.delivery_status ?? t.deliveryStatus ?? null,
+    tierPrice: t.tier_price ?? t.tierPrice ?? null,
+    tierCurrency: t.tier_currency ?? t.tierCurrency ?? null,
   };
 }
 

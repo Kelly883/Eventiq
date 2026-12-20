@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
+import { QRCodeDisplay } from '../../delivery/components/QRCodeDisplay';
+import { DeliveryMethodCard } from '../../delivery/components/DeliveryMethodCard';
+import { DeliveryTimeline } from '../../delivery/components/DeliveryTimeline';
 import { useParams } from 'react-router-dom';
 import { api } from '../../../lib/api';
 import { normalizeTicket, formatEventDate } from '../../checkout/utils/checkoutFlow';
@@ -16,6 +18,7 @@ const channelState = (raw, key) => {
   if (!status || typeof status !== 'object') return null;
   return {
     sent: Boolean(status.sent ?? status.delivered),
+    raw: status.status ?? null,
     recipient: status.recipient ?? status.to ?? null,
     timestamp: status.timestamp ?? status.sent_at ?? status.delivered_at ?? null,
   };
@@ -263,13 +266,10 @@ const TicketStatusPage = () => {
                       </p>
                     </div>
                   ) : ticket.qrValue ? (
-                    <div
-                      className="bg-white p-3 rounded-2xl shadow-md border border-indigo-950 border-opacity-10 flex items-center justify-center"
-                      role="img"
-                      aria-label={`Ticket ${ticket.code || ticket.id} QR code`}
-                    >
+                    <div className="bg-white p-3 rounded-2xl shadow-md">
                       {/* qr_code_data verbatim — the only canonical QR payload. */}
-                      <QRCodeSVG value={ticket.qrValue} size={110} level="M" includeMargin />
+                      <QRCodeDisplay qrCodeData={ticket.qrValue} size={110} showDownload
+                        label={`Ticket ${ticket.code || ticket.id} QR code`} />
                     </div>
                   ) : (
                     <div className="text-sm text-indigo-100">
@@ -290,49 +290,26 @@ const TicketStatusPage = () => {
                   Delivery status as reported by the server. Re-send if a channel has not arrived.
                 </p>
 
-                <div className="space-y-5">
+                <div className="space-y-3">
                   {CHANNELS.map((channel) => {
                     const state = channelState(rawTicket, channel.key);
                     return (
-                      <div key={channel.key} className="flex items-start justify-between p-3 rounded-xl hover:bg-slate-50 transition duration-150">
-                        <div className="flex items-start gap-3">
-                          <div className="mt-1 p-2 bg-indigo-50 text-indigo-600 rounded-lg text-sm font-semibold">
-                            {channel.icon}
-                          </div>
-                          <div>
-                            <h4 className="text-sm font-semibold text-slate-800">{channel.label}</h4>
-                            {state?.recipient && (
-                              <p className="text-xs text-slate-500 truncate max-w-[150px]">{state.recipient}</p>
-                            )}
-                            {state?.timestamp && (
-                              <span className="text-[10px] text-slate-400 block mt-0.5">Receipt: {state.timestamp}</span>
-                            )}
-                            {!state && (
-                              <span className="text-[10px] text-slate-400 block mt-0.5">Status not reported</span>
-                            )}
-                          </div>
-                        </div>
-                        <div className="flex flex-col items-end gap-2">
-                          <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-bold ${
-                            state?.sent
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-amber-50 text-amber-700 border border-amber-200'
-                          }`}>
-                            {state ? (state.sent ? (channel.key === 'dashboard' ? 'Synced' : 'Dispatched') : 'Pending') : 'Unknown'}
-                          </span>
-                          <button
-                            id={`resend-${channel.key}-button`}
-                            disabled={resendingChannel !== null || !ticketRef}
-                            onClick={() => triggerRedelivery(channel.key)}
-                            className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 transition focus:outline-none disabled:opacity-50"
-                          >
-                            {resendingChannel === channel.key ? channel.busy : channel.action}
-                          </button>
-                        </div>
-                      </div>
+                      <DeliveryMethodCard
+                        key={channel.key}
+                        method={channel.key}
+                        recipient={state?.recipient}
+                        detail={state?.timestamp ? `Receipt: ${state.timestamp}` : state ? null : 'Status not reported'}
+                        deliveryStatus={state ? (state.raw || (state.sent ? 'sent' : 'pending')) : 'unknown'}
+                        deliveryStatusLabel={state ? (state.sent ? (channel.key === 'dashboard' ? 'Synced' : 'Dispatched') : 'Pending') : 'Unknown'}
+                        actionLabel={resendingChannel === channel.key ? channel.busy : channel.action}
+                        actionDisabled={resendingChannel !== null || !ticketRef}
+                        onAction={() => triggerRedelivery(channel.key)}
+                      />
                     );
                   })}
                 </div>
+                <h3 className="text-lg font-bold text-slate-900 mt-6 mb-3">Delivery attempts</h3>
+                <DeliveryTimeline deliveryHistory={Array.isArray(rawTicket?.events) ? rawTicket.events : []} />
               </div>
             </div>
           </div>

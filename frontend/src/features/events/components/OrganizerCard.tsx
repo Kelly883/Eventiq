@@ -1,74 +1,33 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import type { SharedOrganizer } from '../types/shared';
-
-export interface OrganizerCardProps {
-  organizer: SharedOrganizer;
-  onClick?: () => void;
-}
-
-const OrganizerCard = ({ organizer, onClick }: OrganizerCardProps) => {
+export interface OrganizerCardProps { organizer: SharedOrganizer; onClick?: () => void; loading?: boolean; }
+const OrganizerCard = ({ organizer, onClick, loading = false }: OrganizerCardProps) => {
+  const [imgError, setImgError] = useState(false);
+  if (loading) return <div className="h-24 animate-pulse rounded-xl bg-slate-100" aria-busy="true" aria-label="Loading organizer" />;
+  if (!organizer) return null;
   const avatarUrl = organizer.avatarUrl || organizer.avatar;
   const displayName = organizer.displayName || organizer.name || 'Unknown Organizer';
-  const bio = organizer.bio ? organizer.bio.substring(0, 100) + '...' : '';
-  const profilePath: string = organizer.publicUrl || `/o/${String(organizer.id ?? '')}`;
-
-  const firstChar = displayName?.charAt(0) || '';
-  const initials = firstChar.toUpperCase() || 'UN';
-
+  const bio = organizer.bio ? (organizer.bio.length > 100 ? `${organizer.bio.slice(0, 100).trimEnd()}…` : organizer.bio) : '';
+  const profilePath = organizer.publicUrl || (organizer.id != null && organizer.id !== '' ? `/o/${organizer.id}` : null);
+  const initials = displayName.trim().charAt(0).toUpperCase() || '?';
   return (
-    <div
-      className="organizer-card"
-      onClick={onClick}
-      role="button"
-      tabIndex={0}
-      aria-label={`Organizer profile: ${displayName}`}
-    >
-      <div className="organizer-card__avatar">
-        {avatarUrl ? (
-          <img
-            src={avatarUrl}
-            alt={displayName}
-            className="organizer-card__avatar-image"
-            loading="lazy"
-            onError={() => {
-              // fallback handled by CSS placeholder
-            }}
-          />
-        ) : (
-          <div
-            className="organizer-card__avatar-placeholder"
-            role="img"
-            aria-label={displayName}
-            title={displayName}
-          >
-            <span className="organizer-card__avatar-initials">{initials}</span>
-          </div>
-        )}
-      </div>
-      <div className="organizer-card__info">
-        <h4 className="organizer-card__name" title={displayName}>
-          {displayName}
+    <article className="organizer-card flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-4">
+      {avatarUrl && !imgError ? (
+        <img src={avatarUrl} alt="" loading="lazy" onError={() => setImgError(true)} className="h-12 w-12 shrink-0 rounded-full object-cover" />
+      ) : (
+        <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-indigo-100 font-bold text-indigo-700">{initials}</span>
+      )}
+      <div className="min-w-0 flex-1">
+        <h4 className="font-semibold text-slate-900" title={displayName}>
+          {profilePath ? <Link to={profilePath} onClick={onClick} className="hover:text-indigo-700 hover:underline">{displayName}</Link> : displayName}
         </h4>
-        {bio && (
-          <p
-            className="organizer-card__bio"
-            title={organizer.bio || undefined}
-          >
-            {bio}
-          </p>
+        {bio && <p className="mt-1 text-sm text-slate-600" title={organizer.bio || undefined}>{bio}</p>}
+        {profilePath && (
+          <Link to={profilePath} onClick={onClick} aria-label={`View ${displayName}'s profile`} className="mt-2 inline-block text-sm font-medium text-indigo-600 hover:underline">View Profile</Link>
         )}
       </div>
-      <a
-        href={profilePath}
-        className="organizer-card__profile-link"
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label={`View ${displayName}'s profile`}
-      >
-        View Profile
-      </a>
-    </div>
+    </article>
   );
 };
-
 export default React.memo(OrganizerCard);

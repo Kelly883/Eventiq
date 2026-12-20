@@ -196,3 +196,34 @@ describe('effectiveTierPrice precedence', () => {
     expect(result.window.window_name).toBe('VIP Flash');
   });
 });
+
+describe('step195 validateWindowForm overlap + event end', () => {
+  const valid = {
+    window_name: 'Flash Sale', ticket_category_id: '7',
+    start_date_time: '2026-12-20T10:00', end_date_time: '2026-12-25T10:00',
+    price: '2500', quantity_limit: '', priority: '1', is_active: true,
+  };
+  const existing = [{
+    id: 1, ticket_category_id: 7, is_active: true, deleted_at: null,
+    start_date_time: '2026-12-22T10:00:00Z', end_date_time: '2026-12-27T10:00:00Z',
+    window_name: 'Early',
+  }];
+
+  it('rejects overlap with an active window for the same tier', () => {
+    const errors = (validateWindowForm as any)(valid, { existingWindows: existing });
+    expect(errors.start_date_time).toMatch(/overlap/i);
+  });
+
+  it('allows editing the same window and inactive forms', () => {
+    expect((validateWindowForm as any)(valid,
+      { existingWindows: existing, editingId: 1 })).toEqual({});
+    expect((validateWindowForm as any)({ ...valid, is_active: false },
+      { existingWindows: existing })).toEqual({});
+  });
+
+  it('rejects end after the event ends', () => {
+    const errors = (validateWindowForm as any)(valid,
+      { eventEnd: '2026-12-24T10:00:00' });
+    expect(errors.end_date_time).toMatch(/before the event ends/i);
+  });
+});

@@ -1,51 +1,88 @@
-import React, { useEffect, useRef } from 'react';
-
-const RichTextEditor = ({ value = '', onChange, placeholder = 'Describe your event...', maxLength = 5000, disabled = false }) => {
-  const editorRef = useRef(null);
-
+import React, { useEffect, useRef, useState } from 'react';
+const BLOCKED_TAGS = ['SCRIPT','IFRAME','OBJECT','EMBED','LINK','META','STYLE','FORM'];
+export function sanitizeEditorHtml(html) {
+  if (!html) return '';
+  if (typeof DOMParser === 'undefined') return String(html).replace(/<[^>]*>/g, '');
+  const doc = new DOMParser().parseFromString(String(html), 'text/html');
+  doc.body.querySelectorAll(BLOCKED_TAGS.join(',')).forEach((n) => n.remove());
+  doc.body.querySelectorAll('*').forEach((node) => {
+    Array.from(node.attributes).forEach((attr) => {
+      const name = attr.name.toLowerCase(); const value = attr.value.trim().toLowerCase();
+      if (name.startsWith('on') || ((name === 'href' || name === 'src') &&
+        (value.startsWith('javascript:') || value.startsWith('data:text/html')))) node.removeAttribute(attr.name);
+    });
+  });
+  return doc.body.innerHTML;
+}
+const textLength = (html) => {
+  if (!html) return 0;
+  if (typeof DOMParser === 'undefined') return String(html).replace(/<[^>]*>/g, '').length;
+  return new DOMParser().parseFromString(String(html), 'text/html').body.textContent.length;
+};
+/**
+ * Description editor: bold/italic/underline, bullet + numbered lists, link.
+ * Character count is real state (previously read from the ref during render
+ * and never updated); external HTML is sanitized; own emitted values never
+ * rewrite the DOM, so the caret does not jump while typing.
+ */
+const RichTextEditor = ({ value = '', onChange, onBlur, placeholder = 'Describe your event...', maxLength = 5000, disabled = false, id, error }) => {
+  const editorRef = useRef(null); const lastEmittedRef = useRef(null);
+  const [charCount, setCharCount] = useState(() => textLength(value));
+  const [linkUrl, setLinkUrl] = useState(''); const [showLinkInput, setShowLinkInput] = useState(false);
+  const overLimit = charCount > maxLength;
   useEffect(() => {
-    if (editorRef.current && editorRef.current.innerHTML !== value) {
-      editorRef.current.innerHTML = value;
+    const el = editorRef.current; if (!el) return;
+    if (value !== lastEmittedRef.current && document.activeElement !== el) {
+      el.innerHTML = sanitizeEditorHtml(value); setCharCount(el.textContent.length);
     }
   }, [value]);
-
-  const handleInput = () => {
-    if (!editorRef.current) return;
-    const html = editorRef.current.innerHTML;
-    onChange?.(html);
+  const emit = () => {
+    const el = editorRef.current; if (!el) return;
+    const html = el.innerHTML === '<br>' ? '' : el.innerHTML;
+    lastEmittedRef.current = html; setCharCount(el.textContent.length); onChange?.(html);
   };
-
-  const execCommand = (command, commandValue = null) => {
-    document.execCommand(command, false, commandValue);
-    editorRef.current?.focus();
-    handleInput();
+  const exec = (command, commandValue = null) => {
+    if (disabled) return; editorRef.current?.focus();
+    document.execCommand(command, false, commandValue); emit();
   };
-
-  const charCount = editorRef.current?.innerText?.length ?? 0;
-
+  const applyLink = () => {
+    const url = linkUrl.trim(); if (!url) return;
+    exec('createLink', /^(https?:\/\/|mailto:)/i.test(url) ? url : `https://${url}`);
+    setLinkUrl(''); setShowLinkInput(false);
+  };
+  const tools = [['bold','Bold',<strong key="b">B</strong>],['italic','Italic',<em key="i">I</em>],
+    ['underline','Underline',<u key="u">U</u>],['insertUnorderedList','Bullet list','• List'],
+    ['insertOrderedList','Numbered list','1. List']];
   return (
     <div className="rich-text-editor">
-      <div className="rich-text-editor__toolbar">
-        <button type="button" onClick={() => execCommand('bold')} className="rich-text-editor__tool" aria-label="Bold" disabled={disabled}><strong>B</strong></button>
-        <button type="button" onClick={() => execCommand('italic')} className="rich-text-editor__tool" aria-label="Italic" disabled={disabled}><em>I</em></button>
-        <button type="button" onClick={() => execCommand('underline')} className="rich-text-editor__tool" aria-label="Underline" disabled={disabled}><u>U</u></button>
-        <button type="button" onClick={() => execCommand('insertUnorderedList')} className="rich-text-editor__tool" aria-label="Bullet list" disabled={disabled}>• List</button>
+      <div className="rich-text-editor__toolbar" role="toolbar" aria-label="Formatting">
+        {tools.map(([command, label, content]) => (
+          <button key={command} type="button" onMouseDown={(e) => e.preventDefault()}
+            onClick={() => exec(command)} className="rich-text-editor__tool" aria-label={label} disabled={disabled}>{content}</button>
+        ))}
+        <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => setShowLinkInput((v) => !v)}
+          className="rich-text-editor__tool" aria-label="Add link" aria-expanded={showLinkInput} disabled={disabled}>Link</button>
       </div>
-      <div
-        ref={editorRef}
-        contentEditable={!disabled}
-        onInput={handleInput}
-        data-placeholder={placeholder}
-        className="rich-text-editor__content"
-        role="textbox"
-        aria-multiline="true"
-        aria-label={placeholder}
-        tabIndex={0}
-        dangerouslySetInnerHTML={{ __html: value }}
-      />
-      <p className="rich-text-editor__count" aria-live="off">{charCount}/{maxLength}</p>
+      {showLinkInput && (
+        <div className="rich-text-editor__link-row">
+          <label htmlFor={id ? `${id}-link` : 'rich-text-link'}>Link URL</label>
+          <input id={id ? `${id}-link` : 'rich-text-link'} type="url" value={linkUrl}
+            onChange={(e) => setLinkUrl(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyLink(); } if (e.key === 'Escape') setShowLinkInput(false); }}
+            placeholder="https://example.com" />
+          <button type="button" onClick={applyLink} disabled={!linkUrl.trim()}>Apply link</button>
+        </div>
+      )}
+      <div ref={editorRef} id={id} contentEditable={!disabled} suppressContentEditableWarning
+        onInput={emit} onBlur={onBlur} data-placeholder={placeholder} className="rich-text-editor__content"
+        role="textbox" aria-multiline="true" aria-label={placeholder}
+        aria-invalid={overLimit || !!error || undefined}
+        aria-describedby={id ? `${id}-count` : undefined} tabIndex={disabled ? -1 : 0} />
+      <p id={id ? `${id}-count` : undefined} className="rich-text-editor__count" role={overLimit ? 'alert' : undefined}>
+        {charCount}/{maxLength} characters{overLimit ? ` — ${charCount - maxLength} over the limit` : ''}
+      </p>
+      {error && <p className="rich-text-editor__error" role="alert">{error}</p>}
     </div>
   );
 };
-
 export default RichTextEditor;

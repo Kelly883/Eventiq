@@ -60,16 +60,12 @@ const PasswordStrengthMeter = ({ password = '', dataTestId }) => {
           style={{ color }}
           id={descId}
         >
-          {strengthDescriptions[label]}
+          {label} — {strengthDescriptions[label]}
         </span>
       )}
     </div>
   );
 };
 
-PasswordStrengthMeter.defaultProps = {
-  password: '',
-  dataTestId: undefined,
-};
 
 export default PasswordStrengthMeter;

@@ -12,6 +12,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\HasOneThrough;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -91,6 +93,21 @@ class Webhook extends Model
     public function organizer(): BelongsTo
     {
         return $this->belongsTo(Organizer::class);
+    }
+
+    /** Owning user, through the organizer (PRD step 107 belongsTo User). */
+    public function user(): HasOneThrough
+    {
+        return $this->hasOneThrough(
+            User::class, Organizer::class,
+            'id', 'id', 'organizer_id', 'user_id'
+        );
+    }
+
+    /** Audit trail for this webhook (target_type = Webhook FQCN). */
+    public function auditLogs(): MorphMany
+    {
+        return $this->morphMany(AuditLog::class, 'target');
     }
 
     public function deliveryLogs(): HasMany

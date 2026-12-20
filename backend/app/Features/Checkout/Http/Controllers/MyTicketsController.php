@@ -55,7 +55,8 @@ class MyTicketsController extends Controller
             ])
             ->with([
                 'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'deleted_at']),
-                'ticketTier' => fn ($q) => $q->select(['id', 'name']),
+                'ticketTier' => fn ($q) => $q->select(['id', 'name', 'price', 'currency']),
+                'deliveryEvents' => fn ($q) => $q->select(['id', 'ticket_id', 'status', 'channel', 'created_at'])->orderByDesc('created_at')->orderByDesc('id'),
                 // Fraud hold + refund payload without per-ticket queries.
                 'fraudEvents' => fn ($q) => $q->select(['id', 'ticket_id', 'order_id', 'status', 'created_at']),
                 'refundRequests' => fn ($q) => $q->select(['id', 'ticket_id', 'status', 'created_at'])->orderByDesc('created_at'),
@@ -98,8 +99,7 @@ class MyTicketsController extends Controller
             ->where('is_active', true)->orderByDesc('created_at')->get()->groupBy('event_id')
             ->map(fn ($group) => $group->first());
 
-        return response()->json([
-            'data' => $tickets->map(function (Ticket $t) use ($policies) {
+        $mapped = $tickets->map(function (Ticket $t) use ($policies) {
                 $eligibility = $t->refundEligibility($policies->get($t->event_id), true);
 
                 return [
@@ -109,6 +109,9 @@ class MyTicketsController extends Controller
                 'order_id' => $t->order_id,
                 'status' => $t->status,
                 'tier_name' => $t->ticketTier->name ?? null,
+                'tier_price' => $t->ticketTier->price ?? null,
+                'tier_currency' => $t->ticketTier->currency ?? null,
+                'delivery_status' => $t->deliveryEvents->first()?->status,
                 'ticket_tier_id' => $t->ticket_tier_id,
                 'event_id' => $t->event_id,
                 'event_name' => $t->event->title ?? null,
@@ -117,8 +120,10 @@ class MyTicketsController extends Controller
                 'event_venue' => $t->event->venue_name ?? null,
                 'attendee_name' => $t->attendee_name,
                 'attendee_email' => $t->attendee_email,
-                'qr_code_data' => $t->qr_code_data,
-                'qr_code' => $t->qr_code_data,
+                // QR withheld server-side while fraud-held (the
+                // frontend also nulls it, but the API must not leak it).
+                'qr_code_data' => $t->fraudHeld() ? null : $t->qr_code_data,
+                'qr_code' => $t->fraudHeld() ? null : $t->qr_code_data,
                 // Removed: generic nonexistent URL, identical for
                 // every ticket. qr_code_data is canonical.
                 'qr_verify_url' => null,
@@ -133,7 +138,24 @@ class MyTicketsController extends Controller
                 'checked_in_at' => $t->checked_in_at?->toDateTimeString(),
                 'created_at' => $t->created_at?->toDateTimeString(),
                 ];
-            }),
+            });
+
+        return response()->json([
+            'data' => $mapped,
+            // PRD steps 147/150 vocabulary: flat list + page grouping
+            // by event (grouping covers the returned page; pagination
+            // stays ticket-level so meta.total is exact).
+            'tickets' => $mapped,
+            'grouped_by_event' => $mapped->groupBy('event_id')
+                ->map(fn ($group, $eventId) => [
+                    'event_id' => $eventId !== '' ? (int) $eventId : null,
+                    'event_name' => $group->first()['event_name'] ?? null,
+                    'event_start' => $group->first()['event_start'] ?? null,
+                    'tickets' => $group->values(),
+                ])->values(),
+            'total' => $tickets->total(),
+            'page' => $tickets->currentPage(),
+            'limit' => $tickets->perPage(),
             'meta' => [
                 'total' => $tickets->total(),
                 'per_page' => $tickets->perPage(),
@@ -195,9 +217,13 @@ class MyTicketsController extends Controller
                 ->select(['tickets.id', 'tickets.event_id']);
             $nextUpcomingEvent = $this->usableTicketStatusesQuery($nextUpcomingQuery)->first();
 
-            $recentQuery = Ticket::select(['id', 'event_id', 'ticket_id', 'status', 'created_at'])
+            $recentQuery = Ticket::select(['id', 'event_id', 'ticket_id', 'ticket_tier_id', 'status', 'created_at'])
                 ->where('user_id', $user->id)
-                ->with(['event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'deleted_at'])])
+                ->with([
+                    'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'deleted_at']),
+                    'ticketTier' => fn ($q) => $q->select(['id', 'name']),
+                    'deliveryEvents' => fn ($q) => $q->select(['id', 'ticket_id', 'status', 'created_at'])->orderByDesc('created_at')->orderByDesc('id'),
+                ])
                 ->orderBy('created_at', 'desc')
                 ->orderBy('id', 'desc')
                 ->limit(5);
@@ -208,6 +234,8 @@ class MyTicketsController extends Controller
                     'event_name' => $t->event->title ?? null,
                     'ticket_id' => $t->ticket_id,
                     'status' => $t->status,
+                    'tier_name' => $t->ticketTier->name ?? null,
+                    'delivery_status' => $t->deliveryEvents->first()?->status,
                     'purchased_at' => $t->created_at?->toDateTimeString(),
                 ]);
 
@@ -231,9 +259,48 @@ class MyTicketsController extends Controller
                     'ticket_count' => (int) $row->ticket_count,
                 ]);
 
+            // PRD step 150 totalSpent: net paid (success/partially
+            // refunded payments minus refunds), exact to the minor
+            // unit via integer kobo arithmetic on decimal strings.
+            $paidRows = \App\Features\Checkout\Models\Payment::where('user_id', $user->id)
+                ->whereIn('status', ['success', 'partially_refunded'])
+                ->get(['amount', 'refunded_amount', 'currency']);
+            $totalSpentMinor = 0;
+            foreach ($paidRows as $row) {
+                $totalSpentMinor += (int) round((float) $row->amount * 100)
+                    - (int) round((float) ($row->refunded_amount ?? 0) * 100);
+            }
+            $distinctEvents = fn (string $op) => $this->usableTicketStatusesQuery(
+                Ticket::where('tickets.user_id', $user->id)
+                    ->join('events', 'events.id', '=', 'tickets.event_id')
+                    ->whereNull('events.deleted_at')
+                    ->whereRaw("COALESCE(events.end_datetime, events.start_datetime) {$op} ?", [$now])
+            )->distinct()->count('tickets.event_id');
+
+            // PRD 176 recommendations: real upcoming public events the
+            // user does not already hold a usable ticket for.
+            $heldEventIds = Ticket::where('user_id', $user->id)->pluck('event_id');
+            $recommendations = \App\Models\Event::query()->publiclyVisible()
+                ->where('events.start_datetime', '>', now())
+                ->whereNotIn('events.id', $heldEventIds)
+                ->orderBy('events.start_datetime')->limit(10)
+                ->get(['events.id', 'events.title', 'events.start_datetime', 'events.venue_name', 'events.banner_image_url'])
+                ->map(fn ($e) => [
+                    'id' => $e->id, 'title' => $e->title,
+                    'start_datetime' => $e->start_datetime?->toIso8601String(),
+                    'venue_name' => $e->venue_name, 'image' => $e->banner_image_url,
+                ]);
+
             return [
+                'recommendations' => $recommendations,
                 'upcoming_events' => $upcomingEvents,
                 'totalTickets' => (int) ($stats->total ?? 0),
+                'upcomingEventsCount' => $distinctEvents('>'),
+                'pastEventsCount' => $distinctEvents('<='),
+                'totalSpent' => round($totalSpentMinor / 100, 2),
+                'total_spent' => round($totalSpentMinor / 100, 2),
+                'currency' => $paidRows->first()?->currency
+                    ?? strtoupper((string) config('payment.currency', 'NGN')),
                 'upcomingTickets' => (int) ($stats->upcoming ?? 0),
                 'pastTickets' => (int) ($stats->past ?? 0),
                 'checkedIn' => (int) ($stats->checked_in ?? 0),
@@ -263,6 +330,12 @@ class MyTicketsController extends Controller
                 'show_recommendations' => (bool) $prefs->show_recommendations,
                 'show_activity_feed' => (bool) $prefs->show_activity_feed,
                 'auto_refresh_enabled' => (bool) $prefs->auto_refresh_enabled,
+                // PRD step 150 camelCase vocabulary.
+                'defaultTicketFilter' => $prefs->default_ticket_filter ?: 'all',
+                'defaultDateRange' => $prefs->default_date_range ?: '30days',
+                'showRecommendations' => (bool) $prefs->show_recommendations,
+                'showActivityFeed' => (bool) $prefs->show_activity_feed,
+                'autoRefreshEnabled' => (bool) $prefs->auto_refresh_enabled,
             ],
         ]);
     }
@@ -307,6 +380,12 @@ class MyTicketsController extends Controller
                 'show_recommendations' => (bool) $prefs->show_recommendations,
                 'show_activity_feed' => (bool) $prefs->show_activity_feed,
                 'auto_refresh_enabled' => (bool) $prefs->auto_refresh_enabled,
+                // PRD step 150 camelCase vocabulary.
+                'defaultTicketFilter' => $prefs->default_ticket_filter ?: 'all',
+                'defaultDateRange' => $prefs->default_date_range ?: '30days',
+                'showRecommendations' => (bool) $prefs->show_recommendations,
+                'showActivityFeed' => (bool) $prefs->show_activity_feed,
+                'autoRefreshEnabled' => (bool) $prefs->auto_refresh_enabled,
             ],
         ]);
     }
@@ -341,7 +420,8 @@ class MyTicketsController extends Controller
                 'created_at',
             ])
             ->with([
-                'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'venue_address', 'deleted_at']),
+                'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'venue_address', 'organizer_id', 'deleted_at']),
+                'event.organizer' => fn ($q) => $q->select(['id', 'displayName']),
                 'ticketTier' => fn ($q) => $q->select(['id', 'name']),
                 'fraudEvents' => fn ($q) => $q->select(['id', 'ticket_id', 'order_id', 'status', 'created_at']),
                 'refundRequests' => fn ($q) => $q->select(['id', 'ticket_id', 'status', 'created_at'])->orderByDesc('created_at'),
@@ -401,23 +481,62 @@ class MyTicketsController extends Controller
             ]);
 
         $eligibility = $ticket->refundEligibility();
+        $fraudHeld = $ticket->fraudHeld();
+        $latestDelivery = $deliveryHistory->first();
+        // PRD step 150 related tickets: same order, same owner only
+        // (admin viewing another user's ticket still sees that
+        // owner's order-mates, never a third party's).
+        $relatedTickets = $ticket->order_id
+            ? Ticket::where('order_id', $ticket->order_id)
+                ->where('user_id', $ticket->user_id)
+                ->whereKeyNot($ticket->id)
+                ->orderBy('created_at')->limit(50)
+                ->get(['id', 'ticket_id', 'status', 'ticket_tier_id', 'event_id'])
+                ->map(fn (Ticket $r) => [
+                    'id' => $r->id,
+                    'ticket_id' => $r->ticket_id,
+                    'status' => $r->status,
+                    'ticket_tier_id' => $r->ticket_tier_id,
+                    'event_id' => $r->event_id,
+                ])
+            : collect();
 
         return response()->json([
             'data' => [
                 'id' => $ticket->id,
+                // PRD step 150 flat vocabulary.
+                'eventId' => $ticket->event_id,
+                'eventTitle' => $ticket->event->title ?? null,
+                'eventDate' => $ticket->event->start_datetime?->toDateTimeString(),
+                'eventVenue' => $ticket->event->venue_name ?? null,
+                'eventOrganizer' => $ticket->event?->organizer?->displayName,
+                'tierId' => $ticket->ticket_tier_id,
+                'tierName' => $ticket->ticketTier->name ?? null,
+                'purchaseDate' => $ticket->created_at?->toDateTimeString(),
+                'orderId' => $ticket->order_id,
+                'qrCodeData' => $fraudHeld ? null : $ticket->qr_code_data,
+                'ticketPdfUrl' => null,
+                'deliveryStatus' => $latestDelivery['status'] ?? 'pending',
+                'deliveryMethod' => $latestDelivery['channel'] ?? null,
+                'deliveryTimestamp' => $latestDelivery['delivered_at'] ?? null,
+                'deliveryHistory' => $deliveryHistory,
+                'relatedTickets' => $relatedTickets,
+                'related_tickets' => $relatedTickets,
+                'delivery_status' => $latestDelivery['status'] ?? 'pending',
+                'delivery_method' => $latestDelivery['channel'] ?? null,
                 'ticket_id' => $ticket->ticket_id,
                 'status' => $ticket->status,
                 'order_id' => $ticket->order_id,
                 'tier_name' => $ticket->ticketTier->name ?? null,
                 'attendee_name' => $ticket->attendee_name,
                 'attendee_email' => $ticket->attendee_email,
-                'qr_code_data' => $ticket->qr_code_data,
-                'qr_code' => $ticket->qr_code_data,
+                'qr_code_data' => $fraudHeld ? null : $ticket->qr_code_data,
+                'qr_code' => $fraudHeld ? null : $ticket->qr_code_data,
                 'qr_verify_url' => null,
                 'qr_verification_url' => null,
                 'code' => $ticket->ticket_id,
                 'display_status' => $ticket->displayStatus(),
-                'fraud_held' => $ticket->fraudHeld(),
+                'fraud_held' => $fraudHeld,
                 'refund_status' => $eligibility['refund_status'],
                 'refund_request_id' => $eligibility['refund_request_id'],
                 'refund_eligible' => $eligibility['eligible'],

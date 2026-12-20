@@ -9,12 +9,16 @@ interface AuditLogViewerProps {
   pageSize?: number;
   totalCount?: number;
   onPageChange?: (page: number) => void;
+  onLoadMore?: () => void;
   error?: string;
   onRetry?: () => void;
 }
 
-const AuditLogViewer: React.FC<AuditLogViewerProps> = ({ logs = [], isLoading = false, page = 0, pageSize = 20, totalCount, onPageChange, error, onRetry }) => {
+const AuditLogViewer: React.FC<AuditLogViewerProps> = ({ logs = [], isLoading = false, page, pageSize = 20, totalCount, onPageChange, onLoadMore, error, onRetry }) => {
   const [isOpen, setIsOpen] = useState(true);
+  const [internalPage, setInternalPage] = useState(0);
+  const currentPage = page ?? internalPage;
+  const changePage = (next: number) => { if (onPageChange) onPageChange(next); else setInternalPage(next); };
 
   if (isLoading) {
     return (
@@ -38,7 +42,7 @@ const AuditLogViewer: React.FC<AuditLogViewerProps> = ({ logs = [], isLoading = 
   }
 
   const totalPages = totalCount !== undefined ? Math.max(1, Math.ceil(totalCount / pageSize)) : Math.max(1, Math.ceil(logs.length / pageSize));
-  const safePage = Math.min(page, totalPages - 1);
+  const safePage = Math.min(currentPage, totalPages - 1);
   const start = safePage * pageSize;
   const paginatedLogs = logs.slice(start, start + pageSize);
   const hasNext = safePage < totalPages - 1;
@@ -110,11 +114,11 @@ const AuditLogViewer: React.FC<AuditLogViewerProps> = ({ logs = [], isLoading = 
                   </tbody>
                 </table>
               </div>
-              {totalPages > 1 && onPageChange && (
+              {totalPages > 1 && (
                 <div className="audit-log-viewer__pagination" data-testid="audit-log-pagination">
                   <button
                     type="button"
-                    onClick={() => onPageChange(safePage - 1)}
+                    onClick={() => changePage(safePage - 1)}
                     disabled={!hasPrev}
                     className="audit-log-viewer__page-btn"
                     data-testid="audit-log-prev"
@@ -126,7 +130,7 @@ const AuditLogViewer: React.FC<AuditLogViewerProps> = ({ logs = [], isLoading = 
                   </span>
                   <button
                     type="button"
-                    onClick={() => onPageChange(safePage + 1)}
+                    onClick={() => changePage(safePage + 1)}
                     disabled={!hasNext}
                     className="audit-log-viewer__page-btn"
                     data-testid="audit-log-next"
@@ -134,6 +138,11 @@ const AuditLogViewer: React.FC<AuditLogViewerProps> = ({ logs = [], isLoading = 
                     Next
                   </button>
                 </div>
+              )}
+              {onLoadMore && (
+                <button type="button" onClick={onLoadMore} className="audit-log-viewer__page-btn" data-testid="audit-log-load-more">
+                  Load more
+                </button>
               )}
             </>
           )}

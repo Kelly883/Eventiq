@@ -15,7 +15,7 @@ const errorMessage = (e: unknown, fallback: string): string => {
  * A failed poll keeps the last good data and surfaces `error` only
  * when there is nothing to show; `refreshError` otherwise.
  */
-export const useAdminDashboard = (period = '30d') => {
+export const useAdminDashboard = (period = '30d', range?: { start?: string; end?: string }) => {
   const [loading, setLoading] = useState(true);
   const [isRefetching, setIsRefetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,7 +32,7 @@ export const useAdminDashboard = (period = '30d') => {
     if (hasDataRef.current) setIsRefetching(true);
     try {
       const [metricsData, alertsData, activityData] = await Promise.all([
-        adminApi.getMetrics(period),
+        adminApi.getMetrics(period, range),
         adminApi.getAlerts(20),
         adminApi.getActivityFeed(20),
       ]);
@@ -55,7 +55,7 @@ export const useAdminDashboard = (period = '30d') => {
         setIsRefetching(false);
       }
     }
-  }, [period]);
+  }, [period, range?.start, range?.end]);
 
   useEffect(() => {
     void fetchData();

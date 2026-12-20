@@ -1,5 +1,6 @@
 import React from 'react';
-import { QRCodeSVG } from 'qrcode.react';
+import QRCodeDisplay from './QRCodeDisplay';
+import OrderSummary from './OrderSummary';
 import { formatCurrency } from '../../../lib/currencyUtils';
 
 interface OrderConfirmationProps {
@@ -96,23 +97,21 @@ export default function OrderConfirmation({
           )}
 
           {items && items.length > 0 && (
-            <div className="text-left bg-slate-50 rounded-xl border border-slate-100 p-4 mb-4">
-              <h3 className="text-sm font-bold text-slate-900 mb-2">Order items</h3>
-              <ul className="space-y-1">
-                {items.map((item, idx) => (
-                  <li key={item.id ?? idx} className="flex justify-between text-sm">
-                    <span className="text-slate-700">
-                      {item.quantity}x {item.tierName || 'Ticket'}
-                      {item.eventTitle ? ` — ${item.eventTitle}` : ''}
-                    </span>
-                    {(item.lineTotal != null || item.unitPrice != null) && (
-                      <span className="text-slate-900 tabular-nums">
-                        {formatCurrency(item.lineTotal ?? (item.unitPrice ?? 0) * item.quantity, currency)}
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
+            <div className="text-left mb-4">
+              <OrderSummary
+                items={items.map((item, idx) => ({
+                  id: String(item.id ?? idx),
+                  ticketTierId: String(item.id ?? idx),
+                  quantity: item.quantity,
+                  unitPrice: item.unitPrice ?? (item.lineTotal != null && item.quantity ? item.lineTotal / item.quantity : 0),
+                  tierName: item.tierName || 'Ticket',
+                  eventTitle: item.eventTitle || undefined,
+                }))}
+                subtotal={items.reduce((s, i) => s + (i.lineTotal ?? (i.unitPrice ?? 0) * i.quantity), 0)}
+                fees={Math.max(0, total - items.reduce((s, i) => s + (i.lineTotal ?? (i.unitPrice ?? 0) * i.quantity), 0))}
+                total={total}
+                currency={currency}
+              />
             </div>
           )}
 
@@ -138,13 +137,7 @@ export default function OrderConfirmation({
                         ) : null}
                       </span>
                       {!ticket.fraudHeld && ticket.qrValue && (
-                        <span
-                          className="inline-block p-2 bg-white rounded-lg border border-slate-200"
-                          role="img"
-                          aria-label={`Ticket ${ticket.code || ticket.id} QR code`}
-                        >
-                          <QRCodeSVG value={ticket.qrValue} size={72} level="M" includeMargin />
-                        </span>
+                        <QRCodeDisplay data={ticket.qrValue} size={72} label={`Ticket ${ticket.code || ticket.id} QR code`} />
                       )}
                     </li>
                   ))}

@@ -2,9 +2,10 @@
 export { default as CalendarGrid } from './calendar/CalendarGrid';
 export { default as DateHeader } from './calendar/DateHeader';
 
-// Filters components
-export { default as FilterSidebar } from './filters/FilterSidebar';
-export { default as SearchBar } from './filters/SearchBar';
+// Filters: single implementation shared with event discovery (step 171);
+// the former calendar-local copies were dead duplicates.
+export { default as FilterSidebar } from '../../events/components/FilterSidebar';
+export { default as SearchBar } from '../../events/components/SearchBar';
 export { default as ViewToggle } from './filters/ViewToggle';
 
 // Events components

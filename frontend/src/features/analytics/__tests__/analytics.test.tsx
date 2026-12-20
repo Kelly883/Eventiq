@@ -207,6 +207,51 @@ describe('analyticsService URLs', () => {
     expect(exported.filename).toBe('lagos-live.csv');
     expect(exported.blob).toBe(blob);
   });
+
+  it('calls sales-velocity with its own interval vocabulary and normalizes rows', async () => {
+    apiGet.mockResolvedValue({
+      data: {
+        success: true,
+        interval: 'daily',
+        range: summaryPayload.data.range,
+        hasData: true,
+        data: [
+          {
+            date: '2026-11-02',
+            currency: 'ngn',
+            ticketsSold: '12',
+            revenue: '1000.00',
+            refunds: 100,
+            net: 900,
+            netTickets: 11,
+          },
+        ],
+      },
+      headers: {},
+    } as never);
+    const velocity = await analyticsService.getSalesVelocity(7, RANGE, 'daily');
+    expect(apiGet).toHaveBeenLastCalledWith(
+      '/organizer/events/7/analytics/sales-velocity',
+      {
+        params: {
+          startDate: RANGE.startDate,
+          endDate: RANGE.endDate,
+          timezone: RANGE.timezone,
+          interval: 'daily',
+        },
+      },
+    );
+    expect(velocity.hasData).toBe(true);
+    expect(velocity.data[0]).toEqual({
+      date: '2026-11-02',
+      currency: 'NGN',
+      ticketsSold: 12,
+      revenue: 1000,
+      refunds: 100,
+      net: 900,
+      netTickets: 11,
+    });
+  });
 });
 
 describe('analytics pages', () => {
@@ -224,7 +269,9 @@ describe('analytics pages', () => {
     expect(screen.getByLabelText('Totals in NGN')).toHaveTextContent('1,000');
     expect(screen.getByLabelText('Totals in USD')).toHaveTextContent('2,000');
     expect(screen.queryByText(/3,000/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/conversion|page view/i)).not.toBeInTheDocument();
+    // Conversion is honestly unavailable (no page-view writer), never a number.
+    expect(screen.getByText(/Conversion rate unavailable: page views are not tracked/)).toBeInTheDocument();
+    expect(screen.queryByText(/conversion[^.]*\d+%/i)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Export CSV' })).toBeInTheDocument();
     expect(apiGet).toHaveBeenCalledWith('/organizer/events/7/analytics/summary', {
       params: RANGE,

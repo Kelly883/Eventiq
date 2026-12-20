@@ -1,20 +1,23 @@
 import React, { useState, useEffect } from 'react';
 import { api, showToast } from '../../../lib/api';
 import { applyLanguagePreference, cacheDateTimeFormats } from '../../../lib/userPreferences';
+import LanguageSelector from '../../accessibility-localization/components/LanguageSelector';
+import LocaleFormatPreview from '../../accessibility-localization/components/LocaleFormatPreview';
+import SettingCard from '../../accessibility-localization/components/SettingCard';
 
 // Only languages with a bundled translation file are offered — offering
 // the full backend list implied translations that do not exist (choosing
 // one silently fell back to English). Keep in sync with
 // features/accessibility-localization/i18n/config.ts BUNDLED_LANGUAGES.
 const SUPPORTED_LANGUAGES = [
-  { code: 'en', label: 'English' },
-  { code: 'es', label: 'Spanish' },
-  { code: 'fr', label: 'French' },
-  { code: 'de', label: 'German' },
-  { code: 'pt', label: 'Portuguese' },
-  { code: 'zh', label: 'Chinese' },
-  { code: 'ja', label: 'Japanese' },
-  { code: 'ar', label: 'Arabic' },
+  { code: 'en', label: 'English', nativeLabel: 'English', flag: '\u{1F1EC}\u{1F1E7}' },
+  { code: 'es', label: 'Spanish', nativeLabel: 'Espa\u00f1ol', flag: '\u{1F1EA}\u{1F1F8}' },
+  { code: 'fr', label: 'French', nativeLabel: 'Fran\u00e7ais', flag: '\u{1F1EB}\u{1F1F7}' },
+  { code: 'de', label: 'German', nativeLabel: 'Deutsch', flag: '\u{1F1E9}\u{1F1EA}' },
+  { code: 'pt', label: 'Portuguese', nativeLabel: 'Portugu\u00eas', flag: '\u{1F1F5}\u{1F1F9}' },
+  { code: 'zh', label: 'Chinese', nativeLabel: '\u4e2d\u6587', flag: '\u{1F1E8}\u{1F1F3}' },
+  { code: 'ja', label: 'Japanese', nativeLabel: '\u65e5\u672c\u8a9e', flag: '\u{1F1EF}\u{1F1F5}' },
+  { code: 'ar', label: 'Arabic', nativeLabel: '\u0627\u0644\u0639\u0631\u0628\u064a\u0629', flag: '\u{1F1F8}\u{1F1E6}' },
 ];
 
 // RTL is derived from the language by the backend; mirror that here so the
@@ -154,17 +157,11 @@ const LanguagePreferencePage = () => {
         <div className="p-4">
           <div className="font-semibold text-slate-900">Language</div>
           <div className="mt-2">
-            <select
+            <LanguageSelector
+              languages={SUPPORTED_LANGUAGES}
               value={preferences.language}
-              onChange={(event) => updatePreference('language', event.target.value)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-            >
-              {SUPPORTED_LANGUAGES.map((language) => (
-                <option key={language.code} value={language.code}>
-                  {language.label}
-                </option>
-              ))}
-            </select>
+              onChange={(code) => updatePreference('language', code)}
+            />
           </div>
         </div>
         <div className="p-4">
@@ -194,35 +191,8 @@ const LanguagePreferencePage = () => {
               <option value="24-hour">24-hour (14:30)</option>
             </select>
           </div>
-          <p className="mt-2 text-xs text-slate-500">
-            Preview:{' '}
-            {(() => {
-              const now = new Date();
-              const dd = String(now.getDate()).padStart(2, '0');
-              const mm = String(now.getMonth() + 1).padStart(2, '0');
-              const yyyy = now.getFullYear();
-              const date =
-                preferences.dateFormat === 'DD/MM/YYYY'
-                  ? `${dd}/${mm}/${yyyy}`
-                  : preferences.dateFormat === 'YYYY-MM-DD'
-                    ? `${yyyy}-${mm}-${dd}`
-                    : `${mm}/${dd}/${yyyy}`;
-              const time = now.toLocaleTimeString(undefined, {
-                hour: 'numeric',
-                minute: '2-digit',
-                hour12: preferences.timeFormat !== '24-hour',
-              });
-              return `${date}, ${time}`;
-            })()}
-          </p>
         </div>
-        <div className="p-4 flex items-center justify-between">
-          <div>
-            <div className="font-semibold text-slate-900">Right-to-left layout</div>
-            <div className="text-xs text-slate-500">
-              Set automatically from your language (Arabic).
-            </div>
-          </div>
+        <SettingCard label="Right-to-left layout" description="Set automatically from your language (Arabic).">
           <input
             type="checkbox"
             checked={RTL_LANGUAGES.has(preferences.language)}
@@ -230,8 +200,15 @@ const LanguagePreferencePage = () => {
             readOnly
             aria-label="Right-to-left layout (automatic)"
           />
-        </div>
+        </SettingCard>
       </div>
+      <LocaleFormatPreview
+        dateFormat={preferences.dateFormat}
+        timeFormat={preferences.timeFormat}
+        numberFormat={preferences.numberFormat}
+        currency={preferences.currency}
+        language={preferences.language}
+      />
     </div>
   );
 };

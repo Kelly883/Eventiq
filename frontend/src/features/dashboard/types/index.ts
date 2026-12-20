@@ -61,7 +61,7 @@ export interface EventDetail {
   pricingWindows: PricingWindowObject[];
 }
 
-export interface ActivityItem {
+export interface OrganizerActivityItem {
   id: number;
   eventId: number | string;
   eventName: string;
@@ -75,8 +75,8 @@ export interface ActivityItem {
 }
 
 export interface DashboardPreferences {
-  defaultTicketFilter: string;
-  defaultDateRange: string;
+  defaultTicketFilter: TicketFilter;
+  defaultDateRange: DateRange;
   showRecommendations: boolean;
   showActivityFeed: boolean;
   autoRefreshEnabled: boolean;
@@ -95,11 +95,11 @@ export type TicketFilter = 'all' | 'upcoming' | 'past';
 export type DateRange = '7days' | '30days' | '90days' | 'all';
 
 export interface Event {
-  readonly id: number;
+  readonly id: string;
   readonly title: string;
-  readonly date: string;
-  readonly venue: string;
-  readonly organizer: string;
+  readonly date: string | null;
+  readonly venue: string | null;
+  readonly organizer: string | null;
 }
 
 export interface Ticket {
@@ -110,10 +110,10 @@ export interface Ticket {
   readonly eventVenue: string;
   readonly tierId: string;
   readonly tierName: string;
-  readonly qrCodeData: string;
+  readonly qrCodeData: string | null;
   readonly status: string;
-  readonly deliveryStatus: string;
-  readonly deliveryMethod: string;
+  readonly deliveryStatus: string | null;
+  readonly deliveryMethod: string | null;
   readonly deliveryTimestamp: string | null;
   readonly orderId: string;
 }
@@ -128,10 +128,13 @@ export interface DashboardSummary {
 
 export interface ActivityFeedItem {
   readonly eventTitle: string;
-  readonly tierName: string;
+  readonly tierName: string | null;
   readonly purchaseDate: string;
-  readonly deliveryStatus: string;
+  readonly deliveryStatus: string | null;
 }
+
+/** Step 96 brief name for the attendee activity-feed row. */
+export type ActivityItem = ActivityFeedItem;
 
 export interface DeliveryEvent {
   readonly timestamp: string;

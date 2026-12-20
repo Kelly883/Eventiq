@@ -507,12 +507,15 @@ class InventoryEndpointTest extends TestCase
     {
         TicketInventory::query()->delete();
 
+        // No inventory rows: summary materialises them from the tiers'
+        // own counters (quantity 100 + 200, sold_count 0) instead of
+        // reporting a real event as empty (PRD step 142).
         $response = $this->withOrganizerToken()->getJson("/api/organizer/events/{$this->event->id}/inventory/summary");
 
         $response->assertStatus(200)
-            ->assertJsonPath('totalCapacity', 0)
+            ->assertJsonPath('totalCapacity', 300)
             ->assertJsonPath('totalSold', 0)
-            ->assertJsonPath('totalAvailable', 0)
+            ->assertJsonPath('totalAvailable', 300)
             ->assertJsonPath('lowStockTierCount', 0);
     }
 }

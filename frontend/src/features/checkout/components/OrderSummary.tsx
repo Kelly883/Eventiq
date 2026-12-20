@@ -1,5 +1,5 @@
 import React from 'react';
-import { formatCurrency, formatFeeLine } from '../../../lib/currencyUtils';
+import { formatCurrency } from '../../../lib/currencyUtils';
 
 interface OrderItem {
   readonly id: string;
@@ -7,6 +7,8 @@ interface OrderItem {
   readonly quantity: number;
   readonly unitPrice: number;
   readonly tierName?: string;
+  readonly eventTitle?: string;
+  readonly note?: string;
 }
 
 interface FeeBreakdownItem {
@@ -25,6 +27,8 @@ interface OrderSummaryProps {
   locale?: string;
   isLoading?: boolean;
   error?: string | null;
+  onRetry?: () => void;
+  footer?: React.ReactNode;
 }
 
 const OrderSummary: React.FC<OrderSummaryProps> = ({
@@ -38,18 +42,18 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
   locale = 'en-US',
   isLoading = false,
   error = null,
+  onRetry,
+  footer,
 }) => {
   const formattedSubtotal = formatCurrency(subtotal, currency, locale);
-  const formattedFees = formatCurrency(fees, currency, locale);
-  const formattedTax = formatCurrency(tax, currency, locale);
   const formattedTotal = formatCurrency(total, currency, locale);
 
-  const breakdown = feeBreakdown?.length
+  const breakdown = (feeBreakdown?.length
     ? feeBreakdown
     : [
-        { label: 'Service fee', amount: fees },
+        fees !== 0 ? { label: 'Service fee', amount: fees } : null,
         tax > 0 ? { label: 'Tax', amount: tax } : null,
-      ].filter(Boolean) as FeeBreakdownItem[];
+      ].filter(Boolean) as FeeBreakdownItem[]).filter((f) => f.amount !== 0);
 
   if (isLoading) {
     return (
@@ -92,13 +96,13 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
           Order Summary
         </h2>
         <p className="text-sm text-red-700 mb-4">{error}</p>
-        <button
-          type="button"
-          className="text-sm text-indigo-600 hover:underline font-medium"
-          aria-label="Retry order summary"
-        >
-          Retry
-        </button>
+        {onRetry && (
+          <button type="button" onClick={onRetry}
+            className="text-sm text-indigo-600 hover:underline font-medium"
+            aria-label="Retry order summary">
+            Retry
+          </button>
+        )}
       </div>
     );
   }
@@ -118,12 +122,13 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
             >
               <div className="flex-1 min-w-0">
                 <span className="block text-slate-700">
-                  {item.quantity}x {item.tierName || item.ticketTierId}
+                  {item.quantity}x {item.tierName || item.ticketTierId}{item.eventTitle ? ` — ${item.eventTitle}` : ''}
                 </span>
                 <span className="block text-xs text-slate-500 truncate">
                   {item.unitPrice > 0
                     ? formatCurrency(item.unitPrice, currency, locale) + ' each'
                     : ''}
+                  {item.note ? <span className="block text-red-600">{item.note}</span> : null}
                 </span>
               </div>
               <span className="text-slate-900 font-medium tabular-nums">
@@ -165,6 +170,7 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
             {formattedTotal}
           </span>
         </div>
+        {footer}
       </div>
     </div>
   );

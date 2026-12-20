@@ -2,12 +2,25 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Organizer;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Http\Exceptions\HttpResponseException;
 
 class StoreEventRequest extends FormRequest
 {
     public function authorize(): bool
     {
+        // 401/403 precede 422: only an organizer profile may create.
+        $user = $this->user();
+        if (! $user) {
+            throw new HttpResponseException(response()->json(['message' => 'Unauthenticated'], 401));
+        }
+        $hasProfile = ($user->organizer ?? null) !== null
+            || Organizer::where('user_id', $user->id)->orWhere('userId', $user->id)->exists();
+        if (! $hasProfile) {
+            throw new HttpResponseException(response()->json(['message' => 'Forbidden — organizer profile required'], 403));
+        }
+
         return true;
     }
 
@@ -28,11 +41,17 @@ class StoreEventRequest extends FormRequest
         if (!$this->has('start_datetime') && $this->has('startDate')) {
             $date = $this->input('startDate');
             $time = $this->input('startTime') ?? '00:00:00';
-            // Normalize time to H:i:s
-            if (preg_match('/^\d{1,2}:\d{2}$/', $time)) {
-                $time .= ':00';
+            if (! is_string($date) || ! is_string($time)) {
+                $merge['start_datetime'] = $date;
+                $date = null;
             }
-            $merge['start_datetime'] = trim($date . ' ' . $time);
+            if ($date !== null) {
+                // Normalize time to H:i:s
+                if (preg_match('/^\d{1,2}:\d{2}$/', $time)) {
+                    $time .= ':00';
+                }
+                $merge['start_datetime'] = trim($date . ' ' . $time);
+            }
         } elseif (!$this->has('start_datetime') && $this->has('start_date') && !$this->has('start_datetime')) {
             // Legacy start_date -> start_datetime
             $merge['start_datetime'] = $this->input('start_date');
@@ -40,14 +59,22 @@ class StoreEventRequest extends FormRequest
         if (!$this->has('end_datetime') && $this->has('endDate')) {
             $date = $this->input('endDate');
             $time = $this->input('endTime') ?? '23:59:59';
+            $invalidEnd = ! is_string($time) || ($date !== null && ! is_string($date));
+            if ($invalidEnd) {
+                // Keep the bad value so validation returns 422;
+                // never fall back to startDate and silently accept.
+                $merge['end_datetime'] = $date;
+                $date = null;
+                $time = '23:59:59';
+            }
             if (preg_match('/^\d{1,2}:\d{2}$/', $time)) {
                 $time .= ':00';
             }
             // If endDate is empty (frontend fallback to startDate), use start
-            if (empty($date) && $this->has('startDate')) {
+            if (! $invalidEnd && empty($date) && $this->has('startDate') && is_string($this->input('startDate'))) {
                 $date = $this->input('startDate');
             }
-            if (!empty($date)) {
+            if (! $invalidEnd && !empty($date)) {
                 $merge['end_datetime'] = trim($date . ' ' . $time);
             }
         } elseif (!$this->has('end_datetime') && $this->has('end_date')) {
@@ -58,8 +85,8 @@ class StoreEventRequest extends FormRequest
             $merge['ticket_tiers'] = $this->input('ticketTiers');
         }
         // Capacity may come as string
-        if ($this->has('capacity') && is_string($this->input('capacity')) && $this->input('capacity') !== '') {
-            $merge['capacity'] = (int) $this->input('capacity');
+        if ($this->has('capacity') && is_string($this->input('capacity')) && preg_match('/^-?\d+$/', trim($this->input('capacity')))) {
+            $merge['capacity'] = (int) trim($this->input('capacity'));
         }
         // isPublic vs status: frontend sends isPublic boolean, backend stores is_public
         if ($this->has('isPublic') && !$this->has('is_public')) {
@@ -104,11 +131,62 @@ class StoreEventRequest extends FormRequest
             // Also allow camelCase inside tiers for frontend compat
             'ticket_tiers.*.salesStartDate' => ['nullable', 'date'],
             'ticket_tiers.*.salesEndDate' => ['nullable', 'date'],
-            'ticket_tiers.*.early_bird_price' => ['nullable', 'numeric', 'decimal:0,2', 'gt:0', 'lt:price'],
-            'ticket_tiers.*.earlyBirdPrice' => ['nullable', 'numeric', 'decimal:0,2', 'gt:0', 'lt:price'],
-            'ticket_tiers.*.early_bird_end_date' => ['nullable', 'date', 'after:sales_start_date', 'before:sales_end_date'],
-            'ticket_tiers.*.earlyBirdEndDate' => ['nullable', 'date', 'after:salesStartDate', 'before:salesEndDate'],
+            'ticket_tiers.*.early_bird_price' => ['nullable', 'numeric', 'decimal:0,2', 'gt:0'],
+            'ticket_tiers.*.earlyBirdPrice' => ['nullable', 'numeric', 'decimal:0,2', 'gt:0'],
+            'ticket_tiers.*.early_bird_end_date' => ['nullable', 'date'],
+            'ticket_tiers.*.earlyBirdEndDate' => ['nullable', 'date'],
         ];
+    }
+
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator) {
+            $tiers = $this->input('ticket_tiers');
+            if (! is_array($tiers)) {
+                return;
+            }
+            $seenNames = [];
+            foreach ($tiers as $index => $tier) {
+                if (! is_array($tier)) {
+                    $validator->errors()->add("ticket_tiers.{$index}", 'Each ticket tier must be an object.');
+                    continue;
+                }
+                $name = $tier['name'] ?? null;
+                if (is_string($name) && trim($name) !== '') {
+                    $normalized = strtolower(trim($name));
+                    if (in_array($normalized, $seenNames, true)) {
+                        $validator->errors()->add("ticket_tiers.{$index}.name", 'A tier with this name already exists for this event.');
+                    }
+                    $seenNames[] = $normalized;
+                }
+                $price = $tier['price'] ?? null;
+                $earlyBirdPrice = $tier['early_bird_price'] ?? $tier['earlyBirdPrice'] ?? null;
+                $salesStart = $tier['sales_start_date'] ?? $tier['salesStartDate'] ?? null;
+                $salesEnd = $tier['sales_end_date'] ?? $tier['salesEndDate'] ?? null;
+                $earlyBirdEnd = $tier['early_bird_end_date'] ?? $tier['earlyBirdEndDate'] ?? null;
+                if ($earlyBirdPrice !== null && $earlyBirdPrice !== '' && ($earlyBirdEnd === null || $earlyBirdEnd === '')) {
+                    $validator->errors()->add("ticket_tiers.{$index}.early_bird_end_date", 'The early bird end date field is required when early bird price is present.');
+                }
+                if ($earlyBirdPrice !== null && $earlyBirdPrice !== '' && $price !== null && $price !== ''
+                    && is_numeric($earlyBirdPrice) && is_numeric($price) && (float) $earlyBirdPrice >= (float) $price) {
+                    $validator->errors()->add("ticket_tiers.{$index}.early_bird_price", 'Early bird price must be less than regular price.');
+                }
+                if ($salesStart && $salesEnd) {
+                    try {
+                        if (\Carbon\Carbon::parse($salesEnd)->lte(\Carbon\Carbon::parse($salesStart))) {
+                            $validator->errors()->add("ticket_tiers.{$index}.sales_end_date", 'Sales end date must be after sales start date.');
+                        }
+                    } catch (\Throwable $e) {}
+                }
+                if ($earlyBirdEnd && $salesEnd) {
+                    try {
+                        if (\Carbon\Carbon::parse($earlyBirdEnd)->gte(\Carbon\Carbon::parse($salesEnd))) {
+                            $validator->errors()->add("ticket_tiers.{$index}.early_bird_end_date", 'Early bird end date must be before sales end date.');
+                        }
+                    } catch (\Throwable $e) {}
+                }
+            }
+        });
     }
 
     public function messages(): array

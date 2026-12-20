@@ -81,6 +81,7 @@ describe('AdminEmailTemplateManagementPage', () => {
     fireEvent.change(editor, { target: { value: '<mjml><mj-body><mj-text>Edited</mj-text></mj-body></mjml>' } });
     fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
     await waitFor(() => expect(mockedApi.patch).toHaveBeenCalledWith('/admin/email-templates/1', {
+      name: 'Welcome', type: 'welcome_email', subject: 'Hi',
       mjml_body: '<mjml><mj-body><mj-text>Edited</mj-text></mj-body></mjml>',
     }));
 

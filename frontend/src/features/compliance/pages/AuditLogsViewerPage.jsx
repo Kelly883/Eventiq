@@ -13,10 +13,10 @@ const AuditLogsViewerPage = () => {
     query: '',
     start: '',
     end: '',
-    action: '',
-    targetType: '',
-    status: '',
-    classification: '',
+    action: '', actions: '',
+    targetType: '', targetTypes: '',
+    status: '', statuses: '',
+    classification: '', classifications: '',
   });
   const {
     loading,
@@ -26,6 +26,8 @@ const AuditLogsViewerPage = () => {
     logs,
     pagination,
     bulkAction,
+    bulkTag,
+    clearSelection,
     selectedIds,
     setSelectedIds,
     exportCsv,
@@ -38,14 +40,14 @@ const AuditLogsViewerPage = () => {
     setSelectedIds([]);
   };
 
-  const handleExport = async () => {
+  const handleExport = async (format = 'csv') => {
     try {
-      const result = await exportCsv();
+      const result = await exportCsv(format);
       showToast(
         'Export downloaded',
         result.truncated
-          ? `Audit log CSV downloaded but truncated at ${result.rows} rows — narrow the filters for a complete export.`
-          : 'Audit log CSV downloaded.',
+          ? `Audit log ${format.toUpperCase()} downloaded but truncated at ${result.rows} rows — narrow the filters for a complete export.`
+          : `Audit log ${format.toUpperCase()} downloaded.`,
         result.truncated ? 'warning' : 'success',
       );
     } catch (e) {
@@ -67,7 +69,7 @@ const AuditLogsViewerPage = () => {
             >
               {isRefetching ? 'Refreshing…' : 'Refresh'}
             </button>
-            <ExportButton onExport={handleExport} loading={exporting} label="Export CSV" />
+            <ExportButton filters={filters} onExport={handleExport} loading={exporting} />
           </div>
         </div>
 
@@ -80,6 +82,11 @@ const AuditLogsViewerPage = () => {
             <BulkActionBar
               loading={loading || isRefetching}
               selectedCount={selectedIds?.length ?? 0}
+              onTag={async (tag, notes) => {
+                try { await bulkTag(tag, notes); showToast('Logs tagged', `Tagged as ${tag}.`, 'success'); }
+                catch (e) { showToast('Tagging failed', e?.response?.data?.message || e?.message || 'Could not tag logs.', 'error'); throw e; }
+              }}
+              onClearSelection={clearSelection}
               onAction={(action) => bulkAction(action)}
             />
           </div>

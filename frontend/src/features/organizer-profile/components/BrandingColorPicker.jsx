@@ -1,13 +1,18 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useId } from 'react';
 import './OrganizerProfileComponents.css';
 
-const isValidHex = (value) => /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(value);
+// Backend (UpdateOrganizerProfileRequest) accepts 3/6-digit hex only.
+const isValidHex = (value) => /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(value);
 
 const BrandingColorPicker = ({ primaryColor = '#4ecdc4', accentColor = '#cc3838', onChange }) => {
   const [primary, setPrimary] = useState(primaryColor);
   const [accent, setAccent] = useState(accentColor);
   const [primaryError, setPrimaryError] = useState('');
   const [accentError, setAccentError] = useState('');
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
+  // Sync when the profile loads asynchronously after first render.
+  useEffect(() => { setPrimary(primaryColor); }, [primaryColor]);
+  useEffect(() => { setAccent(accentColor); }, [accentColor]);
 
   const handlePrimaryChange = (e) => {
     const value = e.target.value;
@@ -38,11 +43,11 @@ const BrandingColorPicker = ({ primaryColor = '#4ecdc4', accentColor = '#cc3838'
       </div>
       <div className="branding-color-picker__fields">
         <div className="branding-color-picker__field">
-          <label htmlFor="primary-color" className="branding-color-picker__label">
+          <label htmlFor={`primary-color-${uid}`} className="branding-color-picker__label">
             Primary Color
           </label>
           <input
-            id="primary-color"
+            id={`primary-color-${uid}`}
             type="color"
             value={primary}
             onChange={handlePrimaryChange}
@@ -54,18 +59,18 @@ const BrandingColorPicker = ({ primaryColor = '#4ecdc4', accentColor = '#cc3838'
             onChange={handlePrimaryChange}
             className="branding-color-picker__text"
             placeholder="#4ecdc4"
-            maxLength={9}
+            maxLength={7}
             aria-invalid={Boolean(primaryError)}
-            aria-errormessage={primaryError ? 'primary-color-error' : undefined}
+            aria-errormessage={primaryError ? `primary-color-error-${uid}` : undefined}
           />
-          {primaryError && <p id="primary-color-error" className="branding-color-picker__error" role="alert">{primaryError}</p>}
+          {primaryError && <p id={`primary-color-error-${uid}`} className="branding-color-picker__error" role="alert">{primaryError}</p>}
         </div>
         <div className="branding-color-picker__field">
-          <label htmlFor="accent-color" className="branding-color-picker__label">
+          <label htmlFor={`accent-color-${uid}`} className="branding-color-picker__label">
             Accent Color
           </label>
           <input
-            id="accent-color"
+            id={`accent-color-${uid}`}
             type="color"
             value={accent}
             onChange={handleAccentChange}
@@ -77,11 +82,11 @@ const BrandingColorPicker = ({ primaryColor = '#4ecdc4', accentColor = '#cc3838'
             onChange={handleAccentChange}
             className="branding-color-picker__text"
             placeholder="#cc3838"
-            maxLength={9}
+            maxLength={7}
             aria-invalid={Boolean(accentError)}
-            aria-errormessage={accentError ? 'accent-color-error' : undefined}
+            aria-errormessage={accentError ? `accent-color-error-${uid}` : undefined}
           />
-          {accentError && <p id="accent-color-error" className="branding-color-picker__error" role="alert">{accentError}</p>}
+          {accentError && <p id={`accent-color-error-${uid}`} className="branding-color-picker__error" role="alert">{accentError}</p>}
         </div>
       </div>
     </div>

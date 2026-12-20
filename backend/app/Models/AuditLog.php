@@ -87,6 +87,22 @@ class AuditLog extends Model
         return $this->belongsTo(User::class);
     }
 
+    /** The acting admin (alias of user(), PRD naming). */
+    public function admin(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'user_id');
+    }
+
+    /**
+     * The affected user, when the target is a user. Callers must check
+     * target_type first: target_id is polymorphic, so for non-user
+     * targets this relation can resolve to an unrelated user row.
+     */
+    public function targetUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'target_id');
+    }
+
     public function target(): MorphTo
     {
         return $this->morphTo();

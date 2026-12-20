@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
@@ -23,6 +24,12 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // Broadcast channel authorization under the same bearer-token auth
+        // as the rest of the API (default web-session auth would reject the
+        // SPA's token). Frontend Echo posts to /api/broadcasting/auth.
+        Broadcast::routes(['prefix' => 'api', 'middleware' => ['bearer']]);
+        require base_path('routes/channels.php');
+
         // notifications.email_enabled master switch: cancels every
         // outgoing mail (queued mailables included — the event
         // fires in the worker at send time) while disabled.
@@ -53,7 +60,16 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(60)->by($key);
         });
 
+        // PRD step 148: 10/min per user (reserves inventory + gateway).
         RateLimiter::for('checkout-create', function ($request) {
+            return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
+        });
+
+        // PRD step 148: fraud checks + admin fraud reads 20/min per user.
+        RateLimiter::for('fraud-check', function ($request) {
+            return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
+        });
+        RateLimiter::for('fraud-admin', function ($request) {
             return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
         });
 
@@ -95,7 +111,8 @@ class AppServiceProvider extends ServiceProvider
         // rotate IPs while targeting a single address. Returning an array of
         // Limit objects applies every constraint (all must pass).
         RateLimiter::for('forgot-password', function ($request) {
-            $email = (string) $request->input('email', '');
+            $emailInput = $request->input('email', '');
+            $email = is_string($emailInput) ? $emailInput : ''; // array input must 422 in validation, not 500 here
             $emailKey = $email !== '' ? 'email_' . sha1(strtolower($email)) : 'email_unknown';
 
             return [
@@ -176,9 +193,17 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
         });
 
-        // Pricing — per-user limit for pricing window CRUD
+        // Pricing (PRD step 141) — per-user: list/show 20/min,
+        // create/update/delete/restore 10/min, preview 20/min.
+        // Attendee pricing rides 'discovery' (30/min per IP).
         RateLimiter::for('organizer-pricing', function ($request) {
-            return Limit::perMinute(30)->by($request->user()?->id ?: $request->ip());
+            return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
+        });
+        RateLimiter::for('organizer-pricing-write', function ($request) {
+            return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
+        });
+        RateLimiter::for('organizer-pricing-preview', function ($request) {
+            return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
         });
 
         // Ticket inventory — per spec (Step 142): summary 20/min, inventory 20/min, adjust 5/min, export 10/min, audit-log 20/min (all per user)
@@ -201,12 +226,25 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
         });
 
-        // Dashboard — per spec (Step 144): metrics 20/min, preferences 20/min, activity-feed 20/min (all per user)
+        // Dashboard — PRD step 144: each GET endpoint 20/min per user
+        // in its own bucket, preferences PATCH 10/min per user.
         RateLimiter::for('dashboard-metrics', function ($request) {
+            return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
+        });
+        RateLimiter::for('dashboard-organizer-overview', function ($request) {
+            return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
+        });
+        RateLimiter::for('dashboard-events', function ($request) {
+            return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
+        });
+        RateLimiter::for('dashboard-event-detail', function ($request) {
             return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
         });
         RateLimiter::for('dashboard-preferences', function ($request) {
             return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
+        });
+        RateLimiter::for('dashboard-preferences-update', function ($request) {
+            return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
         });
         RateLimiter::for('my-tickets', function ($request) {
             return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
@@ -256,12 +294,13 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
         });
 
-        // Delivery endpoints — status 20/min, resend 20/min per user
+        // Delivery endpoints (PRD step 149) — status 20/min, resend
+        // 10/min per user.
         RateLimiter::for('delivery-status', function ($request) {
             return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
         });
         RateLimiter::for('delivery-resend', function ($request) {
-            return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
+            return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
         });
         RateLimiter::for('qr-generate', function ($request) {
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
@@ -305,10 +344,6 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('venue-manual-check-in', function ($request) {
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });
-        RateLimiter::for('delivery-resend', function ($request) {
-            return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
-        });
-
         // Email template endpoints — tiered rate limits (list 30/min, detail 20/min,
         // write 10/min, send-test 5/min) per admin user.
         RateLimiter::for('email-templates-list', fn($req) => Limit::perMinute(30)->by($req->user()?->id ?: $req->ip()));

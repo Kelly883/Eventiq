@@ -8,6 +8,9 @@ import { refundApiError } from '../services/refundService';
 import { formatRefundReason, formatRefundStatus } from '../utils/statusFormatter';
 import AppealModal from '../components/AppealModal';
 import RefundStatusBadge from '../components/RefundStatusBadge';
+import RefundMethodBadge from '../components/RefundMethodBadge';
+import RefundTimeline from '../components/RefundTimeline';
+import RefundHistoryList from '../components/RefundHistoryList';
 
 const fmtDate = (v) => (v ? new Date(v).toLocaleDateString() : null);
 
@@ -157,7 +160,7 @@ const UserRefundStatusPage = () => {
         <dt className="font-medium text-slate-600">Reason</dt>
         <dd>{formatRefundReason(refund.reason)}</dd>
         <dt className="font-medium text-slate-600">Method</dt>
-        <dd>{formatRefundReason(refund.refundMethod)}</dd>
+        <dd><RefundMethodBadge method={refund.refundMethod} /></dd>
         <dt className="font-medium text-slate-600">Submitted</dt>
         <dd>{fmtDate(refund.createdAt) ?? '—'}</dd>
         {refund.expectedProcessingDays != null && (
@@ -180,16 +183,12 @@ const UserRefundStatusPage = () => {
         )}
       </dl>
 
-      {timeline.length > 0 && (
-        <ol className="mb-6 space-y-2 border-l border-slate-200 pl-4">
-          {timeline.map((step) => (
-            <li key={step.label} className="text-sm">
-              <span className="font-medium text-slate-800">{step.label}</span>
-              <span className="text-slate-500"> — {fmtDate(step.date)}</span>
-            </li>
-          ))}
-        </ol>
-      )}
+      <div className="mb-6 grid gap-6 sm:grid-cols-2">
+        <div><h2 className="mb-3 text-sm font-semibold text-slate-800">Progress</h2>
+          <RefundTimeline refund={refund} /></div>
+        <div><h2 className="mb-3 text-sm font-semibold text-slate-800">History</h2>
+          <RefundHistoryList entries={timeline} /></div>
+      </div>
 
       {refund.appeals?.length > 0 && (
         <div className="mb-6">

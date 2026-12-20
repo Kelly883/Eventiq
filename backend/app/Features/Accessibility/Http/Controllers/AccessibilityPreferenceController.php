@@ -38,6 +38,17 @@ class AccessibilityPreferenceController extends Controller
             ]);
         }
 
+        // Unknown keys (typos, snake_case) must not silently no-op.
+        $allowed = ['fontSize','highContrast','screenReaderOptimized','focusIndicatorEnhanced',
+            'motionReduced','lineHeight','letterSpacing','wordSpacing','colorBlindnessMode'];
+        $unknown = array_diff(array_keys($request->all()), $allowed);
+        if ($unknown !== [] || $request->all() === []) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'preferences' => ['Provide at least one known preference field'
+                    . ($unknown !== [] ? '; unknown: ' . implode(', ', $unknown) : '') . '.'],
+            ]);
+        }
+
         // ValidationException renders as 422 with all errors for JSON requests.
         $validated = $request->validate([
             'fontSize' => ['sometimes', function (string $attribute, $value, \Closure $fail) {
@@ -76,15 +87,16 @@ class AccessibilityPreferenceController extends Controller
             }
         }
 
+        $old = $pref->only(array_keys($update));
         $pref->update($update);
 
         \App\Services\Audit\AuditLogger::log(
-            'update',
+            'accessibility_preferences_updated',
             $request->user(),
             'accessibility_preference',
             $pref->id,
             'Updated accessibility preferences',
-            [],
+            $old,
             $update,
             $request
         );

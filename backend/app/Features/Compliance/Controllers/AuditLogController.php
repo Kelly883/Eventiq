@@ -19,6 +19,10 @@ class AuditLogController extends Controller
         'needs_investigation',
         'compliance_required',
         'retained',
+        // PRD step 158 tags.
+        'compliance_review',
+        'incident_investigation',
+        'data_breach',
     ];
 
     public function __construct(
@@ -51,6 +55,10 @@ class AuditLogController extends Controller
             'sortOrder' => $filters['sortOrder'] ?? 'desc',
             'per_page' => $filters['per_page'] ?? 20,
             'format' => $filters['format'] ?? 'json',
+            'actions' => $filters['actions'] ?? null,
+            'targetTypes' => $filters['targetTypes'] ?? null,
+            'statuses' => $filters['statuses'] ?? null,
+            'classifications' => $filters['classifications'] ?? null,
         ];
     }
 
@@ -127,33 +135,34 @@ class AuditLogController extends Controller
     {
         $this->touchAdminLastUsedAt($request);
 
-        $request->validate([
-            'logIds' => ['required', 'array'],
-            'logIds.*' => ['uuid', 'exists:audit_logs,id'],
-            'tag' => ['required', 'string', 'max:255', 'in:' . implode(',', self::ALLOWED_TAGS)],
-        ]);
-
         $user = $request->user();
         if (!$user || !$user->hasRole('admin')) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
+        // No exists: rule — unknown/restricted ids are skipped by the
+        // visibility-scoped service instead of leaking existence via
+        // a 422 (anti-enumeration, restricted-audit deviation kept).
         $validated = $request->validate([
-            'logIds' => ['required', 'array'],
-            'logIds.*' => ['uuid', 'exists:audit_logs,id'],
+            'logIds' => ['required', 'array', 'max:100'],
+            'logIds.*' => ['uuid'],
             'tag' => ['required', 'string', 'max:255', 'in:' . implode(',', self::ALLOWED_TAGS)],
+            'notes' => ['nullable', 'string', 'max:500'],
         ]);
 
         $updated = $this->auditLogService->bulkTag($validated['logIds'], $validated['tag'], $user);
 
         $this->auditLogService->log('compliance.audit_logs.bulk_tag', 'audit_log', null, [
             'tag' => $validated['tag'],
+            'notes' => $validated['notes'] ?? null,
             'logIds' => $validated['logIds'],
             'updated_count' => $updated,
         ], $user->id);
 
         return response()->json([
             'updated' => $updated,
+            'count' => $updated,
+            'tagged' => $updated,
         ]);
     }
 }

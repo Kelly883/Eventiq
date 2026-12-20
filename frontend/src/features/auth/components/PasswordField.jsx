@@ -109,7 +109,7 @@ const PasswordField = ({
         </p>
       )}
       {error && (
-        <p id={`${inputId}-error`} role="alert" aria-live="assertive" className="auth-field__error">
+        <p id={errorMessageId || `${inputId}-error`} role="alert" aria-live="assertive" className="auth-field__error">
           {error}
         </p>
       )}
@@ -117,15 +117,6 @@ const PasswordField = ({
   );
 };
 
-PasswordField.defaultProps = {
-  error: null,
-  helperText: '',
-  placeholder: '',
-  disabled: false,
-  required: false,
-  showStrength: true,
-  inputProps: {},
-};
 
 export default PasswordField;
 

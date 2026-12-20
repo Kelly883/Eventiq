@@ -2,13 +2,34 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Event;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
 class UpdateEventRequest extends FormRequest
 {
     public function authorize(): bool
     {
+        // 401/404/403 precede 422 (ownership before validation).
+        $user = $this->user();
+        if (! $user) {
+            throw new HttpResponseException(response()->json(['message' => 'Unauthenticated'], 401));
+        }
+        $eventId = $this->route('event') ?? $this->route('eventId') ?? $this->route('id');
+        if ($eventId instanceof Event) {
+            $eventId = $eventId->id;
+        }
+        $event = \App\Support\IdGuard::isBigintId($eventId)
+            ? Event::without('analyticsEventsMetric')->find($eventId) : null;
+        if (! $event) {
+            throw new HttpResponseException(response()->json(['message' => 'Event not found'], 404));
+        }
+        if (! Gate::forUser($user)->allows('update', $event)) {
+            throw new HttpResponseException(response()->json(['message' => 'Forbidden — you do not own this event'], 403));
+        }
+
         return true;
     }
 
@@ -26,7 +47,12 @@ class UpdateEventRequest extends FormRequest
         if (!$this->has('start_datetime') && $this->has('startDate')) {
             $date = $this->input('startDate');
             $time = $this->input('startTime') ?? null;
-            if ($date) {
+            if ($date && ! is_string($date)) {
+                $merge['start_datetime'] = $date;
+            } elseif ($date) {
+                if ($time !== null && ! is_string($time)) {
+                    $time = null;
+                }
                 if ($time && preg_match('/^\d{1,2}:\d{2}$/', $time)) {
                     $time .= ':00';
                 }
@@ -38,7 +64,12 @@ class UpdateEventRequest extends FormRequest
         if (!$this->has('end_datetime') && $this->has('endDate')) {
             $date = $this->input('endDate');
             $time = $this->input('endTime') ?? null;
-            if ($date) {
+            if ($date && ! is_string($date)) {
+                $merge['end_datetime'] = $date;
+            } elseif ($date) {
+                if ($time !== null && ! is_string($time)) {
+                    $time = null;
+                }
                 if ($time && preg_match('/^\d{1,2}:\d{2}$/', $time)) {
                     $time .= ':00';
                 }
@@ -50,8 +81,8 @@ class UpdateEventRequest extends FormRequest
         if ($this->has('ticketTiers') && !$this->has('ticket_tiers')) {
             $merge['ticket_tiers'] = $this->input('ticketTiers');
         }
-        if ($this->has('capacity') && is_string($this->input('capacity')) && $this->input('capacity') !== '') {
-            $merge['capacity'] = (int) $this->input('capacity');
+        if ($this->has('capacity') && is_string($this->input('capacity')) && preg_match('/^-?\d+$/', trim($this->input('capacity')))) {
+            $merge['capacity'] = (int) trim($this->input('capacity'));
         }
         if ($this->has('isPublic') && !$this->has('is_public')) {
             $merge['is_public'] = filter_var($this->input('isPublic'), FILTER_VALIDATE_BOOLEAN);
@@ -121,7 +152,27 @@ class UpdateEventRequest extends FormRequest
                 return;
             }
 
+            $seenNames = [];
+            $seenIds = [];
             foreach ($tiers as $index => $tier) {
+                if (! is_array($tier)) {
+                    $validator->errors()->add("ticket_tiers.{$index}", 'Each ticket tier must be an object.');
+                    continue;
+                }
+                if (! empty($tier['id'])) {
+                    if (in_array((int) $tier['id'], $seenIds, true)) {
+                        $validator->errors()->add("ticket_tiers.{$index}.id", 'Duplicate ticket tier in request.');
+                    }
+                    $seenIds[] = (int) $tier['id'];
+                }
+                $tierName = $tier['name'] ?? null;
+                if (is_string($tierName) && trim($tierName) !== '') {
+                    $normalized = strtolower(trim($tierName));
+                    if (in_array($normalized, $seenNames, true)) {
+                        $validator->errors()->add("ticket_tiers.{$index}.name", 'A tier with this name already exists for this event.');
+                    }
+                    $seenNames[] = $normalized;
+                }
                 $earlyBirdPrice = $tier['early_bird_price'] ?? $tier['earlyBirdPrice'] ?? null;
                 $price = $tier['price'] ?? null;
                 $salesStart = $tier['sales_start_date'] ?? $tier['salesStartDate'] ?? null;

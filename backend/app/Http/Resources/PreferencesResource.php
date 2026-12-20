@@ -12,9 +12,9 @@ class PreferencesResource extends JsonResource
         return [
             'defaultTicketFilter' => $this->resource->default_ticket_filter,
             'defaultDateRange' => $this->resource->default_date_range,
-            'showRecommendations' => $this->resource->show_recommendations,
-            'showActivityFeed' => $this->resource->show_activity_feed,
-            'autoRefreshEnabled' => $this->resource->auto_refresh_enabled,
+            'showRecommendations' => (bool) $this->resource->show_recommendations,
+            'showActivityFeed' => (bool) $this->resource->show_activity_feed,
+            'autoRefreshEnabled' => (bool) $this->resource->auto_refresh_enabled,
         ];
     }
 }

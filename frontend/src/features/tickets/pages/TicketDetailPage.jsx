@@ -3,7 +3,9 @@ import { useParams, useNavigate, Navigate, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ticketKeys } from '../../../lib/queryKeys';
 import { api } from '../../../lib/api';
-import QRCodeDisplay from '../components/QRCodeDisplay';
+import TicketCard from '../../checkout/components/TicketCard';
+import { DeliveryTimeline } from '../../delivery/components/DeliveryTimeline';
+import { DeliveryStatusBadge } from '../../delivery/components/DeliveryStatusBadge';
 import { normalizeTicket, formatEventDate } from '../../checkout/utils/checkoutFlow';
 
 const TicketDetailPage = () => {
@@ -20,6 +22,13 @@ const TicketDetailPage = () => {
     enabled: Boolean(ticketId),
     staleTime: 5 * 60 * 1000,
     gcTime: 30 * 60 * 1000,
+    retry: false,
+  });
+
+  const deliveryQuery = useQuery({
+    queryKey: ['tickets', ticketId, 'delivery-status'],
+    queryFn: async () => (await api.get(`/tickets/${encodeURIComponent(ticketId)}/delivery-status`)).data?.data ?? null,
+    enabled: Boolean(ticketId),
     retry: false,
   });
 
@@ -81,23 +90,9 @@ const TicketDetailPage = () => {
 
   return (
     <div className="py-6 px-4 bg-white rounded-xl border border-slate-200">
-      <div className="mb-4">
-        <p className="text-xl font-bold text-slate-800">
-          {ticket.eventTitle || 'Event ticket'}
-        </p>
-        {ticket.tierName && <p className="text-sm text-slate-500">{ticket.tierName}</p>}
-        {ticket.code && <p className="text-sm text-slate-500">Code: {ticket.code}</p>}
-      </div>
-
       <div className="mb-6 space-y-1">
-        {eventDate && <p className="text-sm text-slate-500">When: {eventDate}</p>}
-        {ticket.eventVenue && <p className="text-sm text-slate-500">Where: {ticket.eventVenue}</p>}
         {ticket.attendeeName && <p className="text-sm text-slate-500">Attendee: {ticket.attendeeName}</p>}
         {ticket.attendeeEmail && <p className="text-sm text-slate-500">Email: {ticket.attendeeEmail}</p>}
-        <p className="text-sm text-slate-500">
-          Status: {ticket.fraudHeld ? 'Held for review' : ticket.checkedIn ? 'Checked in' : ticket.status || 'Unknown'}
-          {ticket.checkedInAt ? ` (${formatEventDate(ticket.checkedInAt) || ticket.checkedInAt})` : ''}
-        </p>
         {ticket.createdAt && (
           <p className="text-sm text-slate-500">
             Purchased: {new Date(ticket.createdAt).toLocaleDateString()}
@@ -105,29 +100,46 @@ const TicketDetailPage = () => {
         )}
       </div>
 
-      {/* QR encodes qr_code_data verbatim — the only canonical payload.
-          Fraud-held tickets show no usable QR. */}
       <div className="mb-6">
-        {ticket.fraudHeld ? (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4" role="status">
-            <p className="text-sm font-semibold text-amber-800">Ticket held for review</p>
-            <p className="text-sm text-amber-700 mt-1">
-              This ticket is on hold while a payment review completes, so its QR code is
-              disabled and it cannot be used for entry yet. You will be notified when the
-              hold is lifted — contact support if you believe this is a mistake.
-            </p>
-          </div>
-        ) : (
-          <>
-            <QRCodeDisplay value={ticket.qrValue} label={`Ticket ${ticket.code || ticket.id} QR code`} />
-            {!ticket.qrValue && ticket.code && (
-              <p className="text-sm text-slate-500 mt-2">
-                Show code <strong>{ticket.code}</strong> at the door.
-              </p>
-            )}
-          </>
+        <TicketCard
+          ticket={{
+            id: String(ticket.id ?? ticketId),
+            eventId: String(ticket.eventId ?? ''),
+            eventTitle: ticket.eventTitle || 'Event ticket',
+            eventDate: ticket.eventStart || '',
+            eventVenue: ticket.eventVenue || '',
+            qrCodeData: ticket.qrValue || '',
+            status: ticket.checkedIn ? 'Checked in' : ticket.status || 'unknown',
+            fraudHeld: ticket.fraudHeld,
+            code: ticket.code,
+            deliveryStatus: deliveryQuery.data?.delivery_status ?? ticket.deliveryStatus,
+          }}
+          ticketTier={{ id: 0, name: ticket.tierName || 'Ticket', price: 0, currency: 'NGN' }}
+          lazyQr={false}
+        />
+        {!ticket.fraudHeld && !ticket.qrValue && ticket.code && (
+          <p className="text-sm text-slate-500 mt-2">
+            Show code <strong>{ticket.code}</strong> at the door.
+          </p>
         )}
       </div>
+
+      <section aria-label="Delivery history" className="mt-6 pt-4 border-t border-slate-100">
+        <div className="mb-3 flex items-center gap-3">
+          <h2 className="text-base font-semibold text-slate-900">Delivery</h2>
+          {deliveryQuery.data?.delivery_status && <DeliveryStatusBadge status={deliveryQuery.data.delivery_status} size="sm" />}
+        </div>
+        {deliveryQuery.isLoading ? (
+          <DeliveryTimeline loading deliveryHistory={[]} />
+        ) : deliveryQuery.isError ? (
+          <div role="alert" className="text-sm text-red-700">
+            <p>Couldn't load delivery history.</p>
+            <button type="button" onClick={() => deliveryQuery.refetch()} className="mt-1 font-semibold underline">Retry</button>
+          </div>
+        ) : (
+          <DeliveryTimeline deliveryHistory={Array.isArray(deliveryQuery.data?.delivery_history) ? deliveryQuery.data.delivery_history : []} />
+        )}
+      </section>
 
       {/* Refund only when the backend says refund_eligible; an existing
           request links to its status by refund_request_id. Transfer has

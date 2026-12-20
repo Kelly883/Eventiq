@@ -42,14 +42,29 @@ class AdminFraudController extends Controller
             'search' => ['nullable', 'string', 'max:255'],
             'status' => ['nullable', 'string', 'in:' . implode(',', FraudEvent::STATUSES)],
             'risk_level' => ['nullable', 'string', 'in:low,medium,high,critical'],
+            'start_date' => ['nullable', 'date_format:Y-m-d'],
+            'end_date' => ['nullable', 'date_format:Y-m-d'],
+            'gateway' => ['nullable', 'string', 'max:64'],
+            'sort_by' => ['nullable', 'string', 'in:created_at,amount,risk_score'],
+            'sort_order' => ['nullable', 'string', 'in:asc,desc'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
         $query = FraudEvent::query()
-            ->with(['user:id,name,email', 'order', 'reviewer:id,name'])
-            ->orderByDesc('created_at')
-            ->orderByDesc('id');
+            ->with(['user:id,name,email', 'order', 'reviewer:id,name']);
+        $sortBy = $validated['sort_by'] ?? 'created_at';
+        $sortOrder = $validated['sort_order'] ?? 'desc';
+        $query->orderBy($sortBy, $sortOrder)->orderByDesc('id');
+        if (! empty($validated['start_date'])) {
+            $query->whereDate('created_at', '>=', $validated['start_date']);
+        }
+        if (! empty($validated['end_date'])) {
+            $query->whereDate('created_at', '<=', $validated['end_date']);
+        }
+        if (! empty($validated['gateway'])) {
+            $query->whereRaw('LOWER(payment_gateway) = LOWER(?)', [trim($validated['gateway'])]);
+        }
 
         if (! empty($validated['status'])) {
             $query->whereIn('status', FraudEvent::storedStatusesFor($validated['status']));
@@ -263,19 +278,38 @@ class AdminFraudController extends Controller
      */
     public function flaggedTransactions(Request $request)
     {
+        // PRD step 148 camelCase aliases accepted alongside snake_case.
         $validated = $request->validate([
             'risk_level' => ['nullable', 'string', 'in:low,medium,high,critical'],
+            'riskLevel' => ['nullable', 'string', 'in:low,medium,high,critical'],
             'status' => ['nullable', 'string', 'in:flagged,reviewed,approved,rejected,auto_blocked,pending,dismissed,escalated,confirmed_fraud'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1'],
             'start_date' => ['nullable', 'date_format:Y-m-d'],
+            'startDate' => ['nullable', 'date_format:Y-m-d'],
             'end_date' => ['nullable', 'date_format:Y-m-d'],
+            'endDate' => ['nullable', 'date_format:Y-m-d'],
+            'sort_by' => ['nullable', 'string', 'in:risk_score,created_at'],
+            'sortBy' => ['nullable', 'string', 'in:riskScore,createdAt'],
+            'sort_order' => ['nullable', 'string', 'in:asc,desc'],
+            'sortOrder' => ['nullable', 'string', 'in:asc,desc'],
         ]);
+        $validated['risk_level'] ??= $validated['riskLevel'] ?? null;
+        $validated['start_date'] ??= $validated['startDate'] ?? null;
+        $validated['end_date'] ??= $validated['endDate'] ?? null;
 
-        $perPage = $validated['per_page'] ?? 25;
+        $perPage = $validated['limit'] ?? $validated['per_page'] ?? 50;
+        $sortColumn = match ($validated['sort_by'] ?? $validated['sortBy'] ?? null) {
+            'risk_score', 'riskScore' => 'risk_score',
+            default => 'created_at',
+        };
+        $sortDirection = $validated['sort_order'] ?? $validated['sortOrder'] ?? 'desc';
 
         $query = FraudEvent::query()
             ->with('user:id,name,email')
-            ->orderByDesc('created_at');
+            ->orderBy($sortColumn, $sortDirection)
+            ->orderByDesc('id');
 
         if (! empty($validated['risk_level'])) {
             [$min, $max] = FraudEvent::scoreRangeForRiskLevel($validated['risk_level']);
@@ -302,6 +336,25 @@ class AdminFraudController extends Controller
 
         return response()->json([
             'data' => $page,
+            // PRD step 148 shape alongside the legacy paginator.
+            'transactions' => collect($page->items())->map(fn (FraudEvent $e) => [
+                'id' => $e->id,
+                'orderId' => $e->order_id,
+                'userId' => $e->user_id,
+                'email' => $e->user_email ?? $e->user?->email,
+                'amount' => $e->amount !== null ? (float) $e->amount : null,
+                'riskScore' => (int) round((float) $e->risk_score),
+                'riskLevel' => $e->risk_level,
+                'detectionMethod' => $e->detection_method,
+                'fraudFactors' => $e->fraud_factors,
+                'status' => $e->status,
+                'createdAt' => $e->created_at?->toIso8601String(),
+                'reviewedBy' => $e->reviewed_by,
+                'reviewedAt' => $e->reviewed_at?->toIso8601String(),
+            ])->values(),
+            'total' => $page->total(),
+            'page' => $page->currentPage(),
+            'limit' => $page->perPage(),
             'meta' => [
                 'filters' => [
                     'risk_level' => $validated['risk_level'] ?? null,
@@ -330,11 +383,50 @@ class AdminFraudController extends Controller
             return response()->json(['message' => 'Fraud event not found.'], 404);
         }
 
+        $velocityMetrics = $fraudEvent->velocity_metrics;
+        if ($velocityMetrics === null && $fraudEvent->user_id) {
+            $orders = \App\Features\Checkout\Models\Order::where('user_id', $fraudEvent->user_id)
+                ->whereNull('deleted_at');
+            $velocityMetrics = [
+                'orders_1h' => (clone $orders)->where('created_at', '>=', now()->subHour())->count(),
+                'orders_24h' => (clone $orders)->where('created_at', '>=', now()->subDay())->count(),
+                'total_spend_24h' => round((float) (clone $orders)
+                    ->where('created_at', '>=', now()->subDay())
+                    ->whereIn('status', ['completed', 'partially_refunded'])
+                    ->sum('total_amount'), 2),
+            ];
+        }
+        $duplicateTickets = [];
+        if ($fraudEvent->ticket_id) {
+            $ticket = \App\Features\Checkout\Models\Ticket::find($fraudEvent->ticket_id);
+            if ($ticket && $ticket->qr_code_data) {
+                $duplicateTickets = \App\Features\Checkout\Models\Ticket::where('ticket_tier_id', $ticket->ticket_tier_id)
+                    ->where('qr_code_data', $ticket->qr_code_data)
+                    ->where('status', 'valid')->whereKeyNot($ticket->id)
+                    ->limit(50)->get(['id', 'ticket_id', 'user_id', 'event_id', 'status']);
+            }
+        }
+        $payment = $fraudEvent->order_id
+            ? \App\Features\Checkout\Models\Payment::where('order_id', $fraudEvent->order_id)
+                ->latest('created_at')->first()
+            : null;
+
         return response()->json([
             'data' => [
+                'fraudEvent' => ['id' => $fraudEvent->id, 'status' => $fraudEvent->status],
+                'user' => $fraudEvent->user,
+                'order' => $fraudEvent->order,
+                'payment' => $payment ? [
+                    'id' => $payment->id,
+                    'status' => $payment->status?->value ?? (string) $payment->status,
+                    'amount' => (float) $payment->amount,
+                    'currency' => $payment->currency,
+                    'gateway' => $payment->gateway,
+                ] : null,
+                'velocityMetrics' => $velocityMetrics,
+                'duplicateTickets' => $duplicateTickets,
                 'id' => $fraudEvent->id,
                 'user_id' => $fraudEvent->user_id,
-                'user' => $fraudEvent->user,
                 'risk_score' => $fraudEvent->risk_score,
                 'risk_level' => FraudEvent::riskLevelForScore((int) round((float) $fraudEvent->risk_score)),
                 'fraud_type' => $fraudEvent->fraud_type,
@@ -345,9 +437,9 @@ class AdminFraudController extends Controller
                 'currency' => $fraudEvent->currency,
                 'ip_address' => $fraudEvent->ip_address,
                 'device_info' => $fraudEvent->device_info,
-                'velocity_metrics' => $fraudEvent->velocity_metrics,
+                'velocity_metrics' => $velocityMetrics,
+                'duplicate_tickets' => $duplicateTickets,
                 'payment_details' => $fraudEvent->payment_details,
-                'order' => $fraudEvent->order,
                 'created_at' => $fraudEvent->created_at,
                 'updated_at' => $fraudEvent->updated_at,
             ],

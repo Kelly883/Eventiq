@@ -243,6 +243,15 @@ trait HardenedAuditLog
         if ($classification = $get(['classification', 'compliance_classification'])) {
             $query->byClassification($classification);
         }
+        foreach ([
+            'actions' => 'action', 'targetTypes' => 'target_type',
+            'statuses' => 'status', 'classifications' => 'compliance_classification',
+        ] as $key => $column) {
+            $values = $filters[$key] ?? null;
+            if (is_array($values) && $values !== []) {
+                $query->whereIn($column, $values);
+            }
+        }
         if ($tag = $get(['tag'])) {
             $query->byTag($tag);
         }

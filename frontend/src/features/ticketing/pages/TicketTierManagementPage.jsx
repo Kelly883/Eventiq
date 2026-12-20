@@ -5,6 +5,7 @@ import Skeleton from '../../../components/Skeleton';
 import { ticketingService } from '../services/ticketingService';
 import { useUnsavedChangesBlocker } from '../hooks/useUnsavedChangesBlocker';
 import { mapTicketingErrors, MAX_TICKET_TIERS } from '../utils/ticketingErrors';
+import { isoToLocalInput } from '../../pricing/utils';
 
 /**
  * Ticket Tier Management — /organizer/events/:eventId/ticketing
@@ -54,7 +55,7 @@ const TicketTierManagementPage = () => {
         min_purchase: tier.min_purchase ?? 1,
         max_purchase: tier.max_purchase ?? null,
         early_bird_price: tier.early_bird_price ?? null,
-        early_bird_end_date: tier.early_bird_end_date || '',
+        early_bird_end_date: isoToLocalInput(tier.early_bird_end_date),
         tier_image_url: tier.tier_image_url || '',
         sold_count: tier.sold_count ?? 0,
         price: tier.price != null ? String(tier.price) : '',
@@ -63,8 +64,8 @@ const TicketTierManagementPage = () => {
         tier_order: tier.tier_order ?? 0,
         status: tier.status || 'published',
         currency: tier.currency || 'NGN',
-        sales_start_date: tier.sales_start_date || '',
-        sales_end_date: tier.sales_end_date || '',
+        sales_start_date: isoToLocalInput(tier.sales_start_date),
+        sales_end_date: isoToLocalInput(tier.sales_end_date),
       })) : [];
       setTiers(normalized);
       setInitialTiers(JSON.parse(JSON.stringify(normalized)));
@@ -164,6 +165,35 @@ const TicketTierManagementPage = () => {
       if (t.description && t.description.length > 2000) nextErrors[`description-${i}`] = 'Max 2000 characters';
       if (t.price === '' || Number(t.price) < 0.01) nextErrors[`price-${i}`] = 'Price ≥ 0.01 required (free tiers are not supported)';
       if (!t.id && (t.quantity === '' || Number(t.quantity) < 1)) nextErrors[`quantity-${i}`] = 'Quantity ≥ 1 required for a new tier';
+      // Step 194 fields, mirroring UpdateTicketTiersRequest.
+      const earlyBird = t.early_bird_price === '' || t.early_bird_price == null
+        ? null : Number(t.early_bird_price);
+      if (earlyBird !== null) {
+        if (!(earlyBird > 0)) nextErrors[`early_bird_price-${i}`] = 'Early bird price must be greater than 0';
+        else if (Number(t.price) > 0 && earlyBird >= Number(t.price)) {
+          nextErrors[`early_bird_price-${i}`] = 'Early bird price must be less than the regular price';
+        }
+        if (!t.early_bird_end_date) {
+          nextErrors[`early_bird_end_date-${i}`] = 'Early bird end date is required with an early bird price';
+        }
+      }
+      if (t.sales_start_date && t.sales_end_date
+        && !(new Date(t.sales_start_date) < new Date(t.sales_end_date))) {
+        nextErrors[`sales_end_date-${i}`] = 'Sales end must be after sales start';
+      }
+      if (t.early_bird_end_date && t.sales_end_date
+        && !(new Date(t.early_bird_end_date) < new Date(t.sales_end_date))) {
+        nextErrors[`early_bird_end_date-${i}`] = 'Early bird end date must be before sales end date';
+      }
+      if (t.max_per_customer !== '' && t.max_per_customer != null) {
+        const max = Number(t.max_per_customer);
+        if (!Number.isInteger(max) || max < 1) {
+          nextErrors[`max_per_customer-${i}`] = 'Max per customer must be a whole number of at least 1';
+        }
+      }
+      if (t.tier_image_url && !/^https?:\/\//i.test(t.tier_image_url)) {
+        nextErrors[`tier_image_url-${i}`] = 'Tier image URL must start with http:// or https://';
+      }
     });
     setFieldErrors(nextErrors);
     if (Object.keys(nextErrors).length) {
@@ -418,6 +448,29 @@ const TicketTierManagementPage = () => {
                         </label>
                         <span className="text-xs text-[#B3B3B3]">Visible to buyers</span>
                       </div>
+                      {[
+                        ['early_bird_price', 'Early bird price (NGN, optional)', 'number', { min: '0.01', step: '0.01', placeholder: 'e.g. 4000' }],
+                        ['early_bird_end_date', 'Early bird end date', 'datetime-local', {}],
+                        ['sales_start_date', 'Sales start date', 'datetime-local', {}],
+                        ['sales_end_date', 'Sales end date', 'datetime-local', {}],
+                        ['max_per_customer', 'Max tickets per customer (optional)', 'number', { min: '1', step: '1', placeholder: 'No limit' }],
+                        ['tier_image_url', 'Tier image URL (optional)', 'url', { placeholder: 'https://…' }],
+                      ].map(([field, label, type, extra]) => (
+                        <div key={field}>
+                          <label htmlFor={`tier-${idx}-${field}`} className="block text-xs font-medium text-[#333333] mb-1">{label}</label>
+                          <input
+                            id={`tier-${idx}-${field}`}
+                            type={type}
+                            {...extra}
+                            value={tier[field] ?? ''}
+                            onChange={(e) => updateTier(idx, field, e.target.value)}
+                            className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B6B]/20 ${fieldErrors[`${field}-${idx}`] ? 'border-[#FF6B6B]' : 'border-[#D1D2D4] focus:border-[#FF6B6B]'}`}
+                          />
+                          {fieldErrors[`${field}-${idx}`] && (
+                            <p className="mt-1 text-xs text-[#FF6B6B]">{fieldErrors[`${field}-${idx}`]}</p>
+                          )}
+                        </div>
+                      ))}
                     </div>
                   </div>
                 );

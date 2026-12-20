@@ -11,13 +11,8 @@ import { openFlutterwaveCheckout } from '../../payment/utils/flutterwaveCheckout
 export type PaymentGateway = 'paystack' | 'flutterwave';
 
 const paymentSchema = z.object({
-  email: z.string().email('Enter a valid email address').min(1, 'Email is required'),
+  email: z.string().min(1, 'Email is required').email('Enter a valid email address'),
   gateway: z.enum(['paystack', 'flutterwave']),
-  password: z.string().min(8, 'Password must be at least 8 characters').optional(),
-  confirmPassword: z.string().min(8, 'Confirm password must be at least 8 characters').optional(),
-}).refine(data => data.password === data.confirmPassword, {
-  message: 'Passwords do not match',
-  path: ['confirmPassword'],
 });
 
 interface PaymentFormProps {
@@ -32,6 +27,16 @@ interface PaymentFormProps {
   reference?: string;
   enableAccountCreation?: boolean;
   savedPaymentMethods?: string[];
+  /**
+   * Parent-owned initiation (server-created order -> gateway URL).
+   * When set, submit calls this instead of opening a client gateway
+   * popup, and gateway options are not gated on client public keys.
+   */
+  onSubmit?: (data: { email: string; gateway: PaymentGateway }) => void | Promise<void>;
+  onGatewayChange?: (gateway: PaymentGateway) => void;
+  onEmailChange?: (email: string) => void;
+  disabled?: boolean;
+  submitLabel?: string;
 }
 
 interface PaymentInitiator {
@@ -103,8 +108,13 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
   currency = 'NGN',
   email: defaultEmail,
   reference = 'eventiq-checkout',
-  enableAccountCreation = false,
+  onSubmit: onSubmitProp,
+  onGatewayChange,
+  onEmailChange,
+  disabled = false,
+  submitLabel,
 }) => {
+  void clientSecret;
   const [formError, setFormError] = useState<string | null>(null);
   const [errorAnnouncement, setErrorAnnouncement] = useState<string | null>(null);
   const [email, setEmail] = useState<string>('');
@@ -129,6 +139,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
   const {
     register,
     handleSubmit,
+    watch,
     formState: { errors },
   } = useForm<{ email: string; gateway: PaymentGateway }>({
     resolver: zodResolver(paymentSchema),
@@ -137,10 +148,15 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
       gateway: defaultGateway,
     },
   });
+  const selectedGateway = watch('gateway') ?? defaultGateway;
 
   const onFormSubmit = useCallback(
     (data: { email: string; gateway: PaymentGateway }) => {
       setFormError(null);
+      if (onSubmitProp) {
+        void onSubmitProp(data);
+        return;
+      }
       const initiator = initiators[data.gateway];
       if (!initiator.isConfigured()) {
         announceError(`${initiator.label} is not configured.`);
@@ -153,10 +169,9 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
         reference,
       });
     },
-    [initiators, amount, currency, reference, announceError],
+    [initiators, amount, currency, reference, announceError, onSubmitProp],
   );
 
-  const selectedGateway = defaultGateway;
   const initiator = initiators[selectedGateway];
 
   const buttonClass = {
@@ -181,7 +196,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
         </label>
         <input
           id="payment-email"
-          {...register('email')}
+          {...register('email', { onChange: (e) => onEmailChange?.(e.target.value) })}
           type="email"
           autoComplete="email"
           required
@@ -223,16 +238,14 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
               >
                 <input
                   type="radio"
-                  name="gateway"
                   value={gw}
-                  checked={checked}
+                  {...register('gateway', { onChange: () => onGatewayChange?.(gw) })}
                   className="rounded text-indigo-600 focus:ring-indigo-500"
-                  disabled={isLoading || !inc.isConfigured()}
+                  disabled={isLoading || disabled || (!onSubmitProp && !inc.isConfigured())}
                   aria-label={inc.label}
-                  aria-disabled={isLoading || !inc.isConfigured()}
                 />
                 <span className="text-sm text-slate-700">
-                  {inc.label}{!inc.isConfigured() ? ' (not configured)' : ''}
+                  {inc.label}{!onSubmitProp && !inc.isConfigured() ? ' (not configured)' : ''}
                 </span>
               </label>
             );
@@ -242,10 +255,10 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
 
       <button
         type="submit"
-        disabled={isLoading || !initiator?.isConfigured()}
+        disabled={isLoading || disabled || (!onSubmitProp && !initiator?.isConfigured())}
         className={isLoading ? buttonClass.loading : buttonClass.default}
       >
-        {isLoading ? 'Processing…' : initiator ? initiator.label : 'Pay'}
+        {isLoading ? 'Processing…' : submitLabel || (initiator ? initiator.label : 'Pay')}
       </button>
 
       <div

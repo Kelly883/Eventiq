@@ -219,7 +219,7 @@ class UserPreferenceTest extends TestCase
 
         $this->assertDatabaseHas('audit_logs', [
             'user_id' => $user->id,
-            'action' => 'update',
+            'action' => 'accessibility_preferences_updated',
             'target_type' => 'accessibility_preference',
         ]);
     }
@@ -233,8 +233,45 @@ class UserPreferenceTest extends TestCase
 
         $this->assertDatabaseHas('audit_logs', [
             'user_id' => $user->id,
-            'action' => 'update',
+            'action' => 'language_preferences_updated',
             'target_type' => 'language_preference',
         ]);
+    }
+
+    // ── PRD step 160 ────────────────────────────────────────────────
+    public function test_preference_updates_write_named_audit_actions(): void
+    {
+        $user = $this->makeUser();
+        $this->actingAs($user, 'sanctum')
+            ->patchJson('/api/users/me/accessibility-preferences/update', ['fontSize' => 18])
+            ->assertOk()->assertJsonPath('message', 'Accessibility preferences updated');
+        $this->actingAs($user, 'sanctum')
+            ->patchJson('/api/users/me/language-preferences/update', ['language' => 'ar'])
+            ->assertOk()->assertJsonPath('message', 'Language preferences updated')
+            ->assertJsonPath('rtlEnabled', true);
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'accessibility_preferences_updated', 'user_id' => $user->id,
+        ]);
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'language_preferences_updated', 'user_id' => $user->id,
+        ]);
+    }
+
+    public function test_preference_update_rejects_unknown_or_empty_payload(): void
+    {
+        $user = $this->makeUser();
+        // Typo'd / snake_case keys must not silently no-op with 200.
+        $this->actingAs($user, 'sanctum')
+            ->patchJson('/api/users/me/accessibility-preferences/update', ['font_size' => 18])
+            ->assertStatus(422);
+        $this->actingAs($user, 'sanctum')
+            ->patchJson('/api/users/me/accessibility-preferences/update', [])
+            ->assertStatus(422);
+        $this->actingAs($user, 'sanctum')
+            ->patchJson('/api/users/me/language-preferences/update', ['langauge' => 'fr'])
+            ->assertStatus(422);
+        $this->actingAs($user, 'sanctum')
+            ->patchJson('/api/users/me/language-preferences/update', [])
+            ->assertStatus(422);
     }
 }

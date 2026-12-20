@@ -13,6 +13,33 @@ export interface AuthContextValue {
   user: AuthUser | null;
   isAuthenticated: boolean;
   loading: boolean;
+  sessionExpired: boolean;
+  organizerId: number | string | null;
+  checkAdminAccess: () => boolean;
+  login: (
+    email: string,
+    password: string,
+    rememberMe?: boolean,
+    captchaToken?: string | null,
+  ) => Promise<{ user: AuthUser; remember_me: boolean; token?: string }>;
+  register: (
+    email: string,
+    password: string,
+    name: string,
+    passwordConfirmation?: string | null,
+  ) => Promise<unknown>;
+  logout: () => Promise<void>;
+  forgotPassword: (email: string) => Promise<void>;
+  /** (token, newPassword) or legacy (token, email, password). */
+  resetPassword: (token: string, emailOrPassword: string, password?: string) => Promise<void>;
+  refreshAuth: () => Promise<void>;
+  setSessionExpired: (value: boolean) => void;
+  adminSetup: (
+    name: string,
+    email: string,
+    password: string,
+    passwordConfirmation: string,
+  ) => Promise<unknown>;
   [key: string]: unknown;
 }
 

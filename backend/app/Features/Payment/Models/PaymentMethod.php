@@ -82,6 +82,9 @@ class PaymentMethod extends Model
     ];
 
     protected $hidden = [
+        // Secret-equivalent: chargeToken() falls back to it, so it
+        // must never serialize (resource already withholds it).
+        'gateway_payment_method_id',
         'authorization_token',
         'details',
         'paystack_customer_code',
@@ -110,6 +113,21 @@ class PaymentMethod extends Model
             if ($model->exists && $model->isDirty('user_id')) {
                 throw ValidationException::withMessages([
                     'user_id' => 'A payment method cannot be reassigned to another user.',
+                ]);
+            }
+            // Immutable identity fields (PRD step 108): a saved method
+            // is replaced, never re-pointed at another gateway token
+            // or backdated. Filling a previously-empty identifier is
+            // allowed (capture completion).
+            if ($model->exists && $model->isDirty('gateway_payment_method_id')
+                && ! empty($model->getOriginal('gateway_payment_method_id'))) {
+                throw ValidationException::withMessages([
+                    'gateway_payment_method_id' => 'A payment method gateway identifier cannot be changed.',
+                ]);
+            }
+            if ($model->exists && $model->isDirty('created_at')) {
+                throw ValidationException::withMessages([
+                    'created_at' => 'created_at is immutable.',
                 ]);
             }
         });

@@ -84,7 +84,7 @@ class User extends Authenticatable
      */
     public function getAuthPassword(): string
     {
-        return $this->passwordHash;
+        return $this->passwordHash ?? '';
     }
 
     /**
@@ -642,7 +642,7 @@ class User extends Authenticatable
 
     public function isPasswordCorrect(string $password): bool
     {
-        return \Illuminate\Support\Facades\Hash::check($password, $this->passwordHash);
+        return ! empty($this->passwordHash) && \Illuminate\Support\Facades\Hash::check($password, $this->passwordHash);
     }
 
     public function invalidateAllSessions(): int

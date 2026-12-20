@@ -9,20 +9,12 @@ import {
 } from '../types/fraud';
 import { formatFlaggedRate, formatRiskScore } from '../utils/fraudFormatters';
 import { FilterBar } from '../components/FilterBar';
-import { FraudAlertTable } from '../components/FraudAlertTable';
+import { FraudTransactionTable } from '../components/FraudTransactionTable';
+import { FraudMetricCard } from '../components/FraudMetricCard';
 import FraudAlertReviewModal from './FraudAlertReviewModal';
 
 const PER_PAGE = 15;
 const SEARCH_DEBOUNCE_MS = 300;
-
-function StatCard({ label, value, valueClass = 'text-slate-900' }) {
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
-      <p className={`mt-1 text-2xl font-bold ${valueClass}`}>{value}</p>
-    </div>
-  );
-}
 
 function StatsSkeleton() {
   return (
@@ -80,6 +72,11 @@ const FraudDetectionDashboardPage = () => {
         search: debouncedSearch || undefined,
         status: filters.status,
         risk_level: filters.risk_level,
+        start_date: filters.start_date,
+        end_date: filters.end_date,
+        gateway: filters.gateway,
+        sort_by: filters.sort_by,
+        sort_order: filters.sort_order,
         page,
         per_page: PER_PAGE,
       });
@@ -94,7 +91,7 @@ const FraudDetectionDashboardPage = () => {
     } finally {
       if (requestId === listRequestRef.current) setListLoading(false);
     }
-  }, [debouncedSearch, filters.status, filters.risk_level, page]);
+  }, [debouncedSearch, filters.status, filters.risk_level, filters.start_date, filters.end_date, filters.gateway, filters.sort_by, filters.sort_order, page]);
 
   const fetchStats = useCallback(async () => {
     const requestId = ++statsRequestRef.current;
@@ -163,7 +160,7 @@ const FraudDetectionDashboardPage = () => {
     [selected, fetchAlerts, fetchStats, restoreFocusToRow],
   );
 
-  const hasActiveFilters = Boolean(filters.search || filters.status || filters.risk_level);
+  const hasActiveFilters = Boolean(filters.search || filters.status || filters.risk_level || filters.start_date || filters.end_date || filters.gateway);
   const showListSkeleton = listLoading && alerts.length === 0 && !listError;
 
   return (
@@ -208,15 +205,15 @@ const FraudDetectionDashboardPage = () => {
         ) : stats ? (
           <>
             <div className="mb-4 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5" aria-label="Fraud statistics">
-              <StatCard label="Total checks" value={stats.total_checks} />
-              <StatCard label="Pending" value={stats.pending} valueClass="text-amber-600" />
-              <StatCard label="Approved" value={stats.approved} valueClass="text-green-600" />
-              <StatCard label="Rejected" value={stats.rejected} valueClass="text-red-600" />
-              <StatCard label="Dismissed" value={stats.dismissed} />
-              <StatCard label="Escalated" value={stats.escalated} valueClass="text-purple-600" />
-              <StatCard label="Auto-blocked" value={stats.auto_blocked} valueClass="text-rose-600" />
-              <StatCard label="Flagged rate" value={formatFlaggedRate(stats.flagged_rate)} />
-              <StatCard label="Avg risk score" value={formatRiskScore(stats.avg_risk_score)} />
+              <FraudMetricCard title="Total checks" value={stats.total_checks} />
+              <FraudMetricCard title="Pending" value={stats.pending} color="text-amber-600" />
+              <FraudMetricCard title="Approved" value={stats.approved} color="text-green-600" />
+              <FraudMetricCard title="Rejected" value={stats.rejected} color="text-red-600" />
+              <FraudMetricCard title="Dismissed" value={stats.dismissed} />
+              <FraudMetricCard title="Escalated" value={stats.escalated} color="text-purple-600" />
+              <FraudMetricCard title="Auto-blocked" value={stats.auto_blocked} color="text-rose-600" />
+              <FraudMetricCard title="Flagged rate" value={formatFlaggedRate(stats.flagged_rate)} />
+              <FraudMetricCard title="Avg risk score" value={formatRiskScore(stats.avg_risk_score)} />
               <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                 <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
                   By risk level
@@ -291,8 +288,16 @@ const FraudDetectionDashboardPage = () => {
               )}
             </div>
           ) : (
-            <FraudAlertTable
+            <FraudTransactionTable
               alerts={alerts}
+              isLoading={listLoading}
+              sortBy={filters.sort_by || 'created_at'}
+              sortOrder={filters.sort_order || 'desc'}
+              onSort={(field) => handleFilterChange({
+                ...filters,
+                sort_by: field,
+                sort_order: filters.sort_by === field && filters.sort_order !== 'asc' ? 'asc' : 'desc',
+              })}
               page={meta.current_page}
               lastPage={meta.last_page}
               total={meta.total}

@@ -36,6 +36,7 @@ class PasswordResetToken extends Model
 
     protected $hidden = [
         'token',
+        'token_hash',
     ];
 
     public function user(): BelongsTo
@@ -45,6 +46,6 @@ class PasswordResetToken extends Model
 
     public function isValid(): bool
     {
-        return $this->usedAt === null && $this->expiresAt->isFuture();
+        return $this->usedAt === null && $this->expiresAt !== null && $this->expiresAt->isFuture();
     }
 }

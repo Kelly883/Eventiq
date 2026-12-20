@@ -1,195 +1,99 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { DeliveryStatusBadge } from './DeliveryStatusBadge';
 
-/**
- * DeliveryTimeline – Displays a vertical timeline of all delivery attempts
- * with timestamps, status, and error messages.
- *
- * Takes a deliveryHistory array (from the API response) and renders each attempt
- * as a timeline item. Expandable items show full error details.
- *
- * Used on TicketStatusPage.
- */
-interface DeliveryAttempt {
-  /** Unique identifier for this attempt */
-  id: string;
-  /** Timestamp of the attempt */
-  timestamp: string | Date;
-  /** Status of the attempt */
-  status: 'pending' | 'sent' | 'failed' | 'viewed' | 'bounced';
-  /** Optional error message if the attempt failed */
-  error?: string;
-  /** Optional human-readable description */
-  description?: string;
-  /** 1-based position, assigned by DeliveryTimeline when rendering */
-  attemptNumber?: number;
+export interface DeliveryAttempt {
+  id: string | number;
+  timestamp?: string | Date | null;
+  created_at?: string | null;
+  status?: string | null;
+  channel?: string | null;
+  error?: string | null;
+  error_message?: string | null;
+  description?: string | null;
+  recipient?: string | null;
 }
-
-interface DeliveryTimelineItemProps {
-  attempt: DeliveryAttempt;
-  /** Callback when expanding/collapsing the item */
-  onToggleExpanded?: (id: string) => void;
-  /** Optional whether this item is currently expanded */
-  isExpanded?: boolean;
-}
-
 interface DeliveryTimelineProps {
-  /** Array of delivery attempts in chronological order */
-  deliveryHistory: DeliveryAttempt[];
-  /** Optional callback when expanding/collapsing items */
-  onItemToggle?: (attemptId: string) => void;
-  /** Optional className override */
+  deliveryHistory?: DeliveryAttempt[] | null;
+  onItemToggle?: (attemptId: string | number) => void;
+  loading?: boolean;
+  emptyMessage?: string;
   className?: string;
 }
 
-/** Format a timestamp to a readable string */
-const formatTimestamp = (timestamp: string | Date): string => {
-  const date = typeof timestamp === 'object' ? timestamp : new Date(timestamp);
-  return date.toLocaleString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+const formatTimestamp = (value?: string | Date | null): string => {
+  if (!value) return 'Time not reported';
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
 };
 
-/** Get the color class for a status */
-const getStatusClass = (status: DeliveryAttempt['status']): string => {
-  switch (status) {
-    case 'sent':
-      return 'bg-success-100 text-success-800';
-    case 'failed':
-      return 'bg-error-100 text-error-800';
-    case 'pending':
-      return 'bg-warning-100 text-warning-800';
-    case 'viewed':
-      return 'bg-primary-100 text-primary-800';
-    case 'bounced':
-      return 'bg-warning-100 text-warning-800';
-    default:
-      return 'bg-slate-100 text-slate-600';
-  }
-};
-
-/** Get the label for a status */
-const getStatusLabel = (status: DeliveryAttempt['status']): string => {
-  switch (status) {
-    case 'sent':
-      return 'Sent';
-    case 'failed':
-      return 'Failed';
-    case 'pending':
-      return 'Pending';
-    case 'viewed':
-      return 'Viewed';
-    case 'bounced':
-      return 'Bounced';
-    default:
-      return 'Unknown';
-  }
-};
-
-export const DeliveryTimelineItem: React.FC<DeliveryTimelineItemProps> = ({
-  attempt,
-  onToggleExpanded,
-  isExpanded = false,
-}) => {
-  const [expanded, setExpanded] = React.useState(isExpanded);
-  const id = attempt.id;
-
-  return (
-    <div className="border-b last:border-0 pb-4">
-      <div
-        className="
-          cursor-pointer
-          flex items-start justify-between
-          py-3
-          last:py-0
-          last:border-0
-        "
-        onClick={() => onToggleExpanded?.(id)}
-      >
-        <div className="flex items-center gap-3 w-full">
-          <div
-            className="
-              h-8 w-8 rounded-full flex-shrink-0
-              flex items-center justify-center
-              min-w-8
-            "
-          >
-            <span className="text-xs font-bold">
-              {attempt.attemptNumber ?? attempt.id.substring(0, 8)}
-            </span>
-          </div>
-
-          <div className="flex-1 min-w-0">
-            <p className="font-medium text-slate-900 truncate">
-              {formatTimestamp(attempt.timestamp)}
-            </p>
-            <p className="text-slate-500 text-xs truncate">
-              {getStatusLabel(attempt.status)}
-            </p>
-          </div>
-
-          <div className={`w-3 h-3 rounded-full ${getStatusClass(attempt.status)} flex-shrink-0`} />
-        </div>
-
-        {/* Expand/collapse arrow */}
-        {onToggleExpanded && (
-          <svg
-            className="w-4 h-4 text-slate-400 transition-transform duration-200"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            style={{
-              transform: expanded ? 'rotate(180deg)' : 'rotate(0deg)',
-            }}
-          >
-            <path d="M6 9l6 6 6-6" />
-          </svg>
-        )}
-      </div>
-
-      {/* Expanded error details */}
-      {expanded && attempt.error && (
-        <div
-          className="
-            mt-3 p-4 bg-slate-50 rounded-lg text-slate-600 text-sm
-            last:mt-0
-          "
-        >
-          <p className="font-medium text-slate-800 mb-1">Error</p>
-          <p className="whitespace-pre-line">{attempt.error}</p>
-        </div>
-      )}
-    </div>
-  );
-};
-
+/** Chronological delivery attempts; error details expand per item. */
 export const DeliveryTimeline: React.FC<DeliveryTimelineProps> = ({
-  deliveryHistory,
-  onItemToggle,
-  className,
+  deliveryHistory, onItemToggle, loading = false, emptyMessage = 'No delivery attempts recorded yet.', className = '',
 }) => {
-  // Sort by timestamp in descending order (newest first) or ascending as received
-  const sortedHistory = [...deliveryHistory].sort(
-    (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
-  );
+  const [expanded, setExpanded] = useState<Set<string | number>>(new Set());
+  if (loading) {
+    return (
+      <div role="status" aria-label="Loading delivery timeline" className={`space-y-3 ${className}`}>
+        {Array.from({ length: 3 }).map((_, i) => <div key={i} className="h-12 animate-pulse rounded bg-slate-100" />)}
+      </div>
+    );
+  }
+  const attempts = [...(deliveryHistory || [])].sort((a, b) => {
+    const ta = new Date(a.timestamp ?? a.created_at ?? 0).getTime();
+    const tb = new Date(b.timestamp ?? b.created_at ?? 0).getTime();
+    return (Number.isNaN(ta) ? 0 : ta) - (Number.isNaN(tb) ? 0 : tb);
+  });
+  if (attempts.length === 0) return <p className={`text-sm text-slate-500 ${className}`}>{emptyMessage}</p>;
+
+  const toggle = (id: string | number) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+    onItemToggle?.(id);
+  };
 
   return (
-    <div className={`space-y-2 ${className}`}>
-      {sortedHistory.map((attempt, index) => (
-        <DeliveryTimelineItem
-          key={attempt.id}
-          attempt={{ ...attempt, attemptNumber: index + 1 }}
-          onToggleExpanded={onItemToggle}
-          isExpanded={false} // Controlled via parent state
-        />
-      ))}
-    </div>
+    <ol className={`space-y-2 ${className}`} aria-label="Delivery attempts">
+      {attempts.map((attempt, index) => {
+        const error = attempt.error || attempt.error_message;
+        const isOpen = expanded.has(attempt.id);
+        return (
+          <li key={attempt.id} className="border-b pb-3 last:border-0">
+            <div className="flex flex-wrap items-center gap-3 py-1">
+              <span aria-hidden="true" className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-700">
+                {index + 1}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="font-medium capitalize text-slate-900">
+                  {attempt.channel ? `${attempt.channel} delivery` : 'Delivery attempt'}
+                </p>
+                <p className="text-xs text-slate-500">
+                  <time>{formatTimestamp(attempt.timestamp ?? attempt.created_at)}</time>
+                  {attempt.recipient ? ` · ${attempt.recipient}` : ''}
+                </p>
+                {attempt.description && <p className="text-xs text-slate-500">{attempt.description}</p>}
+              </div>
+              <DeliveryStatusBadge status={attempt.status || 'unknown'} size="sm" />
+              {error && (
+                <button type="button" aria-expanded={isOpen} onClick={() => toggle(attempt.id)}
+                  aria-label={`${isOpen ? 'Hide' : 'Show'} error details for attempt ${index + 1}`}
+                  className="rounded border border-slate-300 px-2 py-1 text-xs font-medium hover:bg-slate-50">
+                  {isOpen ? 'Hide error' : 'Error details'}
+                </button>
+              )}
+            </div>
+            {isOpen && error && (
+              <div className="ml-11 mt-2 rounded-lg bg-red-50 p-3 text-sm text-red-800">
+                <p className="mb-1 font-medium">Error</p>
+                <p className="whitespace-pre-line">{error}</p>
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ol>
   );
 };
-
 export default DeliveryTimeline;

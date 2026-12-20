@@ -56,11 +56,15 @@ export const useComplianceReports = () => {
   useEffect(() => { void fetchReports(); }, [fetchReports]);
 
   const generateReport = async (reportCode, filters = {}) => {
+    // Object payload = PRD report-type path; string = definition code.
+    const byType = reportCode && typeof reportCode === 'object';
     if (!reportCode) return null;
     setGenerating(true);
     setError(null);
     try {
-      const result = await complianceService.generateComplianceReport(reportCode, filters);
+      const result = byType
+        ? await complianceService.generateComplianceReportByType(reportCode)
+        : await complianceService.generateComplianceReport(reportCode, filters);
       setLastGeneration(result);
       await fetchReports(1);
       return result;

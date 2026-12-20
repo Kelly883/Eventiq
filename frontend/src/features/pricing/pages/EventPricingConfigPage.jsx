@@ -4,7 +4,8 @@ import { showToast } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
 import { usePricingWindows } from '../hooks/usePricingWindows';
 import { useUnsavedChangesBlocker } from '../../ticketing/hooks/useUnsavedChangesBlocker';
-import PricingWindowCard from '../components/PricingWindowCard';
+import CategoryCard from '../components/CategoryCard';
+import TimelineVisualization from '../components/TimelineVisualization';
 import PricingWindowForm from '../components/PricingWindowForm';
 import { PRICING_WINDOW_DEFAULT_PRIORITY } from '../constants/pricing';
 import {
@@ -74,6 +75,11 @@ const EventPricingConfigPage = () => {
     setFormState({ mode: 'create' });
   };
 
+  const openCreateForTier = (tier) => {
+    setFieldErrors({});
+    setFormState({ mode: 'create', tierId: tier.id });
+  };
+
   const openEdit = (win) => {
     setFieldErrors({});
     setFormState({ mode: 'edit', window: win });
@@ -86,7 +92,11 @@ const EventPricingConfigPage = () => {
   }, []);
 
   const handleSubmit = async (form) => {
-    const errors = validateWindowForm(form);
+    const errors = validateWindowForm(form, {
+      existingWindows: windows,
+      editingId: formState.mode === 'edit' ? formState.window.id : null,
+      eventEnd: event?.end_datetime || event?.endDatetime || null,
+    });
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
       showToast('Validation failed', Object.values(errors)[0], 'error');
@@ -229,17 +239,22 @@ const EventPricingConfigPage = () => {
               <p className="text-xs text-[#999999]">
                 Showing {windows.length} of {total} pricing window{total === 1 ? '' : 's'}
               </p>
+              <TimelineVisualization
+                windows={windows}
+                eventDate={event?.start_datetime || event?.startDate}
+              />
               <div className="space-y-3">
-                {windows.map((win) => (
-                  <PricingWindowCard
-                    key={win.id}
-                    window={win}
-                    tiers={tiers}
-                    busy={busyWindowId === win.id}
-                    onEdit={openEdit}
+                {[...tiers, ...[...new Map(windows.filter((w) => !tiers.some((t) => String(t.id) === String(w.ticket_category_id))).map((w) => [String(w.ticket_category_id), { id: w.ticket_category_id, name: w.ticket_category?.name || w.tier?.name, price: w.price }])).values()]].map((tier) => (
+                  <CategoryCard
+                    key={tier.id}
+                    category={tier}
+                    windows={windows}
+                    busyWindowId={busyWindowId}
+                    onAddWindow={tiers.length ? openCreateForTier : undefined}
+                    onEditWindow={openEdit}
                     onToggleActive={handleToggleActive}
-                    onDelete={handleDelete}
-                    onRestore={handleRestore}
+                    onDeleteWindow={handleDelete}
+                    onRestoreWindow={handleRestore}
                   />
                 ))}
               </div>
@@ -275,8 +290,8 @@ const EventPricingConfigPage = () => {
             </button>
           ) : (
             <PricingWindowForm
-              key={formState.mode === 'edit' ? `edit-${formState.window.id}` : 'create'}
-              initial={formState.mode === 'edit' ? windowToForm(formState.window) : EMPTY_FORM}
+              key={formState.mode === 'edit' ? `edit-${formState.window.id}` : `create-${formState.tierId ?? 'any'}`}
+              initial={formState.mode === 'edit' ? windowToForm(formState.window) : { ...EMPTY_FORM, ticket_category_id: formState.tierId != null ? String(formState.tierId) : '' }}
               tiers={tiers}
               fieldErrors={fieldErrors}
               saving={saving}

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { LineChart, Line, ResponsiveContainer } from 'recharts';
 import { useReducedMotion } from '@/features/dashboard/hooks/useReducedMotion';
 
@@ -34,6 +34,10 @@ interface MetricCardProps {
   currency?: 'NGN' | 'USD' | 'EUR';
   /** onClick handler for drill-down navigation */
   onClick?: () => void;
+  /** PRD aliases */
+  trend?: 'up' | 'down' | 'flat';
+  format?: (value: number | string) => string;
+  icon?: React.ReactNode;
 }
 
 const DIRECTION_ARIA = { up: 'up', down: 'down', neutral: 'flat' };
@@ -92,6 +96,7 @@ const TrendIndicator = ({ direction, percentage }: TrendIndicatorProps) => {
 const formatMetricValue = (value: number | string | undefined, currency?: 'NGN' | 'USD' | 'EUR'): string => {
   if (value === undefined || value === null) return defaultValue;
   const numValue = typeof value === 'string' ? parseFloat(value) : value;
+  if (!Number.isFinite(numValue)) return String(value);
   if (currency) {
     return new Intl.NumberFormat('en-NG', {
       style: 'currency',
@@ -123,11 +128,14 @@ const MetricCard = ({
   sparklineData,
   currency,
   onClick,
+  trend,
+  format,
+  icon,
 }: MetricCardProps) => {
+  const direction = trendDirection ?? (trend === 'flat' ? 'neutral' : trend);
   const sparkData = Array.isArray(sparklineData) ? sparklineData.map((v, i) => ({ value: v, index: i })) : [];
   const reducedMotion = useReducedMotion();
-  useTrendAnnouncement(trendDirection, typeof trendPercentage === 'string' ? trendPercentage : undefined);
-  const displayValue = value === null || value === undefined || value === '' ? defaultValue : formatMetricValue(value as number, currency);
+  const displayValue = value === null || value === undefined || value === '' ? defaultValue : format ? format(value as number | string) : formatMetricValue(value as number, currency);
 
   return (
     <div
@@ -136,21 +144,23 @@ const MetricCard = ({
       aria-label={label || defaultLabel}
       aria-busy={loading ? 'true' : 'false'}
       aria-live="polite"
-      onClick={() => onClick?.()}
-      tabIndex={0}
+      onClick={onClick ? () => onClick() : undefined}
+      onKeyDown={onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : undefined}
+      tabIndex={onClick ? 0 : undefined}
     >
       {loading ? (
         <CardSkeleton reducedMotion={reducedMotion} />
       ) : (
         <>
           <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider truncate w-full">
+            {icon ? <span aria-hidden="true" className="mr-1">{icon}</span> : null}
             {label || defaultLabel}
           </p>
           <div className="w-full flex items-end justify-between gap-2">
             <h3 className="text-2xl font-bold text-slate-800 truncate">{displayValue}</h3>
             <Sparkline data={sparkData} />
           </div>
-          <TrendIndicator direction={trendDirection} percentage={trendPercentage} />
+          {direction && <TrendIndicator direction={direction} percentage={trendPercentage} />}
         </>
       )}
     </div>
@@ -161,32 +171,3 @@ MetricCard.displayName = 'MetricCard';
 
 export default MetricCard;
 
-/** Accessibility enhancer: announces trend changes to screen readers via visually-hidden element */
-const useTrendAnnouncement = (direction?: 'up' | 'down' | 'neutral', percentage?: string) => {
-  const [announced, setAnnounced] = useState(false);
-
-  useEffect(() => {
-    if (direction && !announced) {
-      const announcer = document.createElement('div');
-      announcer.setAttribute('aria-live', 'polite');
-      announcer.setAttribute('aria-atomic', 'true');
-      announcer.style.position = 'absolute';
-      announcer.style.left = '-9999px';
-      announcer.style.top = '-9999px';
-      announcer.style.width = '1px';
-      announcer.style.height = '1px';
-      announcer.style.overflow = 'hidden';
-      document.body.appendChild(announcer);
-
-      const arrow = direction === 'up' ? '↑' : direction === 'down' ? '↓' : '→';
-      const sign = percentage && Number(percentage) > 0 ? '+' : '';
-      announcer.textContent = `Trending ${direction} by ${sign}${String(percentage)}%`;
-      setAnnounced(true);
-
-      setTimeout(() => {
-        document.body.removeChild(announcer);
-        setAnnounced(false);
-      }, 5000);
-    }
-  }, [direction, percentage, announced]);
-};

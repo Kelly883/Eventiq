@@ -18,7 +18,7 @@ class WebhookController extends Controller
         if (! $organizer) {
             return response()->json(['message' => 'Not an organizer account.'], 403);
         }
-        $perPage = min((int) $request->query('per_page', 20), 100);
+        $perPage = max(1, min((int) $request->query('per_page', 20), 100));
         $webhooks = Webhook::where('organizer_id', $organizer->id)
             ->withCount('deliveryLogs')
             ->latest()

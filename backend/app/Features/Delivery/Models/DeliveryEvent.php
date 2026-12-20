@@ -11,6 +11,10 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 
+/**
+ * No SoftDeletes: delivery_events has no deleted_at column;
+ * retention is via archived_at (scopeActive/scopeArchived).
+ */
 class DeliveryEvent extends Model
 {
     use HasFactory;
@@ -230,16 +234,21 @@ class DeliveryEvent extends Model
     public function getStatusBadgeColor(): string
     {
         return match ($this->status) {
-            'sent', 'delivered' => 'green',
-            'pending' => 'amber',
-            'failed' => 'red',
+            'sent', 'delivered', 'opened', 'clicked' => 'green',
+            'pending', 'queued', 'retrying' => 'amber',
+            'failed', 'bounced', 'blocked' => 'red',
             default => 'gray',
         };
     }
 
     public function canRetry(): bool
     {
-        return $this->attempt_count < $this->max_attempts && !$this->isBlocked();
+        // Only failed attempts retry: re-sending a sent/delivered
+        // event would duplicate the ticket delivery. (Matches
+        // scopeRetryable / RetryFailedDeliveryJob.)
+        return $this->status === 'failed'
+            && $this->attempt_count < $this->max_attempts
+            && ! $this->isBlocked();
     }
 
     public function isBlocked(): bool

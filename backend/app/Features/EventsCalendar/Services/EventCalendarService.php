@@ -48,7 +48,13 @@ class EventCalendarService
         $filters['start_date'] = $filters['start_date'] ?? $monthDate->copy()->startOfMonth()->toDateString();
         $filters['end_date'] = $filters['end_date'] ?? $monthDate->copy()->endOfMonth()->toDateString();
 
-        return $this->getRangeOverview($filters, $tz);
+        $overview = $this->getRangeOverview($filters, $tz);
+        // PRD step 146 echoes the requested month/week (null when the
+        // caller used explicit bounds instead).
+        $overview['month'] = $filters['month'] ?? null;
+        $overview['week'] = $filters['week'] ?? null;
+
+        return $overview;
     }
 
     /**
@@ -65,7 +71,14 @@ class EventCalendarService
         $filters['start_date'] = $day;
         $filters['end_date'] = $day;
 
-        return $this->getRangeOverview($filters, $tz);
+        $overview = $this->getRangeOverview($filters, $tz);
+        // PRD step 146 day shape alongside the canonical paginator.
+        // An empty day stays 200 with total 0 (the frontend renders
+        // an empty day; PRD's 404 would break that contract).
+        $overview['date'] = $day;
+        $overview['total'] = $overview['totalEvents'];
+
+        return $overview;
     }
 
     /**
@@ -76,8 +89,11 @@ class EventCalendarService
         $tz = $userTimezone ?? $this->resolveTimezone($filters['timezone'] ?? null);
         $query = $this->buildEventsQuery($filters, $tz);
 
-        $sortDirection = ($filters['sort'] ?? 'asc') === 'desc' ? 'desc' : 'asc';
         $sortBy = $filters['sort_by'] ?? 'date';
+        // Popularity defaults to most-popular-first; date/price asc.
+        $sortDirection = isset($filters['sort'])
+            ? ($filters['sort'] === 'desc' ? 'desc' : 'asc')
+            : ($sortBy === 'popularity' ? 'desc' : 'asc');
         $perPage = $this->resolvePerPage($filters);
 
         if ($sortBy === 'price') {
@@ -108,6 +124,13 @@ class EventCalendarService
         return [
             'events' => $events,
             'summary' => $summary,
+            // PRD step 146 grouped-by-date view. Counts/availability
+            // come from the summary (all matching events); the nested
+            // events are the returned page's rows for that local date.
+            'dates' => $this->groupedDates($summary, $events->getCollection(), $tz),
+            'startDate' => $startDate,
+            'endDate' => $endDate,
+            'totalEvents' => $events->total(),
             'filters' => [
                 'start_date' => $startDate,
                 'end_date' => $endDate,
@@ -137,22 +160,37 @@ class EventCalendarService
         $utcStart = Carbon::createFromFormat('Y-m-d', $startDate, $tz)->startOfDay()->setTimezone('UTC');
         $utcEnd = Carbon::createFromFormat('Y-m-d', $endDate, $tz)->endOfDay()->setTimezone('UTC');
 
+        $inventoryAgg = DB::table('ticket_inventory')
+            ->select([
+                'event_id',
+                DB::raw('SUM(total_allocated) as allocated_sum'),
+                DB::raw('SUM(total_allocated - total_sold) as available_sum'),
+            ])
+            ->groupBy('event_id');
+
         $query = Event::query()
             ->where('events.status', 'published')
             ->where('events.is_public', true)
             ->whereBetween('events.start_datetime', [$utcStart->toDateTimeString(), $utcEnd->toDateTimeString()])
-            ->whereExists($this->publicOrganizerExists());
+            ->whereExists($this->publicOrganizerExists())
+            ->leftJoinSub($inventoryAgg, 'inv', fn ($join) => $join->on('inv.event_id', '=', 'events.id'));
 
         $this->applySummaryFilters($query, $filters);
 
-        $rows = $query->get(['events.start_datetime', 'events.capacity']);
+        $rows = $query->get([
+            'events.start_datetime', 'events.capacity',
+            DB::raw('COALESCE(inv.allocated_sum, 0) as allocated_sum'),
+            DB::raw('COALESCE(inv.available_sum, 0) as available_sum'),
+        ]);
 
         $byDate = [];
         foreach ($rows as $row) {
             $localDate = Carbon::parse($row->start_datetime, 'UTC')->setTimezone($tz)->toDateString();
-            $byDate[$localDate] ??= ['count' => 0, 'capacity' => 0];
+            $byDate[$localDate] ??= ['count' => 0, 'capacity' => 0, 'allocated' => 0, 'available' => 0];
             $byDate[$localDate]['count']++;
             $byDate[$localDate]['capacity'] += (int) ($row->capacity ?? 0);
+            $byDate[$localDate]['allocated'] += (int) $row->allocated_sum;
+            $byDate[$localDate]['available'] += (int) $row->available_sum;
         }
         ksort($byDate);
 
@@ -163,6 +201,15 @@ class EventCalendarService
             'total_events' => $stats['count'],
             'published_events' => $stats['count'],
             'published_capacity' => $stats['capacity'],
+            // PRD step 146 per-date availability: sold_out at 0
+            // remaining, low under 20% remaining, else available;
+            // unavailable when no inventory is configured at all.
+            'availability' => $stats['allocated'] <= 0
+                ? 'unavailable'
+                : ($stats['available'] <= 0
+                    ? 'sold_out'
+                    : ($stats['available'] / $stats['allocated'] < 0.2 ? 'low' : 'available')),
+            'tickets_available' => $stats['allocated'] > 0 ? max(0, $stats['available']) : null,
             'last_refreshed_at' => $refreshedAt,
         ])->values()->all();
     }
@@ -192,6 +239,106 @@ class EventCalendarService
                 ? $query->where('events.organizer_id', $organizer->id)
                 : $query->whereRaw('1 = 0');
         }
+
+        // Price bounds apply to the summary too (same candidate-price
+        // aggregate as the events query); previously the summary
+        // counted events the price filter had excluded.
+        if (isset($filters['min_price']) || isset($filters['max_price'])) {
+            $query->leftJoinSub($this->pricingAggregate(), 'pw', fn ($join) => $join->on('pw.event_id', '=', 'events.id'));
+            if (isset($filters['min_price'])) {
+                $query->whereRaw('CAST(pw.min_price AS DECIMAL(12,2)) >= ?', [(float) $filters['min_price']]);
+            }
+            if (isset($filters['max_price'])) {
+                $query->whereRaw('CAST(pw.max_price AS DECIMAL(12,2)) <= ?', [(float) $filters['max_price']]);
+            }
+        }
+    }
+
+    /**
+     * PRD step 146 dates[] grouping from summary rows + page events.
+     */
+    private function groupedDates(array $summary, $pageEvents, string $tz): array
+    {
+        $eventsByDate = [];
+        foreach ($pageEvents as $resource) {
+            $event = $resource->resource;
+            $localDate = Carbon::parse($event->start_datetime, 'UTC')->setTimezone($tz)->toDateString();
+            $eventsByDate[$localDate][] = [
+                'id' => $event->id,
+                'title' => $event->title,
+                'organizer' => $event->organizer ? [
+                    'id' => $event->organizer->id,
+                    'name' => $event->organizer->displayName,
+                    'avatar' => $event->organizer->avatarUrl,
+                    'brandingColors' => $event->organizer->hideBrandingColors
+                        ? null : $event->organizer->brandingColors,
+                ] : null,
+                'startTime' => $event->start_datetime,
+                'endTime' => $event->end_datetime,
+                'venue' => $event->venue_name,
+                'startingPrice' => $event->min_price !== null ? (float) $event->min_price : null,
+                'ticketsAvailable' => (int) $event->total_available,
+            ];
+        }
+
+        return collect($summary)->map(fn ($row) => [
+            'date' => $row['event_date'],
+            'eventCount' => $row['total_events'],
+            'availability' => $row['availability'],
+            'events' => $eventsByDate[$row['event_date']] ?? [],
+        ])->values()->all();
+    }
+
+    /**
+     * Candidate-price aggregate shared by the events query and the
+     * summary price filter.
+     */
+    private function pricingAggregate()
+    {
+        $now = Carbon::now();
+        $tierPrices = DB::table('ticket_tiers')
+            ->select(['event_id', DB::raw('CAST(price AS DECIMAL(12,2)) as price')])
+            ->where('status', 'published')
+            ->where('is_active', true)
+            ->where(function ($q) {
+                $q->whereNull('is_visible')->orWhere('is_visible', true);
+            })
+            ->whereNull('deleted_at');
+        $windowPrices = DB::table('pricing_windows')
+            ->select(['event_id', DB::raw('CAST(price AS DECIMAL(12,2)) as price')])
+            ->where('is_active', true)
+            ->whereNull('deleted_at')
+            ->where('price', '>', 0)
+            ->where('start_date_time', '<=', $now->toDateTimeString())
+            ->where('end_date_time', '>=', $now->toDateTimeString())
+            ->where(function ($q) {
+                $q->whereNull('quantity_limit')
+                    ->orWhereRaw('quantity_sold < quantity_limit');
+            })
+            ->where(function ($q) {
+                $q->whereNull('ticket_category_id')
+                    ->orWhereExists(function ($exists) {
+                        $exists->selectRaw('1')
+                            ->from('ticket_tiers')
+                            ->whereColumn('ticket_tiers.id', 'pricing_windows.ticket_category_id')
+                            ->where('ticket_tiers.status', 'published')
+                            ->where('ticket_tiers.is_active', true)
+                            ->where(function ($t) {
+                                $t->whereNull('ticket_tiers.is_visible')
+                                    ->orWhere('ticket_tiers.is_visible', true);
+                            })
+                            ->whereNull('ticket_tiers.deleted_at');
+                    });
+            });
+
+        return DB::query()
+            ->fromSub($tierPrices->unionAll($windowPrices), 'cand')
+            ->select([
+                'event_id',
+                DB::raw('MIN(price) as min_price'),
+                DB::raw('MAX(price) as max_price'),
+            ])
+            ->groupBy('event_id');
     }
 
     /**
@@ -266,55 +413,9 @@ class EventCalendarService
             ])
             ->groupBy('event_id');
 
-        // Price aggregate for filtering/sorting: candidate prices are
-        // visible-tier base prices plus currently valid windows only
-        // (active, in date range, price > 0, quantity remaining,
-        // pricing a visible tier or event-level). Expired/future
-        // windows and draft/deactivated tiers never count. Exact
-        // effective prices for display are computed in
-        // applyExactPricing().
-        $now = Carbon::now();
-        $tierPrices = DB::table('ticket_tiers')
-            ->select(['event_id', DB::raw('CAST(price AS DECIMAL(12,2)) as price')])
-            ->where('status', 'published')
-            ->where('is_active', true)
-            ->where(function ($q) {
-                $q->whereNull('is_visible')->orWhere('is_visible', true);
-            })
-            ->whereNull('deleted_at');
-        $windowPrices = DB::table('pricing_windows')
-            ->select(['event_id', DB::raw('CAST(price AS DECIMAL(12,2)) as price')])
-            ->where('is_active', true)
-            ->whereNull('deleted_at')
-            ->where('price', '>', 0)
-            // Explicit datetime strings: a Carbon binding inside the
-            // union subquery serializes as ISO-8601 (T...Z), which
-            // breaks string date comparison on SQLite.
-            ->where('start_date_time', '<=', $now->toDateTimeString())
-            ->where('end_date_time', '>=', $now->toDateTimeString())
-            ->where(function ($q) {
-                $q->whereNull('quantity_limit')
-                    ->orWhereRaw('quantity_sold < quantity_limit');
-            })
-            ->where(function ($q) {
-                $q->whereNull('ticket_category_id')
-                    ->orWhereExists(function ($exists) {
-                        $exists->selectRaw('1')
-                            ->from('ticket_tiers')
-                            ->whereColumn('ticket_tiers.id', 'pricing_windows.ticket_category_id')
-                            ->where('ticket_tiers.status', 'published')
-                            ->where('ticket_tiers.is_active', true)
-                            ->whereNull('ticket_tiers.deleted_at');
-                    });
-            });
-        $pricingAgg = DB::query()
-            ->fromSub($tierPrices->unionAll($windowPrices), 'cand')
-            ->select([
-                'event_id',
-                DB::raw('MIN(price) as min_price'),
-                DB::raw('MAX(price) as max_price'),
-            ])
-            ->groupBy('event_id');
+        // Price aggregate for filtering/sorting (see
+        // pricingAggregate() for the validity rules).
+        $pricingAgg = $this->pricingAggregate();
 
         $popularityAgg = DB::table('tickets')
             ->select([

@@ -4,17 +4,32 @@ namespace App\Features\CheckIn\Models;
 
 use App\Models\Event;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class FraudEvent extends Model
 {
-    use HasFactory;
+    use HasFactory, HasUuids;
+
+    public $incrementing = false;
+
+    protected $keyType = 'string';
 
     protected $table = 'fraud_events';
 
+    /** fraud_events NOT NULL columns this narrow model must still set. */
+    protected $attributes = [
+        'status' => 'pending',
+        'risk_score' => 0,
+        'detection_method' => 'qr_validation',
+    ];
+
     protected $fillable = [
+        'status',
+        'risk_score',
+        'detection_method',
         'ticket_id',
         'event_id',
         'fraud_type',
@@ -35,7 +50,9 @@ class FraudEvent extends Model
 
     public function ticket(): BelongsTo
     {
-        return $this->belongsTo(Ticket::class, 'ticket_id');
+        // Canonical ticket model; there is no CheckIn\Models\Ticket
+        // (the unqualified name resolved to a nonexistent class).
+        return $this->belongsTo(\App\Features\Checkout\Models\Ticket::class, 'ticket_id');
     }
 
     public function event(): BelongsTo

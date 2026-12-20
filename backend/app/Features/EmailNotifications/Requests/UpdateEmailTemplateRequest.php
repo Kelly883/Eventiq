@@ -9,8 +9,25 @@ class UpdateEmailTemplateRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        // Defence in depth; route role:admin + controller policy are primary.
-        return $this->user()?->isAdmin() ?? false;
+        // Via EmailTemplatePolicy (registered in AuthServiceProvider);
+        // route role:admin + controller policy remain defence in depth.
+        $user = $this->user();
+        if (! $user) {
+            return false;
+        }
+        $templateId = $this->route('templateId') ?? $this->route('template') ?? $this->route('id');
+        $template = $templateId instanceof \App\Features\EmailNotifications\Models\EmailTemplate
+            ? $templateId
+            : (ctype_digit((string) $templateId)
+                ? \App\Features\EmailNotifications\Models\EmailTemplate::query()->find($templateId)
+                : null);
+        if (! $template) {
+            // Unknown id: let the controller answer 404 for admins
+            // instead of masking it as 403 here.
+            return $user->can('create', \App\Features\EmailNotifications\Models\EmailTemplate::class);
+        }
+
+        return $user->can('update', $template);
     }
 
     protected function prepareForValidation(): void
