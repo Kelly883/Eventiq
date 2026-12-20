@@ -5,7 +5,7 @@ import { CheckInNavigation, VenueDeskHeader, EventContextBanner, OfflineIndicato
 import { useVenueEvent } from '../hooks/useVenueEvent';
 import { useOfflineSyncStore } from '../../offline/services/offlineSyncStore';
 import EventSelector from '../../analytics/components/EventSelector';
-import { isValidScanPayload } from '../utils/scanCode';
+import { isValidScanPayload, normalizeManualCode } from '../utils/scanCode';
 import { checkInVerdict } from '../utils/checkInErrors';
 
 /** Parse pasted ticket codes: one per line, comma- or space-separated, deduped in order. */
@@ -14,9 +14,14 @@ export const parseTicketCodes = (text) => {
   const codes = [];
   for (const raw of String(text ?? '').split(/[\s,;]+/)) {
     const code = raw.trim();
-    if (!code || seen.has(code)) continue;
-    seen.add(code);
-    codes.push(code);
+    if (!code) continue;
+    // Manual codes are case-insensitive: "tck-1" and "TCK-1" are the
+    // same ticket and must not be scanned twice. QR payloads stay
+    // verbatim (case-sensitive signature).
+    const normalized = normalizeManualCode(code);
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    codes.push(normalized);
   }
   return codes;
 };

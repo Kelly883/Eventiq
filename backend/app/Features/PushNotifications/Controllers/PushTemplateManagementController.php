@@ -191,7 +191,10 @@ class PushTemplateManagementController extends Controller
     public function sendTest(Request $request, ?string $templateId = null): JsonResponse
     {
         $validated = $request->validate([
-            'user_id' => ['required', 'string', 'exists:users,id'],
+            // No exists: rule — a nonexistent recipient is a 404
+            // (PRD 341; the admin UI maps 404 to 'User not found'),
+            // not a 422 validation error.
+            'user_id' => ['required', 'string'],
             'template_id' => ['sometimes', 'nullable', 'string'],
             'title' => ['sometimes', 'nullable', 'string', 'max:65', 'not_regex:/<[^>]+>/'],
             'body' => ['sometimes', 'nullable', 'string', 'max:178', 'not_regex:/<[^>]+>/'],
@@ -204,6 +207,9 @@ class PushTemplateManagementController extends Controller
         ]);
         if (! $this->policy()->sendTest($request->user())) {
             abort(403);
+        }
+        if (! Str::isUuid($validated['user_id']) || ! \App\Models\User::whereKey($validated['user_id'])->exists()) {
+            return response()->json(['success' => false, 'message' => 'User not found.'], 404);
         }
 
         $template = null;

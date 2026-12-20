@@ -40,20 +40,20 @@ describe('dashboardService', () => {
       fetchDashboardMetrics({ dateRange: 'last_7_days', category: 'music' }),
     ).resolves.toEqual({ ok: true });
     expect(mocked.get).toHaveBeenCalledWith('/organizer/dashboard/metrics', {
-      params: { dateRange: 'last_7_days', category: 'music' },
+      params: { dateRange: 'last_7_days', category: 'music' }, timeout: 10_000,
     });
   });
 
   it('calls the paginated events and activity-feed endpoints', async () => {
     await fetchDashboardEvents({ page: 2, perPage: 20, status: 'published' });
     expect(mocked.get).toHaveBeenCalledWith('/organizer/dashboard/events', {
-      params: { page: 2, perPage: 20, status: 'published' },
+      params: { page: 2, perPage: 20, status: 'published' }, timeout: 10_000,
     });
 
     await fetchDashboardActivityFeed({ eventId: '7', limit: 50 });
     expect(mocked.get).toHaveBeenCalledWith(
       '/organizer/dashboard/activity-feed',
-      { params: { eventId: '7', limit: 50 } },
+      { params: { eventId: '7', limit: 50 }, timeout: 10_000 },
     );
   });
 
@@ -61,6 +61,7 @@ describe('dashboardService', () => {
     await fetchDashboardEventDetail('7/../preferences');
     expect(mocked.get).toHaveBeenCalledWith(
       '/organizer/dashboard/events/7%2F..%2Fpreferences',
+      { timeout: 10_000 },
     );
 
     await updateOrganizerEvent('a/b', { title: 'x' });
@@ -76,6 +77,7 @@ describe('dashboardService', () => {
     await fetchDashboardPreferences();
     expect(mocked.get).toHaveBeenCalledWith(
       '/organizer/dashboard/preferences',
+      { timeout: 10_000 },
     );
 
     await updateDashboardPreferences({

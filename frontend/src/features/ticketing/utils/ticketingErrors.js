@@ -82,6 +82,18 @@ export function validateTicketTiers(tiers = []) {
       && !(new Date(t.early_bird_end_date) < new Date(t.sales_end_date))) {
       errors[`early_bird_end_date-${i}`] = 'Early bird end date must be before sales end date';
     }
+    // Step 333: mirror the backend min/max purchase rules — without
+    // this, min > max only failed as a server 422 after submit.
+    const minPurchase = t.min_purchase === '' || t.min_purchase == null ? null : Number(t.min_purchase);
+    const maxPurchase = t.max_purchase === '' || t.max_purchase == null ? null : Number(t.max_purchase);
+    if (minPurchase !== null && (!Number.isInteger(minPurchase) || minPurchase < 1)) {
+      errors[`min_purchase-${i}`] = 'Min purchase must be a whole number of at least 1';
+    }
+    if (maxPurchase !== null && (!Number.isInteger(maxPurchase) || maxPurchase < 1)) {
+      errors[`max_purchase-${i}`] = 'Max purchase must be a whole number of at least 1';
+    } else if (minPurchase !== null && maxPurchase !== null && maxPurchase < minPurchase) {
+      errors[`max_purchase-${i}`] = 'Max purchase must be at least min purchase';
+    }
     if (t.max_per_customer !== '' && t.max_per_customer != null) {
       const max = Number(t.max_per_customer);
       if (!Number.isInteger(max) || max < 1) {

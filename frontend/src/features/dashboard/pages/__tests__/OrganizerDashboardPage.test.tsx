@@ -227,7 +227,7 @@ describe('OrganizerDashboardPage', () => {
   it('error state does not also render the empty state', () => {
     mocks.eventsResult = baseEventsResult({ events: [], error: new Error('boom') });
     renderPage();
-    expect(screen.getByRole('alert')).toHaveTextContent(/failed to load events/i);
+    expect(screen.getByRole('alert')).toHaveTextContent(/unable to load dashboard/i);
     expect(screen.queryByText(/No Events/i)).not.toBeInTheDocument();
   });
 

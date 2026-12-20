@@ -5,6 +5,11 @@ export declare function normalizeOverview(raw: unknown): {
   upcomingTickets: number;
   pastTickets: number;
   checkedIn: number;
+  upcomingEventsCount: number;
+  pastEventsCount: number;
+  totalSpent: number;
+  currency: string;
+  recommendations: Array<Record<string, unknown>>;
   upcomingEvents: Array<Record<string, unknown>>;
   recentTickets: Array<Record<string, unknown>>;
 };

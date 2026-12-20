@@ -52,6 +52,25 @@ class AuditLogIndexRequest extends FormRequest
     }
 
     /**
+     * Inverted ranges are 422 for every accepted spelling, not just
+     * startDate/endDate (PRD 343 bad-input handling).
+     */
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator) {
+            foreach ([['from', 'to'], ['start_date', 'end_date']] as [$start, $end]) {
+                $from = $this->input($start);
+                $to = $this->input($end);
+                if ($from && $to && strtotime((string) $to) !== false
+                    && strtotime((string) $from) !== false
+                    && strtotime((string) $to) < strtotime((string) $from)) {
+                    $validator->errors()->add($end, "The {$end} must be a date after or equal to {$start}.");
+                }
+            }
+        });
+    }
+
+    /**
      * Normalize to one filter shape. If both `limit` and `per_page`
      * are provided, `limit` wins and is clamped to 100.
      */

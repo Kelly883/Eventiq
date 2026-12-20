@@ -194,8 +194,10 @@ class UpdateTicketTiersRequest extends FormRequest
                     } catch (\Throwable $e) {}
                 }
 
-                $minPurchase = $tier['min_purchase'] ?? null;
-                $maxPurchase = $tier['max_purchase'] ?? null;
+                // Step 333: camelCase aliases must not bypass the
+                // min<=max cross-check (same rule as snake_case).
+                $minPurchase = $tier['min_purchase'] ?? $tier['minPurchase'] ?? null;
+                $maxPurchase = $tier['max_purchase'] ?? $tier['maxPurchase'] ?? null;
                 if ($minPurchase !== null && $maxPurchase !== null && (int) $maxPurchase < (int) $minPurchase) {
                     $v->errors()->add("ticketTiers.{$index}.max_purchase", 'Max purchase must be at least min purchase.');
                 }

@@ -13,6 +13,7 @@ vi.mock('../../../../lib/api', () => ({
 }));
 vi.mock('react-router-dom', () => ({
   useParams: () => ({}),
+  useNavigate: () => vi.fn(),
   Link: ({ to, children, ...props }: any) => (
     <a href={typeof to === 'string' ? to : '#'} {...props}>{children}</a>
   ),
@@ -74,7 +75,9 @@ describe('TicketStatusPage', () => {
     // Resend targets the loaded ticket identity, not the typed input.
     await waitFor(() => expect(apiPost).toHaveBeenCalled());
     expect(apiPost.mock.calls[0][0]).toMatch(/^\/tickets\/TKT-9\/resend-/);
-    expect(await screen.findByText(/SMS provider down|Failed to re-deliver/i)).toBeInTheDocument();
+    // Raw provider text never reaches the UI (PRD 313 mapping).
+    expect(await screen.findByText(/could not resend your ticket/i)).toBeInTheDocument();
+    expect(screen.queryByText(/SMS provider down/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/resend initiated/i)).not.toBeInTheDocument();
 
     apiPost.mockResolvedValue({ data: { ok: true } });
@@ -141,7 +144,9 @@ describe('AdminDeliveryDashboardPage', () => {
     expect(await screen.findByText('TKT-5')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Provider timeout');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/retry failed, please try again/i);
+    expect(alert).not.toHaveTextContent('Provider timeout');
     expect(apiPost).toHaveBeenCalledWith('/admin/delivery/events/5/retry');
     // Row still there, still failed — failure did not fake success.
     expect(screen.getByText('TKT-5')).toBeInTheDocument();

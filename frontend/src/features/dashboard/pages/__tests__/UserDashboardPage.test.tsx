@@ -132,7 +132,9 @@ describe('UserDashboardPage (attendee)', () => {
       ? Promise.reject({ response: { status: 500, data: { message: 'Overview exploded' } } })
       : Promise.resolve({ data: { data: {} } }));
     renderPage();
-    expect(await screen.findByRole('alert')).toHaveTextContent('Overview exploded');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/something went wrong/i);
+    expect(alert).not.toHaveTextContent('Overview exploded');
     expect(screen.queryByText('No upcoming events')).not.toBeInTheDocument();
 
     apiGet.mockImplementation((url: string) => Promise.resolve(

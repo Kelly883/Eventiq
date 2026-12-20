@@ -47,7 +47,7 @@ describe('PRD 177/178 check-in components', () => {
   it('OfflineIndicator online/offline, last sync, manual sync', () => {
     const onSync = vi.fn();
     const { rerender } = render(<OfflineIndicator isOnline={false} lastSyncAt="2026-12-20T10:00:00Z" queueCount={2} onSync={onSync} />);
-    expect(screen.getByText(/Offline mode - limited functionality/)).toBeInTheDocument();
+    expect(screen.getByText(/You're offline\. Check-ins will be queued/)).toBeInTheDocument();
     expect(screen.getByText(/Last sync:/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Sync Now/ })).not.toBeInTheDocument();
     rerender(<OfflineIndicator isOnline queueCount={2} onSync={onSync} />);
@@ -82,7 +82,7 @@ describe('PRD 177/178 check-in components', () => {
   it('CameraScanner: permission denied message + imperative setScannedData', async () => {
     const onScan = vi.fn();
     const ref = React.createRef<any>();
-    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: vi.fn().mockRejectedValue(new Error('denied')) }, configurable: true });
+    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: vi.fn().mockRejectedValue(Object.assign(new Error('denied'), { name: 'NotAllowedError' })) }, configurable: true });
     render(<CameraScanner ref={ref} onScan={onScan} />);
     fireEvent.click(screen.getByRole('button', { name: /Start Camera/ }));
     expect(await screen.findByText(/Please enable camera access/)).toBeInTheDocument();
@@ -121,6 +121,6 @@ describe('PRD 177/178 check-in components', () => {
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Counterfeit' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Void' }));
     await waitFor(() => expect((api as any).post).toHaveBeenCalledWith('/tickets/1/void', { reason: 'Counterfeit' }));
-    expect(await screen.findByText('Ticket has been voided.')).toBeInTheDocument();
+    expect(await screen.findByText('Ticket voided successfully.')).toBeInTheDocument();
   });
 });
