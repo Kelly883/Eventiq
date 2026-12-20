@@ -627,6 +627,11 @@ class PayoutListEndpointTest extends TestCase
         // next_payout should be the pending one with the smallest created_at (500).
         $this->assertEquals(500.0, $response->json('next_payout'));
         $this->assertNotNull($response->json('next_payout_date'));
+        // PRD 210 aggregates: completed today, no failures.
+        $this->assertNotNull($response->json('last_payout_date'));
+        $this->assertEquals(100.0, $response->json('settlement_success_rate'));
+        $this->assertNotNull($response->json('avg_processing_hours'));
+        $this->assertNotNull($response->json('platform_fee_24h'));
 
         // Sanity: the other organiser's 99999 payout exists in the DB but was
         // NOT included in organizer A's totals (total_processed stays 3000,

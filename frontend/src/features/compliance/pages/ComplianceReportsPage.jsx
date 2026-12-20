@@ -9,7 +9,7 @@ const READY_STATUSES = ['completed', 'complete', 'ready', 'done', 'succeeded'];
 const ComplianceReportsPage = () => {
   const {
     loading, isRefetching, generating, downloadingId, error,
-    definitions, generations, checklist, lastGeneration,
+    definitions, generations, checklist, lastGeneration, generationProgress,
     generateReport, downloadReport, exportCsv,
     selectedReportCode, setSelectedReportCode, refetch, page, meta, goToPage,
   } = useComplianceReports();
@@ -60,10 +60,11 @@ const ComplianceReportsPage = () => {
           </div>
         </div>
 
-        {error && <div className="spa-alert spa-alert--error" role="alert">{error}</div>}
+        {error && <div className="spa-alert spa-alert--error" role="alert">{error} <button type="button" className="spa-btn" onClick={() => refetch()}>Retry</button></div>}
         {lastGeneration && (
           <div className="spa-alert spa-alert--info" role="status">
-            Latest generation {lastGeneration.id ?? ''} ({lastGeneration.reportCode}): {lastGeneration.status ?? 'queued'}
+            Latest generation {lastGeneration.id ?? ''} ({lastGeneration.reportCode}): {generationProgress?.status ?? lastGeneration.status ?? 'queued'}
+            {generationProgress ? ' — updating automatically…' : ''}
           </div>
         )}
         {!loading && definitions.length === 0 && (
@@ -84,17 +85,17 @@ const ComplianceReportsPage = () => {
         <div className="bg-white shadow rounded-lg p-4" style={{ marginTop: 16 }}>
           <div className="text-sm font-semibold text-gray-900">Generated reports</div>
           {loading && generations.length === 0 ? (
-            <div className="text-sm text-gray-500 mt-2">Loading…</div>
+            <div className="text-sm text-gray-500 mt-2" role="status" aria-label="Loading generated reports">Loading…</div>
           ) : generations.length === 0 ? (
             <div className="text-sm text-gray-500 mt-2">No reports have been generated yet.</div>
           ) : (
-            <table className="w-full text-left mt-3">
+            <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left mt-3" aria-label="Generated reports">
               <thead>
                 <tr className="text-xs uppercase tracking-wide text-gray-500 border-b">
-                  <th className="py-2 pr-3">Report</th>
-                  <th className="py-2 pr-3">Status</th>
-                  <th className="py-2 pr-3">Created</th>
-                  <th className="py-2 text-right">Download</th>
+                  <th scope="col" className="py-2 pr-3">Report</th>
+                  <th scope="col" className="py-2 pr-3">Status</th>
+                  <th scope="col" className="py-2 pr-3">Created</th>
+                  <th scope="col" className="py-2 text-right">Download</th>
                 </tr>
               </thead>
               <tbody>
@@ -117,7 +118,7 @@ const ComplianceReportsPage = () => {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           )}
         </div>
 

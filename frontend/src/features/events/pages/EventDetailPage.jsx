@@ -157,6 +157,13 @@ const EventDetailPage = () => {
     setStatus('loading');
     setEvent(null);
     setAddedTierId(null);
+    // Per-event state must not bleed across navigation to another event:
+    // stale related/pricing/favorite/quantities would render under the
+    // new event until (or unless) their refetches land.
+    setRelatedEvents([]);
+    setPricing(null);
+    setQuantities({});
+    setIsFavorite(false);
     api
       .get(`/events/${eventId}`)
       .then((res) => {

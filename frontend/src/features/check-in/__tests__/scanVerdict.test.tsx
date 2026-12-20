@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
 // @ts-ignore -- JS util module
 import { isValidScanPayload, normalizeManualCode, isManualTicketCode } from '../utils/scanCode';
@@ -72,5 +72,17 @@ describe('CheckInQRScanner verdicts', () => {
     submit('TCK-1234');
     expect(await screen.findByText(/Not admitted: TCK-1234 — Ticket held/)).toBeInTheDocument();
     expect(screen.getByLabelText(/Ticket code/i)).toHaveValue('TCK-1234');
+  });
+  it('PRD 232: rapid re-scan of same code is debounced to one API call', async () => {
+    enqueueScan.mockResolvedValue({ status: 'admitted', message: 'ok' });
+    render(<CheckInQRScanner eventId={7} />);
+    submit('TCK-1234');
+    expect(await screen.findByText(/Admitted: TCK-1234/)).toBeInTheDocument();
+    submit('TCK-1234');
+    await waitFor(() => expect(enqueueScan).toHaveBeenCalledTimes(1));
+    // A different code is not blocked by the debounce.
+    submit('TCK-5678');
+    await waitFor(() => expect(enqueueScan).toHaveBeenCalledTimes(2));
+    expect(enqueueScan).toHaveBeenLastCalledWith('TCK-5678', 7);
   });
 });

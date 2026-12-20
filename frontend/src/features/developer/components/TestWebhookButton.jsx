@@ -1,16 +1,16 @@
 import React, { useState } from 'react';
 import { showToast } from '../../../lib/api';
-import { testWebhook } from '../services/developerService';
+import { useWebhooksStore } from '../store/developerStores';
 
 /** Sends a real test delivery via POST /developer/webhooks/{id}/test and
  * reports the endpoint's actual response. */
 export default function TestWebhookButton({ webhookId, onResult }) {
   const [sending, setSending] = useState(false);
+  const sendTestPayload = useWebhooksStore((state) => state.sendTestPayload);
   const send = async () => {
     setSending(true);
     try {
-      const res = await testWebhook(webhookId);
-      const data = res.data ?? {};
+      const data = await sendTestPayload(webhookId);
       onResult?.(data);
       if (data.success) showToast('Test sent successfully', `Endpoint responded ${data.status_code ?? ''}.`.trim(), 'success');
       else showToast('Test delivery failed', data.error || `Endpoint responded ${data.status_code ?? 'with an error'}.`, 'error');

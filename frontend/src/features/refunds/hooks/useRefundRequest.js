@@ -1,0 +1,147 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  getRefundEligibility, getTicketForRefund, refundApiError, requestRefund,
+} from '../services/refundService';
+
+// Backend StoreRefundRequest caps explanation at 5000 chars (the PRD's
+// 500 predates the real contract; the server stays authoritative).
+export const REFUND_EXPLANATION_MAX = 5000;
+
+export function validateRefundRequestForm(form, eligibility) {
+  const errors = {};
+  if (!form.reason) errors.reason = 'Refund reason is required';
+  if (!form.refundMethod) errors.refundMethod = 'Refund method is required';
+  const allowed = eligibility?.allowedRefundMethods;
+  if (form.refundMethod && Array.isArray(allowed) && allowed.length && !allowed.includes(form.refundMethod)) {
+    errors.refundMethod = 'Select a refund method allowed for this event';
+  }
+  if ((form.explanation ?? '').length > REFUND_EXPLANATION_MAX) {
+    errors.explanation = `Explanation must be ${REFUND_EXPLANATION_MAX} characters or fewer`;
+  }
+  if (!form.termsAccepted) errors.termsAccepted = 'Please confirm you understand the refund terms';
+  return errors;
+}
+
+export function refundSubmitErrorMessage(err) {
+  const status = err?.response?.status;
+  if (status === 401) return 'Your session has expired. Please sign in again to request a refund.';
+  if (status === 403) return 'You can only request refunds for tickets you own. Please select your ticket from My Tickets.';
+  if (status === 404) return 'Ticket not found. Please verify the ticket ID.';
+  if (status === 409) return refundApiError(err, 'A refund request already exists for this ticket, or it is no longer refundable.');
+  if (status === 429) return 'Too many refund requests. Please wait a moment and try again.';
+  return refundApiError(err, 'Failed to submit refund request. Please try again.');
+}
+
+/**
+ * Refund-request state (PRD 236): ticket ownership/eligibility prefetch,
+ * policy/amounts from GET /refunds/eligibility/{id}, form + validation,
+ * real-time refund amount, and submission with one idempotency key per
+ * form session so a retried submit replays server-side. The page only
+ * renders state and calls submit().
+ */
+export function useRefundRequest(ticketId) {
+  const [form, setForm] = useState({ reason: '', explanation: '', refundMethod: 'original_payment_method', termsAccepted: false });
+  const [errors, setErrors] = useState({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState(null);
+  const [submissionResult, setSubmissionResult] = useState(null);
+  const [prefetch, setPrefetch] = useState({ state: ticketId ? 'loading' : 'missing', info: null, message: null });
+  const [eligibility, setEligibility] = useState(null);
+  const idempotencyKey = useRef(
+    globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `refund-${Date.now()}-${Math.random()}`,
+  );
+
+  useEffect(() => {
+    if (!ticketId) { setPrefetch({ state: 'missing', info: null, message: null }); return undefined; }
+    let cancelled = false;
+    setPrefetch({ state: 'loading', info: null, message: null });
+    getTicketForRefund(ticketId)
+      .then((info) => {
+        if (cancelled) return;
+        setPrefetch({
+          state: info.eligible === false ? 'ineligible' : 'ready',
+          info,
+          message: info.eligibilityReason,
+        });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        const status = err?.response?.status;
+        setPrefetch({
+          state: status === 403 ? 'forbidden' : status === 404 ? 'not-found' : 'error',
+          info: null,
+          message: refundApiError(err, 'Failed to load this ticket. Please try again.'),
+        });
+      });
+    return () => { cancelled = true; };
+  }, [ticketId]);
+
+  useEffect(() => {
+    if (prefetch.state !== 'ready' || !ticketId) return undefined;
+    let cancelled = false;
+    getRefundEligibility(ticketId)
+      .then((data) => { if (!cancelled && data) setEligibility(data); })
+      .catch(() => { /* generic policy card + all options; server validates */ });
+    return () => { cancelled = true; };
+  }, [prefetch.state, ticketId]);
+
+  // Keep the selected method within the policy's allowed set.
+  useEffect(() => {
+    const allowed = eligibility?.allowedRefundMethods;
+    if (Array.isArray(allowed) && allowed.length) {
+      setForm((f) => (allowed.includes(f.refundMethod) ? f : { ...f, refundMethod: allowed[0] }));
+    }
+  }, [eligibility]);
+
+  const updateForm = useCallback((patch) => {
+    setForm((f) => ({ ...f, ...patch }));
+  }, []);
+
+  // Real-time amount: server-computed when present, else original × %.
+  const refundAmount = useMemo(() => {
+    if (eligibility?.refundAmount != null) return Number(eligibility.refundAmount);
+    const original = Number(eligibility?.originalAmount);
+    const pct = Number(eligibility?.refundPercentage);
+    if (!Number.isFinite(original) || !Number.isFinite(pct)) return null;
+    return Math.round(original * pct) / 100;
+  }, [eligibility]);
+
+  const submit = useCallback(async () => {
+    const newErrors = validateRefundRequestForm(form, eligibility);
+    setErrors(newErrors);
+    if (Object.keys(newErrors).length) return null;
+    setIsSubmitting(true);
+    setError(null);
+    try {
+      const refund = await requestRefund({
+        ticketId,
+        reason: form.reason,
+        refundMethod: form.refundMethod,
+        explanation: form.explanation,
+        idempotencyKey: idempotencyKey.current,
+      });
+      const result = {
+        refundRequestId: refund?.refundRequestId ?? refund?.id ?? null,
+        status: refund?.status ?? null,
+        refundAmount: refund?.refundAmount ?? refundAmount,
+        referenceNumber: refund?.referenceNumber ?? null,
+        expectedProcessingDays: refund?.expectedProcessingDays
+          ?? eligibility?.policy?.processingTimeDays ?? eligibility?.processingTimeDays ?? null,
+      };
+      setSubmissionResult(result);
+      return result;
+    } catch (err) {
+      setError(refundSubmitErrorMessage(err));
+      return null;
+    } finally {
+      setIsSubmitting(false);
+    }
+  }, [form, eligibility, ticketId, refundAmount]);
+
+  return {
+    form, updateForm, errors, isSubmitting, error, submissionResult,
+    prefetch, eligibility, refundAmount, submit,
+  };
+}
+
+export default useRefundRequest;

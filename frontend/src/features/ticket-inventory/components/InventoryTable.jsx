@@ -22,14 +22,14 @@ const InventoryTable = ({ tiers = [], onAdjust, loading = false, error = null, o
   const [expanded, setExpanded] = useState(() => new Set(tiers.map((t) => t.tierId)));
   const [tierFilter, setTierFilter] = useState('');
   const [lowStockOnly, setLowStockOnly] = useState(false);
-  const visibleTiers = tiers.filter((t) =>
+  const visibleTiers = useMemo(() => tiers.filter((t) =>
     (!tierFilter || (t.tierName ?? '').toLowerCase().includes(tierFilter.toLowerCase()))
-    && (!lowStockOnly || t.isLowStock));
+    && (!lowStockOnly || t.isLowStock)), [tiers, tierFilter, lowStockOnly]);
 
   const sorted = useMemo(() => {
     if (!sortBy) return visibleTiers;
     const col = COLUMNS.find((c) => c.key === sortBy);
-    if (!col) return tiers;
+    if (!col) return visibleTiers;
     const dir = sortOrder === 'desc' ? -1 : 1;
     return [...visibleTiers].sort((a, b) => {
       const va = col.value(a); const vb = col.value(b);

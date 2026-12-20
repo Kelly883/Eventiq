@@ -17,6 +17,14 @@ export declare const organizerService: {
   updateProfileSettings: (
     payload: Partial<Omit<OrganizerProfileSettings, 'organizerId' | 'totalEventsCreated' | 'totalTicketsSold'>>,
   ) => Promise<OrganizerProfileSettings>;
+  getPublicEvents: (
+    organizerId: number | string,
+    status?: 'upcoming' | 'past',
+    offset?: number,
+    limit?: number,
+  ) => Promise<{ events: Record<string, unknown>[]; total: number; limit: number; offset: number }>;
+  uploadAvatar: (file: File) => Promise<string | null>;
+  getProfileAuditLog: () => Promise<Record<string, unknown>[]>;
 };
 
 export declare function organizerApiError(err: unknown, fallback: string): string;

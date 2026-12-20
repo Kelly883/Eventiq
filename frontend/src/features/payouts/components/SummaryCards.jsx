@@ -13,11 +13,26 @@ const SummaryCards = ({ cards, summary, variant }) => {
     if (!summary) return null;
     const currency = summary.currency ?? 'NGN';
     const isAdmin = variant === 'admin' || summary.total_settled != null || summary.total_platform_fee != null;
-    const raw = isAdmin
-      ? [['Total Settled', summary.total_settled], ['Calculated', summary.total_calculated], ['Approved', summary.total_approved],
-         ['Pending', summary.total_pending], ['Processing', summary.total_processing], ['Failed', summary.total_failed], ['Platform Fee', summary.total_platform_fee]]
-      : [['Total Earned', summary.total_earned], ['Pending', summary.total_pending], ['Processed', summary.total_processed], ['Next Payout', summary.next_payout]];
-    list = raw.map(([label, value]) => ({ label, value: formatCurrency(value, currency) }));
+    const fmtDate = (v) => (v ? new Date(v).toLocaleDateString() : '—');
+    if (isAdmin) {
+      list = [
+        { label: 'Platform Fee (24h)', value: formatCurrency(summary.platform_fee_24h, currency) },
+        { label: 'Pending Payouts', value: formatCurrency((summary.total_pending ?? 0) + (summary.total_calculated ?? 0) + (summary.total_approved ?? 0), currency) },
+        { label: 'Settlement Success Rate', value: summary.settlement_success_rate != null ? `${summary.settlement_success_rate}%` : '—' },
+        { label: 'Avg Processing (hours)', value: summary.avg_processing_hours != null ? summary.avg_processing_hours : '—' },
+        ...[['Total Settled', summary.total_settled], ['Calculated', summary.total_calculated], ['Approved', summary.total_approved],
+          ['Processing', summary.total_processing], ['Failed', summary.total_failed], ['Platform Fee', summary.total_platform_fee]]
+          .map(([label, value]) => ({ label, value: formatCurrency(value, currency) })),
+      ];
+    } else {
+      list = [
+        { label: 'Total Revenue', value: formatCurrency(summary.total_earned, currency) },
+        { label: 'Pending Payout', value: formatCurrency(summary.total_pending, currency) },
+        { label: 'Last Payout', value: fmtDate(summary.last_payout_date) },
+        { label: 'Next Payout', value: summary.next_payout ? `${formatCurrency(summary.next_payout, currency)}${summary.next_payout_date ? ` · ${fmtDate(summary.next_payout_date)}` : ''}` : '—' },
+        { label: 'Processed', value: formatCurrency(summary.total_processed, currency) },
+      ];
+    }
   }
   if (!list.length) return null;
   return (

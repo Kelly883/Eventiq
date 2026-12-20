@@ -172,12 +172,69 @@ describe('AdminDeliveryDashboardPage', () => {
         ? { data: { total: 0 } }
         : { data: { data: [], meta: { current_page: 1, last_page: 1, total: 0 } } }));
     const { unmount } = wrap(<AdminDeliveryDashboardPage />);
-    expect(await screen.findByText('No deliveries yet')).toBeInTheDocument();
+    expect(await screen.findByText('No delivery events yet')).toBeInTheDocument();
     unmount();
 
     apiGet.mockRejectedValue({ response: { data: { message: 'Delivery service down' } } });
     wrap(<AdminDeliveryDashboardPage />);
     expect(await screen.findByText('Unable to load deliveries')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Try Again/i })).toBeInTheDocument();
+  });
+});
+
+describe('PRD 203 additions', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('ticket status: failed delivery shows reason, troubleshooting, resend and PDF', async () => {
+    apiGet.mockResolvedValue({ data: {
+      ...ticketPayload,
+      deliveryStatus: { email: { sent: false, status: 'failed', recipient: 'amina@example.com' } },
+      events: [{ id: 1, channel: 'email', status: 'failed', error_message: 'Mailbox full', attempt_count: 3, created_at: '2026-12-18 10:00' }],
+    } });
+    apiPost.mockResolvedValue({ data: { ok: true } });
+    render(<TicketStatusPage />);
+    fireEvent.change(screen.getByLabelText(/Ticket Code/i), { target: { value: 'TKT-9' } });
+    fireEvent.click(screen.getByRole('button', { name: /Check Status/i }));
+    expect(await screen.findByText(/Delivery failed via email/)).toBeInTheDocument();
+    expect(screen.getByText('Mailbox full')).toBeInTheDocument();
+    expect(screen.getByText(/spam or junk folder/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download PDF' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Resend Ticket' }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/tickets/TKT-9/resend-email'));
+  });
+
+  it('ticket status: 403 shows access denied with back link', async () => {
+    apiGet.mockRejectedValue({ response: { status: 403, data: {} } });
+    render(<TicketStatusPage />);
+    fireEvent.change(screen.getByLabelText(/Ticket Code/i), { target: { value: 'TKT-9' } });
+    fireEvent.click(screen.getByRole('button', { name: /Check Status/i }));
+    expect((await screen.findAllByText(/Access Denied — you don't own this ticket/)).length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: /Back to my tickets/ })).toBeInTheDocument();
+  });
+
+  it('admin: method breakdown, channel/date filters, bulk retry, CSV, realtime toggle', async () => {
+    const stats2 = { data: { total: 12, by_status: { failed: 1, delivered: 3 }, by_channel: { email: 9, sms: 3 }, success_rate: 75, delivered_last_24h: 4, failed: 1, avg_delivery_seconds: 120 } };
+    const list2 = { data: { data: [
+      { id: 5, ticket_reference: 'TKT-5', recipient: 'a@example.com', channel: 'email', status: 'failed', attempt_count: 3, error_message: 'Mailbox full', created_at: '2026-12-18 10:00' },
+      { id: 7, ticket_reference: 'TKT-7', recipient: 'c@example.com', channel: 'sms', status: 'failed', attempt_count: 1, created_at: '2026-12-18 11:00' },
+    ], meta: { current_page: 1, last_page: 1, total: 2, per_page: 20 } } };
+    apiGet.mockImplementation((url: string) => Promise.resolve(url.endsWith('/stats') ? stats2 : list2));
+    apiPost.mockResolvedValue({ data: { ok: true } });
+    wrap(<AdminDeliveryDashboardPage />);
+    expect(await screen.findByText('Delivered (24h)')).toBeInTheDocument();
+    expect(screen.getByText('75%')).toBeInTheDocument();
+    expect(screen.getByLabelText('Delivery method breakdown')).toHaveTextContent('email');
+    expect(screen.getByLabelText('Real-time updates')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText('Delivery method', { selector: 'select' }), { target: { value: 'sms' } });
+    await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/admin/delivery', expect.objectContaining({
+      params: expect.objectContaining({ channel: 'sms' }),
+    })));
+    fireEvent.click(screen.getByLabelText('Select delivery 5 for bulk retry'));
+    fireEvent.click(screen.getByLabelText('Select delivery 7 for bulk retry'));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry selected' }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(2));
+    expect(apiPost).toHaveBeenCalledWith('/admin/delivery/events/5/retry');
+    expect(apiPost).toHaveBeenCalledWith('/admin/delivery/events/7/retry');
   });
 });

@@ -169,7 +169,7 @@ const CameraScanner = forwardRef(({ onScan, debounceMs = 1500 }, ref) => {
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
             <span className="text-4xl opacity-70 select-none">🚫</span>
             <p className="text-xs text-amber-300 font-medium leading-relaxed">
-              Camera unavailable or permission denied. Allow camera access in your browser site settings, or use manual entry.
+              Please enable camera access in your browser site settings, or use manual entry.
             </p>
             <p className="text-[10px] text-slate-400">
               Use manual ticket entry below — it works exactly the same.

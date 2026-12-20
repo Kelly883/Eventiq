@@ -27,10 +27,21 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
   const [failed, setFailed] = useState(false);
   const [eventStatus, setEventStatus] = useState('upcoming');
   const [events, setEvents] = useState(null);
+  const [eventsTotal, setEventsTotal] = useState(0);
   const [eventsError, setEventsError] = useState(null);
+  const [loadingMoreEvents, setLoadingMoreEvents] = useState(false);
+  const [eventsReload, setEventsReload] = useState(0);
 
   useEffect(() => {
+    // Clear the previous organizer immediately: navigating /o/1 -> /o/2
+    // (or organizerId clearing on logout) must never keep showing the
+    // previous profile/events under the new identity.
+    setOrganizer(null);
+    setEvents(null);
+    setEventsTotal(0);
+    setEventsError(null);
     if (!organizerId) {
+      setFailed(false);
       setLoading(false);
       return undefined;
     }
@@ -40,7 +51,7 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
     let cancelled = false;
     setLoading(true);
     setFailed(false);
-    api.get(`/organizers/${organizerId}`)
+    api.get(`/organizers/${encodeURIComponent(String(organizerId))}`)
       .then((res) => { if (!cancelled) setOrganizer(res.data.data); })
       .catch((err) => {
         if (cancelled) return;
@@ -58,12 +69,33 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
     setEvents(null);
     setEventsError(null);
     organizerService.getPublicEvents(organizerId, eventStatus)
-      .then((rows) => { if (!cancelled) setEvents(rows); })
+      .then(({ events: rows, total }) => {
+        if (cancelled) return;
+        setEvents(rows);
+        setEventsTotal(total);
+      })
       .catch(() => {
         if (!cancelled) setEventsError('Could not load this organizer’s events.');
       });
     return () => { cancelled = true; };
-  }, [organizerId, organizer, eventStatus]);
+  }, [organizerId, organizer, eventStatus, eventsReload]);
+
+  const loadMoreEvents = async () => {
+    if (loadingMoreEvents || !events) return;
+    setLoadingMoreEvents(true);
+    try {
+      const { events: rows, total } = await organizerService.getPublicEvents(
+        organizerId, eventStatus, events.length,
+      );
+      setEvents((prev) => [...(prev ?? []), ...rows]);
+      setEventsTotal(total);
+      setEventsError(null);
+    } catch {
+      setEventsError('Could not load more events.');
+    } finally {
+      setLoadingMoreEvents(false);
+    }
+  };
 
   const shareProfile = async () => {
     const url = window.location.href;
@@ -222,8 +254,14 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
               ))}
             </div>
           </div>
-          {eventsError ? (
-            <p role="alert" className="text-sm text-red-600">{eventsError}</p>
+          {eventsError && events === null ? (
+            <p role="alert" className="text-sm text-red-600">
+              {eventsError}{' '}
+              <button type="button" className="font-semibold underline"
+                onClick={() => setEventsReload((n) => n + 1)}>
+                Retry
+              </button>
+            </p>
           ) : events === null ? (
             <p className="text-sm text-slate-500" role="status">Loading events…</p>
           ) : events.length === 0 ? (
@@ -253,6 +291,16 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
                 </Link>
               ))}
             </div>
+          )}
+          {events && events.length < eventsTotal && (
+            <button type="button" disabled={loadingMoreEvents}
+              onClick={() => void loadMoreEvents()}
+              className="mt-4 px-4 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+              {loadingMoreEvents ? 'Loading…' : `Load more events (${events.length} of ${eventsTotal})`}
+            </button>
+          )}
+          {eventsError && events && (
+            <p role="alert" className="mt-2 text-sm text-red-600">{eventsError}</p>
           )}
         </section>
       )}

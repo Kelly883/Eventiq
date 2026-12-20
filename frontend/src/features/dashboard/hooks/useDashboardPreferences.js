@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { fetchOrganizerEvents } from '../services/dashboardService';
 
 export const useDashboardPreferences = create(
   persist(
@@ -14,6 +13,7 @@ export const useDashboardPreferences = create(
         search: '',
       },
       isActivityFeedVisible: true,
+      autoRefreshEnabled: false,
       
       setExpandedEventId: (eventId) => set({ expandedEventId: eventId }),
       setEvents: (events) => set({ events }),
@@ -24,16 +24,9 @@ export const useDashboardPreferences = create(
         isActivityFeedVisible: !state.isActivityFeedVisible 
       })),
       setActivityFeedVisible: (visible) => set({ isActivityFeedVisible: visible }),
+      setAutoRefreshEnabled: (enabled) => set({ autoRefreshEnabled: Boolean(enabled) }),
+      toggleAutoRefresh: () => set((state) => ({ autoRefreshEnabled: !state.autoRefreshEnabled })),
       
-      fetchEvents: async () => {
-        try {
-          const data = await fetchOrganizerEvents();
-          set({ events: data.data || [] });
-        } catch (err) {
-          console.error('Failed to fetch events', err);
-          set({ events: [] });
-        }
-      },
     }),
     {
       name: 'dashboard-ui-preferences',
@@ -43,6 +36,7 @@ export const useDashboardPreferences = create(
         expandedEventId: state.expandedEventId,
         filters: state.filters,
         isActivityFeedVisible: state.isActivityFeedVisible,
+        autoRefreshEnabled: state.autoRefreshEnabled,
       }),
     }
   )

@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { api, showToast } from '../../../lib/api';
+import React, { useEffect } from 'react';
+import { showToast } from '../../../lib/api';
+import { usePaymentMethodsStore } from '../store/paymentStores';
 import PaymentPageHeader from '../components/PaymentPageHeader';
 import PaymentMethodCard from '../components/PaymentMethodCard';
 import PaymentMethodSkeleton from '../components/PaymentMethodSkeleton';
@@ -18,54 +19,42 @@ const GATEWAYS = [
 ];
 
 export default function PaymentMethodsPage() {
-  const [methods, setMethods] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [busyId, setBusyId] = useState(null);
+  // PRD 243: state lives in the payment-methods store. There is no
+  // manual add-card form: methods are saved only via consented
+  // checkout capture (a client-created row is never chargeable).
+  const methods = usePaymentMethodsStore((state) => state.methods);
+  const loading = usePaymentMethodsStore((state) => state.isLoading);
+  const error = usePaymentMethodsStore((state) => state.error);
+  const busyId = usePaymentMethodsStore((state) => state.busyId);
+  const fetchList = usePaymentMethodsStore((state) => state.fetchList);
+  const removeMethod = usePaymentMethodsStore((state) => state.removeMethod);
+  const setDefaultMethod = usePaymentMethodsStore((state) => state.setDefaultMethod);
 
-  const fetchMethods = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await api.get('/user/payment-methods');
-      setMethods(response.data.data ?? []);
-    } catch (err) {
-      const description =
-        err?.response?.data?.message || err?.message || 'Something went wrong loading your payment methods.';
-      setError(description);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const fetchMethods = () => fetchList().catch(() => undefined);
 
   useEffect(() => {
     fetchMethods();
-  }, [fetchMethods]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleSetDefault = async (id) => {
-    setBusyId(id);
     try {
-      await api.post(`/user/payment-methods/${id}/set-default`);
+      await setDefaultMethod(id);
       showToast('Default updated', 'This payment method is now your default.', 'success');
-      await fetchMethods();
     } catch (err) {
       showToast('Failed to update default', err?.response?.data?.message || err?.message || 'Please try again.', 'error');
-    } finally {
-      setBusyId(null);
     }
   };
 
   const handleRemove = async (id) => {
-    // Confirmation happens inline in PaymentMethodCard.
-    setBusyId(id);
+    // Confirmation happens inline in PaymentMethodCard. A failed
+    // delete leaves the method in the list (store does not mutate
+    // before the API confirms).
     try {
-      await api.delete(`/user/payment-methods/${id}`);
+      await removeMethod(id);
       showToast('Payment method removed', 'It has been removed from your account.', 'success');
-      await fetchMethods();
     } catch (err) {
       showToast('Failed to remove', err?.response?.data?.message || err?.message || 'Please try again.', 'error');
-    } finally {
-      setBusyId(null);
     }
   };
 
@@ -104,7 +93,7 @@ export default function PaymentMethodsPage() {
       {loading ? (
         <PaymentMethodSkeleton />
       ) : error ? (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 p-5">
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-5" role="alert">
           <p className="text-sm font-medium text-rose-900">{error}</p>
           <button
             type="button"
@@ -124,7 +113,7 @@ export default function PaymentMethodsPage() {
             <li key={method.id}>
               <PaymentMethodCard
                 method={method}
-                busy={busyId === method.id}
+                busy={busyId !== null}
                 onSetDefault={handleSetDefault}
                 onRemove={handleRemove}
               />

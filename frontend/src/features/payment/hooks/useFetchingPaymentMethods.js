@@ -1,15 +1,14 @@
-import { api } from '../../../lib/api';
+import { usePaymentMethodsStore } from '../store/paymentStores';
 
+// PRD 243: state lives in usePaymentMethodsStore; this hook remains
+// as a thin compatibility wrapper for existing callers.
 export function useFetchingPaymentMethods() {
-  const fetchPaymentMethods = async () => {
-    const response = await api.get('/user/payment-methods');
-    return response.data.data ?? [];
+  const store = usePaymentMethodsStore.getState();
+  return {
+    fetchPaymentMethods: async () => {
+      await store.fetchList();
+      return usePaymentMethodsStore.getState().methods;
+    },
+    setDefaultPaymentMethod: store.setDefaultMethod,
   };
-
-  const setDefaultPaymentMethod = async (id) => {
-    const response = await api.post(`/user/payment-methods/${id}/set-default`);
-    return response.data;
-  };
-
-  return { fetchPaymentMethods, setDefaultPaymentMethod };
 }

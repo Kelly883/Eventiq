@@ -1,8 +1,9 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { api, refreshCsrf, showToast } from '../../../lib/api';
-import { isAdminUser } from '../../../lib/authRoles';
+import { getUserRoles, isAdminUser } from '../../../lib/authRoles';
 import { getAuthToken, hasAuthToken, setAuthToken, clearAuthToken, isRememberedSession } from '../services/authTokenStorage';
 import { loadAndApplyUserPreferences, clearUserPreferencesCache } from '../../../lib/userPreferences';
+import { resetAuthScopedStores } from '../services/resetAuthScopedStores';
 
 const AuthContext = createContext(null);
 
@@ -82,8 +83,15 @@ function broadcastAuthEvent(type) {
 
   // Fallback / additional sync: localStorage storage event fires on other tabs
   // (not the tab that wrote it — that tab uses window.dispatchEvent instead)
-  localStorage.setItem(SESSION_EVENT_KEY, payload);
-  setTimeout(() => localStorage.removeItem(SESSION_EVENT_KEY), 1000);
+  try {
+    localStorage.setItem(SESSION_EVENT_KEY, payload);
+    setTimeout(() => {
+      try { localStorage.removeItem(SESSION_EVENT_KEY); } catch { /* ignore */ }
+    }, 1000);
+  } catch {
+    // Storage unavailable (private mode): BroadcastChannel above is the
+    // remaining cross-tab channel; never let sync break auth actions.
+  }
 }
 
 export const AuthProvider = ({ children }) => {
@@ -120,7 +128,8 @@ export const AuthProvider = ({ children }) => {
     // `loading` gates ProtectedRoute. Setting it true here would hide the
     // dashboard behind a spinner every 60s, and a transient failure would
     // setUser(null) → redirect to login.
-    const hadTokenAtDispatch = hasAuthToken();
+    const tokenAtDispatch = getAuthToken();
+    const hadTokenAtDispatch = Boolean(tokenAtDispatch);
     try {
       const res = await api.get('/auth/me');
       setUser(res.data);
@@ -134,6 +143,7 @@ export const AuthProvider = ({ children }) => {
         // Guard against a stale race: a /auth/me dispatched BEFORE login
         // (no token) that resolves AFTER login stored the token is not a
         // session expiry — ignore it.
+        if (tokenAtDispatch && getAuthToken() === tokenAtDispatch) clearAuthToken();
         setUser(null);
         setOrganizerId(null);
         setSessionExpired(true);
@@ -151,8 +161,8 @@ export const AuthProvider = ({ children }) => {
   }, [refreshAuth, user]);
 
   const fetchCurrentUser = useCallback(async () => {
-    const hasToken = hasAuthToken();
-    if (!hasToken) { setLoading(false); return; }
+    const tokenAtDispatch = getAuthToken();
+    if (!tokenAtDispatch) { setLoading(false); return; }
     try {
       const res = await api.get('/auth/me');
       const fetchedUser = res.data;
@@ -175,7 +185,22 @@ export const AuthProvider = ({ children }) => {
     } catch (err) {
       const status = err?.response?.status;
       if (status === 401) {
-        // Session invalid – keep user null without forcing logout broadcast.
+        // Session invalid: drop the dead token (only if it is still the
+        // stored one — a fresh login during this request must not be
+        // cleared) so reloads don't retry it and later guest requests
+        // aren't mistaken for an expired session. No logout broadcast:
+        // other tabs may hold a newer session.
+        if (getAuthToken() === tokenAtDispatch) clearAuthToken();
+        setUser(null);
+        setOrganizerId(null);
+        // If we HAD a session (focus/visibility/role-change re-check),
+        // surface expiry through the usual modal+redirect path. At boot
+        // userRef is null, so a dead stored token clears silently.
+        if (userRef.current && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('session-expired', {
+            detail: { reason: 'auth-me-rejected' },
+          }));
+        }
         return;
       }
       // Non-401 errors: propagate so UI can handle (e.g., network issues).
@@ -228,6 +253,9 @@ export const AuthProvider = ({ children }) => {
       clearCartStorage();
       // Nor this user's cached accessibility/language/date-format prefs.
       clearUserPreferencesCache();
+      // Nor auth-scoped store data (developer keys/webhooks, payment
+      // methods, preferences — PRD 241-243 stores, wired in 249).
+      await resetAuthScopedStores();
       setUser(null);
       setSessionExpired(false);
       setOrganizerId(null);
@@ -235,6 +263,9 @@ export const AuthProvider = ({ children }) => {
     }
   }, []);
 
+  // Boot/session-restore runs ONCE. It must not live in the effect below:
+  // that effect depends on `user`, and fetchCurrentUser() setUser()s a
+  // fresh object, which would retrigger the effect and loop /auth/me.
   useEffect(() => {
     fetchCurrentUser()
       .catch((error) => {
@@ -243,7 +274,9 @@ export const AuthProvider = ({ children }) => {
         }
       })
       .finally(() => setLoading(false));
+  }, [fetchCurrentUser]);
 
+  useEffect(() => {
     let idleTimer;
 
     const scheduleRefresh = () => {
@@ -357,6 +390,7 @@ export const AuthProvider = ({ children }) => {
         clearAuthToken();
         clearCartStorage();
         clearUserPreferencesCache();
+        void resetAuthScopedStores();
         void clearOfflineDataSafe();
         setUser(null);
         setOrganizerId(null);
@@ -383,6 +417,7 @@ export const AuthProvider = ({ children }) => {
             clearAuthToken();
             clearCartStorage();
             clearUserPreferencesCache();
+            void resetAuthScopedStores();
             void clearOfflineDataSafe();
             setUser(null);
             setOrganizerId(null);
@@ -437,6 +472,8 @@ export const AuthProvider = ({ children }) => {
         setUser(null);
         setOrganizerId(null);
         setSessionExpired(true);
+        // Auth-scoped stores belong to the expired session's user too.
+        void resetAuthScopedStores();
         // Offline cache/queue belong to the expired session's user.
         void clearOfflineDataSafe();
         emitRedirectToLogin({ source: 'session-expired' });
@@ -551,6 +588,7 @@ export const AuthProvider = ({ children }) => {
     });
     localStorage.removeItem(REMEMBER_ME_KEY);
     clearAuthToken();
+    void resetAuthScopedStores();
     setUser(null);
     setOrganizerId(null);
     // Broadcast session invalidation to all tabs
@@ -565,13 +603,39 @@ export const AuthProvider = ({ children }) => {
     return isAdminUser(user);
   }, [user]);
 
-  return (
-    <AuthContext.Provider value={{ user, isAuthenticated: Boolean(user) && !sessionExpired, loading, checkAdminAccess, login, register, logout, forgotPassword, resetPassword, refreshAuth, sessionExpired, setSessionExpired, organizerId, adminSetup }}>
-      {children}
-    </AuthContext.Provider>
+  const hasRole = useCallback(
+    (role) => getUserRoles(user).includes(String(role).toLowerCase()),
+    [user],
   );
+
+  const value = useMemo(
+    () => ({
+      user,
+      isAuthenticated: Boolean(user) && !sessionExpired,
+      loading,
+      checkAdminAccess,
+      hasRole,
+      login,
+      register,
+      logout,
+      forgotPassword,
+      resetPassword,
+      refreshAuth,
+      sessionExpired,
+      setSessionExpired,
+      organizerId,
+      adminSetup,
+    }),
+    [user, sessionExpired, loading, checkAdminAccess, hasRole, login, register, logout, forgotPassword, resetPassword, refreshAuth, organizerId, adminSetup],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
 export const useAuthContext = () => {
-  return useContext(AuthContext);
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuthContext must be used within an AuthProvider');
+  }
+  return ctx;
 };

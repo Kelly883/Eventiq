@@ -16,5 +16,7 @@ export function useSalesVelocity(
     enabled: Boolean(eventId),
     retry: false,
     staleTime: ANALYTICS_STALE_TIME_MS,
+    // Step 225: same 30s live refresh as the summary dashboard.
+    refetchInterval: 30000,
   });
 }

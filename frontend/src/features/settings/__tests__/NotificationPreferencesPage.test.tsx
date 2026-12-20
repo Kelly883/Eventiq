@@ -15,14 +15,18 @@ vi.mock('../../../lib/api', () => ({
   showToast: (...args: unknown[]) => showToast(...args),
 }));
 
+import { MemoryRouter } from 'react-router-dom';
 import NotificationPreferencesPage from '../pages/NotificationPreferencesPage';
+const renderPage = () => render(<MemoryRouter><NotificationPreferencesPage /></MemoryRouter>);
 
 const SERVER_PREFS = {
   email_ticket_updates: true,
   email_event_reminders: true,
   email_marketing: false,
+  push_notifications_enabled: true,
   push_ticket_updates: true,
   push_event_reminders: false,
+  push_checkin_alerts: true,
   push_marketing: false,
 };
 
@@ -35,19 +39,23 @@ describe('NotificationPreferencesPage', () => {
   });
 
   it('loads server state through the shared client and reflects it', async () => {
-    render(<NotificationPreferencesPage />);
+    renderPage();
     const marketing = await screen.findAllByRole('switch', { name: 'Offers and recommendations' });
     expect(apiGet).toHaveBeenCalledWith('/users/me/notification-preferences');
     // Email marketing off, push marketing off; email reminders on, push reminders off.
     expect(marketing[0]).toHaveAttribute('aria-checked', 'false');
-    const reminders = screen.getAllByRole('switch', { name: 'Event reminders' });
-    expect(reminders[0]).toHaveAttribute('aria-checked', 'true');
-    expect(reminders[1]).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('switch', { name: 'Event reminders' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('switch', { name: 'Event Reminders' })).toHaveAttribute('aria-checked', 'false');
+    // PRD 208 master + four push categories.
+    expect(screen.getByRole('switch', { name: 'Enable Push Notifications' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('switch', { name: 'Ticket Confirmations' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Check-in Alerts' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('switch', { name: 'Promotional Messages' })).toBeInTheDocument();
   });
 
   it('persists a toggle with a snake_case payload', async () => {
     apiPatch.mockResolvedValue({ data: { data: { ...SERVER_PREFS, email_marketing: true } } });
-    render(<NotificationPreferencesPage />);
+    renderPage();
     const marketing = await screen.findAllByRole('switch', { name: 'Offers and recommendations' });
     fireEvent.click(marketing[0]);
     await waitFor(() =>
@@ -67,8 +75,8 @@ describe('NotificationPreferencesPage', () => {
     apiPatch.mockRejectedValue({
       response: { status: 500, data: { message: 'Server exploded' } },
     });
-    render(<NotificationPreferencesPage />);
-    const reminders = await screen.findAllByRole('switch', { name: 'Event reminders' });
+    renderPage();
+    const reminders = [await screen.findByRole('switch', { name: 'Event reminders' })];
     expect(reminders[0]).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(reminders[0]);
     await waitFor(() =>
@@ -85,10 +93,39 @@ describe('NotificationPreferencesPage', () => {
     apiGet.mockRejectedValueOnce({
       response: { status: 500, data: { message: 'Prefs unavailable' } },
     });
-    render(<NotificationPreferencesPage />);
+    renderPage();
     expect(await screen.findByRole('alert')).toHaveTextContent('Prefs unavailable');
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findAllByRole('switch')).toHaveLength(6);
+    expect(await screen.findAllByRole('switch')).toHaveLength(8);
+  });
+});
+
+describe('PRD 203 delivery methods', () => {
+  it('shows email verification, phone, dashboard and language from the real profile', async () => {
+    apiGet.mockImplementation((url: string) =>
+      Promise.resolve(url.endsWith('/profile')
+        ? { data: { data: { id: 1, name: 'Amina', email: 'amina@example.com', phone: '+2348000000000', avatar_url: null, email_verified_at: '2026-12-01T00:00:00Z', created_at: null, roles: [] } } }
+        : { data: { data: SERVER_PREFS } }));
+    renderPage();
+    expect(await screen.findByText('amina@example.com')).toBeInTheDocument();
+    expect(screen.getByText('Verified')).toBeInTheDocument();
+    expect(screen.getByText('+2348000000000')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Change language' })).toHaveAttribute('href', '/settings/language');
+  });
+});
+
+describe('PRD 208 push master switch', () => {
+  it('master off disables sub-toggles and persists push_notifications_enabled', async () => {
+    apiGet.mockResolvedValue({ data: { data: SERVER_PREFS } });
+    apiPatch.mockResolvedValue({ data: { data: { ...SERVER_PREFS, push_notifications_enabled: false } } });
+    renderPage();
+    const master = await screen.findByRole('switch', { name: 'Enable Push Notifications' });
+    fireEvent.click(master);
+    await waitFor(() => expect(apiPatch).toHaveBeenCalledWith('/users/me/notification-preferences', {
+      push_notifications_enabled: false,
+    }));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Check-in Alerts' })).toBeDisabled());
+    expect(screen.getByRole('switch', { name: 'Ticket Confirmations' })).toBeDisabled();
   });
 });

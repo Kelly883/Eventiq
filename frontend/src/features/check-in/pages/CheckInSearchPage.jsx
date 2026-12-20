@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { api } from '../../../lib/api';
@@ -48,31 +48,59 @@ const CheckInSearchPage = () => {
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [recentSearches, setRecentSearches] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('eventiq-checkin-recent-searches') || '[]').slice(0, 10); }
+    catch { return []; }
+  });
+  const requestSeq = useRef(0);
 
   useEffect(() => {
     if (!user) return;
   }, [user]);
 
-  const handleSearch = async (e) => {
-    e.preventDefault();
-    if (!query.trim() || venue.notFound) return;
-
+  const runSearch = useCallback(async (rawQuery) => {
+    const q = String(rawQuery || '').trim();
+    if (!q || venue.notFound) return;
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError('');
     try {
+      let found;
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        setResults(await searchLocalTickets(query, eventId));
-        return;
+        found = await searchLocalTickets(q, eventId);
+      } else {
+        const response = await api.get(`/venue/check-ins/search`, {
+          params: { q, event_id: eventId },
+        });
+        found = response.data?.results || [];
       }
-      const response = await api.get(`/venue/check-ins/search`, {
-        params: { q: query, event_id: eventId },
+      if (requestSeq.current !== seq) return; // stale response
+      setResults(found);
+      setRecentSearches((prev) => {
+        const next = [q, ...prev.filter((r) => r.toLowerCase() !== q.toLowerCase())].slice(0, 10);
+        try { localStorage.setItem('eventiq-checkin-recent-searches', JSON.stringify(next)); } catch { /* private mode */ }
+        return next;
       });
-      setResults(response.data?.results || []);
     } catch (err) {
-      setError(err?.response?.data?.message || 'Search failed. Please try again.');
+      if (requestSeq.current !== seq) return;
+      setError(err?.response?.status === 429
+        ? 'Too many searches — please wait a few seconds and try again.'
+        : err?.response?.data?.message || 'Search failed. Please try again.');
     } finally {
-      setLoading(false);
+      if (requestSeq.current === seq) setLoading(false);
     }
+  }, [eventId, venue.notFound]);
+
+  // PRD 233: 300ms debounce so typing doesn't fire per keystroke.
+  useEffect(() => {
+    if (query.trim().length < 2) return undefined;
+    const timer = setTimeout(() => runSearch(query), 300);
+    return () => clearTimeout(timer);
+  }, [query, runSearch]);
+
+  const handleSearch = async (e) => {
+    e.preventDefault();
+    runSearch(query);
   };
 
   return (
@@ -130,6 +158,18 @@ const CheckInSearchPage = () => {
             {loading ? 'Searching...' : 'Search'}
           </button>
         </form>
+
+        {recentSearches.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2" aria-label="Recent searches">
+            <span className="text-xs text-slate-500">Recent:</span>
+            {recentSearches.map((r) => (
+              <button key={r} type="button" onClick={() => setQuery(r)}
+                className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-700 hover:border-indigo-300">
+                {r}
+              </button>
+            ))}
+          </div>
+        )}
 
         {error && (
           <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">

@@ -28,7 +28,8 @@ use Illuminate\Validation\ValidationException;
  *
  * Canonical notification-preference names (frontend contract):
  *   email_ticket_updates, email_event_reminders, email_marketing,
- *   push_ticket_updates,  push_event_reminders,  push_marketing
+ *   push_notifications_enabled (master), push_ticket_updates,
+ *   push_event_reminders, push_checkin_alerts, push_marketing
  * Push names map internally onto the existing delivery_preferences
  * columns push_order_confirmation / push_event_reminder /
  * push_promotional_offers.
@@ -40,8 +41,10 @@ class AttendeeAccountController extends Controller
         'email_ticket_updates' => 'email_ticket_updates',
         'email_event_reminders' => 'email_event_reminders',
         'email_marketing' => 'email_marketing',
+        'push_notifications_enabled' => 'push_notifications_enabled',
         'push_ticket_updates' => 'push_order_confirmation',
         'push_event_reminders' => 'push_event_reminder',
+        'push_checkin_alerts' => 'push_checkin_alert',
         'push_marketing' => 'push_promotional_offers',
     ];
 
@@ -49,8 +52,10 @@ class AttendeeAccountController extends Controller
         'email_ticket_updates' => true,
         'email_event_reminders' => true,
         'email_marketing' => false,
+        'push_notifications_enabled' => true,
         'push_ticket_updates' => true,
         'push_event_reminders' => true,
+        'push_checkin_alerts' => true,
         'push_marketing' => false,
     ];
 
@@ -507,8 +512,8 @@ class AttendeeAccountController extends Controller
         // master=false silently swallows every category the user
         // just turned on. (No blanket backfill: an explicit master
         // off with untouched categories stays off.)
-        foreach (['push_ticket_updates', 'push_event_reminders', 'push_marketing'] as $name) {
-            if (! empty($validated[$name])) {
+        foreach (['push_ticket_updates', 'push_event_reminders', 'push_checkin_alerts', 'push_marketing'] as $name) {
+            if (! empty($validated[$name]) && ($validated['push_notifications_enabled'] ?? true)) {
                 $updates['push_notifications_enabled'] = true;
             }
         }

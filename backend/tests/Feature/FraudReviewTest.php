@@ -211,6 +211,42 @@ class FraudReviewTest extends TestCase
         $this->assertSame(2, $response->json('data.by_risk_level.critical'));
     }
 
+    public function test_prd202_reason_filter_stats_cards_and_detail_fields(): void
+    {
+        $admin = $this->makeUser('admin');
+        $user = $this->makeUser();
+        $recent = $this->makeAlert($user, [
+            'status' => 'auto_blocked', 'fraud_type' => 'velocity_check_failed',
+            'ip_address' => '203.0.113.7', 'device_fingerprint' => 'fp-abc',
+            'payment_method' => 'card', 'card_country' => 'NG', 'billing_country' => 'NG',
+        ]);
+        $this->makeAlert($user, ['status' => 'pending', 'fraud_type' => 'duplicate_ticket_attempt']);
+        $old = $this->makeAlert($user, ['status' => 'pending', 'fraud_type' => 'velocity_check_failed']);
+        $old->forceFill(['created_at' => now()->subDays(3)])->saveQuietly();
+
+        // Reason filter narrows to the fraud_type vocabulary.
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/admin/fraud/alerts?reason=duplicate_ticket_attempt')
+            ->assertOk()->assertJsonPath('meta.total', 1);
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/admin/fraud/alerts?reason=bogus')->assertUnprocessable();
+
+        // Header cards: only the two recent flagged checks count in 24h.
+        $this->actingAs($admin, 'sanctum')->getJson('/api/admin/fraud/stats')
+            ->assertOk()
+            ->assertJsonPath('data.flagged_last_24h', 2)
+            ->assertJsonPath('data.blocked_orders', 1);
+
+        // Review detail carries stored buyer/device/payment context.
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/admin/fraud/alerts/' . $recent->id)
+            ->assertOk()
+            ->assertJsonPath('data.ip_address', '203.0.113.7')
+            ->assertJsonPath('data.device_fingerprint', 'fp-abc')
+            ->assertJsonPath('data.payment_method', 'card')
+            ->assertJsonPath('data.card_country', 'NG');
+    }
+
     public function test_canonical_endpoints_require_admin(): void
     {
         $user = $this->makeUser();

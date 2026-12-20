@@ -173,7 +173,6 @@ export default function CheckoutComponentsGallery() {
           PaymentForm
         </h2>
         <PaymentForm
-          clientSecret="pi_test_123_secret"
           onSuccess={handlePaySuccess}
           onError={handlePayError}
           isLoading={payLoading}

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useLocation, Link } from 'react-router-dom';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { api, showToast } from '../../../lib/api';
@@ -40,21 +40,28 @@ const UserPermissionsPage = () => {
   const [myPerms, setMyPerms] = useState(null);
   const [myRequests, setMyRequests] = useState(null);
   const [permsError, setPermsError] = useState(null);
-  useEffect(() => {
-    let cancelled = false;
-    Promise.all([roleService.myPermissions(), roleService.myPermissionRequests()])
-      .then(([perms, requests]) => {
-        if (cancelled) return;
-        setMyPerms(perms);
-        setMyRequests(requests);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setPermsError(err?.response?.data?.message || 'Could not load your permissions.');
-        }
-      });
-    return () => { cancelled = true; };
-  }, [requestStatus]);
+  const [requestsError, setRequestsError] = useState(null);
+  // Permissions and requests load independently: one failing must not
+  // hide the other section (previously a single Promise.all).
+  const loadMine = useCallback(async () => {
+    const [permsResult, requestsResult] = await Promise.allSettled([
+      roleService.myPermissions(),
+      roleService.myPermissionRequests(),
+    ]);
+    if (permsResult.status === 'fulfilled') {
+      setMyPerms(permsResult.value);
+      setPermsError(null);
+    } else {
+      setPermsError(permsResult.reason?.response?.data?.message || 'Could not load your permissions.');
+    }
+    if (requestsResult.status === 'fulfilled') {
+      setMyRequests(requestsResult.value);
+      setRequestsError(null);
+    } else {
+      setRequestsError(requestsResult.reason?.response?.data?.message || 'Could not load your access requests.');
+    }
+  }, []);
+  useEffect(() => { void loadMine(); }, [loadMine, requestStatus]);
 
   const permGroups = {};
   (myPerms?.permissions ?? []).forEach((perm) => {
@@ -153,7 +160,12 @@ const UserPermissionsPage = () => {
         <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm mb-6">
           <h2 className="text-lg font-bold text-slate-800 mb-1">Granted permissions</h2>
           {permsError ? (
-            <p role="alert" className="text-sm text-red-600">{permsError}</p>
+            <p role="alert" className="text-sm text-red-600">
+              {permsError}{' '}
+              <button type="button" className="font-semibold underline" onClick={() => void loadMine()}>
+                Retry
+              </button>
+            </p>
           ) : myPerms === null ? (
             <p className="text-sm text-slate-500" role="status">Loading your permissions…</p>
           ) : myPerms.permissionCount === 0 ? (
@@ -195,7 +207,14 @@ const UserPermissionsPage = () => {
 
         <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm mb-6">
           <h2 className="text-lg font-bold text-slate-800 mb-3">Your access requests</h2>
-          {myRequests === null && !permsError ? (
+          {requestsError && myRequests === null ? (
+            <p role="alert" className="text-sm text-red-600">
+              {requestsError}{' '}
+              <button type="button" className="font-semibold underline" onClick={() => void loadMine()}>
+                Retry
+              </button>
+            </p>
+          ) : myRequests === null ? (
             <p className="text-sm text-slate-500" role="status">Loading your requests…</p>
           ) : (myRequests ?? []).length === 0 ? (
             <p className="text-sm text-slate-500">You have not requested elevated access.</p>

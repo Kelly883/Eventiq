@@ -114,6 +114,10 @@ export const adminApi = {
     const response = await api.get<AdminEventsResponse>('/admin/events', { params: cleanParams(filters) });
     return response.data;
   },
+  getEvent: async (id: number): Promise<AdminEvent> => {
+    const response = await api.get<ApiResponse<AdminEvent>>(`/admin/events/${id}`);
+    return response.data.data;
+  },
   /**
    * Approve a pending (draft) event for publication.
    * Assumed contract (parallel backend): POST /admin/events/{id}/approve
@@ -184,7 +188,7 @@ export const adminApi = {
   },
 
   // Audit
-  listAuditLogs: async (filters: AdminListFilters & { action?: string; targetType?: string } = {}): Promise<AuditLogsResponse> => {
+  listAuditLogs: async (filters: AdminListFilters & { action?: string; targetType?: string; target_id?: string } = {}): Promise<AuditLogsResponse> => {
     const response = await api.get<AuditLogsResponse>('/admin/audit-logs', { params: cleanParams(filters) });
     return response.data;
   },

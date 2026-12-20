@@ -1,0 +1,32 @@
+/**
+ * PRD 249: reset every auth-scoped Zustand store when a session ends
+ * (logout, expiry, cross-tab sign-out) so the next user on a shared
+ * browser never inherits the previous user's data — API keys/webhooks/
+ * logs (step 242), payment methods/payout settings (241) and
+ * accessibility/localization/device-sync preferences (243).
+ *
+ * Dynamic imports keep these stores (and their API services) out of the
+ * auth bundle path, mirroring clearOfflineDataSafe in AuthContext.
+ * Never throws: a failed reset must not block logout/redirect.
+ */
+export async function resetAuthScopedStores(): Promise<void> {
+  const resets = [
+    import('../../developer/store/developerStores').then((m) => {
+      m.useApiKeysStore.getState().resetStore();
+      m.useWebhooksStore.getState().resetStore();
+      m.useApiLogsStore.getState().resetStore();
+    }),
+    import('../../payment/store/paymentStores').then((m) => {
+      m.usePaymentMethodsStore.getState().resetStore();
+      m.useOrganizerPayoutStore.getState().resetStore();
+    }),
+    import('../../accessibility-localization/store/preferencesStores').then((m) => {
+      m.useAccessibilityPreferencesStore.getState().resetStore();
+      m.useLocalizationPreferencesStore.getState().resetStore();
+      m.useDeviceSyncStore.getState().resetStore();
+    }),
+  ];
+  await Promise.allSettled(resets);
+}
+
+export default resetAuthScopedStores;

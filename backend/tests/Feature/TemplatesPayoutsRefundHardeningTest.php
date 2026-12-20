@@ -725,7 +725,14 @@ class TemplatesPayoutsRefundHardeningTest extends TestCase
 
         $admin = $this->makeAdmin();
         $this->getJson('/api/admin/refunds?search=REF-SEARCH', $this->bearer($admin))
-            ->assertOk()->assertJsonPath('meta.total', 1);
+            ->assertOk()->assertJsonPath('meta.total', 1)
+            // PRD 209 filtered-set aggregates + CSV export.
+            ->assertJsonPath('summary.pending_count', 1)
+            ->assertJsonPath('summary.by_status.pending', 1);
+        $export = $this->get('/api/admin/refunds/export?search=REF-SEARCH', $this->bearer($admin));
+        $export->assertOk();
+        $this->assertStringContainsString('REF-SEARCH1', $export->getContent());
+        $this->assertStringContainsString('ada-buyer@example.com', $export->getContent());
         $this->getJson('/api/admin/refunds?search=ada-buyer@example.com', $this->bearer($admin))
             ->assertOk()->assertJsonPath('meta.total', 1);
         $this->getJson('/api/admin/refunds?status=bogus', $this->bearer($admin))->assertStatus(422);

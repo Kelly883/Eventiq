@@ -38,6 +38,11 @@ export const mapPayout = (p) => {
     amount: safeNumber(p.payoutAmount ?? p.payout_amount ?? p.amount),
     payout_amount: safeNumber(p.payoutAmount ?? p.payout_amount ?? p.amount),
     gross_revenue: p.grossRevenue ?? p.gross_revenue,
+    refunds_deducted: p.refundsDeducted ?? p.refunds_deducted,
+    platform_commission_amount: p.platformCommissionAmount ?? p.platform_commission_amount,
+    platform_commission_percentage: p.platformCommissionPercentage ?? p.platform_commission_percentage,
+    processing_fee_amount: p.processingFeeAmount ?? p.processing_fee_amount,
+    failure_reason: p.failureReason ?? p.failure_reason ?? null,
     net_revenue: p.netRevenue ?? p.net_revenue,
     currency: p.currency ?? 'NGN',
     payout_method: p.payoutMethod ?? p.payout_method,
@@ -80,6 +85,11 @@ export const mapSummary = (body) => {
     total_processed: safeNumber(s.total_processed ?? s.totalProcessed ?? s.total_settled),
     next_payout: safeNumber(s.next_payout?.payoutAmount ?? s.next_payout?.amount ?? s.next_payout),
     payout_counts: s.payout_counts ?? s.payoutCounts ?? {},
+    last_payout_date: s.last_payout_date ?? s.lastPayoutDate ?? null,
+    next_payout_date: s.next_payout_date ?? s.nextPayoutDate ?? null,
+    platform_fee_24h: safeNumber(s.platform_fee_24h ?? s.platformFee24h),
+    settlement_success_rate: s.settlement_success_rate ?? s.settlementSuccessRate ?? null,
+    avg_processing_hours: s.avg_processing_hours ?? s.avgProcessingHours ?? null,
     currency: s.currency ?? 'NGN',
   };
 };

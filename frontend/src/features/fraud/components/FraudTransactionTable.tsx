@@ -20,6 +20,9 @@ interface FraudAlertTableProps {
   /** Receives the row element so the page can restore focus to it. */
   onRowClick: (alert: FraudAlert, rowElement: HTMLElement) => void;
   isLoading?: boolean;
+  /** PRD 202 bulk review selection (reviewable rows only). */
+  selectedIds?: ReadonlySet<string | number>;
+  onToggleSelect?: (alert: FraudAlert, checked: boolean) => void;
   sortBy?: FraudSortField;
   sortOrder?: 'asc' | 'desc';
   onSort?: (field: FraudSortField) => void;
@@ -53,6 +56,8 @@ const FraudTransactionTable: React.FC<FraudAlertTableProps> = ({
   sortBy,
   sortOrder,
   onSort,
+  selectedIds,
+  onToggleSelect,
 }) => {
   const [expandedId, setExpandedId] = useState<string | number | null>(null);
   const sortable = (label: string, field: FraudSortField) => (
@@ -81,6 +86,7 @@ const FraudTransactionTable: React.FC<FraudAlertTableProps> = ({
       <table className="w-full rounded border border-slate-200">
         <thead>
           <tr className="border-b border-slate-300 bg-slate-50">
+            {onToggleSelect && <th scope="col" className="p-3"><span className="sr-only">Select for bulk review</span></th>}
             <th scope="col" className="p-3 text-left text-xs font-medium uppercase tracking-wide text-slate-600">User</th>
             {sortable('Amount', 'amount')}
             {sortable('Risk', 'risk_score')}
@@ -102,6 +108,17 @@ const FraudTransactionTable: React.FC<FraudAlertTableProps> = ({
                 onRowClick(alert, btn || event.currentTarget);
               }}
             >
+              {onToggleSelect && (
+                <td className="p-3" onClick={(e) => e.stopPropagation()}>
+                  <input
+                    type="checkbox"
+                    aria-label={`Select fraud alert ${alert.id} for bulk review`}
+                    checked={selectedIds?.has(alert.id) ?? false}
+                    disabled={!['pending', 'escalated', 'auto_blocked'].includes(alert.status)}
+                    onChange={(e) => onToggleSelect(alert, e.target.checked)}
+                  />
+                </td>
+              )}
               <td className="p-3">
                 <span className="block font-medium text-slate-800">
                   {alert.user?.name || 'Unknown user'}
@@ -144,11 +161,20 @@ const FraudTransactionTable: React.FC<FraudAlertTableProps> = ({
             </tr>
             {expandedId === alert.id && (
               <tr className="border-b bg-slate-50">
-                <td colSpan={7} className="p-4">
+                <td colSpan={onToggleSelect ? 8 : 7} className="p-4">
                   <div className="grid gap-4 md:grid-cols-2">
                     <div>
                       <h3 className="mb-2 text-sm font-bold text-slate-800">Risk factors</h3>
                       <FraudFactorsDisplay factors={alert.factors} />
+                    </div>
+                    <div>
+                      <h3 className="mb-2 text-sm font-bold text-slate-800">Buyer / device / payment</h3>
+                      <ul className="space-y-1 text-sm text-slate-600">
+                        <li>IP: {alert.ip_address || '—'}</li>
+                        <li>Device fingerprint: {alert.device_fingerprint || '—'}</li>
+                        <li>Payment: {[alert.gateway, alert.payment_method, alert.card_country].filter(Boolean).join(' · ') || '—'}</li>
+                        <li>Order: {alert.order ? `#${alert.order.id}` : '—'}</li>
+                      </ul>
                     </div>
                     <div>
                       <h3 className="mb-2 text-sm font-bold text-slate-800">Velocity</h3>

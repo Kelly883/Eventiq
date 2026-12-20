@@ -102,7 +102,15 @@ class PrdSteps101To110ModelsTest extends TestCase
         $this->assertFalse($policy->canAutoApprove('1000.01'));
         $this->assertSame(['bank_transfer'], $policy->allowed_payout_methods);
 
-        $payout = Payout::factory()->create(['status' => PayoutStatus::Pending]);
+        // Pin the settlement period: the factory offsets periods per instance
+        // (unique organizer+period), so after many factory payouts in one
+        // process the default period can fall outside the range below
+        // (observed on PG CI: byDateRange count 0).
+        $payout = Payout::factory()->create([
+            'status' => PayoutStatus::Pending,
+            'settlement_period_start_date' => now()->subDays(14)->startOfDay(),
+            'settlement_period_end_date' => now()->subDays(8)->endOfDay(),
+        ]);
         $this->assertTrue($payout->isPending());
         $this->assertFalse($payout->isCompleted());
         $this->assertSame(1, Payout::byOrganizer($payout->organizer_id)->pending()->count());

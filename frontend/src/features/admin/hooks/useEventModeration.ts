@@ -54,6 +54,26 @@ export const useEventModeration = (filters: AdminListFilters = {}) => {
     void fetchEvents();
   }, [fetchEvents]);
 
+  // Selected-event detail (GET /admin/events/{id}) merged over the list
+  // row; failure keeps the row. Keyed by id so row-object churn from
+  // list refetches does not refetch the detail.
+  const selectedEventId = selectedEvent?.id;
+  useEffect(() => {
+    if (selectedEventId == null) return undefined;
+    let cancelled = false;
+    adminApi
+      .getEvent(selectedEventId)
+      .then((detail) => {
+        if (!cancelled && detail) {
+          setSelectedEvent((prev) => (prev?.id === selectedEventId ? { ...prev, ...detail } : prev));
+        }
+      })
+      .catch(() => { /* list row remains */ });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedEventId]);
+
   const runAction = useCallback(
     async (action: () => Promise<AdminEvent | { pendingApproval: true; message: string }>) => {
       setActionError(null);

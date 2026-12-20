@@ -20,7 +20,9 @@ class PayoutFactory extends Factory
     {
         // Distinct period per instance: one active payout per
         // organizer+period is a unique index.
-        $offset = self::$periodSequence++ * 7;
+        // Wrap the offset: an unbounded sequence pushes periods years into
+        // the past in long suites, breaking date-range assertions.
+        $offset = self::$periodSequence++ % 180;
 
         return [
             'organizer_id' => Organizer::factory(),

@@ -1,0 +1,73 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useOfflineSync } from '../hooks/useOfflineSync';
+import { OfflineTicketCard } from '../components/OfflineTicketCard';
+import { relativeTime } from '../components/relativeTime';
+
+/**
+ * PRD 213: read-only cached tickets, grouped by event. Shown whether
+ * online or offline (hiding a user's own tickets while online helps
+ * no one); the banner states freshness and, when online, Refresh
+ * goes to sync settings.
+ */
+const OfflineTicketsPage = () => {
+  const { tickets, events, tiers, lastSyncedAt, isStale } = useOfflineSync();
+  const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine);
+  useEffect(() => {
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
+  }, []);
+  const groups = useMemo(() => {
+    const eventById = new Map(events.map((e) => [String(e.id), e]));
+    const byEvent = new Map();
+    for (const ticket of tickets) {
+      const key = String(ticket.eventId ?? 'unknown');
+      if (!byEvent.has(key)) byEvent.set(key, { event: eventById.get(key) ?? null, tickets: [] });
+      byEvent.get(key).tickets.push(ticket);
+    }
+    return [...byEvent.values()];
+  }, [tickets, events]);
+  const tierById = useMemo(() => new Map(tiers.map((t) => [String(t.id), t])), [tiers]);
+  const synced = relativeTime(lastSyncedAt);
+  return (
+    <div className="mx-auto w-full max-w-4xl space-y-4 p-4 sm:p-6">
+      <header>
+        <h1 className="text-2xl font-bold text-slate-900">Offline tickets</h1>
+        <p className="mt-1 text-sm text-slate-500" role="status">
+          {online ? 'You are online. ' : 'You are offline. '}
+          This is cached data{synced ? `, last synced ${synced}` : ''}, and may be out of date.
+          {isStale && lastSyncedAt ? ' It is over 24 hours old — sync again while online to refresh it.' : ''}
+        </p>
+        {online && (
+          <Link to="/settings/offline-sync" className="mt-2 inline-flex min-h-[44px] items-center rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700">
+            Refresh
+          </Link>
+        )}
+      </header>
+      {groups.length === 0 ? (
+        <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+          No tickets are cached on this device yet. While online, turn on offline
+          sync in <Link className="underline" to="/settings/offline-sync">offline sync settings</Link> and sync.
+        </p>
+      ) : groups.map(({ event, tickets: groupTickets }) => (
+        <section key={String(event?.id ?? groupTickets[0]?.eventId)} aria-label={event?.name ?? 'Event'} className="space-y-3">
+          <h2 className="text-lg font-semibold text-slate-900">
+            {event?.name ?? 'Event'}
+            {event?.startDate && <span className="ml-2 text-sm font-normal text-slate-500">{new Date(event.startDate).toLocaleString()}</span>}
+          </h2>
+          <div className="grid gap-3 md:grid-cols-2">
+            {groupTickets.map((ticket) => (
+              <OfflineTicketCard key={ticket.id} ticket={ticket} event={event}
+                tier={ticket.ticketTierId ? tierById.get(String(ticket.ticketTierId)) ?? null : null}
+                lastSyncedAt={lastSyncedAt} />
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+};
+export default OfflineTicketsPage;

@@ -10,7 +10,7 @@ vi.mock('react-router-dom', () => ({
   Link: ({ to, children, ...props }: any) => <a href={typeof to === 'string' ? to : '#'} {...props}>{children}</a>,
 }));
 vi.mock('../../../../lib/api', () => ({
-  api: { get: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn() },
 }));
 
 import { api } from '../../../../lib/api';
@@ -19,7 +19,7 @@ import TicketDetailPage from '../TicketDetailPage';
 // @ts-ignore -- JS module without declarations
 import UserTicketsDashboardPage from '../UserTicketsDashboardPage';
 
-const mockedApi = api as unknown as { get: ReturnType<typeof vi.fn> };
+const mockedApi = api as unknown as { get: ReturnType<typeof vi.fn>; post: ReturnType<typeof vi.fn> };
 const future = new Date(Date.now() + 7 * 86400000).toISOString();
 
 const wrap = (ui: React.ReactElement) => {
@@ -41,7 +41,7 @@ describe('TicketDetailPage (my-tickets detail)', () => {
     });
     wrap(<TicketDetailPage />);
     expect(await screen.findByText('Lagos Live')).toBeInTheDocument();
-    expect(screen.getByText(/VIP/)).toBeInTheDocument();
+    expect(screen.getAllByText(/VIP/).length).toBeGreaterThan(0);
     expect(screen.getByText(/Eko Hall/)).toBeInTheDocument();
     expect(screen.getByText(/Amina Yusuf/)).toBeInTheDocument();
     expect(screen.getByText(/Code: TKT-9/)).toBeInTheDocument();
@@ -59,7 +59,7 @@ describe('TicketDetailPage (my-tickets detail)', () => {
     });
     wrap(<TicketDetailPage />);
     expect(await screen.findByText('Lagos Live')).toBeInTheDocument();
-    expect(screen.getByText(/Checked in/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Checked in/).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: /Request Refund/i })).not.toBeInTheDocument();
     expect(screen.getByText(/QR code not available/)).toBeInTheDocument();
     expect(screen.getByText(/Show code/)).toBeInTheDocument();
@@ -102,7 +102,7 @@ describe('TicketDetailPage held + refund link', () => {
     });
     wrap(<TicketDetailPage />);
     expect(await screen.findByText(/Ticket held for review/i)).toBeInTheDocument();
-    expect(screen.getByText(/Held for review/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Held for review/).length).toBeGreaterThan(0);
     expect(screen.queryByRole('img', { name: /QR code/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Request Refund/i })).not.toBeInTheDocument();
   });
@@ -143,24 +143,25 @@ describe('UserTicketsDashboardPage pagination/search/filter', () => {
         id: `t${n}`, ticket_id: `TKT-${n}`, status: 'active', tier_name: 'VIP',
         event_name: `Event ${n}`, event_start: future, event_venue: 'Eko Hall',
       }],
-      meta: { current_page: n, last_page: 3, total: 25, per_page: 10 },
+      meta: { current_page: n, last_page: 3, total: 25, per_page: 20 },
     },
   });
 
-  it('requests page/per_page and paginates on the server', async () => {
+  it('requests page/per_page=20 and load-more appends (PRD 231)', async () => {
     mockedApi.get.mockImplementation((_url: string, opts: any) =>
       Promise.resolve(page(opts.params.page)));
     wrap(<UserTicketsDashboardPage />);
     expect((await screen.findAllByText('Event 1')).length).toBeGreaterThan(0);
     expect(mockedApi.get).toHaveBeenCalledWith('/my-tickets', {
-      params: { page: 1, per_page: 10 },
+      params: { page: 1, per_page: 20 },
     });
-    expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
     expect(screen.getByText(/25 tickets/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Next/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Load more tickets/i }));
     expect((await screen.findAllByText('Event 2')).length).toBeGreaterThan(0);
+    // Append, not replace: page 1 tickets remain visible.
+    expect(screen.getAllByText('Event 1').length).toBeGreaterThan(0);
     expect(mockedApi.get).toHaveBeenCalledWith('/my-tickets', {
-      params: { page: 2, per_page: 10 },
+      params: { page: 2, per_page: 20 },
     });
   });
 
@@ -170,11 +171,11 @@ describe('UserTicketsDashboardPage pagination/search/filter', () => {
     expect((await screen.findAllByText('Event 1')).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('tab', { name: 'Upcoming' }));
     await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/my-tickets', {
-      params: { page: 1, per_page: 10, filter: 'upcoming' },
+      params: { page: 1, per_page: 20, filter: 'upcoming' },
     }));
     fireEvent.change(screen.getByLabelText(/Search tickets/i), { target: { value: 'lagos' } });
     await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/my-tickets', {
-      params: { page: 1, per_page: 10, search: 'lagos', filter: 'upcoming' },
+      params: { page: 1, per_page: 20, search: 'lagos', filter: 'upcoming' },
     }), { timeout: 2000 });
   });
 
@@ -203,5 +204,49 @@ describe('UserTicketsDashboardPage pagination/search/filter', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Past' }));
     expect(await screen.findByText('No matching tickets')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Clear search/i })).toBeInTheDocument();
+  });
+});
+
+describe('PRD 204 additions', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('ticket detail shows organizer, venue address, related tickets, share/report', async () => {
+    mockedApi.get.mockImplementation((url: string) => Promise.resolve(
+      url.endsWith('/delivery-status')
+        ? { data: { data: { delivery_status: 'delivered', delivery_method: 'email', recipient_email: 'amina@example.com', delivery_timestamp: '2026-12-18 10:00', delivery_history: [] } } }
+        : { data: { data: {
+            id: 't1', code: 'TKT-9', status: 'active', tier_name: 'VIP',
+            eventTitle: 'Lagos Live', eventDate: future, eventVenue: 'Eko Hall',
+            venue_address: '1 Marina Rd, Lagos', eventOrganizer: 'Live Nation NG',
+            attendee_name: 'Amina Yusuf', qr_code_data: 'signed-payload-123',
+            order_id: 'ord-1', refund_eligible: false,
+            relatedTickets: [{ id: 't2', ticket_id: 'TKT-10', status: 'active' }],
+          } } },
+    ));
+    wrap(<TicketDetailPage />);
+    expect(await screen.findByText(/Organizer: Live Nation NG/)).toBeInTheDocument();
+    expect(screen.getByText('1 Marina Rd, Lagos')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Open in Maps/ })).toBeInTheDocument();
+    expect(screen.getByText(/am•••@example.com/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /TKT-10/ })).toHaveAttribute('href', '/my-tickets/t2');
+    expect(screen.getByRole('button', { name: 'Share Ticket' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Report Issue' })).toHaveAttribute('href', '/help');
+    expect(mockedApi.get).toHaveBeenCalledWith('/tickets/t1/details');
+  });
+
+  it('my tickets sends date_range and applies preference defaults', async () => {
+    mockedApi.get.mockImplementation((url: string, opts: any) => Promise.resolve(
+      url.endsWith('/dashboard-preferences')
+        ? { data: { data: { defaultTicketFilter: 'upcoming', defaultDateRange: '30days' } } }
+        : { data: { data: [], meta: { current_page: 1, last_page: 1, total: 0 } } },
+    ));
+    wrap(<UserTicketsDashboardPage />);
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/my-tickets', {
+      params: { page: 1, per_page: 20, filter: 'upcoming', date_range: '30days' },
+    }));
+    fireEvent.change(screen.getByLabelText(/Date range/i), { target: { value: '7days' } });
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/my-tickets', {
+      params: { page: 1, per_page: 20, filter: 'upcoming', date_range: '7days' },
+    }));
   });
 });

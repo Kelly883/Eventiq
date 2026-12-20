@@ -2,11 +2,14 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { showToast } from '../../../lib/api';
 import EnablePushButton from '../../push-notifications/components/EnablePushButton';
 import NotificationToggle from '../../push-notifications/components/NotificationToggle';
+import { Link } from 'react-router-dom';
 import {
   extractErrorMessage,
   fetchNotificationPreferences,
+  fetchProfile,
   updateNotificationPreferences,
   type NotificationPreferences,
+  type UserProfile,
 } from '../services/accountApi';
 
 /**
@@ -48,17 +51,22 @@ const EMAIL_ROWS: PreferenceRow[] = [
 const PUSH_ROWS: PreferenceRow[] = [
   {
     key: 'push_ticket_updates',
-    label: 'Ticket updates',
-    description: 'Order confirmations, ticket delivery, and check-in alerts as push notifications.',
+    label: 'Ticket Confirmations',
+    description: 'Order confirmations and ticket delivery as push notifications.',
   },
   {
     key: 'push_event_reminders',
-    label: 'Event reminders',
+    label: 'Event Reminders',
     description: 'Push reminders leading up to events you have tickets for.',
   },
   {
+    key: 'push_checkin_alerts',
+    label: 'Check-in Alerts',
+    description: 'Push alert when your ticket is checked in at the venue.',
+  },
+  {
     key: 'push_marketing',
-    label: 'Offers and recommendations',
+    label: 'Promotional Messages',
     description: 'Occasional promotional push notifications.',
   },
 ];
@@ -68,6 +76,9 @@ const NotificationPreferencesPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [savingKey, setSavingKey] = useState<keyof NotificationPreferences | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [saveError, setSaveError] = useState<{ key: keyof NotificationPreferences; value: boolean; message: string } | null>(null);
+  const [permissionWarning, setPermissionWarning] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -85,11 +96,29 @@ const NotificationPreferencesPage: React.FC = () => {
 
   useEffect(() => {
     void load();
+    // Delivery-method recipients/verification come from the real
+    // profile; a profile failure must not hide the preferences.
+    fetchProfile().then(setProfile).catch(() => setProfile(null));
   }, [load]);
 
   const handleToggle = async (key: keyof NotificationPreferences, value: boolean) => {
     if (!preferences || savingKey) return;
+    // PRD 208: first master enable asks the browser for permission.
+    // Denial does not block the account preference, but the user is
+    // told this device will not receive pushes until allowed.
+    if (key === 'push_notifications_enabled' && value
+      && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      try {
+        const permission = await Notification.requestPermission();
+        setPermissionWarning(permission === 'granted' ? null
+          : 'Browser notifications are not allowed for Eventiq on this device, so you will not receive push notifications here until you allow them.');
+      } catch { /* permission API unavailable; EnablePushButton covers token setup */ }
+    } else if (key === 'push_notifications_enabled' && value
+      && typeof Notification !== 'undefined' && Notification.permission === 'denied') {
+      setPermissionWarning('Browser notifications are blocked for Eventiq on this device, so you will not receive push notifications here until you allow them in browser settings.');
+    }
     const previous = preferences;
+    setSaveError(null);
     setPreferences({ ...previous, [key]: value });
     setSavingKey(key);
     try {
@@ -99,6 +128,7 @@ const NotificationPreferencesPage: React.FC = () => {
     } catch (error) {
       // Roll back — a failed save must never look like a saved toggle.
       setPreferences(previous);
+      setSaveError({ key, value, message: extractErrorMessage(error, 'Your change was not saved. Please try again.') });
       showToast(
         'Could not save preference',
         extractErrorMessage(error, 'Your change was not saved. Please try again.'),
@@ -109,15 +139,15 @@ const NotificationPreferencesPage: React.FC = () => {
     }
   };
 
-  const renderRows = (rows: PreferenceRow[]) => (
+  const renderRows = (rows: PreferenceRow[], disabled = false) => (
     <div className="divide-y divide-slate-100">
       {rows.map((row) => (
         <NotificationToggle
           key={row.key}
           label={row.label}
-          description={row.description}
+          description={savingKey === row.key ? 'Saving…' : row.description}
           checked={Boolean(preferences?.[row.key])}
-          disabled={savingKey !== null}
+          disabled={disabled || savingKey !== null}
           onChange={(value) => void handleToggle(row.key, value)}
         />
       ))}
@@ -155,6 +185,50 @@ const NotificationPreferencesPage: React.FC = () => {
         </p>
       </div>
 
+      <section className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm" aria-label="Delivery methods">
+        <h3 className="text-lg font-semibold text-slate-800">Delivery methods</h3>
+        <p className="text-sm text-slate-500 mt-1">
+          Tickets are delivered immediately after purchase to the methods below.
+          Delivery confirmation and event reminders follow the toggles on this page.
+        </p>
+        <ul className="mt-4 divide-y divide-slate-100 text-sm">
+          <li className="flex flex-wrap items-center justify-between gap-2 py-3">
+            <span>
+              <span className="font-medium text-slate-800">Email</span>
+              <span className="block text-slate-500">{profile?.email || 'Loading…'}</span>
+            </span>
+            {profile && (
+              profile.email_verified_at
+                ? <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-medium text-green-800">Verified</span>
+                : <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">Unverified — check your email for a verification link</span>
+            )}
+          </li>
+          <li className="flex flex-wrap items-center justify-between gap-2 py-3">
+            <span>
+              <span className="font-medium text-slate-800">SMS</span>
+              <span className="block text-slate-500">{profile?.phone || 'No phone number on file'}</span>
+            </span>
+            <Link to="/settings/account" className="text-sm font-medium text-indigo-600 hover:text-indigo-800">
+              {profile?.phone ? 'Change phone' : 'Add phone'}
+            </Link>
+          </li>
+          <li className="flex flex-wrap items-center justify-between gap-2 py-3">
+            <span>
+              <span className="font-medium text-slate-800">Dashboard</span>
+              <span className="block text-slate-500">Tickets are always available in My Tickets.</span>
+            </span>
+            <Link to="/my-tickets" className="text-sm font-medium text-indigo-600 hover:text-indigo-800">View tickets</Link>
+          </li>
+          <li className="flex flex-wrap items-center justify-between gap-2 py-3">
+            <span>
+              <span className="font-medium text-slate-800">Language</span>
+              <span className="block text-slate-500">Language for delivery messages and the app.</span>
+            </span>
+            <Link to="/settings/language" className="text-sm font-medium text-indigo-600 hover:text-indigo-800">Change language</Link>
+          </li>
+        </ul>
+      </section>
+
       <section className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
         <h3 className="text-lg font-semibold text-slate-800">Email notifications</h3>
         {renderRows(EMAIL_ROWS)}
@@ -168,7 +242,26 @@ const NotificationPreferencesPage: React.FC = () => {
         <div className="mt-4">
           <EnablePushButton />
         </div>
-        {renderRows(PUSH_ROWS)}
+        <div className="divide-y divide-slate-100">
+          <NotificationToggle
+            label="Enable Push Notifications"
+            description={savingKey === 'push_notifications_enabled' ? 'Saving…' : 'Master switch for all push notifications on your account.'}
+            checked={Boolean(preferences.push_notifications_enabled)}
+            disabled={savingKey !== null}
+            onChange={(value) => void handleToggle('push_notifications_enabled', value)}
+          />
+        </div>
+        {permissionWarning && (
+          <p role="alert" className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{permissionWarning}</p>
+        )}
+        {renderRows(PUSH_ROWS, !preferences.push_notifications_enabled)}
+        {saveError && (
+          <p role="alert" className="mt-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+            {saveError.message}{' '}
+            <button type="button" className="font-semibold underline"
+              onClick={() => void handleToggle(saveError.key, saveError.value)}>Retry</button>
+          </p>
+        )}
       </section>
     </div>
   );

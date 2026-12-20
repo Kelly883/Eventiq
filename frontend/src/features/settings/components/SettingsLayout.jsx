@@ -14,6 +14,7 @@ export const settingsNavItems = [
   { to: '/settings/language', labelKey: 'settings.language', label: 'Language & region', description: 'Language, date and time formats' },
   { to: '/settings/payment-methods', labelKey: 'settings.paymentMethods', label: 'Payment Methods', description: 'Saved cards and payment preferences' },
   { to: '/settings/permissions', labelKey: 'settings.permissions', label: 'Permissions', description: 'View and request access roles' },
+  { to: '/settings/offline-sync', label: 'Offline Tickets', description: 'Cached tickets and offline sync for this device' },
   { to: '/settings/device-localization', labelKey: 'settings.deviceSync', label: 'Device Sync', description: 'Offline ticket sync and device token' },
 ];
 

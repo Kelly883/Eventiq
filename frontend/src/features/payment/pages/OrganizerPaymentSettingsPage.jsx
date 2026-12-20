@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import PaymentPageHeader from '../components/PaymentPageHeader';
 import GatewayConnectStatusDisplay from '../components/GatewayConnectStatusDisplay';
-import { useOrganizerPayoutSettings } from '../hooks/useOrganizerPayoutSettings';
+import { useOrganizerPayoutStore, organizerErrorMessage } from '../store/paymentStores';
 import { showToast } from '../../../lib/api';
 
 const GATEWAY_DEFS = {
@@ -28,17 +28,7 @@ const GATEWAY_DEFS = {
 // The API only ever returns account_number_last4.
 const maskLast4 = (last4) => (last4 ? `••••••${last4}` : '—');
 
-const errorMessage = (err, fallback) => {
-  if (err?.response?.status === 403) {
-    return 'Your organizer access could not be verified. If this persists, contact support.';
-  }
-  const errors = err?.response?.data?.errors;
-  if (errors && typeof errors === 'object') {
-    const first = Object.values(errors).flat().filter(Boolean)[0];
-    if (first) return first;
-  }
-  return err?.response?.data?.message || err?.message || fallback;
-};
+const errorMessage = organizerErrorMessage;
 
 const EMPTY_FORM = {
   bank_name: '',
@@ -54,60 +44,39 @@ const inputClass =
   'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 disabled:opacity-50';
 
 export default function OrganizerPaymentSettingsPage() {
-  // Gateway status and payout bank accounts load independently: one
-  // failing must not hide the other section.
-  const [settings, setSettings] = useState(null);
-  const [settingsLoading, setSettingsLoading] = useState(true);
-  const [settingsError, setSettingsError] = useState(null);
-  const [payoutMethods, setPayoutMethods] = useState([]);
-  const [methodsLoading, setMethodsLoading] = useState(true);
-  const [methodsError, setMethodsError] = useState(null);
+  // PRD 243: gateway connect status + payout methods live in the
+  // organizer payout store (Paystack/Flutterwave — no Stripe Connect
+  // redirect exists). The bank form below stays local: it holds an
+  // account number + current password and must not enter a global
+  // store. Sections load independently: one failing must not hide
+  // the other.
+  const settings = useOrganizerPayoutStore((state) => state.settings);
+  const settingsLoading = useOrganizerPayoutStore((state) => state.settingsLoading);
+  const settingsError = useOrganizerPayoutStore((state) => state.settingsError);
+  const payoutMethods = useOrganizerPayoutStore((state) => state.payoutMethods);
+  const methodsLoading = useOrganizerPayoutStore((state) => state.methodsLoading);
+  const methodsError = useOrganizerPayoutStore((state) => state.methodsError);
+  const busyMethodId = useOrganizerPayoutStore((state) => state.busyMethodId);
+  const fetchSettings = useOrganizerPayoutStore((state) => state.fetchSettings);
+  const fetchPayoutMethods = useOrganizerPayoutStore((state) => state.fetchPayoutMethods);
+  const addPayoutMethod = useOrganizerPayoutStore((state) => state.addPayoutMethod);
+  const verifyPayoutMethod = useOrganizerPayoutStore((state) => state.verifyPayoutMethod);
+  const deletePayoutMethod = useOrganizerPayoutStore((state) => state.deletePayoutMethod);
 
   const [form, setForm] = useState(EMPTY_FORM);
   const [formError, setFormError] = useState(null);
   const [formSuccess, setFormSuccess] = useState(null);
   const [submitting, setSubmitting] = useState(false);
-  const [busyMethodId, setBusyMethodId] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
 
-  const {
-    fetchSettings,
-    fetchPayoutMethods,
-    addPayoutMethod,
-    verifyPayoutMethod,
-    deletePayoutMethod,
-  } = useOrganizerPayoutSettings();
-
-  const loadSettings = useCallback(async () => {
-    setSettingsLoading(true);
-    setSettingsError(null);
-    try {
-      setSettings(await fetchSettings());
-    } catch (err) {
-      setSettingsError(errorMessage(err, 'Something went wrong loading your gateway status.'));
-    } finally {
-      setSettingsLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const loadMethods = useCallback(async () => {
-    setMethodsLoading(true);
-    setMethodsError(null);
-    try {
-      setPayoutMethods(await fetchPayoutMethods());
-    } catch (err) {
-      setMethodsError(errorMessage(err, 'Something went wrong loading your payout bank account.'));
-    } finally {
-      setMethodsLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const loadSettings = () => fetchSettings().catch(() => undefined);
+  const loadMethods = () => fetchPayoutMethods().catch(() => undefined);
 
   useEffect(() => {
     loadSettings();
     loadMethods();
-  }, [loadSettings, loadMethods]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Changing an existing payout destination requires password
   // re-authentication and starts a 48-hour cooling-off period.
@@ -147,7 +116,6 @@ export default function OrganizerPaymentSettingsPage() {
         ...(isChange ? { current_password: form.current_password } : {}),
       });
       setForm(EMPTY_FORM);
-      await loadMethods();
       const cooling = created?.cooling_off_until || created?.payout_available_at;
       setFormSuccess(
         cooling && new Date(cooling) > new Date()
@@ -163,35 +131,27 @@ export default function OrganizerPaymentSettingsPage() {
   };
 
   const handleVerify = async (method) => {
-    setBusyMethodId(method.id);
     setFormError(null);
     setFormSuccess(null);
     try {
       await verifyPayoutMethod(method.id, form.gateway);
-      await loadMethods();
       setFormSuccess('Bank account verified with the gateway.');
       showToast('Bank account verified', '', 'success');
     } catch (err) {
       setFormError(errorMessage(err, 'Bank account could not be verified.'));
-    } finally {
-      setBusyMethodId(null);
     }
   };
 
   const handleDelete = async (method) => {
-    setBusyMethodId(method.id);
     setFormError(null);
     setFormSuccess(null);
     try {
       await deletePayoutMethod(method.id);
       setConfirmDeleteId(null);
-      await loadMethods();
       setFormSuccess('Bank account removed.');
       showToast('Payout bank account removed', '', 'success');
     } catch (err) {
       setFormError(errorMessage(err, 'Could not remove this bank account.'));
-    } finally {
-      setBusyMethodId(null);
     }
   };
 
@@ -324,7 +284,7 @@ export default function OrganizerPaymentSettingsPage() {
                             <button
                               type="button"
                               onClick={() => handleVerify(method)}
-                              disabled={busyMethodId === method.id}
+                              disabled={busyMethodId !== null}
                               className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors"
                             >
                               {busyMethodId === method.id ? 'Verifying…' : 'Verify account'}
@@ -338,13 +298,14 @@ export default function OrganizerPaymentSettingsPage() {
                               <button
                                 type="button"
                                 onClick={() => handleDelete(method)}
-                                disabled={busyMethodId === method.id}
+                                disabled={busyMethodId !== null}
                                 className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 transition-colors"
                               >
                                 {busyMethodId === method.id ? 'Removing…' : 'Confirm remove'}
                               </button>
                               <button
                                 type="button"
+                                disabled={busyMethodId !== null}
                                 onClick={() => setConfirmDeleteId(null)}
                                 className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
                               >
@@ -354,8 +315,9 @@ export default function OrganizerPaymentSettingsPage() {
                           ) : (
                             <button
                               type="button"
+                              disabled={busyMethodId !== null}
                               onClick={() => setConfirmDeleteId(method.id)}
-                              className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 transition-colors"
+                              className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 transition-colors"
                             >
                               Remove
                             </button>

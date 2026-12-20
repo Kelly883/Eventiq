@@ -38,6 +38,41 @@ class AdminRefundController extends Controller
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
+        $query = $this->filteredQuery($validated);
+
+        $paginated = $query->latest()->paginate($validated['per_page'] ?? 20);
+
+        // PRD 209 real aggregates over the whole filtered set (not the
+        // page): pending count/amount, approval rate among decided
+        // requests, average days to completion, method breakdown.
+        $agg = $this->filteredQuery($validated);
+        $byStatus = (clone $agg)->selectRaw('status, COUNT(*) as c')->groupBy('status')->get()
+            ->mapWithKeys(fn ($r) => [($r->status?->value ?? $r->status) => (int) $r->c])->all();
+        $decided = array_sum(array_intersect_key($byStatus,
+            array_flip(['approved', 'processing', 'completed', 'failed', 'rejected'])));
+        $approvedish = $decided - ($byStatus['rejected'] ?? 0);
+        $completedRows = (clone $agg)->where('status', 'completed')
+            ->whereNotNull('completed_at')->get(['created_at', 'completed_at']);
+        $avgDays = $completedRows->isEmpty() ? null : round(
+            $completedRows->avg(fn ($r) => $r->created_at->diffInMinutes($r->completed_at) / 1440), 2);
+        $byMethod = (clone $agg)->selectRaw('refund_method, COUNT(*) as c')->groupBy('refund_method')->get()
+            ->mapWithKeys(fn ($r) => [($r->refund_method?->value ?? $r->refund_method) => (int) $r->c])->all();
+
+        return RefundRequestResource::collection($paginated)->additional([
+            'summary' => [
+                'pending_count' => $byStatus['pending'] ?? 0,
+                'pending_amount' => number_format((float) (clone $agg)->where('status', 'pending')->sum('refund_amount'), 2, '.', ''),
+                'failed_count' => $byStatus['failed'] ?? 0,
+                'approval_rate' => $decided > 0 ? round($approvedish / $decided * 100, 1) : null,
+                'avg_processing_days' => $avgDays,
+                'by_status' => $byStatus,
+                'by_method' => $byMethod,
+            ],
+        ]);
+    }
+
+    private function filteredQuery(array $validated)
+    {
         $query = RefundRequest::with(['ticket.event', 'user', 'appeals']);
         if (! empty($validated['status'])) {
             $query->where('status', $validated['status']);
@@ -75,9 +110,42 @@ class AdminRefundController extends Controller
             });
         }
 
-        return RefundRequestResource::collection(
-            $query->latest()->paginate($validated['per_page'] ?? 20)
-        );
+        return $query;
+    }
+
+    /** GET /api/admin/refunds/export — CSV of the filtered set, capped. */
+    public function export(Request $request)
+    {
+        $validated = $request->validate([
+            'status' => ['nullable', 'string', 'in:pending,approved,rejected,processing,completed,failed'],
+            'event_id' => ['nullable', 'integer', 'min:1'],
+            'search' => ['nullable', 'string', 'max:100'],
+            'reason' => ['nullable', 'string', 'in:event_cancelled,personal_circumstances,duplicate_purchase,other,payment_issue,policy_violation'],
+            'date_from' => ['nullable', 'date'],
+            'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
+            'amount_min' => ['nullable', 'numeric', 'min:0'],
+            'amount_max' => ['nullable', 'numeric', 'min:0', 'gte:amount_min'],
+        ]);
+
+        $rows = $this->filteredQuery($validated)->latest()->limit(5000)->get();
+        $csv = "reference,ticket_id,event_id,buyer_email,amount,currency,reason,method,status,submitted_at,completed_at\n";
+        foreach ($rows as $r) {
+            $cells = [
+                $r->reference_number, $r->ticket_id, $r->event_id,
+                $r->user?->email ?? $r->guest_email,
+                number_format((float) $r->refund_amount, 2, '.', ''), $r->currency,
+                $r->reason?->value ?? $r->reason, $r->refund_method?->value ?? $r->refund_method,
+                $r->status?->value ?? $r->status,
+                $r->created_at?->toIso8601String(), $r->completed_at?->toIso8601String(),
+            ];
+            $csv .= implode(',', array_map(
+                fn ($c) => '"'.str_replace('"', '""', (string) ($c ?? '')).'"', $cells))."\n";
+        }
+
+        return response($csv, 200, [
+            'Content-Type' => 'text/csv',
+            'Content-Disposition' => 'attachment; filename="refunds-export.csv"',
+        ]);
     }
 
     /** GET /api/admin/refunds/{id} — detail incl. user/event/ticket. */

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { showToast } from '../../../lib/api';
-import { fetchApiKeys, createApiKey, revokeApiKey, fetchWebhooks, createWebhook, deleteWebhook, fetchApiLogs } from '../services/developerService';
+import { useApiKeysStore, useWebhooksStore, useApiLogsStore } from '../store/developerStores';
 import TabContainer from '../components/TabContainer';
 import DataTable from '../components/DataTable';
 import KeyModal from '../components/KeyModal';
@@ -15,11 +15,13 @@ const TABS = [
   { id: 'api-keys', label: 'API Keys' },
   { id: 'webhooks', label: 'Webhooks' },
   { id: 'api-logs', label: 'API Logs' },
+  { id: 'documentation', label: 'Documentation' },
 ];
 
 const TAB_HINTS = {
   'api-keys': 'Create a key, then send it in the Authorization: Bearer header to read your events, orders, and tickets over the Eventiq API.',
   webhooks: 'Subscribe one of your endpoint URLs to events — Eventiq sends a JSON POST whenever one of them happens.',
+  documentation: 'Authentication, scopes, and webhook events at a glance.',
   'api-logs': 'See which requests your API keys have made, whether they succeeded, and when.',
 };
 
@@ -58,55 +60,57 @@ const formatDate = (value) => {
 
 const DeveloperPortalPage = () => {
   const [activeTab, setActiveTab] = useState('api-keys');
-  const [loading, setLoading] = useState(true);
-
-  const [keys, setKeys] = useState([]);
-  const [webhooks, setWebhooks] = useState([]);
-  const [logs, setLogs] = useState([]);
-
   const [creatingKeyOpen, setCreatingKeyOpen] = useState(false);
-  const [creatingKey, setCreatingKey] = useState(false);
-  const [revealedKey, setRevealedKey] = useState(null);
-
   const [creatingWebhook, setCreatingWebhook] = useState(false);
-  const [webhookSubmitting, setWebhookSubmitting] = useState(false);
 
-  const loadKeys = async () => {
-    try {
-      const res = await fetchApiKeys();
-      setKeys(res.data?.data || []);
-    } catch (err) {
-      showToast('Unable to load API keys', err?.response?.data?.message || 'Something went wrong.', 'warning');
-    }
-  };
+  // PRD 242: data lives in the developer stores; this page only
+  // calls store methods and toasts.
+  const keys = useApiKeysStore((state) => state.keys);
+  const keysLoading = useApiKeysStore((state) => state.isLoading);
+  const keysError = useApiKeysStore((state) => state.error);
+  const creatingKey = useApiKeysStore((state) => state.isCreating);
+  const newlyCreatedKey = useApiKeysStore((state) => state.newlyCreatedKey);
+  const fetchKeys = useApiKeysStore((state) => state.fetchKeys);
+  const createKey = useApiKeysStore((state) => state.createKey);
+  const revokeKeyAction = useApiKeysStore((state) => state.revokeKey);
+  const clearNewKey = useApiKeysStore((state) => state.clearNewKey);
 
-  const loadWebhooks = async () => {
-    try {
-      const res = await fetchWebhooks();
-      setWebhooks(res.data?.data || []);
-    } catch (err) {
-      showToast('Unable to load webhooks', err?.response?.data?.message || 'Something went wrong.', 'warning');
-    }
-  };
+  const webhooks = useWebhooksStore((state) => state.webhooks);
+  const webhooksLoading = useWebhooksStore((state) => state.isLoading);
+  const webhooksError = useWebhooksStore((state) => state.error);
+  const webhookSubmitting = useWebhooksStore((state) => state.isCreating);
+  const newlyCreatedSecret = useWebhooksStore((state) => state.newlyCreatedSecret);
+  const fetchWebhooks = useWebhooksStore((state) => state.fetchWebhooks);
+  const createWebhook = useWebhooksStore((state) => state.createWebhook);
+  const deleteWebhookAction = useWebhooksStore((state) => state.deleteWebhook);
+  const clearNewSecret = useWebhooksStore((state) => state.clearNewSecret);
 
-  const loadLogs = async () => {
-    try {
-      const res = await fetchApiLogs();
-      setLogs(res.data?.data || []);
-    } catch (err) {
-      showToast('Unable to load API logs', err?.response?.data?.message || 'Something went wrong.', 'warning');
-    }
-  };
+  const logs = useApiLogsStore((state) => state.logs);
+  const logsLoading = useApiLogsStore((state) => state.isLoading);
+  const logsLoadingMore = useApiLogsStore((state) => state.isLoadingMore);
+  const logsError = useApiLogsStore((state) => state.error);
+  const logsHasMore = useApiLogsStore((state) => state.hasMore);
+  const fetchLogs = useApiLogsStore((state) => state.fetchLogs);
+  const loadMoreLogs = useApiLogsStore((state) => state.loadMore);
 
-  const loadActiveTab = async () => {
-    setLoading(true);
-    try {
-      if (activeTab === 'api-keys') await loadKeys();
-      if (activeTab === 'webhooks') await loadWebhooks();
-      if (activeTab === 'api-logs') await loadLogs();
-    } finally {
-      setLoading(false);
-    }
+  const revealedKey = newlyCreatedKey || newlyCreatedSecret;
+  const loading =
+    activeTab === 'api-keys' ? keysLoading
+    : activeTab === 'webhooks' ? webhooksLoading
+    : activeTab === 'api-logs' ? logsLoading
+    : false;
+  const loadError =
+    activeTab === 'api-keys' ? keysError
+    : activeTab === 'webhooks' ? webhooksError
+    : activeTab === 'api-logs' ? logsError
+    : null;
+
+  const loadActiveTab = () => {
+    // Errors land in the store for the banner; swallow here so the
+    // effect does not produce an unhandled rejection.
+    if (activeTab === 'api-keys') fetchKeys().catch(() => undefined);
+    if (activeTab === 'webhooks') fetchWebhooks().catch(() => undefined);
+    if (activeTab === 'api-logs') fetchLogs().catch(() => undefined);
   };
 
   useEffect(() => {
@@ -115,40 +119,29 @@ const DeveloperPortalPage = () => {
   }, [activeTab]);
 
   const submitCreateKey = async (payload) => {
-    setCreatingKey(true);
     try {
-      const res = await createApiKey(payload);
-      setRevealedKey({ name: payload.name, rawKey: res.data.raw_key, key: res.data.api_key });
+      await createKey(payload);
       setCreatingKeyOpen(false);
-      await loadKeys();
       showToast('API key created', 'Copy the key now — it will not be shown again.', 'success');
     } catch (err) {
       showToast('Create failed', err?.response?.data?.message || 'Could not create the API key.', 'error');
-    } finally {
-      setCreatingKey(false);
     }
   };
 
   const revokeKey = async (key) => {
     if (!window.confirm(`Revoke API key "${key.name}"? Requests using it will stop working.`)) return;
     try {
-      await revokeApiKey(key.id);
+      await revokeKeyAction(key.id);
       showToast('Key revoked', `"${key.name}" has been revoked.`, 'success');
-      await loadKeys();
     } catch (err) {
       showToast('Revoke failed', err?.response?.data?.message || 'Could not revoke the key.', 'error');
     }
   };
 
   const submitCreateWebhook = async (payload) => {
-    setWebhookSubmitting(true);
     try {
-      const res = await createWebhook(payload);
-      if (res.data?.secret) {
-        setRevealedKey({ name: payload.url, rawKey: res.data.secret, key: res.data });
-      }
+      await createWebhook(payload);
       setCreatingWebhook(false);
-      await loadWebhooks();
       showToast('Webhook created', 'Copy the signing secret now — it will not be shown again.', 'success');
     } catch (err) {
       const msg =
@@ -156,20 +149,24 @@ const DeveloperPortalPage = () => {
         err?.response?.data?.message ||
         'Could not create the webhook.';
       showToast('Create failed', msg, 'error');
-    } finally {
-      setWebhookSubmitting(false);
     }
   };
 
-  const deleteWebhook = async (webhook) => {
+  // Previously this handler shadowed the imported deleteWebhook and
+  // called itself recursively; the store action fixes that.
+  const handleDeleteWebhook = async (webhook) => {
     if (!window.confirm(`Delete webhook ${webhook.url}?`)) return;
     try {
-      await deleteWebhook(webhook.id);
+      await deleteWebhookAction(webhook.id);
       showToast('Webhook deleted', 'Your endpoint will stop receiving events.', 'success');
-      await loadWebhooks();
     } catch (err) {
       showToast('Delete failed', err?.response?.data?.message || 'Could not delete the webhook.', 'error');
     }
+  };
+
+  const closeRevealedKey = () => {
+    clearNewKey();
+    clearNewSecret();
   };
 
   return (
@@ -195,6 +192,30 @@ const DeveloperPortalPage = () => {
           </div>
         ) : (
           <div>
+            {loadError && activeTab !== 'documentation' && (
+              <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert">
+                {loadError}{' '}
+                <button type="button" className="min-h-[44px] font-semibold underline" onClick={loadActiveTab}>Retry</button>
+              </div>
+            )}
+            {activeTab === 'documentation' && (
+              <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 text-sm leading-relaxed text-slate-700">
+                <h2 className="text-lg font-bold text-slate-900">Documentation</h2>
+                <p>Authenticate API requests with your key in the <code>Authorization: Bearer &lt;your-key&gt;</code> header. Keys are shown once at creation — store them in a secrets manager, never in client-side code.</p>
+                <div>
+                  <h3 className="font-semibold text-slate-900">Scopes</h3>
+                  <ul className="mt-1 list-disc pl-5">
+                    {SCOPES.map((scope) => <li key={scope.name}><code>{scope.name}</code> — {scope.description}</li>)}
+                  </ul>
+                  <p className="mt-1 text-slate-500">The API is read-only today; write scopes are reserved and cannot be granted yet.</p>
+                </div>
+                <div>
+                  <h3 className="font-semibold text-slate-900">Webhook events</h3>
+                  <p className="mt-1">Eventiq POSTs a signed JSON payload to your URL for: {EVENTS.join(', ')}. Verify the signature with your webhook secret, and return a 2xx response quickly — failed deliveries are retried and repeated failures disable the webhook.</p>
+                </div>
+                <p className="text-slate-500">Use the API Logs tab to see recent requests made with your keys and whether they succeeded.</p>
+              </div>
+            )}
             {activeTab === 'api-keys' && (
               <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
                 <div className="flex items-center justify-between border-b border-slate-100 p-5">
@@ -253,7 +274,7 @@ const DeveloperPortalPage = () => {
                               );
                             })}
                           </div>
-                          <p className="mt-1 text-xs text-slate-400">Created {formatDate(key.created_at)}</p>
+                          <p className="mt-1 text-xs text-slate-400">Created {formatDate(key.created_at)} · Last used {key.last_used_at ? formatDate(key.last_used_at) : 'never'}</p>
                         </div>
                         <div className="flex flex-wrap gap-2">
                         <CopyButton text={key.key_prefix ?? ''} label="Copy prefix" ariaLabel={`Copy prefix for ${key.name}`} />
@@ -312,6 +333,7 @@ const DeveloperPortalPage = () => {
                               {webhook.status}
                             </span>
                           </div>
+                          <p className="mt-1 text-xs text-slate-400">Failures: {webhook.failure_count ?? 0}{webhook.last_failure_at ? ` · last failure ${formatDate(webhook.last_failure_at)}` : ''}</p>
                           {webhook.description && (
                             <p className="mt-1 text-xs text-slate-500">{webhook.description}</p>
                           )}
@@ -328,7 +350,7 @@ const DeveloperPortalPage = () => {
                         <CopyButton text={webhook.url} label="Copy URL" ariaLabel={`Copy webhook URL ${webhook.url}`} />
                         <button
                           type="button"
-                          onClick={() => deleteWebhook(webhook)}
+                          onClick={() => handleDeleteWebhook(webhook)}
                           className="px-3 py-1.5 rounded-lg border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50"
                         >
                           Delete
@@ -361,6 +383,18 @@ const DeveloperPortalPage = () => {
                     { key: 'createdAt', label: 'When', render: (logEntry) => formatDate(logEntry.createdAt) },
                   ]}
                 />
+                {logsHasMore && (
+                  <div className="border-t border-slate-100 p-4 text-center">
+                    <button
+                      type="button"
+                      onClick={() => loadMoreLogs().catch(() => undefined)}
+                      disabled={logsLoadingMore}
+                      className="min-h-[44px] px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      {logsLoadingMore ? 'Loading…' : 'Load more logs'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -383,7 +417,7 @@ const DeveloperPortalPage = () => {
       )}
 
       {revealedKey && (
-        <KeyModal rawKey={revealedKey.rawKey} onClose={() => setRevealedKey(null)} />
+        <KeyModal rawKey={revealedKey.rawKey} onClose={closeRevealedKey} />
       )}
 
       {creatingWebhook && (

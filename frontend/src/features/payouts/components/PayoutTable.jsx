@@ -17,7 +17,7 @@ const DEFAULT_COLUMNS = [
  * Props: payouts, columns?, isLoading|loading, onSort, onRowExpand,
  * onRowClick, onAction (admin, status-gated, maker-checker + cooling-off).
  */
-const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowExpand, onRowClick, onAction, actingId, currentUserId }) => {
+const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowExpand, onRowClick, onAction, actingId, currentUserId, selectedIds = null, onToggleSelect = null }) => {
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined'
     && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches);
   useEffect(() => {
@@ -112,7 +112,14 @@ const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowE
             </div>
             <p className="text-sm text-gray-500">{cell(payout, 'organizer')} · {cell(payout, 'event')} · {cell(payout, 'date')}</p>
             {coolingOffMessage(payout) && <p className="text-xs text-amber-700">{coolingOffMessage(payout)}</p>}
-            <div className="flex items-center gap-2">{expandBtn(payout)}{actions(payout)}</div>
+            <div className="flex items-center gap-2">
+              {onToggleSelect && (
+                <input type="checkbox" aria-label={`Select payout ${payout.id} for bulk action`}
+                  disabled={!['calculated', 'pending'].includes(payout.status)}
+                  checked={Boolean(selectedIds?.has(payout.id))}
+                  onChange={() => onToggleSelect(payout)} className="h-4 w-4 accent-indigo-600" />)}
+              {expandBtn(payout)}{actions(payout)}
+            </div>
             {expanded === payout.id && <PayoutBreakdown payout={payout} />}
           </li>))}
       </ul>);
@@ -120,6 +127,7 @@ const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowE
       <div className="overflow-x-auto">
         <table className="min-w-full divide-y divide-gray-200">
           <thead className="bg-gray-50"><tr>
+            {onToggleSelect && <th className="px-4 py-3"><span className="sr-only">Select for bulk action</span></th>}
             <th className="px-4 py-3"><span className="sr-only">Expand</span></th>
             {cols.map((c) => (
               <th key={c.key} aria-sort={sort.key === c.key ? (sort.dir === 1 ? 'ascending' : 'descending') : undefined}
@@ -134,6 +142,13 @@ const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowE
             {rows.map((payout) => (
               <React.Fragment key={payout.id}>
                 <tr onClick={() => onRowClick?.(payout)} className="hover:bg-gray-50">
+                  {onToggleSelect && (
+                    <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                      <input type="checkbox" aria-label={`Select payout ${payout.id} for bulk action`}
+                        disabled={!['calculated', 'pending'].includes(payout.status)}
+                        checked={Boolean(selectedIds?.has(payout.id))}
+                        onChange={() => onToggleSelect(payout)} className="h-4 w-4 accent-indigo-600" />
+                    </td>)}
                   <td className="px-4 py-3">{expandBtn(payout)}</td>
                   {cols.map((c) => (
                     <td key={c.key} className="whitespace-nowrap px-4 py-3 text-sm text-gray-900">
@@ -145,7 +160,7 @@ const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowE
                   {onAction && <td className="px-4 py-3 text-sm">{actions(payout)}</td>}
                 </tr>
                 {expanded === payout.id && (
-                  <tr><td colSpan={cols.length + (onAction ? 3 : 2)} className="bg-gray-50 px-4 py-4">
+                  <tr><td colSpan={cols.length + (onAction ? 3 : 2) + (onToggleSelect ? 1 : 0)} className="bg-gray-50 px-4 py-4">
                     <PayoutBreakdown payout={payout} /></td></tr>)}
               </React.Fragment>))}
           </tbody>

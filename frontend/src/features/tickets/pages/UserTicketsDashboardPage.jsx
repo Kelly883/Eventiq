@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { ticketKeys } from '../../../lib/queryKeys';
 import { api } from '../../../lib/api';
 import { normalizeTicket } from '../../checkout/utils/checkoutFlow';
@@ -8,7 +8,13 @@ import TicketCard from '../../checkout/components/TicketCard';
 import EventSection from '../components/EventSection';
 import { OfflineTicketsPanel } from '../../offline/components/OfflineTicketsPanel';
 
-const PER_PAGE = 10;
+const PER_PAGE = 20; // PRD 231 limit=20
+const DATE_RANGES = [
+  { value: '7days', label: 'Next 7 days' },
+  { value: '30days', label: '30 days' },
+  { value: '90days', label: '90 days' },
+  { value: 'all', label: 'All dates' },
+];
 const FILTERS = [
   { value: 'all', label: 'All tickets' },
   { value: 'upcoming', label: 'Upcoming' },
@@ -24,41 +30,69 @@ const FILTERS = [
  */
 const UserTicketsDashboardPage = () => {
   const navigate = useNavigate();
-  const [page, setPage] = useState(1);
   const [filter, setFilter] = useState('all');
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
+  const [dateRange, setDateRange] = useState('all');
+
+  // PRD 204: initial filter/date-range come from dashboard preferences
+  // (once; user changes after that win). Prefs failure keeps defaults.
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve()
+      .then(() => api.get('/users/me/dashboard-preferences'))
+      .then((res) => {
+        if (cancelled) return;
+        const prefs = res.data?.data ?? res.data ?? {};
+        const defaultFilter = prefs.defaultTicketFilter ?? prefs.default_ticket_filter;
+        const defaultRange = prefs.defaultDateRange ?? prefs.default_date_range;
+        if (['all', 'upcoming', 'past'].includes(defaultFilter)) setFilter(defaultFilter);
+        if (DATE_RANGES.some((r) => r.value === defaultRange)) setDateRange(defaultRange);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   // Debounce search; any search/filter change returns to page 1.
   useEffect(() => {
     const timer = setTimeout(() => {
       setSearch(searchInput.trim());
-      setPage(1);
     }, 400);
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
-    queryKey: ticketKeys.list({ page, perPage: PER_PAGE, search, filter }),
-    queryFn: async () => {
-      const params = { page, per_page: PER_PAGE };
+  // PRD 231: infinite list — filter/search/dateRange are in the query
+  // key, so changing any of them resets to page 1; load-more appends.
+  const {
+    data, isLoading, isFetching, isFetchingNextPage, hasNextPage,
+    fetchNextPage, isError, error, refetch,
+  } = useInfiniteQuery({
+    queryKey: ticketKeys.list({ perPage: PER_PAGE, search, filter, dateRange }),
+    queryFn: async ({ pageParam }) => {
+      const params = { page: pageParam, per_page: PER_PAGE };
       if (search) params.search = search;
       if (filter !== 'all') params.filter = filter;
+      if (dateRange !== 'all') params.date_range = dateRange;
       const response = await api.get('/my-tickets', { params });
       return response.data;
     },
-    placeholderData: (previous) => previous,
-    staleTime: 2 * 60 * 1000,
+    initialPageParam: 1,
+    getNextPageParam: (lastPageData) => {
+      const meta = lastPageData?.meta || {};
+      const current = meta.current_page ?? lastPageData?.current_page ?? 1;
+      const last = meta.last_page ?? lastPageData?.last_page ?? current;
+      return current < last ? current + 1 : undefined;
+    },
+    staleTime: 60 * 1000, // PRD 231: tickets list 1 minute
     gcTime: 10 * 60 * 1000,
   });
 
-  const rawTickets = Array.isArray(data) ? data : data?.data || [];
-  const tickets = (Array.isArray(rawTickets) ? rawTickets : []).map((t) => normalizeTicket(t));
-  const meta = data?.meta || {};
-  const total = meta.total ?? data?.total ?? tickets.length;
-  const lastPage = meta.last_page ?? data?.last_page ?? 1;
-  const currentPage = meta.current_page ?? data?.current_page ?? page;
-  const isFiltered = Boolean(search) || filter !== 'all';
+  const pages = data?.pages ?? [];
+  const rawTickets = pages.flatMap((pg) => (Array.isArray(pg) ? pg : pg?.data || []));
+  const tickets = rawTickets.map((t) => normalizeTicket(t));
+  const firstMeta = pages[0]?.meta || {};
+  const total = firstMeta.total ?? pages[0]?.total ?? tickets.length;
+  const isFiltered = Boolean(search) || filter !== 'all' || dateRange !== 'all';
   // PRD 176: group the returned page by event for EventSection.
   const groups = useMemo(() => {
     const map = new Map();
@@ -91,6 +125,21 @@ const UserTicketsDashboardPage = () => {
         <Link to="/my-tickets/status" className="text-sm text-indigo-600 hover:text-indigo-800 font-medium whitespace-nowrap">
           🔍 Look up by code
         </Link>
+        <button type="button" onClick={() => refetch()} disabled={isFetching}
+          className="text-sm text-indigo-600 hover:text-indigo-800 font-medium whitespace-nowrap disabled:opacity-50">
+          {isFetching && !isFetchingNextPage ? 'Refreshing…' : 'Refresh'}
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="text-sm text-slate-600" htmlFor="my-tickets-date-range">Date range</label>
+        <select
+          id="my-tickets-date-range"
+          value={dateRange}
+          onChange={(e) => setDateRange(e.target.value)}
+          className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        >
+          {DATE_RANGES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+        </select>
       </div>
       <div className="flex gap-2" role="tablist" aria-label="Ticket filter">
         {FILTERS.map((f) => (
@@ -99,7 +148,7 @@ const UserTicketsDashboardPage = () => {
             type="button"
             role="tab"
             aria-selected={filter === f.value}
-            onClick={() => { setFilter(f.value); setPage(1); }}
+            onClick={() => setFilter(f.value)}
             className={`px-3 py-1.5 rounded-full text-sm font-medium border transition-colors ${
               filter === f.value
                 ? 'bg-indigo-600 text-white border-indigo-600'
@@ -175,7 +224,7 @@ const UserTicketsDashboardPage = () => {
               {isFiltered ? (
                 <button
                   type="button"
-                  onClick={() => { setSearchInput(''); setSearch(''); setFilter('all'); setPage(1); }}
+                  onClick={() => { setSearchInput(''); setSearch(''); setFilter('all'); setDateRange('all'); }}
                   className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition-colors"
                 >
                   Clear search &amp; filter
@@ -229,24 +278,15 @@ const UserTicketsDashboardPage = () => {
           </EventSection>
         ))}
 
-        {lastPage > 1 && (
-          <div className="flex items-center justify-between pt-2">
+        {hasNextPage && (
+          <div className="flex items-center justify-center pt-2">
             <button
               type="button"
-              disabled={currentPage <= 1 || isFetching}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={isFetchingNextPage}
+              onClick={() => fetchNextPage()}
               className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
-              ← Previous
-            </button>
-            <p className="text-sm text-slate-500">Page {currentPage} of {lastPage}</p>
-            <button
-              type="button"
-              disabled={currentPage >= lastPage || isFetching}
-              onClick={() => setPage((p) => Math.min(lastPage, p + 1))}
-              className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-            >
-              Next →
+              {isFetchingNextPage ? 'Loading more…' : 'Load more tickets'}
             </button>
           </div>
         )}

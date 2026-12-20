@@ -2,7 +2,22 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { createMemoryRouter, RouterProvider, Routes, Route, Link } from 'react-router-dom';
+
+// jsdom's AbortSignal is not undici's; data-router internals construct a
+// Request. No loaders/actions here, so a minimal stand-in is enough
+// (same pattern as useUnsavedChangesBlocker.test.tsx).
+class TestRequest {
+  url: string;
+  signal?: AbortSignal;
+  method: string;
+  constructor(input: string | URL, init: { signal?: AbortSignal; method?: string } = {}) {
+    this.url = String(input);
+    this.signal = init.signal ?? undefined;
+    this.method = init.method ?? 'GET';
+  }
+}
+globalThis.Request = TestRequest as unknown as typeof Request;
 
 vi.mock('../../../lib/api', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
@@ -22,8 +37,13 @@ const mockedApi = api as unknown as Record<string, ReturnType<typeof vi.fn>>;
 
 const wrap = (ui: React.ReactElement) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // Data router (single splat, as in main.jsx): the email-templates page
+  // uses useBlocker for unsaved changes (PRD 247), which requires it.
+  const router = createMemoryRouter([{ path: '*', element: ui }], {
+    initialEntries: ['/admin/settings/email-templates'],
+  });
   return render(
-    <QueryClientProvider client={client}><MemoryRouter>{ui}</MemoryRouter></QueryClientProvider>,
+    <QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>,
   );
 };
 
@@ -103,6 +123,64 @@ describe('AdminEmailTemplateManagementPage', () => {
       .toHaveLength(1);
   });
 
+  it('PRD 234: late detail fetch does not overwrite edits; stale selection ignored', async () => {
+    let resolveDetail2: (v: any) => void = () => {};
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/admin/email-templates/2') return new Promise((res) => { resolveDetail2 = res; });
+      if (url.startsWith('/admin/email-templates/')) {
+        const id = Number(url.split('/').pop());
+        return Promise.resolve({ data: { data: emailTemplates.find((t) => t.id === id) } });
+      }
+      return Promise.resolve({ data: { success: true, data: emailTemplates, meta: { total: 2, per_page: 20, current_page: 1, last_page: 1 } } });
+    });
+    wrap(<AdminEmailTemplateManagementPage />);
+    const editor = await screen.findByLabelText('MJML source') as HTMLTextAreaElement;
+    fireEvent.click(screen.getByText('Reminder'));
+    await waitFor(() => expect((screen.getByLabelText('MJML source') as HTMLTextAreaElement).value).toContain('Reminder'));
+    fireEvent.change(screen.getByLabelText('MJML source'), { target: { value: '<mjml>my edit</mjml>' } });
+    resolveDetail2({ data: { data: { ...emailTemplates[1], mjmlBody: '<mjml>server detail</mjml>' } } });
+    await waitFor(() => expect(screen.queryByText(/Loading template details/)).not.toBeInTheDocument());
+    expect((screen.getByLabelText('MJML source') as HTMLTextAreaElement).value).toBe('<mjml>my edit</mjml>');
+  });
+
+  it('247: navigating away with unsaved edits asks; cancel stays, confirm leaves', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const router = createMemoryRouter(
+      [{
+        path: '*',
+        element: (
+          <Routes>
+            <Route
+              path="/admin/settings/email-templates"
+              element={(
+                <>
+                  <Link to="/admin">Admin home</Link>
+                  <AdminEmailTemplateManagementPage />
+                </>
+              )}
+            />
+            <Route path="/admin" element={<div>Admin dashboard</div>} />
+          </Routes>
+        ),
+      }],
+      { initialEntries: ['/admin/settings/email-templates'] },
+    );
+    render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
+    const editor = await screen.findByLabelText('MJML source') as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: '<mjml>unsaved edit</mjml>' } });
+
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.click(screen.getByRole('link', { name: 'Admin home' }));
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledWith('You have unsaved changes. Leave without saving?'));
+    expect(screen.queryByText('Admin dashboard')).toBeNull();
+    expect(screen.getByLabelText('MJML source')).toBeInTheDocument();
+
+    confirmSpy.mockReturnValue(true);
+    fireEvent.click(screen.getByRole('link', { name: 'Admin home' }));
+    expect(await screen.findByText('Admin dashboard')).toBeInTheDocument();
+    confirmSpy.mockRestore();
+  });
+
   it('searches server-side with filter[search]', async () => {
     wrap(<AdminEmailTemplateManagementPage />);
     expect((await screen.findAllByText('Welcome')).length).toBeGreaterThan(0);
@@ -140,6 +218,9 @@ describe('AdminPushTemplateManagementPage', () => {
     expect(mockedApi.put).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: /Send test/i }));
+    // PRD 208 modal: User ID defaults to the current admin.
+    expect((await screen.findByLabelText('User ID') as HTMLInputElement).value).toBe('admin-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Send Test Notification' }));
     await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith('/admin/push-templates/send-test', {
       user_id: 'admin-1', title: 'Order Confirmed', body: 'Your order is confirmed',
     }));
@@ -154,5 +235,17 @@ describe('AdminPushTemplateManagementPage', () => {
     await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/admin/push-templates', {
       params: { page: 2, search: 'order' },
     }));
+  });
+  it('PRD 235: failed test push result stays visible and dismissable', async () => {
+    mockedApi.post.mockRejectedValue({ response: { data: { message: 'No devices registered' } } });
+    wrap(<AdminPushTemplateManagementPage />);
+    expect((await screen.findAllByText('Order Confirmation')).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: /Send test/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Send Test Notification' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No devices registered');
+    // Modal did not vanish on failure; dismiss clears only the result.
+    expect(screen.getByLabelText('User ID')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
 });

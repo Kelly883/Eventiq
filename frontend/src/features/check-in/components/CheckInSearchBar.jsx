@@ -4,6 +4,8 @@ import { api } from '../../../lib/api';
 import { useOfflineSyncStore } from '../../offline/services/offlineSyncStore';
 import { offlineTicketStore } from '../../offline/services/offlineTicketStore';
 import CheckInTicketCard from './CheckInTicketCard';
+import { useAuthContext } from '../../auth/context/AuthContext';
+import { getUserRoles } from '../../../lib/authRoles';
 import DuplicateWarning from './DuplicateWarning';
 
 /**
@@ -20,6 +22,8 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
   const [searched, setSearched] = useState(false);
   const enqueueScan = useOfflineSyncStore((state) => state.enqueueScan);
   const requestSeq = useRef(0);
+  const onSearchRef = useRef(onSearch);
+  onSearchRef.current = onSearch;
 
   useEffect(() => {
     const q = query.trim();
@@ -65,7 +69,7 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
         if (requestSeq.current === seq) {
           setResults(found);
           setSearched(true);
-          onSearch?.(q, found);
+          onSearchRef.current?.(q, found);
         }
       } catch (err) {
         if (requestSeq.current === seq) {
@@ -82,6 +86,32 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
 
   const [checkingInId, setCheckingInId] = useState(null);
   const [duplicate, setDuplicate] = useState(null);
+  const [voidTarget, setVoidTarget] = useState(null);
+  const [voidReason, setVoidReason] = useState('');
+  const [voidBusy, setVoidBusy] = useState(false);
+  // Backend void is organizer/admin only (door staff refer fraudulent
+  // tickets to a supervisor); only offer the action to those roles.
+  const { user } = useAuthContext() || {};
+  const canVoid = getUserRoles(user).some((r) => r === 'organizer' || r === 'admin');
+
+  const handleVoid = async (e) => {
+    e.preventDefault();
+    if (!voidTarget || voidBusy || !voidReason.trim()) return;
+    setVoidBusy(true);
+    try {
+      const ref = voidTarget.id ?? voidTarget.ticketId;
+      const res = await api.post(`/tickets/${encodeURIComponent(ref)}/void`, { reason: voidReason.trim() });
+      setResults((prev) => prev.map((r) => (r.id === voidTarget.id ? { ...r, status: 'void' } : r)));
+      setNotice(res.data?.message || `Ticket ${voidTarget.ticketId || ref} voided.`);
+      setVoidTarget(null);
+      setVoidReason('');
+      onScanSettled?.({ status: 'void' });
+    } catch (err) {
+      setError(err?.response?.data?.message || 'Could not void this ticket.');
+    } finally {
+      setVoidBusy(false);
+    }
+  };
 
   const handleManualCheckIn = async (attendee) => {
     if (attendee.fraudHeld || attendee.fraud_held) {
@@ -156,11 +186,37 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
               key={a.id}
               ticket={{ ...a, fraudHeld: Boolean(a.fraudHeld ?? a.fraud_held), tierName: a.tierName ?? a.tier_name ?? a.tier, eventTitle: a.eventTitle ?? a.event_title }}
               onCheckIn={() => handleManualCheckIn(a)}
+              onVoid={canVoid ? () => { setVoidTarget(a); setVoidReason(''); } : undefined}
               isLoading={checkingInId === a.id}
               disabled={disabled || checkingInId !== null}
             />
           ))}
         </div>
+      )}
+
+      {voidTarget && (
+        <form onSubmit={handleVoid} className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4" aria-label="Void ticket">
+          <p className="text-sm font-bold text-red-800">
+            Mark ticket {voidTarget.ticketId || voidTarget.id} void?
+          </p>
+          <label className="mt-2 block text-xs font-medium text-red-700" htmlFor="void-reason">Reason</label>
+          <input
+            id="void-reason" type="text" value={voidReason}
+            onChange={(e) => setVoidReason(e.target.value)}
+            placeholder="e.g. Fraudulent ticket presented at door"
+            className="mt-1 min-h-[48px] w-full rounded-lg border border-red-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+          />
+          <div className="mt-3 flex gap-2">
+            <button type="submit" disabled={voidBusy || !voidReason.trim()}
+              className="min-h-[48px] rounded-lg bg-red-600 px-5 text-base font-bold text-white hover:bg-red-700 disabled:opacity-50">
+              {voidBusy ? 'Voiding…' : 'Confirm Void'}
+            </button>
+            <button type="button" disabled={voidBusy} onClick={() => setVoidTarget(null)}
+              className="min-h-[48px] rounded-lg border border-slate-300 bg-white px-5 text-base font-bold text-slate-700 disabled:opacity-50">
+              Cancel
+            </button>
+          </div>
+        </form>
       )}
 
       {!loading && searched && results.length === 0 && !error && (

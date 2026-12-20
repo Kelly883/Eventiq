@@ -11,6 +11,7 @@ import {
 export function useRefunds({ status = '', eventId = '', search = '', reason = '', dateFrom = '', dateTo = '', amountMin = '', amountMax = '', page = 1, perPage, enabled = true } = {}) {
   const [refunds, setRefunds] = useState([]);
   const [meta, setMeta] = useState(null);
+  const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(enabled);
   const [isRefetching, setIsRefetching] = useState(false);
   const hasDataRef = useRef(false);
@@ -31,6 +32,7 @@ export function useRefunds({ status = '', eventId = '', search = '', reason = ''
       if (seq !== requestSeq.current) return;
       setRefunds(result.refunds);
       setMeta(result.meta);
+      setSummary(result.summary ?? null);
       hasDataRef.current = true;
     } catch (err) {
       if (seq !== requestSeq.current) return;
@@ -48,6 +50,12 @@ export function useRefunds({ status = '', eventId = '', search = '', reason = ''
   }, [enabled, status, eventId, search, reason, dateFrom, dateTo, amountMin, amountMax, page, perPage]);
 
   useEffect(() => { refetch(); }, [refetch]);
+  // PRD 209: metrics/list refresh every 30s (silent — rows stay put).
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const timer = setInterval(() => { refetch(); }, 30000);
+    return () => clearInterval(timer);
+  }, [enabled, refetch]);
 
   const act = useCallback(async (id, fn) => {
     setActingId(id);
@@ -64,7 +72,7 @@ export function useRefunds({ status = '', eventId = '', search = '', reason = ''
   const reject = useCallback((id, options) => act(id, () => rejectRefund(id, options)), [act]);
   const retry = useCallback((id) => act(id, () => retryRefund(id)), [act]);
 
-  return { refunds, meta, loading, isRefetching, error, actingId, refetch, approve, reject, retry };
+  return { refunds, meta, summary, loading, isRefetching, error, actingId, refetch, approve, reject, retry };
 }
 
 export default useRefunds;

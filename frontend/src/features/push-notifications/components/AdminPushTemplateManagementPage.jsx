@@ -132,6 +132,41 @@ const DeleteConfirmModal = ({ isOpen, onClose, onConfirm, templateName, isLoadin
   );
 };
 
+const SendTestModal = ({ template, defaultUserId, isLoading, onClose, onSend, result = null, onDismissResult = null }) => {
+  const [userId, setUserId] = React.useState(defaultUserId ?? '');
+  React.useEffect(() => { setUserId(defaultUserId ?? ''); }, [defaultUserId, template]);
+  if (!template) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
+      <form role="dialog" aria-modal="true" aria-label="Send Test Notification"
+        className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6"
+        onSubmit={(e) => { e.preventDefault(); if (String(userId).trim()) onSend(template, String(userId).trim()); }}>
+        <h2 className="text-lg font-bold text-slate-900">Send Test Notification</h2>
+        <p className="mt-2 text-sm text-slate-500">
+          Send “{template.name}” to a user&apos;s registered devices. Defaults to your own account;
+          the server rejects unknown user IDs.
+        </p>
+        <label htmlFor="push-test-user-id" className="mt-4 block text-sm font-medium text-slate-700">User ID</label>
+        <input id="push-test-user-id" value={userId} onChange={(e) => setUserId(e.target.value)}
+          required className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        {result && (
+          <p role="alert" className={`mt-4 rounded-lg border p-3 text-sm ${result.ok ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-800'}`}>
+            {result.message}{' '}
+            <button type="button" className="font-semibold underline" onClick={onDismissResult}>Dismiss</button>
+          </p>
+        )}
+        <div className="mt-6 flex justify-end gap-3">
+          <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-600">Cancel</button>
+          <button type="submit" disabled={isLoading || !String(userId).trim()}
+            className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50">
+            {isLoading ? 'Sending…' : 'Send Test Notification'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
 const AdminPushTemplateManagementPage = () => {
   const queryClient = useQueryClient();
   const { user } = useAuthContext() ?? {};
@@ -148,6 +183,8 @@ const AdminPushTemplateManagementPage = () => {
   const [showCreate, setShowCreate] = React.useState(false);
   const [editing, setEditing] = React.useState(null);
   const [deleting, setDeleting] = React.useState(null);
+  const [testTemplate, setTestTemplate] = React.useState(null);
+  const [testResult, setTestResult] = React.useState(null);
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['push-templates'] });
 
@@ -177,6 +214,9 @@ const AdminPushTemplateManagementPage = () => {
       invalidate();
       showToast('Template deleted', 'Push notification template deleted.', 'success');
       setDeleting(null);
+      // PRD 235: deleting the last row of a later page must not strand
+      // the admin on an empty page.
+      if (templates.length <= 1 && page > 1) setPage(page - 1);
     },
     onError: (err) => showToast('Deletion failed', err?.response?.data?.message || 'Failed to delete template.', 'error'),
   });
@@ -192,20 +232,27 @@ const AdminPushTemplateManagementPage = () => {
   // Single test-send flow (one mutation, guarded against double-submit).
   const sendTestMutation = useMutation({
     mutationFn: sendTestPush,
-    onSuccess: (result) => showToast('Test push queued', result?.message || 'Test notification queued for your devices.', 'success'),
-    onError: (err) => showToast('Test push failed', err?.response?.data?.message || 'Failed to send test push.', 'error'),
+    onSuccess: (result) => {
+      setTestResult({ ok: true, message: result?.message || 'Test notification queued for your devices.' });
+      showToast('Test push queued', result?.message || 'Test notification queued for your devices.', 'success');
+    },
+    onError: (err) => {
+      setTestResult({ ok: false, message: err?.response?.data?.message || 'Failed to send test push.' });
+      showToast('Test push failed', err?.response?.data?.message || 'Failed to send test push.', 'error');
+    },
   });
   const sendTestInFlight = React.useRef(false);
-  const handleSendTest = (template) => {
+  const handleSendTest = (template, userId) => {
     if (sendTestInFlight.current) return;
-    if (!user?.id) {
-      showToast('Test push unavailable', 'Sign in again so the test can be sent to your account.', 'error');
+    if (!userId) {
+      showToast('Test push unavailable', 'Enter a user ID to send the test to.', 'error');
       return;
     }
+    setTestResult(null);
     sendTestInFlight.current = true;
     sendTestMutation.mutate(
-      { userId: user.id, title: template.title, body: template.body },
-      { onSettled: () => { sendTestInFlight.current = false; } },
+      { userId, title: template.title, body: template.body },
+      { onSettled: () => { sendTestInFlight.current = false; } }, // result stays visible until dismissed/closed
     );
   };
 
@@ -306,6 +353,7 @@ const AdminPushTemplateManagementPage = () => {
                     {typeLabels[template.type] || template.type}
                   </span>
                   <button
+                    disabled={toggleActiveMutation.isPending && toggleActiveMutation.variables?.id === template.id}
                     onClick={() => toggleActiveMutation.mutate({ id: template.id, isActive: template.isActive })}
                     className={`px-2 py-0.5 text-[10px] font-bold rounded-full ${
                       template.isActive
@@ -322,7 +370,7 @@ const AdminPushTemplateManagementPage = () => {
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button
-                  onClick={() => handleSendTest(template)}
+                  onClick={() => setTestTemplate(template)}
                   disabled={sendTestMutation.isPending}
                   className="px-3 py-1.5 rounded-lg border border-indigo-200 text-xs font-medium text-indigo-600 hover:bg-indigo-50 disabled:opacity-50"
                 >
@@ -370,6 +418,15 @@ const AdminPushTemplateManagementPage = () => {
         onSubmit={(payload) => updateMutation.mutate({ id: editing.id, ...payload })}
         isLoading={updateMutation.isPending}
         error={updateMutation.isError ? (updateMutation.error?.response?.data?.message || 'Failed to update template.') : null}
+      />
+      <SendTestModal
+        template={testTemplate}
+        defaultUserId={user?.id ?? ''}
+        isLoading={sendTestMutation.isPending}
+        onClose={() => { setTestTemplate(null); setTestResult(null); }}
+        result={testResult}
+        onDismissResult={() => setTestResult(null)}
+        onSend={handleSendTest}
       />
       <DeleteConfirmModal
         isOpen={!!deleting}

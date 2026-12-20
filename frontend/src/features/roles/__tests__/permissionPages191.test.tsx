@@ -154,3 +154,66 @@ describe('step191 UserPermissionsPage', () => {
     expect(screen.getByText('pending')).toBeInTheDocument();
   });
 });
+
+describe('step219 roles state', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockedApi.get.mockImplementation((url: string, opts?: { params?: { page?: number } }) => {
+      if (url === '/admin/users/list') return Promise.resolve({ data: usersPayload });
+      if (url === '/admin/audit-log/list') {
+        const page = opts?.params?.page ?? 1;
+        const logs = Array.from({ length: page === 1 ? 10 : 2 }, (_, i) => ({
+          id: (page - 1) * 10 + i + 1,
+          action: `action_${(page - 1) * 10 + i + 1}`,
+          admin: { name: 'Root' }, targetUser: { name: 'Amina Yusuf' },
+          createdAt: '2026-12-20T10:00:00Z',
+        }));
+        return Promise.resolve({ data: { logs, total: 12, page, limit: 10 } });
+      }
+      if (url === '/users/me/permissions') return Promise.reject(new Error('perms down'));
+      if (url === '/users/me/permission-requests') {
+        return Promise.resolve({
+          data: { data: [{ id: 5, status: 'pending', permission: { name: 'organizer-access' }, created_at: '2026-12-20T10:00:00Z' }] },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+  });
+
+  it('changing search clears the bulk selection', async () => {
+    render(
+      <MemoryRouter>
+        <UserRoleTable roles={[{ id: 2, name: 'organizer' }]} allPermissions={[]} currentUserId="admin-1" />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('amina@example.com')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Select amina@example.com'));
+    expect(screen.getByLabelText('Select amina@example.com')).toBeChecked();
+    fireEvent.change(screen.getByLabelText('Search users by name or email'), { target: { value: 'bola' } });
+    await waitFor(() => expect(screen.getByLabelText('Select amina@example.com')).not.toBeChecked());
+  });
+
+  it('audit log paginates with load more (append)', async () => {
+    render(
+      <MemoryRouter>
+        <UserRoleTable roles={[]} allPermissions={[]} currentUserId="admin-1" />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('amina@example.com')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /audit log/i }));
+    expect(await screen.findByText(/action_1\b/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /load more \(10 of 12\)/i }));
+    expect(await screen.findByText(/action_12\b/)).toBeInTheDocument();
+    expect(screen.getByText(/action_1\b/)).toBeInTheDocument();
+  });
+
+  it('permissions failure does not hide access requests', async () => {
+    render(
+      <MemoryRouter>
+        <UserPermissionsPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('organizer-access')).toBeInTheDocument();
+    expect(screen.getByText(/could not load your permissions/i)).toBeInTheDocument();
+  });
+});

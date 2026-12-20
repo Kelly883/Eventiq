@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { showToast } from '../../../lib/api';
 import { roleService } from '../services/roleService';
 
@@ -43,8 +43,14 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
   const [auditOpen, setAuditOpen] = useState(false);
   const [auditLogs, setAuditLogs] = useState(null);
   const [auditError, setAuditError] = useState(null);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditLoadingMore, setAuditLoadingMore] = useState(false);
+  const loadSeqRef = useRef(0);
 
   const load = useCallback(async () => {
+    // Stale-response guard: a slow earlier search/filter response must
+    // not overwrite the list for the current filters.
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     try {
       const data = await roleService.listUsers({
@@ -52,16 +58,26 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
         role: roleFilter || undefined,
         page, limit: 20,
       });
+      if (seq !== loadSeqRef.current) return;
       setUsers(data.users);
       setTotal(data.total);
       setError(null);
     } catch (e) {
+      if (seq !== loadSeqRef.current) return;
       setUsers([]);
       setError(errText(e, 'Failed to load users.'));
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [search, roleFilter, page]);
+
+  // Selection is scoped to the visible list: changing search, role
+  // filter or page clears it, so a bulk role change can never silently
+  // include users the admin can no longer see.
+  const changeSearch = (value) => { setSearch(value); setPage(1); setSelected(new Set()); };
+  const changeRoleFilter = (value) => { setRoleFilter(value); setPage(1); setSelected(new Set()); };
+  const changePage = (next) => { setPage(next); setSelected(new Set()); };
+  const invalidateAudit = () => { setAuditLogs(null); setAuditError(null); setAuditTotal(0); };
 
   useEffect(() => {
     const t = setTimeout(() => { void load(); }, search ? 300 : 0);
@@ -93,6 +109,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
         'success',
       );
       setSelected(new Set());
+      invalidateAudit();
       setConfirmBulk(false);
       setBulkReason('');
       await load();
@@ -119,6 +136,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
         `${permission.name} ${action === 'grant' ? 'granted to' : 'revoked from'} ${user.email}.`,
         'success');
       setPendingToggle(null);
+      invalidateAudit();
       setToggleReason('');
       await load();
     } catch (e) {
@@ -128,15 +146,37 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
     }
   };
 
-  const openAudit = async () => {
-    setAuditOpen((open) => !open);
-    if (auditLogs !== null) return;
+  const fetchAuditFirstPage = async () => {
     try {
       const data = await roleService.listAuditLog({ page: 1, limit: 10 });
       setAuditLogs(data.logs);
+      setAuditTotal(data.total);
+      setAuditError(null);
     } catch (e) {
       setAuditError(errText(e, 'Failed to load audit log.'));
-      setAuditLogs([]);
+      setAuditLogs(null);
+    }
+  };
+
+  const openAudit = async () => {
+    const opening = !auditOpen;
+    setAuditOpen(opening);
+    if (!opening || auditLogs !== null) return;
+    await fetchAuditFirstPage();
+  };
+
+  const loadMoreAudit = async () => {
+    if (auditLoadingMore || !auditLogs) return;
+    setAuditLoadingMore(true);
+    try {
+      const nextPage = Math.floor(auditLogs.length / 10) + 1;
+      const data = await roleService.listAuditLog({ page: nextPage, limit: 10 });
+      setAuditLogs((prev) => [...(prev ?? []), ...data.logs]);
+      setAuditTotal(data.total);
+    } catch (e) {
+      setAuditError(errText(e, 'Failed to load more audit entries.'));
+    } finally {
+      setAuditLoadingMore(false);
     }
   };
 
@@ -157,11 +197,11 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
           placeholder="Search name or email…"
           className="flex-1 min-w-[200px] border rounded px-3 py-2 text-sm"
           value={search}
-          onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+          onChange={(e) => changeSearch(e.target.value)}
         />
         <select aria-label="Filter by role" className="border rounded px-3 py-2 text-sm bg-white"
           value={roleFilter}
-          onChange={(e) => { setRoleFilter(e.target.value); setPage(1); }}>
+          onChange={(e) => changeRoleFilter(e.target.value)}>
           <option value="">All roles</option>
           {roles.map((r) => <option key={r.id} value={r.name}>{r.name}</option>)}
         </select>
@@ -184,7 +224,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
         <div className="mt-4 text-sm text-gray-600">
           No users found.{' '}
           <button type="button" className="font-semibold underline"
-            onClick={() => { setSearch(''); setRoleFilter(''); setPage(1); }}>
+            onClick={() => { changeSearch(''); changeRoleFilter(''); }}>
             Reset filters
           </button>
         </div>
@@ -281,10 +321,10 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
             <span className="flex gap-2">
               <button type="button" disabled={page <= 1 || loading}
                 className="px-2.5 py-1 rounded border bg-white disabled:opacity-50"
-                onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button>
+                onClick={() => changePage(Math.max(1, page - 1))}>Previous</button>
               <button type="button" disabled={loading || page * 20 >= total}
                 className="px-2.5 py-1 rounded border bg-white disabled:opacity-50"
-                onClick={() => setPage((p) => p + 1)}>Next</button>
+                onClick={() => changePage(page + 1)}>Next</button>
             </span>
           </div>
         </div>
@@ -373,8 +413,14 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
           {auditOpen ? '▾' : '▸'} Audit log (recent role/permission changes)
         </button>
         {auditOpen && (
-          auditError ? (
-            <p role="alert" className="mt-2 text-sm text-red-700">{auditError}</p>
+          auditError && auditLogs === null ? (
+            <p role="alert" className="mt-2 text-sm text-red-700">
+              {auditError}{' '}
+              <button type="button" className="font-semibold underline"
+                onClick={() => void fetchAuditFirstPage()}>
+                Retry
+              </button>
+            </p>
           ) : auditLogs === null ? (
             <p className="mt-2 text-sm text-gray-500">Loading audit log…</p>
           ) : auditLogs.length === 0 ? (
@@ -392,6 +438,16 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
               ))}
             </ul>
           )
+        )}
+        {auditOpen && auditLogs && auditLogs.length < auditTotal && (
+          <button type="button" disabled={auditLoadingMore}
+            className="mt-2 text-sm font-semibold text-indigo-600 underline disabled:opacity-50"
+            onClick={() => void loadMoreAudit()}>
+            {auditLoadingMore ? 'Loading…' : `Load more (${auditLogs.length} of ${auditTotal})`}
+          </button>
+        )}
+        {auditOpen && auditError && auditLogs && (
+          <p role="alert" className="mt-2 text-sm text-red-700">{auditError}</p>
         )}
       </div>
     </section>

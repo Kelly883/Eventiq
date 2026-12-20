@@ -28,13 +28,15 @@ describe('OrderConfirmation', () => {
       />
     );
     
-    expect(screen.getByText('Order placed')).toBeInTheDocument();
-    expect(screen.getByText('Your payment was successful. Your tickets are ready.')).toBeInTheDocument();
+    expect(screen.getByText('Thank You')).toBeInTheDocument();
+    expect(screen.getByText(/Order placed/)).toBeInTheDocument();
+    expect(screen.getByText(/sent to your email/)).toBeInTheDocument();
+    expect(screen.getByText(/your payment was successful/)).toBeInTheDocument();
     expect(screen.getByText('Order total')).toBeInTheDocument();
     expect(screen.getByText('$11,400.00')).toBeInTheDocument();
     expect(screen.getByText('Order reference')).toBeInTheDocument();
     expect(screen.getByText('order_123')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /View tickets/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /View My Tickets/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Continue shopping/i })).toBeInTheDocument();
   });
 
@@ -53,7 +55,7 @@ describe('OrderConfirmation', () => {
     expect(screen.getByText('Payment failed')).toBeInTheDocument();
     expect(screen.getByText("We couldn't complete your payment. Please try again or contact support.")).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Try again/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /View tickets/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /View My Tickets/i })).not.toBeInTheDocument();
   });
 
   it('renders pending state', () => {
@@ -72,7 +74,7 @@ describe('OrderConfirmation', () => {
     expect(screen.getByText(/do not pay again while it is pending/i)).toBeInTheDocument();
     // While pending there is no re-buy path — only status checking.
     expect(screen.queryByRole('button', { name: /Try again/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /View tickets/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /View My Tickets/i })).not.toBeInTheDocument();
   });
 
   it('calls onViewTickets when View tickets button is clicked', () => {
@@ -87,7 +89,7 @@ describe('OrderConfirmation', () => {
       />
     );
     
-    const viewTicketsBtn = screen.getByRole('button', { name: /View tickets/i });
+    const viewTicketsBtn = screen.getByRole('button', { name: /View My Tickets/i });
     fireEvent.click(viewTicketsBtn);
     
     expect(mockOnViewTickets).toHaveBeenCalledTimes(1);
@@ -218,5 +220,15 @@ describe('OrderConfirmation items/tickets + pending check', () => {
     expect(screen.getByText(/Automatic checking timed out/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Check payment status/i }));
     expect(onCheckStatus).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('OrderConfirmation payment method (PRD 201)', () => {
+  it('shows the gateway that took payment when reported, omits row otherwise', () => {
+    const { rerender } = render(<OrderConfirmation orderId="o1" total={100} currency="NGN" status="success" paymentMethod="paystack" onContinueShopping={vi.fn()} onViewTickets={vi.fn()} />);
+    expect(screen.getByText('Payment method')).toBeInTheDocument();
+    expect(screen.getByText('paystack')).toBeInTheDocument();
+    rerender(<OrderConfirmation orderId="o1" total={100} currency="NGN" status="success" onContinueShopping={vi.fn()} onViewTickets={vi.fn()} />);
+    expect(screen.queryByText('Payment method')).not.toBeInTheDocument();
   });
 });

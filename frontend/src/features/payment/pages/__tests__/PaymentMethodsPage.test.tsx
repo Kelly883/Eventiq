@@ -84,8 +84,40 @@ describe('PaymentMethodsPage', () => {
     });
     renderPage();
     expect(await screen.findByText('Methods unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Methods unavailable');
     apiGet.mockResolvedValue({ data: { data: METHODS } });
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText(/Visa •••• 4242/)).toBeInTheDocument();
+  });
+});
+
+describe('PaymentMethodsPage step216 actions', () => {
+  beforeEach(() => {
+    apiGet.mockReset();
+    apiPost.mockReset();
+    apiDelete.mockReset();
+  });
+
+  it('removes a method after inline confirmation and refetches', async () => {
+    apiGet.mockResolvedValueOnce({ data: { data: METHODS } })
+      .mockResolvedValue({ data: { data: [METHODS[0]] } });
+    apiDelete.mockResolvedValue({ data: {} });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /Remove Mastercard/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, remove' }));
+    await waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/user/payment-methods/2'));
+    await waitFor(() => expect(screen.queryByText(/Mastercard/)).not.toBeInTheDocument());
+  });
+
+  it('disables other cards actions while one action is in flight', async () => {
+    apiGet.mockResolvedValue({ data: { data: METHODS } });
+    let resolvePost: (v: unknown) => void = () => {};
+    apiPost.mockReturnValue(new Promise((resolve) => { resolvePost = resolve; }));
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Set as default' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Remove Visa/ })).toBeDisabled(),
+    );
+    resolvePost({ data: {} });
   });
 });

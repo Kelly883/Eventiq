@@ -27,12 +27,21 @@ export const organizerService = {
     return res.data?.data ?? res.data;
   },
 
-  /** Public events for /o/:id (published+public only, server-enforced). */
-  getPublicEvents: async (organizerId, status = 'upcoming') => {
-    const res = await api.get(`/organizers/${organizerId}/events`, {
-      params: { status, limit: 20, offset: 0 },
+  /**
+   * Public events for /o/:id (published+public only, server-enforced).
+   * Returns the pagination envelope {events, total, limit, offset} so
+   * callers can load more (append) instead of capping at the first 20.
+   */
+  getPublicEvents: async (organizerId, status = 'upcoming', offset = 0, limit = 20) => {
+    const res = await api.get(`/organizers/${encodeURIComponent(String(organizerId))}/events`, {
+      params: { status, limit, offset },
     });
-    return res.data?.events ?? [];
+    return {
+      events: res.data?.events ?? [],
+      total: res.data?.total ?? (res.data?.events?.length ?? 0),
+      limit: res.data?.limit ?? limit,
+      offset: res.data?.offset ?? offset,
+    };
   },
 
   /** Avatar upload (jpeg/png/webp, 5MB; server resizes to 400px). */

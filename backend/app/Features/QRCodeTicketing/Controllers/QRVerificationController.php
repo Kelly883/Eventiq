@@ -92,7 +92,7 @@ class QRVerificationController extends Controller
             }
 
             // 5. Verify nonce to prevent replay attacks
-            $ticket = \Illuminate\Support\Str::isUuid((string) $payload['ticket_id']) ? \App\Features\Checkout\Models\Ticket::with('event')->find($payload['ticket_id']) : null;
+            $ticket = \Illuminate\Support\Str::isUuid((string) $payload['ticket_id']) ? \App\Features\Checkout\Models\Ticket::with(['event', 'ticketTier'])->find($payload['ticket_id']) : null;
             if (!$ticket) {
                 return response()->json([
                     'success' => false,
@@ -164,6 +164,9 @@ class QRVerificationController extends Controller
                         'status' => 'checked_in',
                         'checked_in' => true,
                         'checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
+                        'attendee_name' => $ticket->attendee_name,
+                        'tier_name' => $ticket->ticketTier?->name,
+                        'event_title' => $ticket->event?->title,
                     ],
                 ]);
             }
@@ -251,7 +254,12 @@ class QRVerificationController extends Controller
                 'message' => 'Ticket decrypted and verified successfully.',
                 'data' => [
                     'ticket_id' => $payload['ticket_id'],
+                    'ticket_reference' => $ticket->ticket_id,
                     'event_id' => $payload['event_id'],
+                    'event_title' => $ticket->event?->title,
+                    'attendee_name' => $ticket->attendee_name,
+                    'tier_name' => $ticket->ticketTier?->name,
+                    'status' => 'valid',
                     'generated_at' => $payload['generated_at'] ?? null,
                     'verified_at' => now()->toIso8601String(),
                 ],

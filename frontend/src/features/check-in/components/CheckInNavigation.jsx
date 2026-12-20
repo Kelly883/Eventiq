@@ -6,6 +6,7 @@ const CHECK_IN_TABS = [
   { to: '/check-in/stats', label: 'Statistics' },
   { to: '/check-in/export', label: 'Export' },
   { to: '/check-in/history', label: 'History' },
+  { to: '/check-in/bulk', label: 'Bulk' },
 ];
 
 const CheckInNavigation = ({ eventId }) => {

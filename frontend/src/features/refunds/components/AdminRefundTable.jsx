@@ -14,7 +14,7 @@ const COLUMNS = [
 ];
 /** Sortable (client-side within the loaded page) + expandable rows.
  *  Actions status-gated to backend rules: approve/reject pending, retry failed. */
-const AdminRefundTable = ({ refunds = [], onApprove, onReject, onRetry, onView, actingId }) => {
+const AdminRefundTable = ({ refunds = [], onApprove, onReject, onRetry, onView, actingId, selectedIds = null, onToggleSelect = null }) => {
   const [sort, setSort] = useState({ key: null, dir: 1 });
   const [expanded, setExpanded] = useState(null);
   const rows = useMemo(() => {
@@ -32,6 +32,7 @@ const AdminRefundTable = ({ refunds = [], onApprove, onReject, onRetry, onView, 
     <div className="overflow-x-auto rounded-lg border border-slate-200">
       <table className="min-w-full">
         <thead><tr>
+          {onToggleSelect && <th className="border-b border-slate-200 p-3"><span className="sr-only">Select for bulk action</span></th>}
           <th className="border-b border-slate-200 p-3"><span className="sr-only">Expand</span></th>
           {COLUMNS.map((c) => (
             <th key={c.key} aria-sort={sort.key === c.key ? (sort.dir === 1 ? 'ascending' : 'descending') : undefined}
@@ -52,6 +53,13 @@ const AdminRefundTable = ({ refunds = [], onApprove, onReject, onRetry, onView, 
             return (
               <React.Fragment key={refund.refundRequestId}>
               <tr className="border-b border-slate-100 hover:bg-slate-50">
+                {onToggleSelect && (
+                  <td className="p-3">
+                    <input type="checkbox" aria-label={`Select refund ${refund.referenceNumber || refund.refundRequestId} for bulk action`}
+                      disabled={refund.status !== 'pending'}
+                      checked={Boolean(selectedIds?.has(refund.refundRequestId))}
+                      onChange={() => onToggleSelect(refund)} className="h-4 w-4 accent-indigo-600" />
+                  </td>)}
                 <td className="p-3">
                   <button type="button" aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} refund ${refund.referenceNumber || refund.refundRequestId}`}
                     onClick={() => setExpanded(open ? null : refund.refundRequestId)}
@@ -74,7 +82,7 @@ const AdminRefundTable = ({ refunds = [], onApprove, onReject, onRetry, onView, 
                 </div></td>
               </tr>
               {open && (
-                <tr className="border-b border-slate-100 bg-slate-50"><td colSpan={9} className="p-4 text-sm">
+                <tr className="border-b border-slate-100 bg-slate-50"><td colSpan={onToggleSelect ? 10 : 9} className="p-4 text-sm">
                   <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
                     <div><dt className="font-medium text-slate-600">Method</dt><dd><RefundMethodBadge method={refund.refundMethod} /></dd></div>
                     <div><dt className="font-medium text-slate-600">Original amount</dt><dd>{refund.currency} {refund.originalAmount ?? '—'} ({refund.refundPercentage ?? '—'}%)</dd></div>

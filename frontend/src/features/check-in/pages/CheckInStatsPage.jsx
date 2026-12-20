@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import EventSelector from '../../analytics/components/EventSelector';
 import { useAuthContext } from '../../auth/context/AuthContext';
@@ -16,26 +16,42 @@ const CheckInStatsPage = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
+  const isAuthed = Boolean(user);
+  const requestSeq = useRef(0);
+  const hasStatsRef = useRef(false);
   useEffect(() => {
-    if (!user || venue.notFound) return;
-
-    const fetchStats = async () => {
-      setLoading(true);
+    if (!isAuthed || venue.notFound) return undefined;
+    // PRD 233: 5s auto-refresh, silent after first load (no skeleton
+    // flicker), race-guarded, last good stats kept on poll failure;
+    // 429 gets a friendly back-off message. 401 is handled globally
+    // by the api interceptor (session-expired redirect).
+    const fetchStats = async (silent = false) => {
+      const seq = ++requestSeq.current;
+      if (!silent) setLoading(true);
       try {
         const response = await api.get(`/venue/check-ins/stats`, {
           params: { event_id: eventId },
         });
+        if (requestSeq.current !== seq) return;
         setStats(response.data?.data || response.data);
+        hasStatsRef.current = true;
         setError('');
       } catch (err) {
-        setError(err?.response?.data?.message || 'Failed to load statistics.');
+        if (requestSeq.current !== seq) return;
+        if (!hasStatsRef.current || !silent) {
+          setError(err?.response?.status === 429
+            ? 'Too many requests — stats will refresh automatically in a few seconds.'
+            : err?.response?.data?.message || 'Failed to load statistics.');
+        }
       } finally {
-        setLoading(false);
+        if (requestSeq.current === seq && !silent) setLoading(false);
       }
     };
-
+    hasStatsRef.current = false;
     fetchStats();
-  }, [user, eventId, venue.notFound]);
+    const timer = setInterval(() => fetchStats(true), 5000);
+    return () => { clearInterval(timer); requestSeq.current += 1; };
+  }, [isAuthed, eventId, venue.notFound]); // stable deps: user object identity must not restart polling
 
   const handleEventChange = (newEventId) => {
     if (newEventId) {
@@ -104,7 +120,7 @@ const CheckInStatsPage = () => {
 
         {!venue.notFound && !loading && !error && (
           <>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-5">
               <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm">
                 <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">
                   Total Tickets
@@ -122,8 +138,14 @@ const CheckInStatsPage = () => {
                   Remaining
                 </span>
                 <span className="text-3xl font-black block mt-1 text-amber-600">
-                  {stats?.total ? stats.total - (stats?.checked_in ?? 0) : 0}
+                  {stats?.totalRemaining ?? (stats?.total ? stats.total - (stats?.checked_in ?? 0) : 0)}
                 </span>
+              </div>
+              <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm">
+                <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">
+                  Void
+                </span>
+                <span className="text-3xl font-black block mt-1 text-rose-600">{stats?.totalVoid ?? stats?.void ?? 0}</span>
               </div>
             </div>
 

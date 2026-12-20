@@ -21,7 +21,8 @@ class PrdSteps6975SchemaTest extends TestCase
             'tickets' => ['qr_code_data', 'qr_code_secret', 'qr_code_generated_at', 'qr_code_expires_at', 'checked_in_at', 'checked_in_by', 'qr_code_scanned_count', 'last_qr_scan_at', 'ticket_id', 'attendee_name', 'attendee_email', 'tier', 'status'],
             'fraud_events' => ['ticket_id', 'event_id', 'fraud_type', 'detected_at', 'first_check_in_at', 'first_check_in_by', 'second_check_in_at', 'second_check_in_by', 'risk_level', 'notes'],
             'audit_logs' => ['user_id', 'action', 'metadata', 'created_at'],
-            'ticket_inventory' => ['event_id', 'total_available', 'total_checked_in', 'total_void', 'last_updated_at'],
+            // total_available is a computed accessor, not a column (asserted below).
+            'ticket_inventory' => ['event_id', 'total_allocated', 'total_sold', 'total_checked_in', 'total_void', 'last_updated_at'],
             'analytics_events_metrics' => ['event_id', 'total_tickets_sold', 'total_checked_in', 'check_in_rate', 'last_updated_at'],
             'email_templates' => ['name', 'type', 'subject', 'html_body', 'mjml_body', 'variables', 'is_active'],
             'delivery_preferences' => ['event_cancellations', 'refund_confirmations', 'promotional_offers', 'push_notifications_enabled', 'push_order_confirmation', 'push_event_reminder', 'push_checkin_alert', 'push_promotional_offers'],
@@ -34,6 +35,11 @@ class PrdSteps6975SchemaTest extends TestCase
             'payouts' => ['organizer_id', 'settlement_period_start_date', 'settlement_period_end_date', 'gross_revenue', 'refunds_deducted', 'net_revenue', 'payout_amount', 'status', 'approved_by', 'retry_count', 'next_retry_at'],
             'payout_calculations' => ['payout_id', 'organizer_id', 'calculation_details', 'calculated_at'],
         ];
+        $inventory = new \App\Features\Inventory\Models\TicketInventory([
+            'total_allocated' => 100, 'total_sold' => 30,
+        ]);
+        $this->assertSame(70, $inventory->total_available);
+
         foreach ($expected as $table => $columns) {
             $this->assertTrue(Schema::hasTable($table), "missing table {$table}");
             foreach ($columns as $column) {

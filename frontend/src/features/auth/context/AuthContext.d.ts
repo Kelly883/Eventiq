@@ -16,6 +16,7 @@ export interface AuthContextValue {
   sessionExpired: boolean;
   organizerId: number | string | null;
   checkAdminAccess: () => boolean;
+  hasRole: (role: string) => boolean;
   login: (
     email: string,
     password: string,

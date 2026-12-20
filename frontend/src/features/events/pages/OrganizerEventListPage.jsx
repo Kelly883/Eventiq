@@ -4,6 +4,7 @@ import Skeleton from '../../../components/Skeleton';
 import EmptyState from '../../../components/EmptyState';
 import { api, showToast } from '../../../lib/api';
 import { eventStatusLabel } from '../utils/eventFormErrors';
+import { useEventList } from '../hooks/useEventList';
 
 const PER_PAGE = 15;
 const TABS = [
@@ -20,15 +21,10 @@ const TABS = [
  */
 const OrganizerEventListPage = () => {
   const navigate = useNavigate();
-  const [events, setEvents] = useState([]);
   const [statusFilter, setStatusFilter] = useState('upcoming');
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
-  const [meta, setMeta] = useState({ current_page: 1, last_page: 1, total: 0 });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [reloadKey, setReloadKey] = useState(0);
 
   // Debounce search; a new search always returns to page 1.
   useEffect(() => {
@@ -39,40 +35,30 @@ const OrganizerEventListPage = () => {
     return () => clearTimeout(t);
   }, [searchInput]);
 
-  useEffect(() => {
-    let cancelled = false;
-    async function fetchEvents() {
-      setLoading(true);
-      setError(null);
-      try {
-        const res = await api.get('/organizer/events', {
-          params: {
-            status: statusFilter,
-            page,
-            per_page: PER_PAGE,
-            ...(search ? { search } : {}),
-          },
-        });
-        if (cancelled) return;
-        setEvents(res.data.data || []);
-        setMeta({
-          current_page: res.data.meta?.current_page ?? page,
-          last_page: res.data.meta?.last_page ?? 1,
-          total: res.data.meta?.total ?? (res.data.data || []).length,
-        });
-      } catch (err) {
-        if (cancelled) return;
-        // Never render a failed load as an empty list — that reads as
-        // "your events are gone".
-        setEvents([]);
-        setError(err?.response?.data?.message || 'Failed to load your events. Please try again.');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-    fetchEvents();
-    return () => { cancelled = true; };
-  }, [statusFilter, search, page, reloadKey]);
+  // Step 221: list state (cache per tab/search/page, loading vs
+  // refetching, error distinct from empty) lives in useEventList.
+  const {
+    events,
+    meta: rawMeta,
+    loading,
+    error: listError,
+    refetch,
+  } = useEventList({
+    status: statusFilter,
+    page,
+    per_page: PER_PAGE,
+    ...(search ? { search } : {}),
+  });
+  const meta = {
+    current_page: rawMeta?.currentPage ?? page,
+    last_page: rawMeta?.lastPage ?? 1,
+    total: rawMeta?.total ?? events.length,
+  };
+  // Never render a failed load as an empty list — that reads as
+  // "your events are gone".
+  const error = listError
+    ? listError?.response?.data?.message || 'Failed to load your events. Please try again.'
+    : null;
 
   const handleCreate = useCallback(() => navigate('/organizer/events/create'), [navigate]);
 
@@ -89,7 +75,7 @@ const OrganizerEventListPage = () => {
       // Refetch so pagination/total stay truthful; step back a page if
       // this was the last item on a page beyond the first.
       if (events.length === 1 && page > 1) setPage(page - 1);
-      else setReloadKey((k) => k + 1);
+      else refetch();
     } catch (err) {
       showToast('Delete failed', err?.response?.data?.message || 'Could not delete event.', 'error');
     }
@@ -149,7 +135,7 @@ const OrganizerEventListPage = () => {
               <p className="text-sm font-medium text-[#CC3838]">{error}</p>
               <button
                 type="button"
-                onClick={() => setReloadKey((k) => k + 1)}
+                onClick={() => refetch()}
                 className="mt-4 inline-flex px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]"
               >
                 Retry

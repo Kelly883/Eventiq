@@ -18,6 +18,10 @@ export interface AuditLogUiFilters {
   classifications?: string;
   page: number;
   perPage: number;
+  sortBy?: string;
+  sortOrder?: string;
+  // Only createdAt/action/status are server-sortable (AuditLogIndexRequest
+  // 422s anything else); other columns sort client-side in the table.
 }
 const splitMulti = (v?: string) => (v ? v.split(',').filter(Boolean) : []);
 
@@ -31,6 +35,10 @@ const toQueryParams = (filters: AuditLogUiFilters) => ({
   ...(filters.start && { from: filters.start }),
   ...(filters.end && { to: filters.end }),
   ...(filters.query && { search: filters.query }),
+  ...(['createdAt', 'action', 'status'].includes(filters.sortBy ?? '')
+    ? { sortBy: filters.sortBy as 'createdAt' | 'action' | 'status' } : {}),
+  ...(['asc', 'desc'].includes(filters.sortOrder ?? '')
+    ? { sortOrder: filters.sortOrder as 'asc' | 'desc' } : {}),
 });
 
 const CSV_COLUMNS = [
@@ -66,9 +74,23 @@ export const useAuditLogs = (filters: AuditLogUiFilters) => {
     lastPage: 1,
   });
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [selectedLogId, setSelectedLogId] = useState<string | null>(null);
+  const [selectedLog, setSelectedLog] = useState<AuditLog | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const hasDataRef = useRef(false);
   const requestSeq = useRef(0);
-  const filtersKey = JSON.stringify(filters);
+  // Search debounce (PRD 239): typing updates the URL/filter instantly,
+  // but the API only fires 300ms after the last keystroke. Other filter
+  // changes apply immediately (they ride the same effective filters).
+  const [debouncedQuery, setDebouncedQuery] = useState(filters.query);
+  useEffect(() => {
+    if (filters.query === debouncedQuery) return undefined;
+    const timer = setTimeout(() => setDebouncedQuery(filters.query), 300);
+    return () => clearTimeout(timer);
+  }, [filters.query, debouncedQuery]);
+  const effectiveFilters = { ...filters, query: debouncedQuery };
+  const filtersKey = JSON.stringify(effectiveFilters);
 
   const fetchLogs = useCallback(async () => {
     const seq = ++requestSeq.current;
@@ -101,6 +123,42 @@ export const useAuditLogs = (filters: AuditLogUiFilters) => {
   useEffect(() => {
     void fetchLogs();
   }, [fetchLogs]);
+
+  // PRD 212: poll for new events every 30s. Only on page 1 (newest
+  // first) so a paginated investigation is not shifted under the
+  // admin; selection is id-based and survives the refresh.
+  useEffect(() => {
+    if (filters.page !== 1) return undefined;
+    const id = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void fetchLogs();
+    }, 30000);
+    return () => clearInterval(id);
+  }, [fetchLogs, filters.page]);
+
+  // Expanded-row detail: GET /admin/compliance/audit-logs/{id}/details.
+  // The list row stays visible while loading / on failure.
+  useEffect(() => {
+    if (!selectedLogId) {
+      setSelectedLog(null);
+      setDetailError(null);
+      return undefined;
+    }
+    let cancelled = false;
+    setDetailLoading(true);
+    setDetailError(null);
+    complianceService
+      .getAuditLog(selectedLogId)
+      .then((detail) => { if (!cancelled) setSelectedLog(detail); })
+      .catch((e: any) => {
+        if (!cancelled) {
+          setSelectedLog(null);
+          setDetailError(e?.response?.data?.message ?? e?.message ?? 'Failed to load log details');
+        }
+      })
+      .finally(() => { if (!cancelled) setDetailLoading(false); });
+    return () => { cancelled = true; };
+  }, [selectedLogId]);
 
   /** Download CSV for the current filters (all matching rows). */
   const exportCsv = useCallback(async (format: 'csv' | 'json' = 'csv'): Promise<{ source: string; rows: number | null; truncated: boolean }> => {
@@ -175,6 +233,11 @@ export const useAuditLogs = (filters: AuditLogUiFilters) => {
     pagination,
     selectedIds,
     setSelectedIds,
+    selectedLogId,
+    setSelectedLogId,
+    selectedLog,
+    detailLoading,
+    detailError,
     bulkAction,
     bulkTag,
     clearSelection: () => setSelectedIds([]),

@@ -3,7 +3,7 @@ import { showToast } from '../../../lib/api';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { LoadingSpinner } from '../../common';
 import { useRefunds } from '../hooks/useRefunds';
-import { getAdminRefund, refundApiError, validateAdminRefundFilters } from '../services/refundService';
+import { exportAdminRefundsCsv, getAdminRefund, refundApiError, validateAdminRefundFilters } from '../services/refundService';
 import { formatRefundReason } from '../utils/statusFormatter';
 import RefundStatusBadge from '../components/RefundStatusBadge';
 import RefundFilterBar from '../components/RefundFilterBar';
@@ -36,8 +36,12 @@ const AdminRefundDashboardPage = () => {
   const [pendingAction, setPendingAction] = useState(null); // {kind, refund}
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState('');
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkResult, setBulkResult] = useState('');
+  const [exporting, setExporting] = useState(false);
 
-  const { refunds, meta, loading, isRefetching, error, actingId, refetch, approve, reject, retry } = useRefunds({
+  const { refunds, meta, summary, loading, isRefetching, error, actingId, refetch, approve, reject, retry } = useRefunds({
     status: filters.status,
     eventId: filters.eventId,
     search: filters.search,
@@ -67,15 +71,60 @@ const AdminRefundDashboardPage = () => {
 
   // Metrics describe the current page only — the list endpoint returns
   // no platform-wide aggregates, so don't present these as totals.
+  // Server summary = whole filtered set; page-derived fallback only
+  // until it loads, labelled as such (never fake totals).
   const metrics = useMemo(() => {
     const pending = refunds.filter((r) => r.status === 'pending');
     return {
-      pending: pending.length,
-      pendingAmount: pending.reduce((sum, r) => sum + (Number(r.refundAmount) || 0), 0),
+      scope: summary ? '' : ' (this page)',
+      pending: summary?.pending_count ?? pending.length,
+      pendingAmount: summary ? Number(summary.pending_amount) || 0
+        : pending.reduce((sum, r) => sum + (Number(r.refundAmount) || 0), 0),
       currency: refunds[0]?.currency ?? 'NGN',
-      failed: refunds.filter((r) => r.status === 'failed').length,
+      failed: summary?.failed_count ?? refunds.filter((r) => r.status === 'failed').length,
+      approvalRate: summary?.approval_rate ?? null,
+      avgDays: summary?.avg_processing_days ?? null,
+      byMethod: summary?.by_method ?? null,
     };
-  }, [refunds]);
+  }, [refunds, summary]);
+
+  const toggleSelect = (refund) => setSelectedIds((prev) => {
+    const next = new Set(prev);
+    if (next.has(refund.refundRequestId)) next.delete(refund.refundRequestId);
+    else next.add(refund.refundRequestId);
+    return next;
+  });
+
+  // Bulk = sequential per-item calls to the existing endpoints, so
+  // maker-checker/idempotency apply to every refund individually and
+  // partial failures are reported, not hidden.
+  const runBulk = async (kind) => {
+    const targets = refunds.filter((r) => selectedIds.has(r.refundRequestId) && r.status === 'pending');
+    if (!targets.length || bulkBusy) return;
+    if (!window.confirm(`${kind === 'approve' ? 'Approve' : 'Reject'} ${targets.length} refund(s)? Each is processed individually; money movement cannot be undone.`)) return;
+    setBulkBusy(true); setBulkResult(''); setActionError('');
+    let ok = 0; const failures = [];
+    for (const refund of targets) {
+      try {
+        if (kind === 'approve') await approve(refund.refundRequestId, { adminNotes });
+        else await reject(refund.refundRequestId, { adminNotes });
+        ok += 1;
+      } catch (err) {
+        failures.push(`${refund.referenceNumber || refund.refundRequestId}: ${refundApiError(err, 'failed')}`);
+      }
+    }
+    setBulkResult(`Bulk ${kind}: ${ok} succeeded, ${failures.length} failed${failures.length ? ` — ${failures.join('; ')}` : ''}.`);
+    setSelectedIds(new Set());
+    setBulkBusy(false);
+  };
+
+  const handleExport = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try { await exportAdminRefundsCsv(filters); }
+    catch (err) { showToast('Export failed', refundApiError(err, 'Export failed.'), 'error'); }
+    finally { setExporting(false); }
+  };
 
   const confirmAction = async (reason) => {
     if (!pendingAction) return;
@@ -148,10 +197,12 @@ const AdminRefundDashboardPage = () => {
         </p>
       </header>
 
-      <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
-        <AdminMetricCard name="Pending (this page)" value={metrics.pending} trend={metrics.pending ? 'up' : 'neutral'} />
-        <AdminMetricCard name="Pending amount (this page)" value={`${metrics.currency} ${metrics.pendingAmount.toLocaleString()}`} />
-        <AdminMetricCard name="Failed (this page)" value={metrics.failed} trend={metrics.failed ? 'down' : 'neutral'} />
+      <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6">
+        <AdminMetricCard name={`Pending${metrics.scope}`} value={metrics.pending} trend={metrics.pending ? 'up' : 'neutral'} />
+        <AdminMetricCard name={`Pending amount${metrics.scope}`} value={`${metrics.currency} ${metrics.pendingAmount.toLocaleString()}`} />
+        <AdminMetricCard name="Approval rate" value={metrics.approvalRate != null ? `${metrics.approvalRate}%` : '—'} />
+        <AdminMetricCard name="Avg processing (days)" value={metrics.avgDays != null ? metrics.avgDays : '—'} />
+        <AdminMetricCard name={`Failed${metrics.scope}`} value={metrics.failed} trend={metrics.failed ? 'down' : 'neutral'} />
         <AdminMetricCard name="Total matching" value={meta?.total ?? refunds.length} />
       </div>
 
@@ -196,8 +247,35 @@ const AdminRefundDashboardPage = () => {
               Couldn't refresh refunds ({error}). Showing the last loaded page.
             </div>
           )}
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <button type="button" onClick={handleExport} disabled={exporting}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+              {exporting ? 'Exporting…' : 'Export as CSV'}
+            </button>
+            <span className="text-xs text-slate-500">{selectedIds.size} selected (pending only)</span>
+            <button type="button" disabled={!selectedIds.size || bulkBusy} onClick={() => runBulk('approve')}
+              className="rounded-lg bg-green-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-green-700 disabled:opacity-50">
+              {bulkBusy ? 'Working…' : 'Bulk approve'}
+            </button>
+            <button type="button" disabled={!selectedIds.size || bulkBusy} onClick={() => runBulk('reject')}
+              className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50">
+              Bulk reject
+            </button>
+            {metrics.byMethod && Object.keys(metrics.byMethod).length > 0 && (
+              <span className="text-xs text-slate-500" aria-label="Refund method breakdown">
+                Methods: {Object.entries(metrics.byMethod).map(([m, c]) => {
+                  const total = Object.values(metrics.byMethod).reduce((a, b) => a + b, 0);
+                  return `${formatRefundReason(m)} ${total ? Math.round((c / total) * 100) : 0}% (${c})`;
+                }).join(' · ')}
+              </span>
+            )}
+          </div>
+          {bulkResult && <p role="status" className="mb-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">{bulkResult}</p>}
+          {actionError && <p role="alert" className="mb-4 text-sm text-red-600">{actionError}</p>}
           <AdminRefundTable
             refunds={refunds}
+            selectedIds={selectedIds}
+            onToggleSelect={toggleSelect}
             actingId={actingId}
             onView={viewRefund}
             onApprove={(r) => { setActionError(''); setPendingAction({ kind: 'approve', refund: r }); }}

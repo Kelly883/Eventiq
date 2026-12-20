@@ -245,7 +245,6 @@ export const handlers = [
     return json({
       data: {
         orderId: order?.id ?? null,
-        clientSecret: 'mock_client_secret',
         amount: Number(order?.totalPrice ?? '0'),
       },
     })

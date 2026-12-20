@@ -19,6 +19,7 @@ const InventoryAuditLog = ({ eventId, tiers = [], filters: filtersProp, onFilter
   const [filters, setFilters] = useState(filtersProp ?? { tierFilter: '', adjustmentType: '' });
 
   const load = useCallback(async () => {
+    void refreshKey; // reload trigger from parent after an adjustment
     setLoading(true); setError(null);
     try {
       const params = { page, limit: LIMIT };

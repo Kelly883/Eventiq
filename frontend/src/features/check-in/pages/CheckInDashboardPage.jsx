@@ -107,7 +107,7 @@ const CheckInDashboardPage = () => {
     const timer = setInterval(() => {
       setNowTick(Date.now());
       fetchEventDetails(true);
-    }, 30000);
+    }, 5000); // PRD 206: silent 5s stats refresh (no skeleton/flicker)
     return () => clearInterval(timer);
   }, [eventId, fetchEventDetails]);
 

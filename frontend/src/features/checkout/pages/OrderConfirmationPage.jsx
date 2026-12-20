@@ -48,7 +48,7 @@ const OrderConfirmationPage = () => {
         status === 404
           ? 'Order not found'
           : status === 403
-            ? 'Permission denied'
+            ? 'You do not have permission to view this order'
             : status === 401
               ? 'Your session expired. Sign in to view this order.'
               : 'Failed to load order',
@@ -113,6 +113,12 @@ const OrderConfirmationPage = () => {
               {checking ? 'Checking…' : 'Check again'}
             </button>
             <Link
+              to="/dashboard"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+            >
+              Back to dashboard
+            </Link>
+            <Link
               to="/my-tickets"
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
             >
@@ -141,6 +147,7 @@ const OrderConfirmationPage = () => {
           items={order.items}
           tickets={order.tickets}
           ticketCount={order.ticketCount}
+          paymentMethod={order.paymentGateway}
           onContinueShopping={handleContinueShopping}
           onViewTickets={handleViewTickets}
           onCheckStatus={handleCheckStatus}

@@ -43,7 +43,7 @@ export const complianceService = {
 
   getAuditLog: async (logId: string): Promise<AuditLog> => {
     const response = await api.get<{ data: AuditLog }>(
-      `/admin/compliance/audit-logs/${logId}`,
+      `/admin/compliance/audit-logs/${encodeURIComponent(logId)}/details`,
     );
     return normalizeAuditLog(response.data.data);
   },

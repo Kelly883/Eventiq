@@ -58,26 +58,38 @@ export const useUserManagement = (filters: AdminListFilters = {}) => {
     void fetchUsers();
   }, [fetchUsers]);
 
+  // Selected-user detail + audit trail. target_id is filtered
+  // server-side (AdminAuditLogController supports it) — filtering the
+  // first 20 user-target logs client-side hid older entries for the
+  // selected user. Detail fetch merges fresh fields over the list row;
+  // a failure keeps the row data (never blanks the panel).
+  const selectedUserId = selectedUser?.id;
   useEffect(() => {
-    if (!selectedUser) {
+    if (!selectedUserId) {
       setAuditLogs([]);
-      return;
+      return undefined;
     }
     let cancelled = false;
     adminApi
-      .listAuditLogs({ targetType: 'user', perPage: 20 })
+      .listAuditLogs({ targetType: 'user', target_id: selectedUserId, perPage: 20 })
       .then((response) => {
-        if (!cancelled) {
-          setAuditLogs((response.data ?? []).filter((log) => log.targetId === selectedUser.id));
-        }
+        if (!cancelled) setAuditLogs(response.data ?? []);
       })
       .catch(() => {
         if (!cancelled) setAuditLogs([]);
       });
+    adminApi
+      .getUser(selectedUserId)
+      .then((detail) => {
+        if (!cancelled && detail) {
+          setSelectedUser((prev) => (prev?.id === selectedUserId ? { ...prev, ...detail } : prev));
+        }
+      })
+      .catch(() => { /* list row remains authoritative enough to show */ });
     return () => {
       cancelled = true;
     };
-  }, [selectedUser]);
+  }, [selectedUserId]);
 
   const runAction = useCallback(async (action: () => Promise<AdminUser>) => {
     setActionError(null);

@@ -10,12 +10,14 @@ export interface DashboardPreferencesState {
   events: unknown[];
   filters: DashboardFilters;
   isActivityFeedVisible: boolean;
+  autoRefreshEnabled: boolean;
   setExpandedEventId: (eventId: string | number | null) => void;
   setEvents: (events: unknown[]) => void;
   setFilters: (filters: Partial<DashboardFilters>) => void;
   toggleActivityFeed: () => void;
   setActivityFeedVisible: (visible: boolean) => void;
-  fetchEvents: () => Promise<void>;
+  setAutoRefreshEnabled: (enabled: boolean) => void;
+  toggleAutoRefresh: () => void;
 }
 
 export declare const useDashboardPreferences: {

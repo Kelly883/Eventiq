@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { OfflineEvent, OfflineSyncState, OfflineTicket, OfflineTier } from '../types';
 import { syncOfflineTickets } from '../services/offlineSyncClient';
 import { offlineTicketStore } from '../services/offlineTicketStore';
+import { getDeviceSecret } from '../services/deviceToken';
 
 const initialState: OfflineSyncState = {
   tickets: [],
@@ -48,8 +49,12 @@ export function useOfflineSync() {
     }));
   }, []);
 
+  const autoSyncTriedRef = useRef(false);
+  const [cacheLoaded, setCacheLoaded] = useState(false);
   useEffect(() => {
-    void loadCached().catch(() => undefined);
+    void loadCached()
+      .catch(() => undefined)
+      .finally(() => setCacheLoaded(true));
   }, [loadCached]);
 
   const sync = useCallback((): Promise<void> => {
@@ -110,7 +115,9 @@ export function useOfflineSync() {
         syncError:
           reason?.reason === 'offline_disabled'
             ? 'Offline sync is disabled for this device.'
-            : (reason?.message ?? (error instanceof Error ? error.message : 'Sync failed')),
+            : ((error as { name?: string })?.name === 'QuotaExceededError'
+              ? 'This device is out of storage for offline tickets. Clear cached tickets below, free up space, then sync again.'
+              : (reason?.message ?? (error instanceof Error ? error.message : 'Sync failed'))),
       }));
     } finally {
       clearTimeout(abortTimer);
@@ -123,5 +130,21 @@ export function useOfflineSync() {
     return run;
   }, []);
 
-  return { ...state, sync, loadCached };
+  // PRD 240: cache-first on open; if the cache is stale (>24h default),
+  // the device has offline enabled, and we are online, refresh once.
+  useEffect(() => {
+    if (!cacheLoaded || autoSyncTriedRef.current || !state.isStale || state.isSyncing) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (!getDeviceSecret()) return;
+    autoSyncTriedRef.current = true;
+    void sync();
+  }, [cacheLoaded, state.isStale, state.isSyncing, sync]);
+
+  /** Clear cached tickets/events/tiers + sync metadata on this device. */
+  const clearCached = useCallback(async () => {
+    await offlineTicketStore.clearAllStores();
+    setState({ ...initialState });
+  }, []);
+
+  return { ...state, sync, loadCached, clearCached };
 }

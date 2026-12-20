@@ -26,7 +26,7 @@ const metadataSummary = (l) => {
   const meta = l.metadata && typeof l.metadata === 'object' ? Object.keys(l.metadata).filter((k) => l.metadata[k] != null) : [];
   return meta.length ? meta.slice(0, 3).join(', ') : '—';
 };
-const AuditLogsTable = ({ loading, logs = [], selectedIds, setSelectedIds, onRowClick, onSort }) => {
+const AuditLogsTable = ({ loading, logs = [], selectedIds, setSelectedIds, onRowClick, onSort, onExpand, detailLog = null, detailLoading = false, detailError = null }) => {
   const [sort, setSort] = useState({ key: null, dir: 1 });
   const [expanded, setExpanded] = useState(null);
   const rows = useMemo(() => {
@@ -42,12 +42,12 @@ const AuditLogsTable = ({ loading, logs = [], selectedIds, setSelectedIds, onRow
   const isChecked = (id) => (selectedIds || []).includes(id);
   return (
     <div className="overflow-x-auto">
-    <table className="w-full text-sm">
+    <table className="w-full min-w-[760px] text-sm" aria-label="Audit logs">
       <thead><tr className="border-b text-left text-gray-500">
-        <th className="px-2 py-3"><span className="sr-only">Select</span></th>
-        <th className="px-2 py-3"><span className="sr-only">Expand</span></th>
+        <th scope="col" className="px-2 py-3"><span className="sr-only">Select</span></th>
+        <th scope="col" className="px-2 py-3"><span className="sr-only">Expand</span></th>
         {COLUMNS.map((c) => (
-          <th key={c.key} aria-sort={sort.key === c.key ? (sort.dir === 1 ? 'ascending' : 'descending') : undefined} className="px-2 py-3">
+          <th scope="col" key={c.key} aria-sort={sort.key === c.key ? (sort.dir === 1 ? 'ascending' : 'descending') : undefined} className="px-2 py-3">
             <button type="button" aria-label={`Sort by ${c.label}`} className="hover:text-gray-900"
               onClick={() => { const next = { key: c.key, dir: sort.key === c.key ? -sort.dir : 1 }; setSort(next); onSort?.(next.key, next.dir === 1 ? 'asc' : 'desc'); }}>
               {c.label}{sort.key === c.key ? (sort.dir === 1 ? ' ↑' : ' ↓') : ''}</button>
@@ -62,7 +62,7 @@ const AuditLogsTable = ({ loading, logs = [], selectedIds, setSelectedIds, onRow
             <tr className="border-b hover:bg-gray-50" onClick={() => onRowClick?.(l)}>
               <td className="px-2 py-2">
                 <label className="sr-only" htmlFor={`audit-select-${l.id}`}>Select log {l.id}</label>
-                <input id={`audit-select-${l.id}`} type="checkbox" checked={isChecked(l.id)} className="h-4 w-4 accent-indigo-600"
+                <input id={`audit-select-${l.id}`} type="checkbox" checked={isChecked(l.id)} className="h-5 w-5 accent-indigo-600"
                   onClick={(e) => e.stopPropagation()}
                   onChange={(e) => {
                     const next = new Set(selectedIds || []);
@@ -72,7 +72,7 @@ const AuditLogsTable = ({ loading, logs = [], selectedIds, setSelectedIds, onRow
               </td>
               <td className="px-2 py-2">
                 <button type="button" aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} log ${l.id}`}
-                  onClick={(e) => { e.stopPropagation(); setExpanded(open ? null : l.id); }}
+                  onClick={(e) => { e.stopPropagation(); const next = open ? null : l.id; setExpanded(next); onExpand?.(next); }}
                   className="min-h-[44px] min-w-[44px] rounded bg-slate-100 px-2 text-xs sm:min-h-0 sm:min-w-0">{open ? '−' : '+'}</button>
               </td>
               <td className="whitespace-nowrap px-2 py-2 text-gray-500">{l.createdAt ? new Date(l.createdAt).toLocaleString() : '—'}</td>
@@ -85,11 +85,13 @@ const AuditLogsTable = ({ loading, logs = [], selectedIds, setSelectedIds, onRow
             </tr>
             {open && (
               <tr className="border-b bg-slate-50"><td colSpan={9} className="px-4 py-3">
+                {detailLoading && <p className="mb-2 text-sm text-gray-500" role="status">Loading full details…</p>}
+                {detailError && <p className="mb-2 text-sm text-red-700" role="alert">{detailError} Showing list data.</p>}
                 <dl className="grid grid-cols-2 gap-3 text-sm md:grid-cols-3">
-                  <div><dt className="font-medium text-gray-600">Classification</dt><dd>{l.complianceClassification ?? '—'}</dd></div>
-                  <div><dt className="font-medium text-gray-600">Target name</dt><dd>{l.targetName ?? '—'}</dd></div>
-                  <div><dt className="font-medium text-gray-600">IP address</dt><dd>{l.ipAddress ?? '—'}</dd></div>
-                  <div><dt className="font-medium text-gray-600">Source</dt><dd>{l.source ?? '—'}</dd></div>
+                  <div><dt className="font-medium text-gray-600">Classification</dt><dd>{(detailLog?.id === l.id ? detailLog.complianceClassification : null) ?? l.complianceClassification ?? '—'}</dd></div>
+                  <div><dt className="font-medium text-gray-600">Target name</dt><dd>{(detailLog?.id === l.id ? detailLog.targetName : null) ?? l.targetName ?? '—'}</dd></div>
+                  <div><dt className="font-medium text-gray-600">IP address</dt><dd>{(detailLog?.id === l.id ? detailLog.ipAddress : null) ?? l.ipAddress ?? '—'}</dd></div>
+                  <div><dt className="font-medium text-gray-600">Source</dt><dd>{(detailLog?.id === l.id ? detailLog.source : null) ?? l.source ?? '—'}</dd></div>
                   <div><dt className="font-medium text-gray-600">Retention</dt><dd>{l.retentionDate ? new Date(l.retentionDate).toLocaleDateString() : '—'}</dd></div>
                   {l.errorMessage && <div className="col-span-2"><dt className="font-medium text-gray-600">Error</dt><dd className="text-red-700">{l.errorMessage}</dd></div>}
                   {l.description && <div className="col-span-2 md:col-span-3"><dt className="font-medium text-gray-600">Description</dt><dd>{l.description}</dd></div>}

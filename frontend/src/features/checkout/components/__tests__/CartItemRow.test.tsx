@@ -180,3 +180,11 @@ describe('CartItemRow', () => {
     expect(screen.getByRole('button', { name: /Remove General Admission from cart/i })).toBeInTheDocument();
   });
 });
+describe('CartItemRow loading spinner (PRD 201)', () => {
+  it('shows a per-line spinner and disables controls while updating', () => {
+    render(<CartItemRow item={mockItem} quantity={2} isLoading onQuantityChange={mockOnQuantityChange} onRemove={mockOnRemove} />);
+    expect(screen.getByRole('status', { name: /Updating General Admission quantity/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Increase/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Remove/ })).toBeDisabled();
+  });
+});

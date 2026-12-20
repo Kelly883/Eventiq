@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { inventoryService, inventoryErrorMessage } from '../services/inventoryService';
+import { inventoryErrorMessage } from '../services/inventoryService';
+import { useAdjustInventory } from '../hooks/useAdjustInventory';
 import AdjustInventoryForm from '../components/AdjustInventoryForm';
 
 /**
@@ -11,15 +12,14 @@ const AdjustInventoryModal = ({ eventId, tiers = [], initialTargetId = null, eve
   const [serverErrors, setServerErrors] = useState({});
   const [submitError, setSubmitError] = useState(null);
   const [saving, setSaving] = useState(false);
+  const { adjust } = useAdjustInventory(eventId);
 
   const handleSubmit = async ({ tierIdOrWindowId, newQuantity, reason }) => {
     setSaving(true);
     setServerErrors({});
     setSubmitError(null);
     try {
-      const result = await inventoryService.adjustInventory(eventId, {
-        tierIdOrWindowId, newQuantity, reason,
-      });
+      const result = await adjust({ tierIdOrWindowId, newQuantity, reason });
       onAdjusted?.(result);
       onClose?.();
     } catch (err) {

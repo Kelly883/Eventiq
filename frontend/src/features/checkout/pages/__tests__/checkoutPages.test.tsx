@@ -204,7 +204,9 @@ describe('CartPage', () => {
     expect(await screen.findByText(/Checkout is one event at a time/)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Lagos Live' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Abuja Fest' })).toBeInTheDocument();
-    expect(screen.getByText(/Total: 4 ticket/)).toHaveTextContent('20,000');
+    expect(screen.getByText(/Subtotal \(4 tickets\)/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Order summary')).toHaveTextContent('Fees');
+    expect(screen.getByLabelText('Order summary')).toHaveTextContent('20,000');
     expect(screen.getByRole('button', { name: /Proceed to Checkout/i })).toBeDisabled();
   });
 });

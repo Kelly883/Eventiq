@@ -42,6 +42,9 @@ const SearchBar = ({ onSearch, value, onQueryChange, placeholder, label, id }: S
   useEffect(() => {
     const trimmed = query.trim();
     if (trimmed.length < 2) {
+      // Invalidate any in-flight >=2-char request so its late response
+      // cannot repopulate suggestions after the query was cleared.
+      seqRef.current += 1;
       setSuggestions([]);
       setOpen(false);
       setLoading(false);
@@ -68,7 +71,10 @@ const SearchBar = ({ onSearch, value, onQueryChange, placeholder, label, id }: S
         if (seq === seqRef.current) setLoading(false);
       }
     }, DEBOUNCE_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      seqRef.current += 1;
+    };
   }, [query]);
 
   const setQuery = (next: string) => {

@@ -2,7 +2,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { QRCodeDisplay } from '../../delivery/components/QRCodeDisplay';
 import { DeliveryMethodCard } from '../../delivery/components/DeliveryMethodCard';
 import { DeliveryTimeline } from '../../delivery/components/DeliveryTimeline';
-import { useParams } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
+import { downloadTicketPdf } from '../../checkout/services/ticketDeliveryService';
 import { api } from '../../../lib/api';
 import { normalizeTicket, formatEventDate } from '../../checkout/utils/checkoutFlow';
 
@@ -34,6 +35,9 @@ const TicketStatusPage = () => {
   // Raw backend payload; display fields come from normalizeTicket so the
   // QR is qr_code_data only and fraud-held tickets expose no usable QR.
   const [rawTicket, setRawTicket] = useState(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [newRecipient, setNewRecipient] = useState('');
+  const [recipientChannel, setRecipientChannel] = useState('email');
 
   const showToast = useCallback((message, type = 'success') => {
     setToast({ message, type });
@@ -67,10 +71,15 @@ const TicketStatusPage = () => {
     } catch (err) {
       if (!silent) {
         setRawTicket(null);
+        const status = err?.response?.status;
         const message =
-          err?.response?.status === 404
-            ? `No ticket found for code "${lookup}".`
-            : 'Could not retrieve ticket. Please try again.';
+          status === 404
+            ? 'Ticket not found'
+            : status === 403
+              ? "Access Denied — you don't own this ticket"
+              : status === 401
+                ? 'Session expired. Sign in to view this ticket.'
+                : 'Could not retrieve ticket. Please try again.';
         setError(message);
         showToast(message, 'error');
       }
@@ -117,6 +126,59 @@ const TicketStatusPage = () => {
   };
 
   const price = rawTicket?.price ?? rawTicket?.total_paid ?? rawTicket?.amount ?? null;
+  const deliveryEvents = Array.isArray(rawTicket?.events) ? rawTicket.events : [];
+  const failedEvent = deliveryEvents.find((e) => String(e.status).toLowerCase() === 'failed') || null;
+  const anySent = CHANNELS.some((c) => channelState(rawTicket, c.key)?.sent);
+  const deliveryBadge = failedEvent && !anySent
+    ? { label: 'Delivery failed', classes: 'bg-red-100 text-red-800 border-red-200' }
+    : anySent
+      ? { label: 'Delivered', classes: 'bg-green-100 text-green-800 border-green-200' }
+      : { label: 'Delivery pending', classes: 'bg-amber-100 text-amber-800 border-amber-200' };
+
+  const handleDownloadPdf = async () => {
+    if (!ticket || ticket.fraudHeld || pdfBusy) return;
+    setPdfBusy(true);
+    try {
+      await downloadTicketPdf({
+        ticket: {
+          id: ticket.code ?? ticket.id,
+          eventTitle: ticket.eventTitle || 'Event ticket',
+          eventDate: ticket.eventStart || '',
+          eventVenue: ticket.eventVenue || '',
+          status: ticket.status || 'valid',
+          orderId: rawTicket?.order_id ?? ticket.id,
+        },
+        event: null,
+        ticketTier: { name: ticket.tierName || 'Ticket' },
+        qrDataUrl: undefined,
+      });
+    } catch (err) {
+      showToast(err?.message || 'Failed to generate ticket PDF.', 'error');
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
+  // Change recipient: resend-delivery accepts an explicit recipient for
+  // the chosen channel; the backend validates ownership + recipient.
+  const handleResendToRecipient = async (e) => {
+    e.preventDefault();
+    if (!ticketRef || resendingChannel || !newRecipient.trim()) return;
+    setResendingChannel(recipientChannel);
+    try {
+      await api.post(`/tickets/${encodeURIComponent(ticketRef)}/resend-delivery`, {
+        channel: recipientChannel,
+        recipient: newRecipient.trim(),
+      });
+      showToast(`Ticket re-sent via ${recipientChannel.toUpperCase()} to ${newRecipient.trim()}.`);
+      setNewRecipient('');
+      await fetchTicket(ticketRef, { silent: true });
+    } catch (err) {
+      showToast(err?.response?.data?.message || 'Could not re-send to that recipient.', 'error');
+    } finally {
+      setResendingChannel(null);
+    }
+  };
 
   return (
     <div className="py-10 px-4 sm:px-6 lg:px-8 font-sans" id="ticket-status-container">
@@ -174,13 +236,24 @@ const TicketStatusPage = () => {
 
         {error && !loading && (
           <div className="mb-6 p-4 bg-red-50 text-red-700 rounded-xl border border-red-200 text-sm" role="alert">
-            {error}
+            <p>{error}</p>
+            <div className="mt-3 flex gap-3">
+              <button type="button" onClick={() => fetchTicket(searchCode)}
+                className="px-4 py-2 rounded-lg bg-white border border-red-300 font-medium hover:bg-red-100">
+                Retry
+              </button>
+              <Link to="/my-tickets" className="px-4 py-2 rounded-lg bg-white border border-slate-300 text-slate-700 font-medium hover:bg-slate-50">
+                Back to my tickets
+              </Link>
+            </div>
           </div>
         )}
 
         {loading && (
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-12 text-center" aria-busy="true">
-            <p className="text-sm text-slate-500">Loading ticket…</p>
+          <div className="space-y-4" aria-busy="true" aria-label="Loading ticket">
+            <div className="h-64 rounded-2xl bg-slate-200 animate-pulse" />
+            <div className="h-24 rounded-2xl bg-slate-100 animate-pulse" />
+            <div className="h-24 rounded-2xl bg-slate-100 animate-pulse" />
           </div>
         )}
 
@@ -195,6 +268,32 @@ const TicketStatusPage = () => {
         )}
 
         {ticket && !loading && (
+          <>
+          <div className="mb-6 flex flex-wrap items-center gap-3">
+            <span className={`inline-flex items-center rounded-full border px-3 py-1 text-sm font-semibold ${deliveryBadge.classes}`}>
+              {deliveryBadge.label}
+            </span>
+            <button type="button" onClick={handleDownloadPdf} disabled={pdfBusy || ticket.fraudHeld}
+              className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50">
+              {pdfBusy ? 'Generating…' : 'Download PDF'}
+            </button>
+          </div>
+          {failedEvent && (
+            <div className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4" role="alert">
+              <p className="font-semibold text-red-800">Delivery failed{failedEvent.channel ? ` via ${failedEvent.channel}` : ''}</p>
+              {failedEvent.error_message && <p className="mt-1 text-sm text-red-700">{failedEvent.error_message}</p>}
+              <ul className="mt-2 list-disc pl-5 text-sm text-red-700">
+                <li>Check your spam or junk folder for the ticket email.</li>
+                <li>Verify the email address or phone number on your account is correct.</li>
+                <li>Re-send the ticket below, or send it to a different recipient.</li>
+              </ul>
+              <button type="button" disabled={resendingChannel !== null}
+                onClick={() => triggerRedelivery(failedEvent.channel || 'email')}
+                className="mt-3 px-4 py-2 rounded-lg bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50">
+                {resendingChannel ? 'Resending…' : 'Resend Ticket'}
+              </button>
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-12 gap-8">
             <div className="md:col-span-7 flex flex-col" id="ticket-visual-section">
               <div className="bg-gradient-to-br from-indigo-900 to-slate-900 rounded-3xl text-white shadow-xl overflow-hidden relative flex-grow flex flex-col justify-between">
@@ -309,10 +408,34 @@ const TicketStatusPage = () => {
                   })}
                 </div>
                 <h3 className="text-lg font-bold text-slate-900 mt-6 mb-3">Delivery attempts</h3>
-                <DeliveryTimeline deliveryHistory={Array.isArray(rawTicket?.events) ? rawTicket.events : []} />
+                <DeliveryTimeline deliveryHistory={deliveryEvents} />
+                <form onSubmit={handleResendToRecipient} className="mt-6 border-t border-slate-100 pt-4">
+                  <h3 className="text-sm font-bold text-slate-900 mb-2">Send to a different recipient</h3>
+                  <div className="flex flex-col gap-2">
+                    <label className="text-xs font-medium text-slate-500" htmlFor="recipient-channel">Channel</label>
+                    <select id="recipient-channel" value={recipientChannel}
+                      onChange={(e) => setRecipientChannel(e.target.value)}
+                      className="rounded-lg border border-slate-300 px-3 py-2 text-sm">
+                      <option value="email">Email</option>
+                      <option value="sms">SMS</option>
+                    </select>
+                    <label className="text-xs font-medium text-slate-500" htmlFor="new-recipient">
+                      {recipientChannel === 'email' ? 'New email address' : 'New phone number'}
+                    </label>
+                    <input id="new-recipient" type={recipientChannel === 'email' ? 'email' : 'tel'}
+                      value={newRecipient} onChange={(e) => setNewRecipient(e.target.value)}
+                      placeholder={recipientChannel === 'email' ? 'name@example.com' : '+234…'}
+                      className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                    <button type="submit" disabled={resendingChannel !== null || !newRecipient.trim()}
+                      className="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-50">
+                      {resendingChannel ? 'Sending…' : 'Resend to this recipient'}
+                    </button>
+                  </div>
+                </form>
               </div>
             </div>
           </div>
+          </>
         )}
       </div>
     </div>

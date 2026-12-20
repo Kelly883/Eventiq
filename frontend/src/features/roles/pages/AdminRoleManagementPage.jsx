@@ -122,6 +122,16 @@ const AdminRoleManagementPage = () => {
             ? 'Admin role assignment requested — a second admin must approve it in Pending Approvals before it takes effect.'
             : `Role assigned to ${assign.user.email}. Their sessions were invalidated; they must sign in again.`,
         );
+        // PRD 245: success toast with the count of updated users (the
+        // bulk table already toasts this way; single assign only had
+        // the inline notice).
+        showToast(
+          result.requiresSecondApproval ? 'Approval requested' : 'Roles updated',
+          result.requiresSecondApproval
+            ? 'A second admin must approve before the admin role takes effect.'
+            : 'Role assigned to 1 user. Their sessions were invalidated.',
+          'success',
+        );
         setAssign({ search: '', user: null, roleId: '', reason: '' });
         setUserResults([]);
       }

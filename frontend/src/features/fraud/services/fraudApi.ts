@@ -27,6 +27,7 @@ function cleanParams(params: ListFraudAlertsParams): Record<string, string | num
   if (params.start_date) cleaned.start_date = params.start_date;
   if (params.end_date) cleaned.end_date = params.end_date;
   if (params.gateway) cleaned.gateway = params.gateway;
+  if (params.reason) cleaned.reason = params.reason;
   if (params.sort_by) cleaned.sort_by = params.sort_by;
   if (params.sort_order) cleaned.sort_order = params.sort_order;
   if (params.page) cleaned.page = params.page;

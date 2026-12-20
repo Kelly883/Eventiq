@@ -11,6 +11,20 @@ import {
  * exists but has no refund request yet; `ticketInfo` carries its
  * reference/eligibility for display.
  */
+const TERMINAL_STATUSES = ['completed', 'rejected', 'failed'];
+
+/** Timeline computed from the refund's status timestamps (never stored). */
+export function computeRefundTimeline(refund) {
+  if (!refund) return [];
+  const steps = [{ label: 'Submitted', date: refund.createdAt }];
+  if (refund.reviewedAt) steps.push({ label: 'Reviewed', date: refund.reviewedAt });
+  if (refund.approvedAt) steps.push({ label: 'Approved', date: refund.approvedAt });
+  if (refund.processingStartedAt) steps.push({ label: 'Processing', date: refund.processingStartedAt });
+  if (refund.completedAt) steps.push({ label: 'Completed', date: refund.completedAt });
+  if (refund.lastAppealAt) steps.push({ label: 'Appeal submitted', date: refund.lastAppealAt });
+  return steps.filter((step) => step.date);
+}
+
 export function useRefundDetail(refundRequestId, { guestEmail, ticketId } = {}) {
   const [refund, setRefund] = useState(null);
   const [ticketInfo, setTicketInfo] = useState(null);
@@ -21,14 +35,16 @@ export function useRefundDetail(refundRequestId, { guestEmail, ticketId } = {}) 
   const [appealing, setAppealing] = useState(false);
   const requestSeq = useRef(0);
 
-  const refetch = useCallback(async () => {
+  const refetch = useCallback(async ({ silent = false } = {}) => {
     if (!refundRequestId && !ticketId) {
       setRefund(null); setNoRefund(false); setLoading(false); return;
     }
     const seq = ++requestSeq.current;
-    setLoading(true);
-    setError(null);
-    setErrorStatus(null);
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+      setErrorStatus(null);
+    }
     try {
       if (refundRequestId) {
         const result = await getRefundStatus(refundRequestId, { guestEmail });
@@ -43,6 +59,8 @@ export function useRefundDetail(refundRequestId, { guestEmail, ticketId } = {}) 
       }
     } catch (err) {
       if (seq !== requestSeq.current) return;
+      // A failed background poll keeps the last good status on screen.
+      if (silent) return;
       setRefund(null);
       setNoRefund(false);
       setErrorStatus(err?.response?.status ?? null);
@@ -60,6 +78,19 @@ export function useRefundDetail(refundRequestId, { guestEmail, ticketId } = {}) 
 
   useEffect(() => { refetch(); }, [refetch]);
 
+  // PRD 236: poll every 10s while the refund can still change state;
+  // silent so the page never flickers back to a spinner, and stops at
+  // terminal statuses (completed/rejected/failed) or when hidden.
+  const status = refund?.status;
+  useEffect(() => {
+    if (!refund || TERMINAL_STATUSES.includes(status)) return undefined;
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      refetch({ silent: true });
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [refund, status, refetch]);
+
   const appeal = useCallback(async (reason) => {
     const id = refundRequestId || refund?.refundRequestId || refund?.id;
     setAppealing(true);
@@ -72,7 +103,12 @@ export function useRefundDetail(refundRequestId, { guestEmail, ticketId } = {}) 
     }
   }, [refundRequestId, refund, guestEmail]);
 
-  return { refund, ticketInfo, noRefund, loading, error, errorStatus, appealing, refetch, appeal };
+  const timeline = computeRefundTimeline(refund);
+  const appealHistory = {
+    count: refund?.appealCount ?? refund?.appeals?.length ?? 0,
+    lastAppealAt: refund?.lastAppealAt ?? null,
+  };
+  return { refund, ticketInfo, noRefund, loading, error, errorStatus, appealing, refetch, appeal, timeline, appealHistory };
 }
 
 export default useRefundDetail;

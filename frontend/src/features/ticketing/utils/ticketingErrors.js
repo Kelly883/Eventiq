@@ -13,6 +13,13 @@ const FIELD_MAP = {
   max_per_customer: 'max_per_customer',
   min_purchase: 'min_purchase',
   max_purchase: 'max_purchase',
+  early_bird_price: 'early_bird_price',
+  early_bird_end_date: 'early_bird_end_date',
+  sales_start_date: 'sales_start_date',
+  sales_end_date: 'sales_end_date',
+  tier_image_url: 'tier_image_url',
+  is_active: 'is_active',
+  status: 'status',
 };
 
 export function mapTicketingErrors(err) {
@@ -39,3 +46,51 @@ export function mapTicketingErrors(err) {
 }
 
 export const MAX_TICKET_TIERS = 10;
+
+/**
+ * Client-side tier validation mirroring UpdateTicketTiersRequest
+ * (step 222). Returns `<field>-<index>` errors; empty object = valid.
+ * Free tiers are unsupported: price must be at least 0.01.
+ */
+export function validateTicketTiers(tiers = []) {
+  const errors = {};
+  tiers.forEach((t, i) => {
+    if (!t.name?.trim()) errors[`name-${i}`] = 'Name is required';
+    if (t.description && t.description.length > 2000) errors[`description-${i}`] = 'Max 2000 characters';
+    if (t.price === '' || t.price == null || !(Number(t.price) >= 0.01)) {
+      errors[`price-${i}`] = 'Price ≥ 0.01 required (free tiers are not supported)';
+    }
+    if (!t.id && (t.quantity === '' || t.quantity == null || !(Number(t.quantity) >= 1))) {
+      errors[`quantity-${i}`] = 'Quantity ≥ 1 required for a new tier';
+    }
+    const earlyBird = t.early_bird_price === '' || t.early_bird_price == null
+      ? null : Number(t.early_bird_price);
+    if (earlyBird !== null) {
+      if (!(earlyBird > 0)) errors[`early_bird_price-${i}`] = 'Early bird price must be greater than 0';
+      else if (Number(t.price) > 0 && earlyBird >= Number(t.price)) {
+        errors[`early_bird_price-${i}`] = 'Early bird price must be less than the regular price';
+      }
+      if (!t.early_bird_end_date) {
+        errors[`early_bird_end_date-${i}`] = 'Early bird end date is required with an early bird price';
+      }
+    }
+    if (t.sales_start_date && t.sales_end_date
+      && !(new Date(t.sales_start_date) < new Date(t.sales_end_date))) {
+      errors[`sales_end_date-${i}`] = 'Sales end must be after sales start';
+    }
+    if (t.early_bird_end_date && t.sales_end_date
+      && !(new Date(t.early_bird_end_date) < new Date(t.sales_end_date))) {
+      errors[`early_bird_end_date-${i}`] = 'Early bird end date must be before sales end date';
+    }
+    if (t.max_per_customer !== '' && t.max_per_customer != null) {
+      const max = Number(t.max_per_customer);
+      if (!Number.isInteger(max) || max < 1) {
+        errors[`max_per_customer-${i}`] = 'Max per customer must be a whole number of at least 1';
+      }
+    }
+    if (t.tier_image_url && !/^https?:\/\//i.test(t.tier_image_url)) {
+      errors[`tier_image_url-${i}`] = 'Tier image URL must start with http:// or https://';
+    }
+  });
+  return errors;
+}

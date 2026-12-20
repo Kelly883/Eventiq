@@ -12,6 +12,7 @@ import { FilterBar } from '../components/FilterBar';
 import { FraudTransactionTable } from '../components/FraudTransactionTable';
 import { FraudMetricCard } from '../components/FraudMetricCard';
 import FraudAlertReviewModal from './FraudAlertReviewModal';
+import { ConfirmationDialog } from '../components/ConfirmationDialog';
 
 const PER_PAGE = 15;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -48,6 +49,11 @@ const FraudDetectionDashboardPage = () => {
   const [statsError, setStatsError] = useState('');
 
   const [selected, setSelected] = useState(null); // { alert, rowElement }
+  const [bulkIds, setBulkIds] = useState(() => new Set());
+  const [bulkAction, setBulkAction] = useState(null); // 'approve' | 'reject' pending confirm
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState('');
+  const [realtime, setRealtime] = useState(false);
   const headingRef = useRef(null);
   const listRequestRef = useRef(0);
   const statsRequestRef = useRef(0);
@@ -75,6 +81,7 @@ const FraudDetectionDashboardPage = () => {
         start_date: filters.start_date,
         end_date: filters.end_date,
         gateway: filters.gateway,
+        reason: filters.reason,
         sort_by: filters.sort_by,
         sort_order: filters.sort_order,
         page,
@@ -91,7 +98,7 @@ const FraudDetectionDashboardPage = () => {
     } finally {
       if (requestId === listRequestRef.current) setListLoading(false);
     }
-  }, [debouncedSearch, filters.status, filters.risk_level, filters.start_date, filters.end_date, filters.gateway, filters.sort_by, filters.sort_order, page]);
+  }, [debouncedSearch, filters.status, filters.risk_level, filters.start_date, filters.end_date, filters.gateway, filters.reason, filters.sort_by, filters.sort_order, page]);
 
   const fetchStats = useCallback(async () => {
     const requestId = ++statsRequestRef.current;
@@ -116,6 +123,59 @@ const FraudDetectionDashboardPage = () => {
   useEffect(() => {
     fetchStats();
   }, [fetchStats]);
+
+  // PRD 202 real-time updates: opt-in 30s refresh of list + stats.
+  useEffect(() => {
+    if (!realtime) return undefined;
+    const timer = setInterval(() => { fetchAlerts(); fetchStats(); }, 30000);
+    return () => clearInterval(timer);
+  }, [realtime, fetchAlerts, fetchStats]);
+
+  const toggleBulk = useCallback((alert, checked) => {
+    setBulkIds((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(alert.id); else next.delete(alert.id);
+      return next;
+    });
+  }, []);
+
+  // Bulk review runs the real per-alert review endpoint sequentially and
+  // reports partial failure honestly instead of claiming all succeeded.
+  const runBulk = useCallback(async () => {
+    const action = bulkAction;
+    const ids = [...bulkIds];
+    setBulkAction(null);
+    if (!action || ids.length === 0) return;
+    setBulkBusy(true);
+    setBulkError('');
+    const failures = [];
+    for (const id of ids) {
+      try { await fraudApi.reviewAlert(id, action); } catch { failures.push(id); }
+    }
+    setBulkIds(new Set(failures));
+    await Promise.all([fetchAlerts(), fetchStats()]);
+    setBulkBusy(false);
+    if (failures.length > 0) {
+      setBulkError(`${ids.length - failures.length} of ${ids.length} alerts ${action === 'approve' ? 'approved' : 'rejected'}; ${failures.length} failed and remain selected.`);
+    } else {
+      showToast('Bulk review complete', `${ids.length} alert(s) ${action === 'approve' ? 'approved' : 'rejected'}.`, 'success');
+    }
+  }, [bulkAction, bulkIds, fetchAlerts, fetchStats]);
+
+  const exportCsv = useCallback(() => {
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [
+      ['alert_id', 'order_id', 'amount', 'currency', 'buyer_email', 'timestamp', 'risk_score', 'risk_level', 'status', 'reason', 'gateway'],
+      ...alerts.map((a) => [a.id, a.order?.id ?? '', a.amount ?? '', a.currency ?? '', a.user?.email ?? '', a.created_at ?? '', a.risk_score ?? '', a.risk_level ?? '', a.status ?? '', a.event_type ?? '', a.gateway ?? '']),
+    ];
+    const blob = new Blob([rows.map((r) => r.map(esc).join(',')).join('\n')], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'flagged-transactions.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  }, [alerts]);
 
   const restoreFocusToRow = useCallback((alertId, rowElement) => {
     requestAnimationFrame(() => {
@@ -160,7 +220,7 @@ const FraudDetectionDashboardPage = () => {
     [selected, fetchAlerts, fetchStats, restoreFocusToRow],
   );
 
-  const hasActiveFilters = Boolean(filters.search || filters.status || filters.risk_level || filters.start_date || filters.end_date || filters.gateway);
+  const hasActiveFilters = Boolean(filters.search || filters.status || filters.risk_level || filters.start_date || filters.end_date || filters.gateway || filters.reason);
   const showListSkeleton = listLoading && alerts.length === 0 && !listError;
 
   return (
@@ -205,6 +265,8 @@ const FraudDetectionDashboardPage = () => {
         ) : stats ? (
           <>
             <div className="mb-4 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5" aria-label="Fraud statistics">
+              <FraudMetricCard title="Flagged (24h)" value={stats.flagged_last_24h ?? '—'} color="text-amber-600" />
+              <FraudMetricCard title="Blocked orders" value={stats.blocked_orders ?? stats.auto_blocked} color="text-rose-600" />
               <FraudMetricCard title="Total checks" value={stats.total_checks} />
               <FraudMetricCard title="Pending" value={stats.pending} color="text-amber-600" />
               <FraudMetricCard title="Approved" value={stats.approved} color="text-green-600" />
@@ -246,7 +308,36 @@ const FraudDetectionDashboardPage = () => {
                 Updating…
               </span>
             )}
+            <div className="flex items-center gap-4">
+              <label className="flex items-center gap-2 text-sm text-slate-600">
+                <input type="checkbox" checked={realtime} onChange={(e) => setRealtime(e.target.checked)} />
+                Real-time updates
+              </label>
+              <button type="button" onClick={exportCsv} disabled={alerts.length === 0}
+                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                Export as CSV
+              </button>
+            </div>
           </div>
+          {bulkIds.size > 0 && (
+            <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-indigo-200 bg-indigo-50 p-3" role="region" aria-label="Bulk actions">
+              <span className="text-sm font-medium text-indigo-900">{bulkIds.size} selected</span>
+              <button type="button" disabled={bulkBusy} onClick={() => setBulkAction('approve')}
+                className="rounded bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50">
+                Approve selected
+              </button>
+              <button type="button" disabled={bulkBusy} onClick={() => setBulkAction('reject')}
+                className="rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50">
+                Reject selected
+              </button>
+              <button type="button" disabled={bulkBusy} onClick={() => setBulkIds(new Set())}
+                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700">
+                Clear selection
+              </button>
+              {bulkBusy && <span role="status" className="text-sm text-indigo-700">Reviewing…</span>}
+            </div>
+          )}
+          {bulkError && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{bulkError}</p>}
 
           {showListSkeleton ? (
             <div role="status" aria-label="Loading fraud alerts" className="space-y-3">
@@ -270,7 +361,7 @@ const FraudDetectionDashboardPage = () => {
           ) : alerts.length === 0 ? (
             <div className="p-6 text-center" role="status">
               <p className="font-medium text-slate-700">
-                {hasActiveFilters ? 'No fraud alerts match these filters' : 'No fraud alerts'}
+                {hasActiveFilters ? 'No fraud alerts match these filters' : 'No suspicious transactions detected'}
               </p>
               <p className="mt-1 text-sm text-slate-500">
                 {hasActiveFilters
@@ -303,10 +394,24 @@ const FraudDetectionDashboardPage = () => {
               total={meta.total}
               onPageChange={setPage}
               onRowClick={handleRowClick}
+              selectedIds={bulkIds}
+              onToggleSelect={toggleBulk}
             />
           )}
         </div>
 
+        <ConfirmationDialog
+          isOpen={bulkAction !== null}
+          title={bulkAction === 'approve' ? 'Approve selected alerts?' : 'Reject selected alerts?'}
+          message={bulkAction === 'approve'
+            ? `Approving ${bulkIds.size} alert(s) lifts their fraud holds. This outcome is final.`
+            : `Rejecting ${bulkIds.size} alert(s) sustains their fraud holds. This outcome is final.`}
+          confirmText={bulkAction === 'approve' ? 'Approve selected' : 'Reject selected'}
+          isDangerous={bulkAction === 'reject'}
+          isLoading={bulkBusy}
+          onCancel={() => setBulkAction(null)}
+          onConfirm={() => void runBulk()}
+        />
         {selected && (
           <FraudAlertReviewModal
             alertId={selected.alert.id}

@@ -17,6 +17,7 @@ const AuditLogsViewerPage = () => {
     targetType: '', targetTypes: '',
     status: '', statuses: '',
     classification: '', classifications: '',
+    sortBy: '', sortOrder: '',
   });
   const {
     loading,
@@ -30,6 +31,10 @@ const AuditLogsViewerPage = () => {
     clearSelection,
     selectedIds,
     setSelectedIds,
+    setSelectedLogId,
+    selectedLog,
+    detailLoading,
+    detailError,
     exportCsv,
     refetch,
   } = useAuditLogs(filters);
@@ -75,7 +80,7 @@ const AuditLogsViewerPage = () => {
 
         <FilterPanel filters={filters} onFiltersChange={handleFiltersChange} />
 
-        {error && <div className="spa-alert spa-alert--error" role="alert">{error}</div>}
+        {error && <div className="spa-alert spa-alert--error" role="alert">{error} <button type="button" className="spa-btn" onClick={() => refetch()}>Retry</button></div>}
 
         <div className="spa-card">
           <div style={{ padding: 16, borderBottom: '1px solid #E3E4E6' }}>
@@ -96,6 +101,11 @@ const AuditLogsViewerPage = () => {
             logs={logs}
             selectedIds={selectedIds}
             setSelectedIds={setSelectedIds}
+            onSort={(sortBy, sortOrder) => setValues({ sortBy, sortOrder })}
+            onExpand={setSelectedLogId}
+            detailLog={selectedLog}
+            detailLoading={detailLoading}
+            detailError={detailError}
           />
           <div style={{ padding: '0 16px' }}>
             <PaginationControls

@@ -16,7 +16,6 @@ const paymentSchema = z.object({
 });
 
 interface PaymentFormProps {
-  clientSecret?: string;
   onSuccess: (response: any) => void;
   onError: (error: string) => void;
   isLoading: boolean;
@@ -99,7 +98,6 @@ function buildPaymentInitiators(
 }
 
 const PaymentForm: React.FC<PaymentFormProps> = ({
-  clientSecret,
   onSuccess,
   onError,
   isLoading,
@@ -114,7 +112,6 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
   disabled = false,
   submitLabel,
 }) => {
-  void clientSecret;
   const [formError, setFormError] = useState<string | null>(null);
   const [errorAnnouncement, setErrorAnnouncement] = useState<string | null>(null);
   const [email, setEmail] = useState<string>('');

@@ -268,6 +268,14 @@ class FraudEvent extends Model
             'review_note' => $this->review_notes,
             'velocity_metrics' => $this->velocity_metrics,
             'detection_method' => $this->detection_method,
+            // PRD 202 review detail (admin-only surface): buyer/device and
+            // payment-method context actually stored on the event. No card
+            // number/last4 is stored, so none is invented here.
+            'ip_address' => $this->ip_address,
+            'device_fingerprint' => $this->device_fingerprint,
+            'payment_method' => $this->payment_method,
+            'card_country' => $this->card_country,
+            'billing_country' => $this->billing_country,
         ];
     }
 

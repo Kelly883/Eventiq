@@ -117,17 +117,20 @@ class PrdSteps7680SchemaTest extends TestCase
             'compliance_classification' => 'internal',
         ]);
         $this->assertNotEmpty($log->id);
+        // Nested transaction = savepoint on PG: the immutability trigger
+        // raises, aborting the transaction; without the savepoint every
+        // later query in this test fails with SQLSTATE 25P02.
         try {
-            $log->update(['action' => 'user_logout']);
+            DB::transaction(fn () => $log->update(['action' => 'user_logout']));
             $this->fail('audit_logs update must be rejected as immutable');
-        } catch (\RuntimeException) {
+        } catch (\RuntimeException|\Illuminate\Database\QueryException) {
             $this->addToAssertionCount(1);
         }
         // deleted_at column exists (soft-delete capable schema), but the DB
         // immutability trigger also blocks the soft-delete UPDATE; retention
         // pruning force-deletes past-retention rows instead (audit:prune).
         try {
-            $log->delete();
+            DB::transaction(fn () => $log->delete());
             $this->assertSoftDeleted('audit_logs', ['id' => $log->id]);
         } catch (\Illuminate\Database\QueryException) {
             $this->assertDatabaseHas('audit_logs', ['id' => $log->id, 'deleted_at' => null]);

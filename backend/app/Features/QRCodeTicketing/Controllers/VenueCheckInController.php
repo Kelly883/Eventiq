@@ -237,7 +237,9 @@ class VenueCheckInController extends Controller
             })
             ->count();
 
-        $totalCheckedIn = Ticket::where('event_id', $eventId)->where('status', 'checked_in')->count();
+        $totalCheckedIn = Ticket::where('event_id', $eventId)
+            ->where(fn ($q) => $q->where('status', 'checked_in')->orWhere('checked_in', true)->orWhereNotNull('checked_in_at'))
+            ->count();
 
         $newCheckInsSince = $totalCheckedIn;
         if ($lastUpdateAt) {
@@ -248,7 +250,7 @@ class VenueCheckInController extends Controller
             // previous poll's totals are recounted once in this delta.
             // total_checked_in always remains authoritative.
             $newCheckInsSince = Ticket::where('event_id', $eventId)
-                ->where('status', 'checked_in')
+                ->where(fn ($q) => $q->where('status', 'checked_in')->orWhere('checked_in', true)->orWhereNotNull('checked_in_at'))
                 ->where('checked_in_at', '>=', $lastUpdateAt)
                 ->count();
         }

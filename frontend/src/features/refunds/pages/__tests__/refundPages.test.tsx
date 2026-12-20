@@ -37,7 +37,9 @@ describe('UserRefundRequestPage prefetch', () => {
     });
     renderAt('/my-tickets/t1/refund-request', '/my-tickets/:ticketId/refund-request', <UserRefundRequestPage />);
     expect(await screen.findByLabelText(/Refund Reason/i)).toBeInTheDocument();
-    expect(screen.getByText(/TKT-9/)).toBeInTheDocument();
+    expect(screen.getAllByText(/TKT-9/).length).toBeGreaterThan(0);
+    expect(screen.getByLabelText(/Ticket summary/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/I understand the refund terms/i)).toBeInTheDocument();
     expect(mockedApi.get).toHaveBeenCalledWith('/tickets/t1');
   });
 

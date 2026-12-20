@@ -18,6 +18,7 @@ export function useRealTimeInventory(eventId, eventDate, intervalMs = 30_000) {
       return undefined;
     }
     let cancelled = false;
+    let hasLoaded = false;
     const load = async () => {
       try {
         const events = await eventsCalendarService.fetchDayEvents(eventDate);
@@ -32,9 +33,13 @@ export function useRealTimeInventory(eventId, eventDate, intervalMs = 30_000) {
               }
             : null,
         );
+        hasLoaded = true;
         setError(null);
       } catch (err) {
-        if (!cancelled) setError(err);
+        // Poll failure after a good load: keep showing last known
+        // availability, skip this update (step 227) instead of
+        // blanking the card with an error.
+        if (!cancelled && !hasLoaded) setError(err);
       } finally {
         if (!cancelled) setLoading(false);
       }

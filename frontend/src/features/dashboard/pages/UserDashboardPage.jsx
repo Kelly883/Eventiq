@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { getUserRoles } from '../../../lib/authRoles';
@@ -39,6 +39,7 @@ export function normalizeOverview(raw) {
       title: event.title ?? event.name ?? 'Event',
       start_datetime: event.start_datetime ?? event.startDatetime ?? event.starts_at ?? null,
       location: event.venue_name ?? event.venue ?? event.location ?? null,
+      ticketCount: item?.ticket_count ?? event.ticket_count ?? null,
       image: event.image ?? event.image_url ?? event.banner_url ?? null,
     };
   });
@@ -81,6 +82,30 @@ const UserDashboardPage = () => {
   const [showWelcome, setShowWelcome] = useState(true);
   const [showGettingStarted, setShowGettingStarted] = useState(true);
   const isOrganizer = getUserRoles(user).includes('organizer');
+  const queryClient = useQueryClient();
+  const [prefsError, setPrefsError] = useState('');
+
+  // PRD 204: dashboard preferences drive recommendations/activity
+  // visibility and 30s auto-refresh. Defaults (shown, no auto-refresh)
+  // apply until the real preferences load; a prefs failure never
+  // hides the dashboard.
+  const preferencesQuery = useQuery({
+    queryKey: ['users', 'me', 'dashboard-preferences'],
+    queryFn: async () => {
+      const response = await api.get('/users/me/dashboard-preferences');
+      const prefs = response.data?.data ?? response.data ?? {};
+      return {
+        showRecommendations: prefs.showRecommendations ?? prefs.show_recommendations ?? true,
+        showActivityFeed: prefs.showActivityFeed ?? prefs.show_activity_feed ?? true,
+        autoRefreshEnabled: prefs.autoRefreshEnabled ?? prefs.auto_refresh_enabled ?? false,
+      };
+    },
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+  const preferences = preferencesQuery.data ?? {
+    showRecommendations: true, showActivityFeed: true, autoRefreshEnabled: false,
+  };
 
   const overviewQuery = useQuery({
     queryKey: ['users', 'me', 'dashboard-overview'],
@@ -88,7 +113,28 @@ const UserDashboardPage = () => {
       const response = await api.get('/users/me/dashboard-overview');
       return normalizeOverview(response.data);
     },
-    staleTime: 60 * 1000,
+    staleTime: 30 * 1000, // PRD 231
+    refetchInterval: preferences.autoRefreshEnabled ? 30000 : false,
+  });
+
+  // PRD 231: updating autoRefreshEnabled PATCHes preferences and
+  // immediately re-applies (refetchInterval above reads this cache);
+  // optimistic, reverted with an error if the PATCH fails.
+  const prefsMutation = useMutation({
+    mutationFn: async (autoRefreshEnabled) => {
+      const response = await api.patch('/users/me/dashboard-preferences', { auto_refresh_enabled: autoRefreshEnabled });
+      return response.data?.data ?? response.data ?? {};
+    },
+    onMutate: async (autoRefreshEnabled) => {
+      setPrefsError('');
+      const previous = queryClient.getQueryData(['users', 'me', 'dashboard-preferences']);
+      queryClient.setQueryData(['users', 'me', 'dashboard-preferences'], (old) => ({ ...(old ?? preferences), autoRefreshEnabled }));
+      return { previous };
+    },
+    onError: (_err, _vars, context) => {
+      if (context?.previous !== undefined) queryClient.setQueryData(['users', 'me', 'dashboard-preferences'], context.previous);
+      setPrefsError('Could not save auto-refresh preference. Please try again.');
+    },
   });
 
   const overview = overviewQuery.data;
@@ -120,10 +166,22 @@ const UserDashboardPage = () => {
       description: 'View events by date',
     },
     {
-      to: '/settings',
+      to: '/settings/delivery-preferences',
       icon: 'settings',
-      title: t('settings.title', { defaultValue: 'Settings' }),
-      description: 'Manage your account and preferences',
+      title: 'Delivery Preferences',
+      description: 'How tickets and updates are delivered to you',
+    },
+    {
+      to: '/settings/account',
+      icon: 'user',
+      title: 'Account Settings',
+      description: 'Profile, password, sessions and data',
+    },
+    {
+      to: '/help',
+      icon: 'browse',
+      title: 'Help',
+      description: 'Support, refunds and frequently asked questions',
     },
   ];
 
@@ -191,7 +249,7 @@ const UserDashboardPage = () => {
                   Welcome to EventIQ{user?.name ? `, ${user.name.split(' ')[0]}` : ''}!
                 </h2>
                 <p className="welcome-text">
-                  Your personal dashboard is here to help you manage tickets, discover events, and stay organized.
+                  Start your event journey — your personal dashboard helps you manage tickets, discover events, and stay organized.
                 </p>
                 <div className="welcome-actions">
                   <Link to="/events" className="btn-primary">
@@ -218,6 +276,22 @@ const UserDashboardPage = () => {
             </div>
           )}
 
+          <div className="dashboard-controls" style={{ display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <button type="button" className="btn-ghost" onClick={() => overviewQuery.refetch()} disabled={overviewQuery.isFetching}>
+              {overviewQuery.isFetching && !overviewQuery.isLoading ? 'Refreshing…' : 'Refresh'}
+            </button>
+            <label style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+              <input
+                type="checkbox"
+                checked={Boolean(preferences.autoRefreshEnabled)}
+                disabled={prefsMutation.isPending}
+                onChange={(e) => prefsMutation.mutate(e.target.checked)}
+              />
+              Auto-refresh every 30 seconds
+            </label>
+            {prefsError && <span role="alert">{prefsError}</span>}
+          </div>
+
           <SummaryCards
             totalTickets={overview?.totalTickets ?? 0}
             upcomingEventsCount={overview?.upcomingEventsCount ?? 0}
@@ -229,13 +303,38 @@ const UserDashboardPage = () => {
 
           <QuickActions actions={quickActions} />
 
+          {!overviewQuery.isLoading && overview?.upcomingEvents?.length > 0 && (
+            <section className="dashboard-section" aria-label="Next upcoming event">
+              <h2 className="section-heading">Next upcoming event</h2>
+              <article className="event-card">
+                <div className="event-card-content">
+                  <h3 className="event-card-title">{overview.upcomingEvents[0].title}</h3>
+                  <p className="event-card-location">
+                    {overview.upcomingEvents[0].start_datetime
+                      ? new Date(overview.upcomingEvents[0].start_datetime).toLocaleString()
+                      : ''}
+                    {overview.upcomingEvents[0].location ? ` · ${overview.upcomingEvents[0].location}` : ''}
+                    {overview.upcomingEvents[0].ticketCount != null
+                      ? ` · ${overview.upcomingEvents[0].ticketCount} ticket${overview.upcomingEvents[0].ticketCount === 1 ? '' : 's'}`
+                      : ''}
+                  </p>
+                </div>
+                <Link to="/my-tickets" className="btn-primary event-card-cta">View Tickets</Link>
+              </article>
+            </section>
+          )}
+
           <UpcomingEvents
             events={overview?.upcomingEvents ?? []}
             loading={overviewQuery.isLoading}
           />
 
-          <ActivityFeed items={overview?.recentTickets ?? []} loading={overviewQuery.isLoading} />
-          <RecommendationsCarousel events={overview?.recommendations ?? []} loading={overviewQuery.isLoading} />
+          {preferences.showActivityFeed && (
+            <ActivityFeed items={overview?.recentTickets ?? []} loading={overviewQuery.isLoading} />
+          )}
+          {preferences.showRecommendations && (
+            <RecommendationsCarousel events={overview?.recommendations ?? []} loading={overviewQuery.isLoading} />
+          )}
 
           {showGettingStarted && !hasTickets && !overviewQuery.isLoading && (
             <GettingStarted

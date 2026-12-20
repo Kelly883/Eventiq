@@ -1,47 +1,39 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { eventService } from '../services/eventService.js';
 import { extractRows, parsePaginationMeta } from '../utils/publicEvent.js';
 
 /**
- * Organizer event list (GET /organizer/events). Public discovery browsing
- * uses useEvents/useEvent from useEvents.ts instead.
+ * Organizer event list state (GET /organizer/events?status&page&search).
+ *
+ * TanStack Query is the app's authoritative server-state layer (step 221
+ * asked for SWR; adding a second cache would duplicate it). Each
+ * tab/search/page combination is its own cache entry, so switching tabs
+ * back within the stale window does not refetch, and the previous page
+ * stays visible (placeholderData) while the next loads. Search and
+ * pagination are server-side — the organizer may have more events than
+ * one page, so client-side filtering would silently miss matches.
+ * Public discovery browsing uses useEvents/useEvent from useEvents.ts.
  */
+export const organizerEventListKey = (params = {}) => [
+  'organizer-events',
+  'list',
+  params,
+];
+
 export const useEventList = (params = {}) => {
-  const [events, setEvents] = useState([]);
-  const [meta, setMeta] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const paramsKey = JSON.stringify(params);
-  const requestRef = useRef(0);
-
-  const refetch = useCallback(async () => {
-    const requestId = ++requestRef.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const payload = await eventService.getList(JSON.parse(paramsKey));
-      if (requestRef.current !== requestId) return null;
-      const rows = extractRows(payload);
-      setEvents(rows);
-      setMeta(parsePaginationMeta(payload, rows.length));
-      return rows;
-    } catch (err) {
-      if (requestRef.current !== requestId) return null;
-      setEvents([]);
-      setMeta(null);
-      setError(err instanceof Error ? err : new Error('Failed to load events'));
-      return null;
-    } finally {
-      if (requestRef.current === requestId) setLoading(false);
-    }
-  }, [paramsKey]);
-
-  useEffect(() => {
-    refetch();
-    return () => {
-      requestRef.current += 1;
-    };
-  }, [refetch]);
-
-  return { events, meta, loading, error, refetch };
+  const query = useQuery({
+    queryKey: organizerEventListKey(params),
+    queryFn: () => eventService.getList(params),
+    staleTime: 30 * 1000,
+    placeholderData: (previous) => previous,
+  });
+  const events = query.data ? extractRows(query.data) : [];
+  return {
+    events,
+    meta: query.data ? parsePaginationMeta(query.data, events.length) : null,
+    loading: query.isLoading,
+    isFetching: query.isFetching,
+    error: query.error ?? null,
+    refetch: query.refetch,
+  };
 };

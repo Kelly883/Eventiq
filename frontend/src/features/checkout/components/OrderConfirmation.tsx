@@ -29,6 +29,8 @@ interface OrderConfirmationProps {
     fraudHeld?: boolean;
   }[];
   ticketCount?: number | null;
+  /** Gateway that took the payment (Paystack/Flutterwave), when the API reports it. */
+  paymentMethod?: string | null;
   /** Manual status re-check while pending (polling timeout path). */
   onCheckStatus?: () => void;
   checkingStatus?: boolean;
@@ -48,6 +50,7 @@ export default function OrderConfirmation({
   onCheckStatus,
   checkingStatus = false,
   pollTimedOut = false,
+  paymentMethod = null,
 }: OrderConfirmationProps) {
   const formattedTotal = formatCurrency(total, currency);
   const succeeded = status === 'success';
@@ -63,9 +66,12 @@ export default function OrderConfirmation({
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                 </svg>
               </div>
-              <h2 className="text-2xl font-bold text-slate-900 mb-2">Order placed</h2>
+              <h2 className="text-2xl font-bold text-slate-900 mb-2">Thank You</h2>
               <p className="text-slate-600 mb-6">
-                Your payment was successful. Your tickets are ready.
+                Order placed — your payment was successful. Your tickets are ready.
+                {tickets?.some((t) => t.fraudHeld)
+                  ? ' Some tickets are held for review; we will email you when the hold is lifted.'
+                  : ' Your tickets have been sent to your email and are available in My Tickets.'}
               </p>
             </>
           ) : status === 'failed' ? (
@@ -155,6 +161,12 @@ export default function OrderConfirmation({
               <span className="text-slate-600 text-sm">Order total</span>
               <span className="text-slate-900 font-semibold tabular-nums">{formattedTotal}</span>
             </div>
+            {paymentMethod && (
+              <div className="flex justify-between mb-2">
+                <span className="text-slate-600 text-sm">Payment method</span>
+                <span className="text-slate-900 font-semibold text-sm capitalize">{paymentMethod}</span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="text-slate-600 text-sm">Order reference</span>
               <span className="text-slate-900 font-mono text-sm truncate max-w-[180px]">{orderId}</span>
@@ -168,7 +180,7 @@ export default function OrderConfirmation({
                 onClick={onViewTickets}
                 className="flex-1 px-5 py-3 rounded-xl font-semibold text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-colors"
               >
-                View tickets
+                View My Tickets
               </button>
             )}
             {status === 'pending' ? (

@@ -2,13 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api, showToast } from '../../../lib/api';
-import { templateBodyPayload, toEditorTemplate, useEmailTemplates } from '../hooks/useEmailTemplates';
+import { fetchEmailTemplateDetail, templateBodyPayload, toEditorTemplate, useEmailTemplates } from '../hooks/useEmailTemplates';
 import TemplateEditor from '../components/TemplateEditor';
 import TemplateList from '../components/TemplateList';
 import TemplateStatusBadge from '../components/TemplateStatusBadge';
 import VariablesSidebar from '../components/VariablesSidebar';
 import TestEmailModal from '../components/TestEmailModal';
 import { useAuthContext } from '../../auth/context/AuthContext';
+import { useUnsavedChangesBlocker } from '../../ticketing/hooks/useUnsavedChangesBlocker';
 import Skeleton from '../../../components/Skeleton';
 
 // Backend: /admin/email-templates (PATCH update, type not key,
@@ -433,6 +434,7 @@ const AdminEmailTemplateManagementPage = () => {
   const [statusFilter, setStatusFilter] = React.useState('');
   const { user } = useAuthContext();
   const editorRef = React.useRef(null);
+  const dirtyRef = React.useRef(false);
   const { data, isLoading, isError, error, isFetching, refetch } = useEmailTemplates({ page, search: searchQuery, type: typeFilter, isActive: statusFilter });
   const templates = React.useMemo(() => data?.templates ?? [], [data]);
   const meta = data?.meta ?? {};
@@ -492,15 +494,29 @@ const AdminEmailTemplateManagementPage = () => {
 
   const saveMutation = useMutation({
     mutationFn: saveEmailTemplate,
-    onSuccess: () => {
+    onSuccess: (updated) => {
       queryClient.invalidateQueries({ queryKey: ['email-templates'] });
+      // PRD 234: selected template reflects the saved server copy.
+      if (updated) setSelectedTemplate((prev) => (prev && String(prev.id) === String(updated.id)
+        ? { ...prev, ...updated, content: updated.content || prev.content } : prev));
       showToast('Template saved', 'Your changes have been saved successfully.', 'success');
       setHasChanges(false);
+      dirtyRef.current = false;
     },
     onError: (err) => {
       showToast('Save failed', err?.message || 'Failed to save template. Please try again.', 'error');
     },
   });
+
+  // PRD 247: navigating away with unsaved edits asks first (data-router
+  // blocker covers link clicks/back/forward; beforeunload covers
+  // refresh/tab-close). The inactivity timeout's forced /login redirect
+  // is exempt — it must not be confirm-gated.
+  useUnsavedChangesBlocker(
+    hasChanges && !saveMutation.isPending,
+    undefined,
+    ({ nextLocation }) => nextLocation.pathname !== '/login',
+  );
 
   const createMutation = useMutation({
     mutationFn: createEmailTemplate,
@@ -617,19 +633,41 @@ const AdminEmailTemplateManagementPage = () => {
     }
   }, [templates, selectedTemplate]);
 
+  const detailSeq = React.useRef(0);
+  const [detailLoading, setDetailLoading] = React.useState(false);
   const handleTemplateSelect = (template) => {
     if (hasChanges) {
       const confirmSwitch = window.confirm('You have unsaved changes. Switching templates will lose these changes. Continue?');
       if (!confirmSwitch) return;
     }
+    // Show the list row immediately, then replace with the authoritative
+    // GET /admin/email-templates/{id} detail (PRD 207). A failed detail
+    // fetch keeps the row data and says so — never a blank editor.
     setSelectedTemplate(template);
     setMjmlContent(template.content || '');
     setHasChanges(false);
+    dirtyRef.current = false;
+    const seq = ++detailSeq.current;
+    setDetailLoading(true);
+    fetchEmailTemplateDetail(template.id)
+      .then((detail) => {
+        if (detailSeq.current !== seq || !detail || String(detail.id) !== String(template.id)) return;
+        setSelectedTemplate(detail);
+        // PRD 234 race: never overwrite edits made while detail loaded.
+        if (!dirtyRef.current) setMjmlContent(detail.content || '');
+      })
+      .catch(() => {
+        if (detailSeq.current === seq) {
+          showToast('Template detail unavailable', 'Showing the list version; saving still works.', 'warning');
+        }
+      })
+      .finally(() => { if (detailSeq.current === seq) setDetailLoading(false); });
   };
 
   const handleContentChange = (content) => {
     setMjmlContent(content);
     setHasChanges(true);
+    dirtyRef.current = true;
   };
 
   const handleSave = (fields) => {
@@ -794,6 +832,7 @@ const AdminEmailTemplateManagementPage = () => {
                 </div>
               </div>
 
+              {detailLoading && <p role="status" className="mb-4 text-sm text-slate-500">Loading template details…</p>}
               {hasChanges && (
                 <div className="mb-4 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg flex items-center gap-2">
                   <span className="text-amber-600">●</span>

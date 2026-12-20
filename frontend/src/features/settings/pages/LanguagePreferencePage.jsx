@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { api, showToast } from '../../../lib/api';
-import { applyLanguagePreference, cacheDateTimeFormats } from '../../../lib/userPreferences';
+import React, { useEffect } from 'react';
+import { showToast } from '../../../lib/api';
+import { useLocalizationPreferencesStore } from '../../accessibility-localization/store/preferencesStores';
 import LanguageSelector from '../../accessibility-localization/components/LanguageSelector';
 import LocaleFormatPreview from '../../accessibility-localization/components/LocaleFormatPreview';
 import SettingCard from '../../accessibility-localization/components/SettingCard';
@@ -25,95 +25,53 @@ const SUPPORTED_LANGUAGES = [
 const RTL_LANGUAGES = new Set(['ar']);
 
 const LanguagePreferencePage = () => {
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [loadError, setLoadError] = useState(null);
-  const [saveError, setSaveError] = useState(null);
-  const [saved, setSaved] = useState(false);
-  const [preferences, setPreferences] = useState({
-    language: 'en',
-    region: 'US',
-    dateFormat: 'MM/DD/YYYY',
-    timeFormat: '12-hour',
-    currency: 'USD',
-    numberFormat: 'period',
-    rtlEnabled: false,
-  });
+  // PRD 241: state lives in the localization store.
+  const preferences = useLocalizationPreferencesStore((state) => state.preferences);
+  const storeLoading = useLocalizationPreferencesStore((state) => state.isLoading);
+  const saving = useLocalizationPreferencesStore((state) => state.isSaving);
+  const loadError = useLocalizationPreferencesStore((state) => state.loadError);
+  const saveError = useLocalizationPreferencesStore((state) => state.saveError);
+  const saved = useLocalizationPreferencesStore((state) => state.saved);
+  const loaded = useLocalizationPreferencesStore((state) => state.loaded);
+  const loading = storeLoading || (!loaded && !loadError);
+  const loadLocalizationPreferences = useLocalizationPreferencesStore(
+    (state) => state.loadLocalizationPreferences,
+  );
+  const updateLanguage = useLocalizationPreferencesStore((state) => state.updateLanguage);
+  const updateLocaleFormat = useLocalizationPreferencesStore((state) => state.updateLocaleFormat);
+  const saveLocalizationPreferences = useLocalizationPreferencesStore(
+    (state) => state.saveLocalizationPreferences,
+  );
 
-  const [reloadKey, setReloadKey] = useState(0);
+  const load = () => {
+    loadLocalizationPreferences().catch(() => {
+      showToast('Unable to load language preferences', '', 'warning');
+    });
+  };
+
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setLoadError(null);
-    api
-      .get('/users/me/language-preferences')
-      .then((response) => {
-        if (cancelled) return;
-        const data = response.data ?? {};
-        setPreferences({
-          // A previously-saved language without a bundle displays as en.
-          language: SUPPORTED_LANGUAGES.some((l) => l.code === data.language) ? data.language : 'en',
-          region: data.region ?? 'US',
-          dateFormat: data.dateFormat ?? 'MM/DD/YYYY',
-          timeFormat: data.timeFormat ?? '12-hour',
-          currency: data.currency ?? 'USD',
-          numberFormat: data.numberFormat ?? 'period',
-          rtlEnabled: data.rtlEnabled ?? false,
-        });
-      })
-      .catch(() => {
-        if (!cancelled) {
-          // Do not present defaults as if they were the saved values.
-          setLoadError('Unable to load your saved language preferences.');
-          showToast('Unable to load language preferences', '', 'warning');
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [reloadKey]);
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const updatePreference = (key, value) => {
-    setSaved(false);
-    setPreferences((prev) => ({ ...prev, [key]: value }));
+    if (key === 'language') updateLanguage(value);
+    else updateLocaleFormat(key, value);
   };
 
   const save = async () => {
-    setSaving(true);
-    setSaveError(null);
-    setSaved(false);
     try {
-      await api.patch('/users/me/language-preferences/update', {
-        language: preferences.language,
-        region: preferences.region,
-        dateFormat: preferences.dateFormat,
-        timeFormat: preferences.timeFormat,
-        currency: preferences.currency,
-        numberFormat: preferences.numberFormat,
-        rtlEnabled: RTL_LANGUAGES.has(preferences.language),
-      });
-      // Apply immediately (i18next + <html lang/dir> + Intl locale),
-      // not just on next boot.
-      await applyLanguagePreference(preferences.language, preferences.region);
-      // Date/time patterns are applied to dashboard and ticket dates.
-      cacheDateTimeFormats(preferences.dateFormat, preferences.timeFormat);
-      setSaved(true);
+      await saveLocalizationPreferences();
       showToast('Language preferences saved', '', 'success');
     } catch {
-      setSaveError('Failed to save language preferences. Your changes were not saved.');
       showToast('Failed to save language preferences', '', 'warning');
-    } finally {
-      setSaving(false);
     }
   };
 
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[40vh]">
-        <p className="text-sm text-slate-500">Loading language preferences...</p>
+        <p className="text-sm text-slate-500" role="status">Loading language preferences...</p>
       </div>
     );
   }
@@ -125,7 +83,7 @@ const LanguagePreferencePage = () => {
         <p className="mt-2 text-sm text-red-700">{loadError}</p>
         <button
           type="button"
-          onClick={() => setReloadKey((k) => k + 1)}
+          onClick={load}
           className="mt-4 px-4 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50"
         >
           Try again
@@ -168,6 +126,7 @@ const LanguagePreferencePage = () => {
           <div className="font-semibold text-slate-900">Date format</div>
           <div className="mt-2">
             <select
+              aria-label="Date format"
               value={preferences.dateFormat}
               onChange={(event) => updatePreference('dateFormat', event.target.value)}
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
@@ -189,6 +148,29 @@ const LanguagePreferencePage = () => {
             >
               <option value="12-hour">12-hour (2:30 PM)</option>
               <option value="24-hour">24-hour (14:30)</option>
+            </select>
+          </div>
+        </div>
+        <div className="p-4">
+          <div className="font-semibold text-slate-900">Currency display</div>
+          <div className="mt-2">
+            <select aria-label="Currency display" value={preferences.currency}
+              onChange={(event) => updatePreference('currency', event.target.value)}
+              className="min-h-[44px] w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
+              {['NGN','USD','EUR','GBP','JPY','CAD','AUD','CHF','CNY','INR','MXN','BRL','RUB','KRW','SEK','NOK','DKK','PLN','CZK','HUF','TRY','ZAR','SGD','HKD','NZD'].map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div className="p-4">
+          <div className="font-semibold text-slate-900">Number format</div>
+          <div className="mt-2">
+            <select aria-label="Number format" value={preferences.numberFormat}
+              onChange={(event) => updatePreference('numberFormat', event.target.value)}
+              className="min-h-[44px] w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
+              <option value="period">1,234.56 (period for decimals)</option>
+              <option value="comma">1.234,56 (comma for decimals)</option>
             </select>
           </div>
         </div>

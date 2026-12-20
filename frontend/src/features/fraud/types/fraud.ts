@@ -35,7 +35,8 @@ export const TERMINAL_FRAUD_STATUSES: readonly FraudAlertStatus[] = [
   'approved',
   'rejected',
   'dismissed',
-  'auto_blocked',
+  // NOT auto_blocked: backend REVIEWABLE_FROM includes it — approving an
+  // auto-blocked alert is how an admin lifts the fraud hold on tickets.
 ];
 
 export function isTerminalFraudStatus(status: string | null | undefined): boolean {
@@ -46,7 +47,7 @@ export function isTerminalFraudStatus(status: string | null | undefined): boolea
 export function reviewActionsForStatus(
   status: string | null | undefined,
 ): readonly FraudReviewAction[] {
-  if (status === 'pending') return FRAUD_REVIEW_ACTIONS;
+  if (status === 'pending' || status === 'auto_blocked') return FRAUD_REVIEW_ACTIONS;
   // An escalated alert still needs a decision, but re-escalating is a no-op.
   if (status === 'escalated') return ['approve', 'reject', 'dismiss'];
   return [];
@@ -147,7 +148,27 @@ export interface FraudAlert {
   review_note?: string | null;
   velocity_metrics?: Record<string, number | null> | null;
   detection_method?: string | null;
+  ip_address?: string | null;
+  device_fingerprint?: string | null;
+  payment_method?: string | null;
+  card_country?: string | null;
+  billing_country?: string | null;
 }
+
+/** PRD 202 reason filter vocabulary (backend fraud_type values). */
+export const FRAUD_REASONS = [
+  'duplicate_ticket_attempt',
+  'velocity_check_failed',
+  'payment_pattern_suspicious',
+  'device_fingerprint_mismatch',
+  'geolocation_anomaly',
+  'card_testing',
+  'high_risk_payment_method',
+  'duplicate_checkin',
+  'invalid_qr',
+  'manual_override',
+] as const;
+export type FraudReason = (typeof FRAUD_REASONS)[number];
 
 export interface FraudStats {
   total_checks: number;
@@ -160,6 +181,8 @@ export interface FraudStats {
   flagged_rate: number;
   avg_risk_score: number;
   by_risk_level: Record<FraudRiskLevel, number>;
+  flagged_last_24h?: number;
+  blocked_orders?: number;
 }
 
 export interface FraudAlertFilters {
@@ -169,6 +192,7 @@ export interface FraudAlertFilters {
   start_date?: string;
   end_date?: string;
   gateway?: string;
+  reason?: FraudReason;
   sort_by?: 'created_at' | 'amount' | 'risk_score';
   sort_order?: 'asc' | 'desc';
 }

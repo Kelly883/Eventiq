@@ -93,6 +93,7 @@ describe('order normalisation', () => {
     expect(normalizeOrder(null)).toBeNull();
     expect(normalizeOrder({ id: 'x', status: 'pending' }).normalizedStatus).toBe('pending');
     expect(normalizeOrder({ id: 'x', status: 'failed' }).normalizedStatus).toBe('failed');
+    expect(normalizeOrder({ data: { id: 1, status: 'completed', payment_gateway: 'flutterwave' } }).paymentGateway).toBe('flutterwave');
   });
 });
 

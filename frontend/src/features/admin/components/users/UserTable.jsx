@@ -3,26 +3,26 @@ import { RoleBadge } from '../common/RoleBadge';
 import { StatusBadge } from '../common/StatusBadge';
 
 export const UserTable = ({ loading, users, onRowClick }) => {
-  if (loading && !(users || []).length) return <div className="animate-pulse h-48 bg-gray-100 rounded" />;
+  if (loading && !(users || []).length) return <div className="animate-pulse h-48 bg-gray-100 rounded" role="status" aria-label="Loading users" />;
   return (
-    <table className="w-full text-sm">
+    <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-sm" aria-label="Users">
       <thead>
         <tr className="text-left text-gray-500 border-b">
-          <th className="py-2 px-2">Name</th>
-          <th className="py-2 px-2">Email</th>
-          <th className="py-2 px-2">Role</th>
-          <th className="py-2 px-2">Status</th>
-          <th className="py-2 px-2">Registered</th>
-          <th className="py-2 px-2">Last login</th>
+          <th scope="col" className="py-2 px-2">Name</th>
+          <th scope="col" className="py-2 px-2">Email</th>
+          <th scope="col" className="py-2 px-2">Role</th>
+          <th scope="col" className="py-2 px-2">Status</th>
+          <th scope="col" className="py-2 px-2">Registered</th>
+          <th scope="col" className="py-2 px-2">Last login</th>
         </tr>
       </thead>
       <tbody>
         {(users || []).length === 0 ? (
-          <tr><td colSpan={6} className="py-6 px-2 text-gray-500">No users</td></tr>
+          <tr><td colSpan={6} className="py-6 px-2 text-gray-500">No users found</td></tr>
         ) : (
           users.map((u) => (
             <tr key={u.id} className="border-b hover:bg-gray-50 cursor-pointer" onClick={() => onRowClick?.(u)}>
-              <td className="py-2 px-2 font-medium text-gray-900">{u.name ?? '—'}</td>
+              <td className="py-2 px-2 font-medium text-gray-900"><button type="button" className="min-h-[44px] text-left underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2" aria-label={`View user ${u.name ?? '—'}`} onClick={(e) => { e.stopPropagation(); onRowClick?.(u); }}>{u.name ?? '—'}</button></td>
               <td className="py-2 px-2 text-gray-600">{u.email ?? '—'}</td>
               <td className="py-2 px-2"><RoleBadge role={u.role} /></td>
               <td className="py-2 px-2"><StatusBadge status={u.status} /></td>
@@ -32,6 +32,6 @@ export const UserTable = ({ loading, users, onRowClick }) => {
           ))
         )}
       </tbody>
-    </table>
+    </table></div>
   );
 };

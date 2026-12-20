@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useParams, useNavigate, Navigate, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ticketKeys } from '../../../lib/queryKeys';
@@ -11,16 +11,19 @@ import { normalizeTicket, formatEventDate } from '../../checkout/utils/checkoutF
 const TicketDetailPage = () => {
   const { ticketId } = useParams();
   const navigate = useNavigate();
+  const [shareNotice, setShareNotice] = useState('');
+  const [resendBusy, setResendBusy] = useState(false);
+  const [resendNotice, setResendNotice] = useState('');
 
-  const { data, isLoading, isError, error } = useQuery({
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ticketKeys.detail(ticketId || ''),
     queryFn: async () => {
       if (!ticketId) return null;
-      const response = await api.get(`/tickets/${ticketId}`);
+      const response = await api.get(`/tickets/${encodeURIComponent(ticketId)}/details`);
       return response.data;
     },
     enabled: Boolean(ticketId),
-    staleTime: 5 * 60 * 1000,
+    staleTime: 2 * 60 * 1000, // PRD 231
     gcTime: 30 * 60 * 1000,
     retry: false,
   });
@@ -56,16 +59,19 @@ const TicketDetailPage = () => {
 
   if (isError || !data) {
     const isNotFound = error?.response?.status === 404;
+    const isForbidden = error?.response?.status === 403;
     return (
       <div className="text-center py-12 px-4 bg-white rounded-xl border border-slate-200">
         <div className="text-5xl mb-4">{isNotFound ? '🔍' : '⚠️'}</div>
         <h2 className="text-xl font-bold text-slate-900 mb-2">
-          {isNotFound ? 'Ticket Not Found' : 'Something Went Wrong'}
+          {isNotFound ? 'Ticket Not Found' : isForbidden ? 'Access Denied' : 'Something Went Wrong'}
         </h2>
         <p className="text-slate-500 mb-6 max-w-sm mx-auto">
           {isNotFound
-            ? `We couldn't find a ticket with ID "${ticketId}". It may have been removed or the ID might be incorrect.`
-            : 'We were unable to load the ticket details. Please try again later.'}
+            ? 'Ticket not found'
+            : isForbidden
+              ? "Access Denied — you don't own this ticket"
+              : 'We were unable to load the ticket details. Please try again later.'}
         </p>
         <div className="flex flex-col sm:flex-row gap-3 justify-center">
           <button
@@ -87,6 +93,50 @@ const TicketDetailPage = () => {
 
   const ticket = normalizeTicket(data);
   const eventDate = formatEventDate(ticket.eventStart);
+  const raw = data?.data ?? data ?? {};
+  const related = Array.isArray(raw.relatedTickets ?? raw.related_tickets)
+    ? (raw.relatedTickets ?? raw.related_tickets) : [];
+  const delivery = deliveryQuery.data;
+  const maskRecipient = (value) => {
+    if (!value) return null;
+    const str = String(value);
+    if (str.includes('@')) {
+      const [name, domain] = str.split('@');
+      return `${name.slice(0, 2)}•••@${domain}`;
+    }
+    return str.length > 4 ? `•••${str.slice(-4)}` : '•••';
+  };
+  const deliveryFailed = String(delivery?.delivery_status || '').toLowerCase() === 'failed';
+
+  const handleShare = async () => {
+    const url = window.location.href;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: ticket.eventTitle || 'Event ticket', url });
+        setShareNotice('Shared.');
+      } else {
+        await navigator.clipboard.writeText(url);
+        setShareNotice('Link copied to clipboard.');
+      }
+    } catch {
+      setShareNotice('Sharing was cancelled or is not available in this browser.');
+    }
+  };
+
+  const handleResend = async () => {
+    if (resendBusy) return;
+    setResendBusy(true);
+    setResendNotice('');
+    try {
+      await api.post(`/tickets/${encodeURIComponent(ticket.code ?? ticket.id)}/resend-delivery`, {});
+      setResendNotice('Ticket resend queued.');
+      deliveryQuery.refetch();
+    } catch (err) {
+      setResendNotice(err?.response?.data?.message || 'Could not resend this ticket.');
+    } finally {
+      setResendBusy(false);
+    }
+  };
 
   return (
     <div className="py-6 px-4 bg-white rounded-xl border border-slate-200">
@@ -124,11 +174,86 @@ const TicketDetailPage = () => {
         )}
       </div>
 
+      <section aria-label="Event details" className="mt-6 pt-4 border-t border-slate-100">
+        <h2 className="text-base font-semibold text-slate-900 mb-2">Event</h2>
+        {eventDate && <p className="text-sm text-slate-500">{eventDate}</p>}
+        {raw.venue_address && <p className="text-sm text-slate-500">{raw.venue_address}</p>}
+        {(raw.venue_address || ticket.eventVenue) && (
+          <a
+            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([ticket.eventVenue, raw.venue_address].filter(Boolean).join(', '))}`}
+            target="_blank" rel="noreferrer"
+            className="text-sm font-medium text-indigo-600 hover:underline"
+          >
+            Open in Maps
+          </a>
+        )}
+        {raw.eventOrganizer && (
+          <p className="mt-2 flex items-center gap-2 text-sm text-slate-600">
+            {raw.organizer_avatar_url && (
+              <img src={raw.organizer_avatar_url} alt="" className="h-6 w-6 rounded-full object-cover" />
+            )}
+            Organizer: {raw.eventOrganizer}
+          </p>
+        )}
+      </section>
+
+      <section aria-label="Ticket information" className="mt-6 pt-4 border-t border-slate-100">
+        <h2 className="text-base font-semibold text-slate-900 mb-2">Ticket information</h2>
+        <dl className="grid grid-cols-2 gap-3 text-sm">
+          <div><dt className="text-slate-500">Tier</dt><dd className="font-medium text-slate-800">{ticket.tierName || 'Ticket'}</dd></div>
+          <div><dt className="text-slate-500">Ticket ID</dt><dd className="font-medium text-slate-800">{ticket.code || ticket.id}</dd></div>
+          <div><dt className="text-slate-500">Status</dt><dd className="font-medium text-slate-800 capitalize">{ticket.fraudHeld ? 'Held for review' : ticket.checkedIn ? 'Checked in' : ticket.status || 'Unknown'}</dd></div>
+          {ticket.createdAt && <div><dt className="text-slate-500">Purchase date</dt><dd className="font-medium text-slate-800">{new Date(ticket.createdAt).toLocaleDateString()}</dd></div>}
+          {ticket.orderId && <div><dt className="text-slate-500">Order ID</dt><dd className="font-medium text-slate-800 break-all">{ticket.orderId}</dd></div>}
+        </dl>
+        {ticket.checkedIn && (
+          <p className="mt-3 text-sm text-slate-600" role="status">
+            Checked in{ticket.checkedInAt ? ` at ${new Date(ticket.checkedInAt).toLocaleString()}` : ''}
+            {raw.checked_in_by_name ? ` by ${raw.checked_in_by_name}` : ''}.
+          </p>
+        )}
+      </section>
+
+      <div className="sticky bottom-0 mt-6 flex flex-wrap gap-3 bg-white py-3">
+        <button type="button" onClick={() => { refetch(); deliveryQuery.refetch(); }} disabled={isFetching}
+          className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50">
+          {isFetching ? 'Refreshing…' : 'Refresh'}
+        </button>
+        <button type="button" onClick={handleShare}
+          className="px-4 py-2 rounded-lg border border-indigo-600 text-indigo-600 text-sm font-semibold hover:bg-indigo-50">
+          Share Ticket
+        </button>
+        <Link to="/help"
+          className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-sm font-semibold hover:bg-slate-50">
+          Report Issue
+        </Link>
+        {shareNotice && <span role="status" className="self-center text-sm text-slate-600">{shareNotice}</span>}
+      </div>
+
       <section aria-label="Delivery history" className="mt-6 pt-4 border-t border-slate-100">
         <div className="mb-3 flex items-center gap-3">
           <h2 className="text-base font-semibold text-slate-900">Delivery</h2>
           {deliveryQuery.data?.delivery_status && <DeliveryStatusBadge status={deliveryQuery.data.delivery_status} size="sm" />}
         </div>
+        {delivery && (
+          <div className="mb-3 text-sm text-slate-600">
+            {delivery.delivery_method && <p>Method: <span className="capitalize">{delivery.delivery_method}</span></p>}
+            {(delivery.recipient_email || delivery.recipient_phone) && (
+              <p>Recipient: {maskRecipient(delivery.recipient_email || delivery.recipient_phone)}</p>
+            )}
+            {delivery.delivery_timestamp && <p>Delivered: {delivery.delivery_timestamp}</p>}
+            {deliveryFailed && (
+              <div className="mt-2 rounded-lg border border-red-200 bg-red-50 p-3" role="alert">
+                <p className="text-red-700">{delivery.error_message || 'Delivery failed.'}</p>
+                <button type="button" onClick={handleResend} disabled={resendBusy}
+                  className="mt-2 px-3 py-1.5 rounded-lg bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50">
+                  {resendBusy ? 'Resending…' : 'Resend Ticket'}
+                </button>
+              </div>
+            )}
+            {resendNotice && <p role="status" className="mt-2">{resendNotice}</p>}
+          </div>
+        )}
         {deliveryQuery.isLoading ? (
           <DeliveryTimeline loading deliveryHistory={[]} />
         ) : deliveryQuery.isError ? (
@@ -140,6 +265,21 @@ const TicketDetailPage = () => {
           <DeliveryTimeline deliveryHistory={Array.isArray(deliveryQuery.data?.delivery_history) ? deliveryQuery.data.delivery_history : []} />
         )}
       </section>
+
+      {related.length > 0 && (
+        <section aria-label="Other tickets from this order" className="mt-6 pt-4 border-t border-slate-100">
+          <h2 className="text-base font-semibold text-slate-900 mb-2">Other tickets from this order</h2>
+          <ul className="space-y-2">
+            {related.map((r) => (
+              <li key={r.id}>
+                <Link to={`/my-tickets/${r.id}`} className="text-sm font-medium text-indigo-600 hover:underline">
+                  {r.ticket_id || r.id}{r.status ? ` · ${r.status}` : ''}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* Refund only when the backend says refund_eligible; an existing
           request links to its status by refund_request_id. Transfer has

@@ -34,7 +34,11 @@ const AttendeeLayout = ({ children }) => {
     // Multi-role users keep every dashboard they own: an organizer who
     // also works the door sees both entries, never just one.
     ...(roles.includes('organizer')
-      ? [{ to: '/dashboard/organizer', label: 'Organizer Dashboard', end: false }]
+      ? [
+          { to: '/dashboard/organizer', label: 'Organizer Dashboard', end: false },
+          // PRD 246: direct route to the organizer's event list.
+          { to: '/organizer/events', label: 'My Events', end: false },
+        ]
       : []),
     ...(roles.includes('venue_staff') || roles.includes('organizer') || roles.includes('admin')
       ? [

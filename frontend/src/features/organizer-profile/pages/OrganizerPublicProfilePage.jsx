@@ -1,9 +1,16 @@
 import React from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { OrganizerProfileView } from '../components';
+import { useAuthContext } from '../../auth/context/AuthContext';
 
 const OrganizerPublicProfilePage = () => {
   const { organizerId } = useParams();
+  const { organizerId: ownOrganizerId } = useAuthContext();
+  // PRD 250: the profile owner sees Edit Profile on their own public
+  // page. Organizer ids are bigints; compare as strings so a numeric
+  // session id matches the string route param.
+  const isOwnProfile =
+    ownOrganizerId != null && String(ownOrganizerId) === String(organizerId);
 
   return (
     <div className="min-h-screen bg-slate-50 p-6 md:p-10">
@@ -14,12 +21,22 @@ const OrganizerPublicProfilePage = () => {
         <OrganizerProfileView
           organizerId={organizerId}
           actions={
-            <Link
-              to="/events"
-              className="inline-flex px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition-colors"
-            >
-              Browse Events
-            </Link>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              {isOwnProfile && (
+                <Link
+                  to="/organizer/profile/edit"
+                  className="inline-flex px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition-colors"
+                >
+                  ✏️ Edit Profile
+                </Link>
+              )}
+              <Link
+                to="/events"
+                className="inline-flex px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition-colors"
+              >
+                Browse Events
+              </Link>
+            </div>
           }
         />
       </div>

@@ -267,7 +267,10 @@ class CheckInController extends Controller
         }
 
         $total = (clone $query)->count();
-        $checkedIn = (clone $query)->where('status', 'checked_in')->count();
+        // Any marker counts: status, flag, or timestamp (three writers).
+        $checkedIn = (clone $query)->where(function ($q) {
+            $q->where('status', 'checked_in')->orWhere('checked_in', true)->orWhereNotNull('checked_in_at');
+        })->count();
         $void = (clone $query)->whereIn('status', ['void', 'voided', 'cancelled', 'refunded'])->count();
         $capacity = $eventId ? (int) (\App\Models\Event::whereKey($eventId)->value('capacity') ?? $total) : $total;
         $remaining = max(0, $total - $checkedIn);

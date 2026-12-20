@@ -27,12 +27,14 @@ export const useAdminDashboard = (period = '30d', range?: { start?: string; end?
   const hasDataRef = useRef(false);
   const requestSeq = useRef(0);
 
+  const rangeStart = range?.start;
+  const rangeEnd = range?.end;
   const fetchData = useCallback(async () => {
     const seq = ++requestSeq.current;
     if (hasDataRef.current) setIsRefetching(true);
     try {
       const [metricsData, alertsData, activityData] = await Promise.all([
-        adminApi.getMetrics(period, range),
+        adminApi.getMetrics(period, rangeStart || rangeEnd ? { start: rangeStart, end: rangeEnd } : undefined),
         adminApi.getAlerts(20),
         adminApi.getActivityFeed(20),
       ]);
@@ -55,7 +57,7 @@ export const useAdminDashboard = (period = '30d', range?: { start?: string; end?
         setIsRefetching(false);
       }
     }
-  }, [period, range?.start, range?.end]);
+  }, [period, rangeStart, rangeEnd]);
 
   useEffect(() => {
     void fetchData();

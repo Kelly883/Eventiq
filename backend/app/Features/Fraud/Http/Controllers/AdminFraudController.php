@@ -45,6 +45,8 @@ class AdminFraudController extends Controller
             'start_date' => ['nullable', 'date_format:Y-m-d'],
             'end_date' => ['nullable', 'date_format:Y-m-d'],
             'gateway' => ['nullable', 'string', 'max:64'],
+            // PRD 202 reason filter: fraud_type vocabulary (FraudEvent::getReadableEventType).
+            'reason' => ['nullable', 'string', 'in:duplicate_ticket_attempt,velocity_check_failed,payment_pattern_suspicious,device_fingerprint_mismatch,geolocation_anomaly,card_testing,high_risk_payment_method,duplicate_checkin,invalid_qr,manual_override'],
             'sort_by' => ['nullable', 'string', 'in:created_at,amount,risk_score'],
             'sort_order' => ['nullable', 'string', 'in:asc,desc'],
             'page' => ['nullable', 'integer', 'min:1'],
@@ -64,6 +66,10 @@ class AdminFraudController extends Controller
         }
         if (! empty($validated['gateway'])) {
             $query->whereRaw('LOWER(payment_gateway) = LOWER(?)', [trim($validated['gateway'])]);
+        }
+
+        if (! empty($validated['reason'])) {
+            $query->where('fraud_type', $validated['reason']);
         }
 
         if (! empty($validated['status'])) {
@@ -147,6 +153,16 @@ class AdminFraudController extends Controller
                 'flagged_rate' => $total > 0 ? round($flagged / $total * 100, 2) : 0.0,
                 'avg_risk_score' => $total > 0 ? round((float) FraudEvent::avg('risk_score'), 2) : 0.0,
                 'by_risk_level' => $byRiskLevel,
+                // PRD 202 header cards: flagged in the last 24 hours and
+                // total blocked orders (auto-blocked checks sustain holds).
+                'flagged_last_24h' => FraudEvent::where('created_at', '>=', now()->subDay())
+                    ->whereIn('status', array_merge(
+                        FraudEvent::storedStatusesFor('pending'),
+                        FraudEvent::storedStatusesFor('escalated'),
+                        FraudEvent::storedStatusesFor('auto_blocked'),
+                        FraudEvent::storedStatusesFor('rejected'),
+                    ))->count(),
+                'blocked_orders' => $counts['auto_blocked'],
             ],
         ]);
     }
@@ -314,6 +330,10 @@ class AdminFraudController extends Controller
         if (! empty($validated['risk_level'])) {
             [$min, $max] = FraudEvent::scoreRangeForRiskLevel($validated['risk_level']);
             $query->whereBetween('risk_score', [$min, $max]);
+        }
+
+        if (! empty($validated['reason'])) {
+            $query->where('fraud_type', $validated['reason']);
         }
 
         if (! empty($validated['status'])) {

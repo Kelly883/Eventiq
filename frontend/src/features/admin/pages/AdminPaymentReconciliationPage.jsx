@@ -107,7 +107,7 @@ const AdminPaymentReconciliationPage = () => {
 
       <PaymentFilters filters={filters} onFiltersChange={handleFiltersChange} />
 
-      {error && <div className="p-4 rounded-md bg-red-50 text-red-800" role="alert">{error}</div>}
+      {error && <div className="p-4 rounded-md bg-red-50 text-red-800" role="alert">{error} <button type="button" className="ml-2 min-h-[44px] underline" onClick={() => refetch()}>Retry</button></div>}
 
       <div className="bg-white shadow rounded-lg overflow-hidden">
         <div className="p-4 grid grid-cols-1 lg:grid-cols-3 gap-4">

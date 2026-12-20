@@ -4,7 +4,7 @@ import { api, showToast } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
 import { ticketingService } from '../services/ticketingService';
 import { useUnsavedChangesBlocker } from '../hooks/useUnsavedChangesBlocker';
-import { mapTicketingErrors, MAX_TICKET_TIERS } from '../utils/ticketingErrors';
+import { mapTicketingErrors, MAX_TICKET_TIERS, validateTicketTiers } from '../utils/ticketingErrors';
 import { isoToLocalInput } from '../../pricing/utils';
 
 /**
@@ -157,44 +157,7 @@ const TicketTierManagementPage = () => {
   }, []);
 
   const handleSave = useCallback(async () => {
-    // Explicit validation — mirrors UpdateTicketTiersRequest.php rules:
-    // name + price required, description optional (nullable, max 2000).
-    const nextErrors = {};
-    tiers.forEach((t, i) => {
-      if (!t.name.trim()) nextErrors[`name-${i}`] = 'Name is required';
-      if (t.description && t.description.length > 2000) nextErrors[`description-${i}`] = 'Max 2000 characters';
-      if (t.price === '' || Number(t.price) < 0.01) nextErrors[`price-${i}`] = 'Price ≥ 0.01 required (free tiers are not supported)';
-      if (!t.id && (t.quantity === '' || Number(t.quantity) < 1)) nextErrors[`quantity-${i}`] = 'Quantity ≥ 1 required for a new tier';
-      // Step 194 fields, mirroring UpdateTicketTiersRequest.
-      const earlyBird = t.early_bird_price === '' || t.early_bird_price == null
-        ? null : Number(t.early_bird_price);
-      if (earlyBird !== null) {
-        if (!(earlyBird > 0)) nextErrors[`early_bird_price-${i}`] = 'Early bird price must be greater than 0';
-        else if (Number(t.price) > 0 && earlyBird >= Number(t.price)) {
-          nextErrors[`early_bird_price-${i}`] = 'Early bird price must be less than the regular price';
-        }
-        if (!t.early_bird_end_date) {
-          nextErrors[`early_bird_end_date-${i}`] = 'Early bird end date is required with an early bird price';
-        }
-      }
-      if (t.sales_start_date && t.sales_end_date
-        && !(new Date(t.sales_start_date) < new Date(t.sales_end_date))) {
-        nextErrors[`sales_end_date-${i}`] = 'Sales end must be after sales start';
-      }
-      if (t.early_bird_end_date && t.sales_end_date
-        && !(new Date(t.early_bird_end_date) < new Date(t.sales_end_date))) {
-        nextErrors[`early_bird_end_date-${i}`] = 'Early bird end date must be before sales end date';
-      }
-      if (t.max_per_customer !== '' && t.max_per_customer != null) {
-        const max = Number(t.max_per_customer);
-        if (!Number.isInteger(max) || max < 1) {
-          nextErrors[`max_per_customer-${i}`] = 'Max per customer must be a whole number of at least 1';
-        }
-      }
-      if (t.tier_image_url && !/^https?:\/\//i.test(t.tier_image_url)) {
-        nextErrors[`tier_image_url-${i}`] = 'Tier image URL must start with http:// or https://';
-      }
-    });
+    const nextErrors = validateTicketTiers(tiers);
     setFieldErrors(nextErrors);
     if (Object.keys(nextErrors).length) {
       const first = Object.values(nextErrors)[0];

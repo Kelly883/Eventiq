@@ -104,12 +104,16 @@ const CartItemRow: React.FC<CartItemRowProps> = ({
         </button>
       </div>
 
+      {isLoading && (
+        <span role="status" aria-label={`Updating ${item.tierName} quantity`} className="ml-2 inline-block h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-indigo-600" />
+      )}
       <span className="text-slate-900 font-medium text-sm tabular-nums">
         {formatCurrency(lineTotal, currency)}
       </span>
 
       <button
         onClick={onRemove}
+        disabled={isLoading}
         className="ml-3 text-red-600 text-sm hover:text-red-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2 rounded-md p-1"
         aria-label={`Remove ${item.tierName} from cart`}
       >

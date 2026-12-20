@@ -147,7 +147,7 @@ class TicketController extends Controller
         $this->authorizeTicketAccess($ticket, $request->user());
 
         // Check if ticket is valid for wallet pass
-        if (in_array($ticket->status, ['void', 'purged', 'checked_in'], true)) {
+        if ($ticket->fraudHeld() || in_array($ticket->status, ['void', 'purged', 'checked_in'], true)) {
             return response()->json([
                 'message' => 'Cannot generate wallet pass for this ticket.',
                 'reason' => 'ticket_blocked',
@@ -197,7 +197,7 @@ class TicketController extends Controller
         $this->authorizeTicketAccess($ticket, $request->user());
 
         // Check if ticket is valid for wallet pass
-        if (in_array($ticket->status, ['void', 'purged', 'checked_in'], true)) {
+        if ($ticket->fraudHeld() || in_array($ticket->status, ['void', 'purged', 'checked_in'], true)) {
             return response()->json([
                 'message' => 'Cannot generate wallet pass for this ticket.',
                 'reason' => 'ticket_blocked',
@@ -400,8 +400,11 @@ class TicketController extends Controller
             'holder_name' => $ticket->attendee_name ?? optional($user)->name ?? null,
             'attendee_name' => $ticket->attendee_name,
             'attendee_email' => $ticket->attendee_email,
-            'qr_code_data' => $ticket->qr_code_data,
-            'qr_code' => $ticket->qr_code_data,
+            // QR withheld server-side while fraud-held (same rule as
+            // DeliveryController::status) — the payload must not leak
+            // through the ticket detail shape either.
+            'qr_code_data' => $ticket->fraudHeld() ? null : $ticket->qr_code_data,
+            'qr_code' => $ticket->fraudHeld() ? null : $ticket->qr_code_data,
             'qr_code_scanned_count' => (int) $ticket->qr_code_scanned_count,
             'checked_in' => (bool) $ticket->checked_in,
             'checked_in_at' => $ticket->checked_in_at,

@@ -46,6 +46,8 @@ class AdminDeliveryController extends Controller
             'search' => ['nullable', 'string', 'max:100'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
             'page' => ['nullable', 'integer', 'min:1'],
+            'start_date' => ['nullable', 'date_format:Y-m-d'],
+            'end_date' => ['nullable', 'date_format:Y-m-d'],
         ]);
 
         $query = DeliveryEvent::query()->orderByDesc('created_at')->orderByDesc('id');
@@ -74,9 +76,24 @@ class AdminDeliveryController extends Controller
                 ? $query->where('event_id', $validated['event_id'])
                 : $query->whereRaw('1 = 0');
         }
+        if (! empty($validated['start_date'])) {
+            $query->whereDate('created_at', '>=', $validated['start_date']);
+        }
+        if (! empty($validated['end_date'])) {
+            $query->whereDate('created_at', '<=', $validated['end_date']);
+        }
         if (! empty($validated['search'])) {
+            // PRD 203: search by ticket ID or recipient email. The
+            // recipient column is encrypted at rest, so email search
+            // resolves through the owning user instead of LIKE-ing
+            // ciphertext (which could never match).
             $pattern = \App\Support\LikeSearch::pattern(Str::lower($validated['search']));
-            $query->whereRaw("LOWER(ticket_reference) LIKE ? ESCAPE '!'", [$pattern]);
+            $query->where(function ($q) use ($pattern) {
+                $q->whereRaw("LOWER(ticket_reference) LIKE ? ESCAPE '!'", [$pattern])
+                    ->orWhereIn('user_id', \App\Models\User::query()
+                        ->whereRaw("LOWER(email) LIKE ? ESCAPE '!'", [$pattern])
+                        ->select('id'));
+            });
         }
 
         $events = $query->paginate(min((int) ($validated['per_page'] ?? 25), 100));
@@ -115,8 +132,28 @@ class AdminDeliveryController extends Controller
                 'by_channel' => $byChannel,
                 'due_for_retry' => $due,
                 'success_rate' => $total > 0 ? round($sent / $total * 100, 1) : 0.0,
+                // PRD 203 header cards.
+                'delivered_last_24h' => DeliveryEvent::whereIn('status', ['sent', 'delivered', 'opened'])
+                    ->where('created_at', '>=', now()->subDay())->count(),
+                'failed' => $byStatus['failed'] ?? 0,
+                // Average create->delivered seconds over the most recent
+                // 1000 delivered events (null when none delivered yet).
+                'avg_delivery_seconds' => $this->avgDeliverySeconds(),
             ],
         ]);
+    }
+
+    private function avgDeliverySeconds(): ?float
+    {
+        $rows = DeliveryEvent::whereNotNull('delivered_at')
+            ->orderByDesc('delivered_at')->limit(1000)
+            ->get(['created_at', 'delivered_at']);
+        if ($rows->isEmpty()) {
+            return null;
+        }
+        $seconds = $rows->map(fn (DeliveryEvent $d) => max(0, $d->created_at->diffInSeconds($d->delivered_at)));
+
+        return round($seconds->avg(), 1);
     }
 
     public function show(string $id)

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { payoutService } from '../services';
 
 const errorMessage = (err, fallback) => (
@@ -18,33 +18,50 @@ export const useSettlementData = (filters = {}) => {
   const [meta, setMeta] = useState(null);
   const [summary, setSummary] = useState(null);
   const [policies, setPolicies] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [isRefetching, setIsRefetching] = useState(false);
   const [error, setError] = useState(null);
+  const [summaryError, setSummaryError] = useState(null);
+  const hasDataRef = useRef(false);
+  const requestSeq = useRef(0);
   const [actingId, setActingId] = useState(null);
   const [generating, setGenerating] = useState(false);
 
   const filtersKey = useMemo(() => JSON.stringify(filters), [filters]);
 
-  const fetchSettlements = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const fetchSettlements = useCallback(async (silent = false) => {
+    const seq = ++requestSeq.current;
+    if (!silent) {
+      // Loading is only the first load; filter/page changes keep the
+      // previous rows visible (isRefetching) so the table never flashes.
+      if (hasDataRef.current) setIsRefetching(true);
+      else setLoading(true);
+      setError(null);
+    }
     try {
       const parsed = JSON.parse(filtersKey);
       const response = await payoutService.getAdminSettlements(parsed);
+      if (seq !== requestSeq.current) return; // stale filter response
       setSettlements(response.data || []);
       setMeta(response.meta || null);
+      hasDataRef.current = true;
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       setError(errorMessage(err, 'Failed to load settlements.'));
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) {
+        setLoading(false);
+        setIsRefetching(false);
+      }
     }
   }, [filtersKey]);
 
   const fetchSummary = useCallback(async () => {
     try {
       setSummary(await payoutService.getAdminSettlementSummary());
+      setSummaryError(null);
     } catch (err) {
-      console.error('Failed to fetch settlement summary:', err);
+      setSummaryError(errorMessage(err, 'Failed to load settlement summary.'));
     }
   }, []);
 
@@ -52,7 +69,7 @@ export const useSettlementData = (filters = {}) => {
     try {
       setPolicies(await payoutService.getSettlementPolicies());
     } catch (err) {
-      console.error('Failed to fetch policies:', err);
+      setSummaryError(errorMessage(err, 'Failed to load settlement policies.'));
     }
   }, []);
 
@@ -61,6 +78,14 @@ export const useSettlementData = (filters = {}) => {
     fetchSummary();
     fetchPolicies();
   }, [fetchSettlements, fetchSummary, fetchPolicies]);
+  // PRD 210: admin metrics refresh every 30s (silent).
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchSettlements(true); fetchSummary();
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [fetchSettlements, fetchSummary]);
 
   const refresh = useCallback(async () => {
     await Promise.all([fetchSettlements(), fetchSummary()]);
@@ -103,10 +128,13 @@ export const useSettlementData = (filters = {}) => {
   return {
     settlements,
     meta,
+    total: meta?.total ?? settlements.length,
     summary,
     policies,
     loading,
+    isRefetching,
     error,
+    summaryError,
     actingId,
     generating,
     refetch: refresh,

@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useDashboardPreferences } from '../hooks/useDashboardPreferences';
+// @ts-expect-error plain JS hook
+import { useServerDashboardPreferences } from '../hooks/useServerDashboardPreferences';
 import { useEvents, useEventDetail, EventData } from '../hooks/useEvents';
 import { DashboardEventCard, DashboardEventCardSkeleton } from '../components/DashboardEventCard';
 import { MetricCardRow } from '../components/MetricCard';
@@ -37,6 +39,8 @@ const OrganizerDashboardPage = () => {
     setFilters,
     toggleActivityFeed,
   } = useDashboardPreferences();
+  // Step 226: load cross-device preferences and save changes back.
+  useServerDashboardPreferences();
 
   const location = useLocation();
   const navigate = useNavigate();

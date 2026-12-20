@@ -7,6 +7,7 @@ export const revokeApiKey = (keyId) => api.delete(`/developer/api-keys/${encodeU
 export const fetchWebhooks = () => api.get('/developer/webhooks');
 export const createWebhook = (payload) => api.post('/developer/webhooks', payload);
 export const deleteWebhook = (webhookId) => api.delete(`/developer/webhooks/${encodeURIComponent(webhookId)}`);
-export const fetchApiLogs = () => api.get('/developer/api-logs');
+// Page-paginated backend (Laravel paginate): meta.current_page/last_page.
+export const fetchApiLogs = (page = 1) => api.get('/developer/api-logs', { params: { page } });
 
 export const testWebhook = (webhookId) => api.post(`/developer/webhooks/${encodeURIComponent(webhookId)}/test`);

@@ -50,3 +50,9 @@ export const useEmailTemplates = ({ page = 1, search = '', isActive = '', type =
   queryFn: () => fetchEmailTemplates({ page, search, isActive, type }),
   placeholderData: (previous) => previous,
 });
+
+/** PRD 207: full detail for the editor (list rows may be stale/truncated). */
+export const fetchEmailTemplateDetail = async (id) => {
+  const response = await api.get(`/admin/email-templates/${encodeURIComponent(id)}`);
+  return toEditorTemplate(response.data?.data || response.data);
+};

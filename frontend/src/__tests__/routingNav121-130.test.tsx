@@ -81,4 +81,23 @@ describe('PRD 121-130 navigation behaviour', () => {
     );
     expect(screen.queryByRole('link', { name: 'Check-In' })).toBeNull();
   });
+
+  it('246 organizers see a My Events link in the attendee layout; attendees do not', () => {
+    authState.user = { id: 'u3', name: 'Ola Organizer', roles: [{ name: 'organizer' }] };
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/dashboard']}>
+        <AttendeeLayout><div>body</div></AttendeeLayout>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: 'My Events' })).toHaveAttribute('href', '/organizer/events');
+    unmount();
+
+    authState.user = { id: 'u2', name: 'Ada Attendee', roles: [{ name: 'attendee' }] };
+    render(
+      <MemoryRouter initialEntries={['/dashboard']}>
+        <AttendeeLayout><div>body</div></AttendeeLayout>
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole('link', { name: 'My Events' })).toBeNull();
+  });
 });

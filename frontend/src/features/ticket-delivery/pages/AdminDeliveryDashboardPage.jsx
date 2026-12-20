@@ -29,12 +29,12 @@ const STATUS_FILTERS = [
 ];
 
 const STAT_CARDS = [
+  { key: 'delivered_last_24h', label: 'Delivered (24h)', aliases: ['delivered_last_24h'] },
+  { key: 'success_rate', label: 'Success rate', aliases: ['success_rate'], suffix: '%' },
+  { key: 'failed', label: 'Failed deliveries', aliases: ['failed', 'failed_count', 'failures'] },
+  { key: 'avg_delivery_seconds', label: 'Avg delivery time', aliases: ['avg_delivery_seconds'], format: (v) => (v >= 60 ? `${Math.round(v / 60)}m` : `${Math.round(v)}s`) },
   { key: 'total', label: 'Total deliveries', aliases: ['total', 'total_deliveries', 'count'] },
   { key: 'pending', label: 'Pending', aliases: ['pending', 'pending_count'] },
-  { key: 'queued', label: 'Queued', aliases: ['queued', 'queued_count'] },
-  { key: 'sent', label: 'Sent', aliases: ['sent', 'sent_count'] },
-  { key: 'delivered', label: 'Delivered', aliases: ['delivered', 'delivered_count'] },
-  { key: 'failed', label: 'Failed', aliases: ['failed', 'failed_count', 'failures'] },
 ];
 
 const unwrap = (body) => body?.data ?? body ?? null;
@@ -42,7 +42,7 @@ const unwrap = (body) => body?.data ?? body ?? null;
 const statValue = (stats, aliases) => {
   if (!stats || typeof stats !== 'object') return null;
   for (const alias of aliases) {
-    const value = stats[alias];
+    const value = stats[alias] ?? stats.by_status?.[alias];
     if (typeof value === 'number') return value;
     if (value != null && value !== '' && Number.isFinite(Number(value))) return Number(value);
   }
@@ -68,6 +68,13 @@ const AdminDeliveryDashboardPage = () => {
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [notice, setNotice] = useState(null); // { type: 'success'|'error', text }
+  const [channel, setChannel] = useState('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [realtime, setRealtime] = useState(false);
+  const [expandedId, setExpandedId] = useState(null);
+  const [bulkIds, setBulkIds] = useState(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -81,18 +88,23 @@ const AdminDeliveryDashboardPage = () => {
     queryKey: ['admin', 'delivery', 'stats'],
     queryFn: async () => unwrap((await api.get('/admin/delivery/stats')).data),
     retry: false,
+    refetchInterval: realtime ? 30000 : false,
   });
 
   const listQuery = useQuery({
-    queryKey: ['admin', 'delivery', 'list', { page, status, search }],
+    queryKey: ['admin', 'delivery', 'list', { page, status, search, channel, startDate, endDate }],
     queryFn: async () => {
       const params = { page, per_page: PER_PAGE };
       if (status !== 'all') params.status = status;
+      if (channel !== 'all') params.channel = channel;
+      if (startDate) params.start_date = startDate;
+      if (endDate) params.end_date = endDate;
       if (search) params.search = search;
       return (await api.get('/admin/delivery', { params })).data;
     },
     placeholderData: (previous) => previous,
     retry: false,
+    refetchInterval: realtime ? 30000 : false,
   });
 
   const retryMutation = useMutation({
@@ -134,7 +146,45 @@ const AdminDeliveryDashboardPage = () => {
   const visibleStats = STAT_CARDS
     .map((card) => ({ ...card, value: statValue(stats, card.aliases) }))
     .filter((card) => card.value != null);
-  const isFiltered = Boolean(search) || status !== 'all';
+  const isFiltered = Boolean(search) || status !== 'all' || channel !== 'all' || startDate || endDate;
+  const byChannel = stats?.by_channel && typeof stats.by_channel === 'object' ? stats.by_channel : null;
+  const channelTotal = byChannel ? Object.values(byChannel).reduce((a, b) => a + (Number(b) || 0), 0) : 0;
+
+  const exportCsv = () => {
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csvRows = [
+      ['delivery_id', 'ticket', 'event', 'recipient', 'method', 'status', 'timestamp', 'retry_count'],
+      ...rows.map((r) => [r.id ?? '', r.ticketRef ?? '', r.eventTitle ?? '', r.recipient ?? '', r.channel ?? '', r.status ?? '', r.updatedAt ?? '', r.attempts ?? '']),
+    ];
+    const blob = new Blob([csvRows.map((r) => r.map(esc).join(',')).join('\n')], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'delivery-report.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Bulk retry runs the real per-event retry endpoint sequentially and
+  // reports partial failure honestly.
+  const bulkRetry = async () => {
+    const ids = [...bulkIds];
+    if (ids.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    setNotice(null);
+    const failures = [];
+    for (const id of ids) {
+      try {
+        await api.post(`/admin/delivery/events/${encodeURIComponent(id)}/retry`);
+      } catch { failures.push(id); }
+    }
+    setBulkIds(new Set(failures));
+    setBulkBusy(false);
+    queryClient.invalidateQueries({ queryKey: ['admin', 'delivery'] });
+    setNotice(failures.length > 0
+      ? { type: 'error', text: `${ids.length - failures.length} of ${ids.length} deliveries queued for retry; ${failures.length} failed and remain selected.` }
+      : { type: 'success', text: `${ids.length} deliver${ids.length === 1 ? 'y' : 'ies'} queued for retry.` });
+  };
 
   return (
     <div className="p-6 space-y-6">
@@ -175,10 +225,30 @@ const AdminDeliveryDashboardPage = () => {
       ) : visibleStats.length > 0 ? (
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
           {visibleStats.map((card) => (
-            <MetricCard key={card.key} label={card.label} value={card.value} />
+            <MetricCard key={card.key} label={card.label} value={card.format ? card.format(card.value) : `${card.value}${card.suffix || ''}`} />
           ))}
         </div>
       ) : null}
+
+      {byChannel && channelTotal > 0 && (
+        <section aria-label="Delivery method breakdown" className="bg-white rounded-xl border border-slate-200 p-4">
+          <h2 className="text-sm font-bold text-slate-800 mb-3">Delivery method breakdown</h2>
+          <ul className="space-y-2">
+            {Object.entries(byChannel).map(([name, count]) => {
+              const pct = Math.round(((Number(count) || 0) / channelTotal) * 100);
+              return (
+                <li key={name} className="flex items-center gap-3 text-sm">
+                  <span className="w-24 capitalize text-slate-600">{name}</span>
+                  <span className="flex-1 h-3 rounded bg-slate-100 overflow-hidden">
+                    <span className="block h-full bg-indigo-500" style={{ width: `${pct}%` }} />
+                  </span>
+                  <span className="w-16 text-right text-slate-600">{count} ({pct}%)</span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-3">
@@ -191,6 +261,34 @@ const AdminDeliveryDashboardPage = () => {
           placeholder="Search by ticket code or recipient…"
           className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
+        <label className="sr-only" htmlFor="delivery-channel-filter">Delivery method</label>
+        <select
+          id="delivery-channel-filter"
+          value={channel}
+          onChange={(e) => { setChannel(e.target.value); setPage(1); }}
+          className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        >
+          <option value="all">All methods</option>
+          <option value="email">Email</option>
+          <option value="sms">SMS</option>
+          <option value="dashboard">Dashboard</option>
+        </select>
+        <label className="sr-only" htmlFor="delivery-start-date">From date</label>
+        <input id="delivery-start-date" type="date" value={startDate} max={endDate || undefined}
+          onChange={(e) => { setStartDate(e.target.value); setPage(1); }}
+          className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        <label className="sr-only" htmlFor="delivery-end-date">To date</label>
+        <input id="delivery-end-date" type="date" value={endDate} min={startDate || undefined}
+          onChange={(e) => { setEndDate(e.target.value); setPage(1); }}
+          className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        <label className="flex items-center gap-2 text-sm text-slate-600">
+          <input type="checkbox" checked={realtime} onChange={(e) => setRealtime(e.target.checked)} />
+          Real-time updates
+        </label>
+        <button type="button" onClick={exportCsv} disabled={rows.length === 0}
+          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+          Export CSV
+        </button>
         <label className="sr-only" htmlFor="delivery-status-filter">Delivery status</label>
         <select
           id="delivery-status-filter"
@@ -226,7 +324,7 @@ const AdminDeliveryDashboardPage = () => {
       ) : rows.length === 0 ? (
         <div className="bg-white rounded-xl border border-slate-200 p-12 text-center">
           <h2 className="text-lg font-bold text-slate-900 mb-2">
-            {isFiltered ? 'No matching deliveries' : 'No deliveries yet'}
+            {isFiltered ? 'No matching deliveries' : 'No delivery events yet'}
           </h2>
           <p className="text-sm text-slate-500">
             {isFiltered
@@ -236,7 +334,7 @@ const AdminDeliveryDashboardPage = () => {
           {isFiltered && (
             <button
               type="button"
-              onClick={() => { setSearchInput(''); setSearch(''); setStatus('all'); setPage(1); }}
+              onClick={() => { setSearchInput(''); setSearch(''); setStatus('all'); setChannel('all'); setStartDate(''); setEndDate(''); setPage(1); }}
               className="mt-4 px-5 py-2.5 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700"
             >
               Clear search &amp; filter
@@ -245,6 +343,19 @@ const AdminDeliveryDashboardPage = () => {
         </div>
       ) : (
         <div aria-busy={listQuery.isFetching}>
+          {bulkIds.size > 0 && (
+            <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-indigo-200 bg-indigo-50 p-3" role="region" aria-label="Bulk actions">
+              <span className="text-sm font-medium text-indigo-900">{bulkIds.size} selected</span>
+              <button type="button" disabled={bulkBusy} onClick={() => void bulkRetry()}
+                className="rounded bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
+                {bulkBusy ? 'Retrying…' : 'Retry selected'}
+              </button>
+              <button type="button" disabled={bulkBusy} onClick={() => setBulkIds(new Set())}
+                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700">
+                Clear selection
+              </button>
+            </div>
+          )}
           <p className="text-sm text-slate-500 mb-3">
             {total} deliver{total === 1 ? 'y' : 'ies'}
             {listQuery.isFetching ? ' · updating…' : ''}
@@ -253,6 +364,7 @@ const AdminDeliveryDashboardPage = () => {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wider text-slate-400">
+                  <th className="px-4 py-3"><span className="sr-only">Select for bulk retry</span></th>
                   <th className="px-4 py-3 font-semibold">Ticket</th>
                   <th className="px-4 py-3 font-semibold">Recipient</th>
                   <th className="px-4 py-3 font-semibold">Channel</th>
@@ -267,7 +379,21 @@ const AdminDeliveryDashboardPage = () => {
                   const retrying = retryMutation.isPending && retryMutation.variables === row.id;
                   const canRetry = row.id != null && row.status !== 'delivered';
                   return (
-                    <tr key={row.id ?? `${row.ticketRef}-${row.channel}`} className="hover:bg-slate-50">
+                    <React.Fragment key={row.id ?? `${row.ticketRef}-${row.channel}`}>
+                    <tr className="hover:bg-slate-50">
+                      <td className="px-4 py-3">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select delivery ${row.id} for bulk retry`}
+                          checked={bulkIds.has(row.id)}
+                          disabled={row.id == null || row.status === 'delivered'}
+                          onChange={(e) => setBulkIds((prev) => {
+                            const next = new Set(prev);
+                            if (e.target.checked) next.add(row.id); else next.delete(row.id);
+                            return next;
+                          })}
+                        />
+                      </td>
                       <td className="px-4 py-3">
                         <span className="font-mono font-semibold text-slate-800">{row.ticketRef ?? '—'}</span>
                         {row.eventTitle && <span className="block text-xs text-slate-400">{row.eventTitle}</span>}
@@ -295,8 +421,30 @@ const AdminDeliveryDashboardPage = () => {
                         ) : (
                           <span className="text-xs text-slate-400">—</span>
                         )}
+                        <button
+                          type="button"
+                          aria-expanded={expandedId === row.id}
+                          aria-label={`${expandedId === row.id ? 'Hide' : 'Show'} details for delivery ${row.id}`}
+                          onClick={() => setExpandedId(expandedId === row.id ? null : row.id)}
+                          className="ml-2 px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                        >
+                          {expandedId === row.id ? 'Hide' : 'Details'}
+                        </button>
                       </td>
                     </tr>
+                    {expandedId === row.id && (
+                      <tr className="bg-slate-50">
+                        <td colSpan={8} className="px-4 py-3 text-sm text-slate-600">
+                          <ul className="space-y-1">
+                            <li>Recipient: {row.recipient ?? '—'}</li>
+                            <li>Method: {row.channel ?? '—'} · Status: {row.status ?? '—'} · Attempts: {row.attempts ?? '—'}</li>
+                            {row.lastError && <li className="text-red-600">Error: {row.lastError}</li>}
+                            <li>Last update: {row.updatedAt ? new Date(row.updatedAt).toLocaleString() : '—'}</li>
+                          </ul>
+                        </td>
+                      </tr>
+                    )}
+                    </React.Fragment>
                   );
                 })}
               </tbody>

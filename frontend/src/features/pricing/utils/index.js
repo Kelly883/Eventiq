@@ -282,3 +282,43 @@ export const PRICE_SOURCE_LABELS = {
   early_bird: 'Early bird',
   base: 'Base price',
 };
+
+/**
+ * Timeline data for pricing windows (step 223): valid windows sorted by
+ * start, with position/width percentages across the window+event span
+ * and isActive/daysUntilStart/daysUntilEnd/percentageComplete derived
+ * from `now`. Invalid or deleted windows are excluded, never plotted
+ * at a guessed position.
+ */
+export function buildTimelineData(windows = [], eventDate = null, now = new Date()) {
+  const valid = (windows || []).filter((w) => !w.deleted_at
+    && !Number.isNaN(new Date(w.start_date_time).getTime())
+    && !Number.isNaN(new Date(w.end_date_time).getTime()))
+    .sort((a, b) => new Date(a.start_date_time) - new Date(b.start_date_time));
+  if (!valid.length) return { items: [], min: null, max: null, eventPct: null };
+  const eventTime = eventDate ? new Date(eventDate).getTime() : NaN;
+  const starts = valid.map((w) => new Date(w.start_date_time).getTime());
+  const ends = valid.map((w) => new Date(w.end_date_time).getTime());
+  const min = Math.min(...starts, ...(Number.isFinite(eventTime) ? [eventTime] : []));
+  const max = Math.max(...ends, ...(Number.isFinite(eventTime) ? [eventTime] : []));
+  const span = Math.max(1, max - min);
+  const pct = (t) => ((t - min) / span) * 100;
+  const DAY = 24 * 60 * 60 * 1000;
+  const items = valid.map((win) => {
+    const start = new Date(win.start_date_time).getTime();
+    const end = new Date(win.end_date_time).getTime();
+    const leftPct = pct(start);
+    return {
+      window: win,
+      status: windowStatus(win, now),
+      leftPct,
+      widthPct: Math.max(2, pct(end) - leftPct),
+      isActive: Boolean(win.is_active) && now.getTime() >= start && now.getTime() <= end,
+      daysUntilStart: Math.ceil((start - now.getTime()) / DAY),
+      daysUntilEnd: Math.ceil((end - now.getTime()) / DAY),
+      percentageComplete: Math.min(100, Math.max(0,
+        ((now.getTime() - start) / Math.max(1, end - start)) * 100)),
+    };
+  });
+  return { items, min, max, eventPct: Number.isFinite(eventTime) ? pct(eventTime) : null };
+}

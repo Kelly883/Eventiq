@@ -11,7 +11,10 @@ vi.mock('../../offline/services/offlineSyncStore', () => ({
   useOfflineSyncStore: (selector: (s: unknown) => unknown) =>
     selector({ enqueueScan, isOnline: true, queue: [], history: [] }),
 }));
-vi.mock('../../../lib/api', () => ({ api: { get: vi.fn() } }));
+vi.mock('../../../lib/api', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('../../auth/context/AuthContext', () => ({
+  useAuthContext: () => ({ user: { roles: ['organizer'] } }),
+}));
 import { api } from '../../../lib/api';
 // @ts-ignore JS module
 import CheckInSearchBar from '../components/CheckInSearchBar';
@@ -44,7 +47,7 @@ describe('PRD 177/178 check-in components', () => {
   it('OfflineIndicator online/offline, last sync, manual sync', () => {
     const onSync = vi.fn();
     const { rerender } = render(<OfflineIndicator isOnline={false} lastSyncAt="2026-12-20T10:00:00Z" queueCount={2} onSync={onSync} />);
-    expect(screen.getByText(/Offline — limited functionality/)).toBeInTheDocument();
+    expect(screen.getByText(/Offline mode - limited functionality/)).toBeInTheDocument();
     expect(screen.getByText(/Last sync:/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Sync Now/ })).not.toBeInTheDocument();
     rerender(<OfflineIndicator isOnline queueCount={2} onSync={onSync} />);
@@ -82,7 +85,7 @@ describe('PRD 177/178 check-in components', () => {
     Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: vi.fn().mockRejectedValue(new Error('denied')) }, configurable: true });
     render(<CameraScanner ref={ref} onScan={onScan} />);
     fireEvent.click(screen.getByRole('button', { name: /Start Camera/ }));
-    expect(await screen.findByText(/permission denied/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Please enable camera access/)).toBeInTheDocument();
     ref.current.setScannedData('TCK-9');
     expect(onScan).toHaveBeenCalledWith('TCK-9');
   });
@@ -101,5 +104,23 @@ describe('PRD 177/178 check-in components', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Check In' }));
     await waitFor(() => expect(input).toHaveValue(''));
     expect(enqueueScan).toHaveBeenCalledWith('payload', 7);
+  });
+
+  it('PRD205 badges: expired gray, void invalid; Mark Void posts reason', async () => {
+    const { rerender } = render(<><StatusBadge status="expired" /><StatusBadge status="void" /></>);
+    expect(screen.getByText('QR code expired').className).toMatch(/slate/);
+    expect(screen.getByText(/this ticket is invalid/)).toBeInTheDocument();
+    rerender(<div />);
+
+    (api.get as any).mockResolvedValue({ data: { results: [{ id: 1, ticketId: 'TCK-1', attendeeName: 'Ada Lovelace', tierName: 'VIP', status: 'valid', qrCodeData: 'payload' }] } });
+    (api as any).post.mockResolvedValue({ data: { message: 'Ticket has been voided.' } });
+    render(<CheckInSearchBar eventId={7} />);
+    fireEvent.change(screen.getByLabelText(/Search attendees/i), { target: { value: 'ada' } });
+    expect(await screen.findByText('Ada Lovelace')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Mark Void' }));
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Counterfeit' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Void' }));
+    await waitFor(() => expect((api as any).post).toHaveBeenCalledWith('/tickets/1/void', { reason: 'Counterfeit' }));
+    expect(await screen.findByText('Ticket has been voided.')).toBeInTheDocument();
   });
 });

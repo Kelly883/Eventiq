@@ -107,21 +107,22 @@ const EventBrowsePage = () => {
       if (startDate) params.start_date = startDate;
       if (endDate) params.end_date = endDate;
     }
-    if (minPriceParam != null && minPriceParam !== '') params.min_price = Number(minPriceParam);
-    if (maxPriceParam != null && maxPriceParam !== '') params.max_price = Number(maxPriceParam);
+    // Garbage price params (?min_price=abc) must not reach the API as NaN.
+    const minPrice = Number(minPriceParam);
+    const maxPrice = Number(maxPriceParam);
+    if (minPriceParam != null && minPriceParam !== '' && Number.isFinite(minPrice) && minPrice >= 0) params.min_price = minPrice;
+    if (maxPriceParam != null && maxPriceParam !== '' && Number.isFinite(maxPrice) && maxPrice >= 0) params.max_price = maxPrice;
     if (location) params.location = location;
     // The API rejects 1-character searches; don't send one.
     if (q.trim().length >= 2) params.search = q.trim();
     lastParamsRef.current = params;
 
-    Promise.all([api.get('/events', { params }), api.get('/categories')])
-      .then(([eventsRes, categoriesRes]) => {
+    api.get('/events', { params })
+      .then((eventsRes) => {
         if (!isActive) return;
         const rows = extractRows(eventsRes.data);
         setEvents(rows);
         setMeta(parsePaginationMeta(eventsRes.data, rows.length));
-        // GET /categories returns {id, slug, name, events_count} objects.
-        setCategories(extractRows(categoriesRes.data));
       })
       .catch(() => {
         if (!isActive) return;
@@ -137,17 +138,36 @@ const EventBrowsePage = () => {
     };
   }, [q, category, filter, sort, page, reloadCount, dateRange, startDate, endDate, minPriceParam, maxPriceParam, location]);
 
+  // Categories are static filter data: fetch once, independently — a
+  // categories failure must not blank the event list, and filter changes
+  // must not refetch them.
+  useEffect(() => {
+    let isActive = true;
+    api.get('/categories')
+      .then((res) => {
+        // GET /categories returns {id, slug, name, events_count} objects.
+        if (isActive) setCategories(extractRows(res.data));
+      })
+      .catch(() => { /* filter sidebar degrades to no category options */ });
+    return () => { isActive = false; };
+  }, []);
+
   // Step 199: silent availability refresh every 30s. Keeps current
   // results on transient failure and never shows the skeleton; skips
   // hidden tabs.
   useEffect(() => {
     const timer = setInterval(() => {
       if (document.hidden || !lastParamsRef.current) return;
-      api.get('/events', { params: lastParamsRef.current })
+      const paramsAtDispatch = lastParamsRef.current;
+      api.get('/events', { params: paramsAtDispatch })
         .then((res) => {
+          // Filters changed while this poll was in flight: its results
+          // belong to the old view and must not overwrite the new one.
+          if (lastParamsRef.current !== paramsAtDispatch) return;
           const rows = extractRows(res.data);
           setEvents(rows);
           setMeta(parsePaginationMeta(res.data, rows.length));
+          setError(false);
         })
         .catch(() => { /* keep showing last good results */ });
     }, 30000);
@@ -289,8 +309,8 @@ const EventBrowsePage = () => {
                 dateRange: dateRange || undefined,
                 startDate: startDate || undefined,
                 endDate: endDate || undefined,
-                minPrice: minPriceParam != null && minPriceParam !== '' ? Number(minPriceParam) : undefined,
-                maxPrice: maxPriceParam != null && maxPriceParam !== '' ? Number(maxPriceParam) : undefined,
+                minPrice: minPriceParam != null && minPriceParam !== '' && Number.isFinite(Number(minPriceParam)) ? Number(minPriceParam) : undefined,
+                maxPrice: maxPriceParam != null && maxPriceParam !== '' && Number.isFinite(Number(maxPriceParam)) ? Number(maxPriceParam) : undefined,
                 location: location || undefined,
               }}
               onChange={handleFiltersChange}

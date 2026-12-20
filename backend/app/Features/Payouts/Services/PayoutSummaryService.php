@@ -54,6 +54,28 @@ class PayoutSummaryService
             ->where('status', PayoutStatus::Completed->value)
             ->sum('platform_commission_amount'));
 
+        // PRD 210 real aggregates (never estimated): last completed
+        // payout date, platform fee collected in the last 24h,
+        // settlement success rate among completed+failed, and average
+        // processing hours (processing start, else creation, to
+        // completion) over completed payouts.
+        $lastPayoutAt = (clone $query)->where('status', PayoutStatus::Completed->value)
+            ->max('completed_at');
+        $platformFee24h = Money::normalize((string) (clone $query)
+            ->where('status', PayoutStatus::Completed->value)
+            ->where('completed_at', '>=', now()->subDay())
+            ->sum('platform_commission_amount'));
+        $completedCount = $counts[PayoutStatus::Completed->value] ?? 0;
+        $failedCount = $counts[PayoutStatus::Failed->value] ?? 0;
+        $successRate = ($completedCount + $failedCount) > 0
+            ? round($completedCount / ($completedCount + $failedCount) * 100, 1) : null;
+        $completedRows = (clone $query)->where('status', PayoutStatus::Completed->value)
+            ->whereNotNull('completed_at')
+            ->get(['created_at', 'processing_started_at', 'completed_at']);
+        $avgProcessingHours = $completedRows->isEmpty() ? null : round(
+            $completedRows->avg(fn ($r) => ($r->processing_started_at ?? $r->created_at)
+                ->diffInMinutes($r->completed_at) / 60), 2);
+
         return [
             'currency' => $currency,
             'total_owed' => (float) $owed,
@@ -72,6 +94,11 @@ class PayoutSummaryService
             'next_payout' => $next ? (float) $next->payout_amount : 0,
             'next_payout_date' => $next?->created_at?->toISO8601String(),
             'payout_counts' => $counts,
+            'last_payout_date' => $lastPayoutAt
+                ? \Illuminate\Support\Carbon::parse($lastPayoutAt)->toISO8601String() : null,
+            'platform_fee_24h' => (float) $platformFee24h,
+            'settlement_success_rate' => $successRate,
+            'avg_processing_hours' => $avgProcessingHours,
         ];
     }
 }

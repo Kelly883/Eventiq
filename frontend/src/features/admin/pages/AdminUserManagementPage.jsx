@@ -205,7 +205,7 @@ const AdminUserManagementPage = () => {
         <UserFilters filters={filters} onFiltersChange={handleFiltersChange} />
 
         {error && (
-          <div className="spa-alert spa-alert--error">{error}</div>
+          <div className="spa-alert spa-alert--error" role="alert">{error} <button type="button" className="spa-btn" onClick={() => refetch()}>Retry</button></div>
         )}
 
         <div className="spa-card">

@@ -143,6 +143,7 @@ export async function listAdminRefunds({ status, eventId, search, reason, dateFr
   return {
     refunds: Array.isArray(res?.data?.data) ? res.data.data : [],
     meta: res?.data?.meta ?? null,
+    summary: res?.data?.summary ?? null,
     links: res?.data?.links ?? null,
   };
 }
@@ -175,3 +176,65 @@ export const refundService = {
   getTicketForRefund, getLatestRefundForTicket, getAdminRefund,
   validateAdminRefundFilters, getRefundEligibility,
 };
+
+/** PRD 209 CSV export of the filtered admin set (server-capped). */
+export async function exportAdminRefundsCsv({ status = '', eventId = '', search = '', reason = '', dateFrom = '', dateTo = '', amountMin = '', amountMax = '' } = {}) {
+  const params = {};
+  if (status) params.status = status;
+  if (eventId !== '' && eventId != null) params.event_id = Number(eventId);
+  if (search?.trim()) params.search = search.trim();
+  if (reason) params.reason = reason;
+  if (dateFrom) params.date_from = dateFrom;
+  if (dateTo) params.date_to = dateTo;
+  if (amountMin !== '' && amountMin != null) params.amount_min = Number(amountMin);
+  if (amountMax !== '' && amountMax != null) params.amount_max = Number(amountMax);
+  const res = await api.get('/admin/refunds/export', { params, responseType: 'blob' });
+  const blob = res.data instanceof Blob ? res.data : new Blob([String(res.data ?? '')], { type: 'text/csv' });
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = url; link.download = 'refunds-export.csv';
+    document.body.appendChild(link); link.click(); link.remove();
+  } finally { URL.revokeObjectURL(url); }
+}
+
+/** Minimal valid text PDF receipt from the real refund payload (no dependency). */
+export function refundReceiptPdf(refund = {}) {
+  const esc = (v) => String(v ?? '').replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)').replace(/[^\x20-\x7E]/g, '?');
+  const lines = [
+    'Eventiq Refund Receipt',
+    `Reference: ${refund.referenceNumber || refund.refundRequestId || ''}`,
+    `Status: ${refund.status || ''}`,
+    `Event: ${refund.ticket?.event?.title || ''}`,
+    `Amount: ${refund.currency || 'NGN'} ${refund.approvedAmount ?? refund.refundAmount ?? ''}`,
+    `Method: ${refund.refundMethod || ''}`,
+    `Reason: ${refund.reason || ''}`,
+    `Submitted: ${refund.createdAt || ''}`,
+    refund.completedAt ? `Completed: ${refund.completedAt}` : '',
+  ].filter(Boolean);
+  const stream = ['BT /F1 12 Tf 40 800 Td 16 TL', ...lines.map((l) => `(${esc(l)}) Tj T*`), 'ET'].join('\n');
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [4 0 R] /Count 1 >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 5 0 R /Resources << /Font << /F1 3 0 R >> >> >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+  ];
+  let pdf = '%PDF-1.4\n'; const offsets = [];
+  objects.forEach((body, i) => { offsets[i] = pdf.length; pdf += `${i + 1} 0 obj\n${body}\nendobj\n`; });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  offsets.forEach((off) => { pdf += `${String(off).padStart(10, '0')} 00000 n \n`; });
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return pdf;
+}
+
+export function downloadRefundReceipt(refund) {
+  const url = URL.createObjectURL(new Blob([refundReceiptPdf(refund)], { type: 'application/pdf' }));
+  try {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `refund-receipt-${refund?.referenceNumber || refund?.refundRequestId || 'refund'}.pdf`;
+    document.body.appendChild(link); link.click(); link.remove();
+  } finally { URL.revokeObjectURL(url); }
+}

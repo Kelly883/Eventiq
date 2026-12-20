@@ -1,0 +1,459 @@
+import { create } from 'zustand';
+import { api } from '../../../lib/api';
+import {
+  ACCESSIBILITY_DEFAULTS,
+  applyAccessibilityPreferences,
+  applyLanguagePreference,
+  cacheDateTimeFormats,
+  getCurrentLocale as getCachedLocale,
+  normalizeAccessibilityPreferences,
+  type AccessibilityPreferences,
+} from '../../../lib/userPreferences';
+import { SUPPORTED_LANGUAGES } from '../i18n/config';
+
+/**
+ * PRD step 241 — formal Zustand stores for accessibility, localization,
+ * and device sync, so the settings pages no longer fetch/persist
+ * themselves. The apply path stays in lib/userPreferences (boot cache,
+ * DOM/CSS variables, i18next, RTL); these stores own the server state
+ * and delegate applying to it.
+ *
+ * Deviations from the PRD text, by design:
+ * - Accessibility edits are a live PREVIEW with explicit Save/Discard
+ *   (established hardening: an unsaved preview must not persist via the
+ *   boot cache). updateAccessibilitySetting() previews;
+ *   saveAccessibilityPreferences() PATCHes the whole set. There is no
+ *   per-key auto-save.
+ * - There are no multi-device localization endpoints
+ *   (/users/me/devices* do not exist). The device store wraps the one
+ *   real device — this browser's offline ticket sync — and does not
+ *   fake a device list, bulk sync, or 30s polling. syncAllDevices() /
+ *   syncDevice() run this device's real offline sync.
+ */
+
+const errorMessage = (err: unknown, fallback: string): string => {
+  const e = err as { response?: { data?: { message?: string } }; message?: string };
+  return e?.response?.data?.message || fallback;
+};
+
+/* ------------------------------------------------------------------ */
+/* Accessibility preferences                                           */
+/* ------------------------------------------------------------------ */
+
+interface AccessibilityStore {
+  /** Current (possibly unsaved preview) preferences shown in the form. */
+  preferences: AccessibilityPreferences;
+  /** Last server-saved preferences. */
+  savedPreferences: AccessibilityPreferences;
+  isLoading: boolean;
+  isSaving: boolean;
+  error: string | null;
+  /** True once a load succeeded; saving is blocked until then so the
+   *  defaults form can never overwrite real saved preferences. */
+  loaded: boolean;
+  isDirty: boolean;
+  loadAccessibilityPreferences: () => Promise<void>;
+  updateAccessibilitySetting: <K extends keyof AccessibilityPreferences>(
+    key: K,
+    value: AccessibilityPreferences[K],
+  ) => void;
+  saveAccessibilityPreferences: () => Promise<void>;
+  resetToDefaults: () => void;
+  discardChanges: () => void;
+  /** Leaving the page without saving discards the preview. */
+  revertPreview: () => void;
+  resetStore: () => void;
+}
+
+const accessibilityInitial = {
+  preferences: ACCESSIBILITY_DEFAULTS,
+  savedPreferences: ACCESSIBILITY_DEFAULTS,
+  isLoading: false,
+  isSaving: false,
+  error: null as string | null,
+  loaded: false,
+  isDirty: false,
+};
+
+let accessibilityLoadInFlight: Promise<void> | null = null;
+
+export const useAccessibilityPreferencesStore = create<AccessibilityStore>()((set, get) => ({
+  ...accessibilityInitial,
+
+  loadAccessibilityPreferences: () => {
+    if (accessibilityLoadInFlight) return accessibilityLoadInFlight;
+    set({ isLoading: true, error: null });
+    const run = (async () => {
+      try {
+        const response = await api.get('/users/me/accessibility-preferences');
+        const loaded = normalizeAccessibilityPreferences(response.data ?? {});
+        set({
+          preferences: loaded,
+          savedPreferences: loaded,
+          loaded: true,
+          isDirty: false,
+          error: null,
+        });
+        applyAccessibilityPreferences(loaded);
+      } catch (err) {
+        // Keep loaded=false: the page blocks the form rather than
+        // presenting defaults as the user's saved values.
+        set({
+          loaded: false,
+          error: 'Unable to load accessibility preferences. Please refresh and try again.',
+        });
+        throw err;
+      } finally {
+        set({ isLoading: false });
+      }
+    })();
+    accessibilityLoadInFlight = run;
+    void run.catch(() => undefined).finally(() => {
+      if (accessibilityLoadInFlight === run) accessibilityLoadInFlight = null;
+    });
+    return run;
+  },
+
+  updateAccessibilitySetting: (key, value) => {
+    const next = { ...get().preferences, [key]: value };
+    // Live preview app-wide (not cached); Save persists server-side.
+    applyAccessibilityPreferences(next, { cache: false });
+    set({
+      preferences: next,
+      isDirty: JSON.stringify(next) !== JSON.stringify(get().savedPreferences),
+    });
+  },
+
+  saveAccessibilityPreferences: async () => {
+    const { loaded, preferences } = get();
+    if (!loaded) return;
+    set({ isSaving: true });
+    try {
+      await api.patch('/users/me/accessibility-preferences/update', preferences);
+      set({ savedPreferences: preferences, isDirty: false, error: null });
+      applyAccessibilityPreferences(preferences);
+    } catch (err) {
+      // Preview stays visible but remains unsaved — say so honestly.
+      set({ error: errorMessage(err, 'Failed to save accessibility preferences') });
+      throw err;
+    } finally {
+      set({ isSaving: false });
+    }
+  },
+
+  resetToDefaults: () => {
+    // Keep the stored screenReaderOptimized value: its toggle was
+    // removed (it changed nothing), but saving must not silently
+    // reset a value the server holds.
+    const next = {
+      ...ACCESSIBILITY_DEFAULTS,
+      screenReaderOptimized: get().savedPreferences.screenReaderOptimized,
+    };
+    applyAccessibilityPreferences(next, { cache: false });
+    set({
+      preferences: next,
+      isDirty: JSON.stringify(next) !== JSON.stringify(get().savedPreferences),
+    });
+  },
+
+  discardChanges: () => {
+    const saved = get().savedPreferences;
+    applyAccessibilityPreferences(saved);
+    set({ preferences: saved, isDirty: false });
+  },
+
+  revertPreview: () => {
+    // Only revert a preview we actually loaded; on load failure the
+    // defaults must not overwrite the user's real prefs.
+    if (!get().loaded) return;
+    get().discardChanges();
+  },
+
+  resetStore: () => set({ ...accessibilityInitial }),
+}));
+
+/* ------------------------------------------------------------------ */
+/* Localization preferences                                            */
+/* ------------------------------------------------------------------ */
+
+export interface LocalizationPreferences {
+  language: string;
+  region: string;
+  dateFormat: string;
+  timeFormat: string;
+  currency: string;
+  numberFormat: string;
+  rtlEnabled: boolean;
+}
+
+export const LOCALIZATION_DEFAULTS: LocalizationPreferences = {
+  language: 'en',
+  region: 'US',
+  dateFormat: 'MM/DD/YYYY',
+  timeFormat: '12-hour',
+  currency: 'USD',
+  numberFormat: 'period',
+  rtlEnabled: false,
+};
+
+// RTL is derived from the language by the backend; mirror that here so
+// the saved payload reflects what will actually be stored. Only 'ar'
+// among the bundled languages is RTL (applyLanguagePreference also
+// handles he/ur if they are ever bundled).
+const RTL_LANGUAGES = new Set(['ar']);
+
+interface LocalizationStore {
+  preferences: LocalizationPreferences;
+  isLoading: boolean;
+  isSaving: boolean;
+  loadError: string | null;
+  saveError: string | null;
+  saved: boolean;
+  loaded: boolean;
+  loadLocalizationPreferences: () => Promise<void>;
+  updateLanguage: (code: string) => void;
+  updateLocaleFormat: <K extends keyof LocalizationPreferences>(
+    key: K,
+    value: LocalizationPreferences[K],
+  ) => void;
+  saveLocalizationPreferences: () => Promise<void>;
+  getCurrentLocale: () => string;
+  resetStore: () => void;
+}
+
+const localizationInitial = {
+  preferences: LOCALIZATION_DEFAULTS,
+  isLoading: false,
+  isSaving: false,
+  loadError: null as string | null,
+  saveError: null as string | null,
+  saved: false,
+  loaded: false,
+};
+
+let localizationLoadInFlight: Promise<void> | null = null;
+
+export const useLocalizationPreferencesStore = create<LocalizationStore>()((set, get) => ({
+  ...localizationInitial,
+
+  loadLocalizationPreferences: () => {
+    if (localizationLoadInFlight) return localizationLoadInFlight;
+    set({ isLoading: true, loadError: null });
+    const run = (async () => {
+      try {
+        const response = await api.get('/users/me/language-preferences');
+        const data = response.data ?? {};
+        set({
+          preferences: {
+            // A previously-saved language without a bundle displays as en.
+            language: SUPPORTED_LANGUAGES.includes(data.language) ? data.language : 'en',
+            region: data.region ?? LOCALIZATION_DEFAULTS.region,
+            dateFormat: data.dateFormat ?? LOCALIZATION_DEFAULTS.dateFormat,
+            timeFormat: data.timeFormat ?? LOCALIZATION_DEFAULTS.timeFormat,
+            currency: data.currency ?? LOCALIZATION_DEFAULTS.currency,
+            numberFormat: data.numberFormat ?? LOCALIZATION_DEFAULTS.numberFormat,
+            rtlEnabled: data.rtlEnabled ?? false,
+          },
+          loaded: true,
+          loadError: null,
+        });
+      } catch (err) {
+        // Do not present defaults as if they were the saved values.
+        set({ loaded: false, loadError: 'Unable to load your saved language preferences.' });
+        throw err;
+      } finally {
+        set({ isLoading: false });
+      }
+    })();
+    localizationLoadInFlight = run;
+    void run.catch(() => undefined).finally(() => {
+      if (localizationLoadInFlight === run) localizationLoadInFlight = null;
+    });
+    return run;
+  },
+
+  updateLanguage: (code) => {
+    set((state) => ({
+      saved: false,
+      preferences: { ...state.preferences, language: code, rtlEnabled: RTL_LANGUAGES.has(code) },
+    }));
+  },
+
+  updateLocaleFormat: (key, value) => {
+    set((state) => ({
+      saved: false,
+      preferences: { ...state.preferences, [key]: value },
+    }));
+  },
+
+  saveLocalizationPreferences: async () => {
+    const { preferences } = get();
+    set({ isSaving: true, saveError: null, saved: false });
+    try {
+      await api.patch('/users/me/language-preferences/update', {
+        language: preferences.language,
+        region: preferences.region,
+        dateFormat: preferences.dateFormat,
+        timeFormat: preferences.timeFormat,
+        currency: preferences.currency,
+        numberFormat: preferences.numberFormat,
+        rtlEnabled: RTL_LANGUAGES.has(preferences.language),
+      });
+      // Apply immediately (i18next + <html lang/dir> + Intl locale),
+      // not just on next boot.
+      await applyLanguagePreference(preferences.language, preferences.region);
+      // Date/time patterns are applied to dashboard and ticket dates.
+      cacheDateTimeFormats(preferences.dateFormat, preferences.timeFormat);
+      set({ saved: true });
+    } catch (err) {
+      set({ saveError: 'Failed to save language preferences. Your changes were not saved.' });
+      throw err;
+    } finally {
+      set({ isSaving: false });
+    }
+  },
+
+  getCurrentLocale: () => getCachedLocale(),
+
+  resetStore: () => set({ ...localizationInitial }),
+}));
+
+/* ------------------------------------------------------------------ */
+/* Device sync (this device's real offline ticket sync)                */
+/* ------------------------------------------------------------------ */
+
+export interface DeviceInfo {
+  id: string;
+  name: string;
+  type: string;
+  language: string;
+  accessibility?: Partial<AccessibilityPreferences>;
+  lastSyncTime: string | null;
+  syncStatus: 'synced' | 'pending' | 'error';
+  syncMessage?: string;
+}
+
+export interface DeviceSyncSnapshot {
+  isSyncing: boolean;
+  syncError: string | null;
+  ticketsCount: number;
+  lastSyncedAt: string | null;
+  syncVersion: number;
+  isStale: boolean;
+}
+
+interface DeviceSyncStore extends DeviceSyncSnapshot {
+  devices: DeviceInfo[];
+  isLoading: boolean;
+  syncingDeviceId: string | null;
+  error: string | null;
+  loadDevices: () => void;
+  setSyncSnapshot: (snapshot: DeviceSyncSnapshot) => void;
+  registerSyncHandler: (handler: (() => Promise<void>) | null) => void;
+  syncAllDevices: () => Promise<void>;
+  syncDevice: (deviceId: string) => Promise<void>;
+  resetStore: () => void;
+}
+
+// The real sync implementation lives in the useOfflineSync hook
+// (IndexedDB paging, tombstones, auto-sync). The page registers it
+// here so store actions run the genuine sync instead of a copy.
+let syncHandler: (() => Promise<void>) | null = null;
+
+const buildThisDevice = (snapshot: DeviceSyncSnapshot): DeviceInfo => {
+  let cachedA11y: Partial<AccessibilityPreferences> | null = null;
+  try {
+    cachedA11y = JSON.parse(localStorage.getItem('eventiq-accessibility-preferences') || 'null');
+  } catch {
+    cachedA11y = null;
+  }
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  const type = /Mobi|Android|iPhone/.test(ua)
+    ? 'phone'
+    : /iPad|Tablet/.test(ua)
+      ? 'tablet'
+      : 'desktop';
+  const syncStatus: DeviceInfo['syncStatus'] = snapshot.syncError
+    ? 'error'
+    : snapshot.isSyncing || snapshot.isStale || !snapshot.lastSyncedAt
+      ? 'pending'
+      : 'synced';
+  return {
+    id: 'this-device',
+    name: 'This device',
+    type,
+    language:
+      (typeof document !== 'undefined' && document.documentElement.lang) ||
+      (typeof navigator !== 'undefined' ? navigator.language : 'en'),
+    accessibility: cachedA11y ?? undefined,
+    lastSyncTime: snapshot.lastSyncedAt,
+    syncStatus,
+    syncMessage: snapshot.syncError || (snapshot.isStale ? 'Cached tickets are stale' : undefined),
+  };
+};
+
+const deviceInitial: DeviceSyncSnapshot & {
+  devices: DeviceInfo[];
+  isLoading: boolean;
+  syncingDeviceId: string | null;
+  error: string | null;
+} = {
+  devices: [],
+  isLoading: false,
+  isSyncing: false,
+  syncingDeviceId: null,
+  error: null,
+  syncError: null,
+  ticketsCount: 0,
+  lastSyncedAt: null,
+  syncVersion: 0,
+  isStale: true,
+};
+
+export const useDeviceSyncStore = create<DeviceSyncStore>()((set, get) => ({
+  ...deviceInitial,
+
+  loadDevices: () => {
+    // No /users/me/devices endpoint exists; the honest device list is
+    // this browser, described from its real offline-sync snapshot.
+    set({ devices: [buildThisDevice(get())], isLoading: false });
+  },
+
+  setSyncSnapshot: (snapshot) => {
+    set({ ...snapshot, error: snapshot.syncError, devices: [buildThisDevice(snapshot)] });
+  },
+
+  registerSyncHandler: (handler) => {
+    syncHandler = handler;
+  },
+
+  syncDevice: async (deviceId) => {
+    if (deviceId !== 'this-device') {
+      set({ error: 'Only this device can be synced from here.' });
+      return;
+    }
+    if (!syncHandler) {
+      set({ error: 'Offline sync is not available on this page yet.' });
+      return;
+    }
+    set({ syncingDeviceId: deviceId, error: null });
+    try {
+      await syncHandler();
+    } catch (err) {
+      set({ error: errorMessage(err, 'Sync failed') });
+    } finally {
+      set({ syncingDeviceId: null });
+    }
+  },
+
+  syncAllDevices: async () => {
+    // One real device: bulk sync is this device's sync, not a fake
+    // POST /users/me/devices/sync-all.
+    await get().syncDevice('this-device');
+  },
+
+  resetStore: () => {
+    syncHandler = null;
+    set({ ...deviceInitial });
+  },
+}));

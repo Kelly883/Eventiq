@@ -264,8 +264,10 @@ class AttendeeAccountTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.email_ticket_updates', true)
             ->assertJsonPath('data.email_marketing', false)
+            ->assertJsonPath('data.push_notifications_enabled', true)
             ->assertJsonPath('data.push_ticket_updates', true)
             ->assertJsonPath('data.push_event_reminders', true)
+            ->assertJsonPath('data.push_checkin_alerts', true)
             ->assertJsonPath('data.push_marketing', false);
 
         $this->actingAs($user, 'sanctum')->patchJson('/api/users/me/notification-preferences', [
@@ -290,6 +292,24 @@ class AttendeeAccountTest extends TestCase
             'email_marketing' => true,
             'push_event_reminder' => false,
             'push_promotional_offers' => true,
+        ]);
+
+        // PRD 208 master switch + check-in alerts persist; explicit
+        // master=false wins even alongside an enabled category.
+        $this->actingAs($user, 'sanctum')->patchJson('/api/users/me/notification-preferences', [
+            'push_notifications_enabled' => false,
+            'push_checkin_alerts' => false,
+        ])->assertOk()
+            ->assertJsonPath('data.push_notifications_enabled', false)
+            ->assertJsonPath('data.push_checkin_alerts', false);
+        $this->actingAs($user, 'sanctum')->patchJson('/api/users/me/notification-preferences', [
+            'push_notifications_enabled' => false,
+            'push_ticket_updates' => true,
+        ])->assertOk()->assertJsonPath('data.push_notifications_enabled', false);
+        $this->assertDatabaseHas('delivery_preferences', [
+            'user_id' => $user->id,
+            'push_notifications_enabled' => false,
+            'push_checkin_alert' => false,
         ]);
     }
 

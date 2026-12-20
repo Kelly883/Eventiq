@@ -45,8 +45,8 @@ export function useDeliveryStatus(ticketId, pollMs = 15_000) {
   }, [ticketId, pollMs, nonce]);
 
   const refetch = useCallback(() => setNonce((n) => n + 1), []);
-  const resend = useCallback(async () => {
-    const result = await deliveryService.resendDelivery(ticketId);
+  const resend = useCallback(async (overrides) => {
+    const result = await deliveryService.resendDelivery(ticketId, overrides);
     refetch();
     return result;
   }, [ticketId, refetch]);

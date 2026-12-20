@@ -10,6 +10,8 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
   const [scanning, setScanning] = useState(false);
   const [duplicate, setDuplicate] = useState(null);
   const messageTimerRef = useRef(null);
+  const inFlightRef = useRef(false);
+  const lastScanRef = useRef({ code: null, at: 0 });
   const enqueueScan = useOfflineSyncStore((state) => state.enqueueScan);
   const isOnline = useOfflineSyncStore((state) => state.isOnline);
 
@@ -30,11 +32,18 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
     const code = normalizeManualCode(rawCode);
     if (!code) return false;
 
+    // PRD 232: debounce rapid re-scans / double submits — one API call
+    // per code while a verdict is in flight or within 1.5s of the last.
+    const now = Date.now();
+    if (inFlightRef.current) return false;
+    if (lastScanRef.current.code === code && now - lastScanRef.current.at < 1500) return false;
     if (!isValidScanPayload(code)) {
       flashMessage('error', `Rejected: “${code}” is not a valid ticket code or QR payload.`);
       return false;
     }
 
+    inFlightRef.current = true;
+    lastScanRef.current = { code, at: now };
     setScanning(true);
     try {
       const result = await enqueueScan(code, eventId);
@@ -53,6 +62,7 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
       onScanSettled?.(result);
       return result.status === 'admitted' || result.status === 'queued';
     } finally {
+      inFlightRef.current = false;
       setScanning(false);
     }
   }, [enqueueScan, eventId, onScanSettled, disabled]);

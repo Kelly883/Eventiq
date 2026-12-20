@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { toast } from '../../../lib/toast';
 import { organizerService, organizerApiError } from '../services/organizerService';
@@ -46,6 +46,7 @@ function profileToForm(profile) {
 
 const OrganizerProfileEditPage = () => {
   const { organizerId } = useAuthContext();
+  const navigate = useNavigate();
   const [form, setForm] = useState(EMPTY_FORM);
   const [savedForm, setSavedForm] = useState(EMPTY_FORM);
   const [loading, setLoading] = useState(true);
@@ -145,6 +146,10 @@ const OrganizerProfileEditPage = () => {
       setForm(next);
       setSavedForm(next);
       toast.success('Profile saved.');
+      // PRD 250: saving returns to the public profile so the organizer
+      // sees exactly what attendees see. Still inside `saving`, so the
+      // unsaved-changes blocker does not intercept this navigation.
+      if (organizerId) navigate(`/o/${organizerId}`);
     } catch (err) {
       toast.error(organizerApiError(err, 'Failed to save profile. Your changes were not saved.'));
     } finally {

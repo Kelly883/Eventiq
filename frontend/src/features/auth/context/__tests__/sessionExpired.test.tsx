@@ -7,7 +7,7 @@ vi.mock('../../../../lib/api', () => ({
   refreshCsrf: vi.fn(async () => {}),
   showToast: vi.fn(),
 }));
-vi.mock('../../../../lib/authRoles', () => ({ getUserRoles: () => [] }));
+vi.mock('../../../../lib/authRoles', () => ({ getUserRoles: () => [], isAdminUser: () => false }));
 vi.mock('../../../../lib/userPreferences', () => ({
   loadAndApplyUserPreferences: vi.fn(async () => {}),
   clearUserPreferencesCache: vi.fn(),
@@ -15,9 +15,10 @@ vi.mock('../../../../lib/userPreferences', () => ({
 vi.mock('../../../offline/services/deviceToken', () => ({
   clearStoredDeviceToken: vi.fn(async () => {}),
 }));
+const tokenState = vi.hoisted(() => ({ value: null as string | null }));
 vi.mock('../../services/authTokenStorage', () => ({
-  getAuthToken: vi.fn(() => null),
-  hasAuthToken: vi.fn(() => false),
+  getAuthToken: vi.fn(() => tokenState.value),
+  hasAuthToken: vi.fn(() => Boolean(tokenState.value)),
   setAuthToken: vi.fn(),
   clearAuthToken: vi.fn(),
   isRememberedSession: vi.fn(() => false),
@@ -43,10 +44,10 @@ describe('session-expired handling', () => {
     vi.clearAllMocks();
     localStorage.clear();
     sessionStorage.clear();
-    mockedHasToken.mockReturnValue(false);
-    // Clearing the token really clears it (otherwise the boot effect
-    // would re-fetch /auth/me and resurrect the user in the test).
-    mockedClearToken.mockImplementation(() => mockedHasToken.mockReturnValue(false));
+    tokenState.value = null;
+    mockedHasToken.mockImplementation(() => Boolean(tokenState.value));
+    // Clearing the token really clears it.
+    mockedClearToken.mockImplementation(() => { tokenState.value = null; });
     mockedApi.get.mockRejectedValue({ response: { status: 401 } });
     ctx = null;
   });
@@ -66,7 +67,7 @@ describe('session-expired handling', () => {
   });
 
   it('logged-in expiry clears the user once, redirects once, preserves the cart', async () => {
-    mockedHasToken.mockReturnValue(true);
+    tokenState.value = 'stored-token';
     mockedApi.get.mockImplementation(async (url: string) => {
       if (url === '/auth/me') return { data: USER };
       throw { response: { status: 404 } };
@@ -90,7 +91,7 @@ describe('session-expired handling', () => {
   });
 
   it('explicit logout clears the cart so the next user does not inherit it', async () => {
-    mockedHasToken.mockReturnValue(true);
+    tokenState.value = 'stored-token';
     mockedApi.get.mockImplementation(async (url: string) => {
       if (url === '/auth/me') return { data: USER };
       throw { response: { status: 404 } };

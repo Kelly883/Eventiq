@@ -594,4 +594,55 @@ class DeliveryEndpointsTest extends TestCase
         $events = DeliveryEvent::where('ticket_id', $ticket->id)->count();
         $this->assertEquals(2, $events);
     }
+
+    public function test_prd203_admin_stats_filters_and_held_qr_withheld(): void
+    {
+        $admin = $this->makeUser('admin');
+        $user = $this->makeUser();
+        $ticket = $this->seedTicket($user);
+
+        $recent = DeliveryEvent::create([
+            'ticket_id' => $ticket->id, 'user_id' => $user->id, 'channel' => 'email',
+            'status' => 'delivered', 'recipient' => $user->email,
+            'ticket_reference' => $ticket->ticket_id,
+        ]);
+        $recent->forceFill(['delivered_at' => $recent->created_at->copy()->addSeconds(120)])->saveQuietly();
+        $old = DeliveryEvent::create([
+            'ticket_id' => $ticket->id, 'user_id' => $admin->id, 'channel' => 'sms',
+            'status' => 'failed', 'recipient' => '+2348000000000',
+            'ticket_reference' => $ticket->ticket_id,
+        ]);
+        $old->forceFill(['created_at' => now()->subDays(5)])->saveQuietly();
+
+        $this->actingAs($admin, 'sanctum')->getJson('/api/admin/delivery/stats')
+            ->assertOk()
+            ->assertJsonPath('data.delivered_last_24h', 1)
+            ->assertJsonPath('data.failed', 1)
+            ->assertJsonPath('data.success_rate', 50)
+            ->assertJsonPath('data.avg_delivery_seconds', 120);
+
+        // Recipient search + date range filters.
+        $this->actingAs($admin, 'sanctum')->getJson('/api/admin/delivery?search=' . urlencode($user->email))
+            ->assertOk()->assertJsonPath('meta.total', 1);
+        $today = now()->toDateString();
+        $this->actingAs($admin, 'sanctum')
+            ->getJson("/api/admin/delivery?start_date={$today}&end_date={$today}")
+            ->assertOk()->assertJsonPath('meta.total', 1);
+
+        // Fraud-held: QR withheld on ticket detail + order, wallet blocked.
+        \App\Features\Fraud\Models\FraudEvent::factory()->create([
+            'ticket_id' => $ticket->id, 'order_id' => $ticket->order_id,
+            'user_id' => $user->id, 'status' => 'pending', 'risk_score' => 60,
+        ]);
+        $this->actingAs($user, 'sanctum')->getJson('/api/tickets/' . $ticket->id)
+            ->assertOk()
+            ->assertJsonPath('fraud_held', true)
+            ->assertJsonPath('qr_code_data', null);
+        $order = $this->actingAs($user, 'sanctum')->getJson('/api/orders/' . $ticket->order_id)
+            ->assertOk()->json('data');
+        $this->assertNull($order['tickets'][0]['qr_code_data'] ?? null);
+        $this->assertTrue($order['tickets'][0]['fraud_held'] ?? false);
+        $this->actingAs($user, 'sanctum')->postJson('/api/tickets/' . $ticket->id . '/wallet-pass')
+            ->assertStatus(403);
+    }
 }

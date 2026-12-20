@@ -1,0 +1,197 @@
+import React, { useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { api, showToast } from '../../../lib/api';
+import { CheckInNavigation, VenueDeskHeader, EventContextBanner, OfflineIndicator } from '../components';
+import { useVenueEvent } from '../hooks/useVenueEvent';
+import { useOfflineSyncStore } from '../../offline/services/offlineSyncStore';
+import EventSelector from '../../analytics/components/EventSelector';
+
+/** Parse pasted ticket codes: one per line, comma- or space-separated, deduped in order. */
+export const parseTicketCodes = (text) => {
+  const seen = new Set();
+  const codes = [];
+  for (const raw of String(text ?? '').split(/[\s,;]+/)) {
+    const code = raw.trim();
+    if (!code || seen.has(code)) continue;
+    seen.add(code);
+    codes.push(code);
+  }
+  return codes;
+};
+
+const MAX_BULK = 200;
+
+/**
+ * PRD 206 bulk check-in. Each code goes through the same enqueueScan
+ * path as a door scan (server verdict online, encrypted offline queue
+ * offline, idempotent client_mutation_id) — there is no separate bulk
+ * endpoint that could bypass fraud/void/duplicate checks. Sequential
+ * processing keeps verdicts attributable and progress honest.
+ */
+const BulkCheckInPage = () => {
+  const { eventId: paramEventId } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const eventId = paramEventId ?? searchParams.get('eventId');
+  const venue = useVenueEvent(eventId);
+  const [text, setText] = useState('');
+  const [processing, setProcessing] = useState(false);
+  const [progress, setProgress] = useState(null); // {done, total}
+  const [results, setResults] = useState(null); // [{code,status,message}]
+  const [exporting, setExporting] = useState(false);
+  const [error, setError] = useState('');
+  const enqueueScan = useOfflineSyncStore((s) => s.enqueueScan);
+  const isOnline = useOfflineSyncStore((s) => s.isOnline);
+  const queue = useOfflineSyncStore((s) => s.queue);
+  const syncQueue = useOfflineSyncStore((s) => s.syncQueue);
+  const isSyncing = useOfflineSyncStore((s) => s.isSyncing);
+  const lastSyncAt = useOfflineSyncStore((s) => s.lastSyncAt);
+
+  const codes = parseTicketCodes(text);
+  const locked = !eventId || venue.notFound || venue.loading;
+
+  const handleBulk = async () => {
+    if (processing || locked || codes.length === 0) return;
+    if (codes.length > MAX_BULK) {
+      setError(`Too many codes (${codes.length}). Check in at most ${MAX_BULK} at a time.`);
+      return;
+    }
+    setError('');
+    setResults(null);
+    setProcessing(true);
+    const out = [];
+    try {
+      for (const code of codes) {
+        setProgress({ done: out.length, total: codes.length });
+        try {
+          const verdict = await enqueueScan(code, Number(eventId));
+          out.push({ code, status: verdict.status, message: verdict.message });
+        } catch (err) {
+          out.push({ code, status: 'failed', message: err?.response?.data?.message || err?.message || 'Check-in failed.' });
+        }
+      }
+      setProgress({ done: out.length, total: codes.length });
+      setResults(out);
+      const admitted = out.filter((r) => r.status === 'admitted').length;
+      showToast('Bulk check-in complete', `${admitted} of ${out.length} admitted.`, admitted ? 'success' : 'warning');
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const downloadReport = async () => {
+    if (exporting || !eventId) return;
+    setExporting(true);
+    setError('');
+    try {
+      const response = await api.get('/venue/check-ins/export', {
+        params: { event_id: eventId, format: 'json' },
+        responseType: 'blob',
+      });
+      const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/json' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `check-in-export-${eventId}.json`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err?.response?.data?.message || 'Report export failed. Please try again.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const summary = results && {
+    admitted: results.filter((r) => r.status === 'admitted').length,
+    already: results.filter((r) => ['already-checked-in', 'duplicate'].includes(r.status)).length,
+    queued: results.filter((r) => r.status === 'queued').length,
+    failed: results.filter((r) => r.status === 'failed').length,
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+      <div className="mx-auto max-w-4xl space-y-6">
+        <VenueDeskHeader eventId={eventId} />
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+          <Link to={eventId ? `/check-in?eventId=${eventId}` : '/check-in'} className="text-slate-500 hover:text-slate-700 text-sm font-medium shrink-0">
+            ← Back to Events / Check-In
+          </Link>
+          <div className="flex-1 max-w-xs">
+            <EventSelector compact selectedEventId={eventId}
+              onSelect={(id) => setSearchParams(id ? { eventId: id } : {})} />
+          </div>
+        </div>
+        <EventContextBanner eventId={eventId} venue={venue}
+          actionLabel="Bulk check-in for"
+          noEventLabel="select an event above before bulk check-in." />
+        <div>
+          <h1 className="text-2xl font-extrabold text-slate-900">Bulk Check-In{venue.eventName ? ` — ${venue.eventName}` : ''}</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Paste ticket codes, one per line or comma-separated. Each code gets the same
+            server verdict as a door scan; offline codes queue and sync when connection returns
+            (queued is not admitted).
+          </p>
+        </div>
+        <CheckInNavigation eventId={eventId} />
+        <OfflineIndicator isOnline={isOnline} lastSyncAt={lastSyncAt} queueCount={queue.length} isSyncing={isSyncing} onSync={syncQueue} />
+
+        {error && <div role="alert" className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">{error}</div>}
+
+        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+          <label htmlFor="bulk-ticket-codes" className="block text-sm font-semibold text-slate-800">
+            Ticket codes{codes.length ? ` (${codes.length} unique)` : ''}
+          </label>
+          <textarea id="bulk-ticket-codes" value={text} disabled={processing || locked}
+            onChange={(e) => setText(e.target.value)} rows={8}
+            placeholder={'TCK-1234\nTCK-5678, TCK-9012'}
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50" />
+          <div className="flex flex-wrap gap-3">
+            <button type="button" onClick={handleBulk} disabled={processing || locked || codes.length === 0}
+              className="min-h-[48px] rounded-lg bg-indigo-600 px-6 font-bold text-white hover:bg-indigo-700 disabled:opacity-50">
+              {processing ? 'Checking in…' : 'Check In All'}
+            </button>
+            <button type="button" onClick={downloadReport} disabled={exporting || !eventId || venue.notFound}
+              className="min-h-[48px] rounded-lg border border-slate-300 bg-white px-6 font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+              {exporting ? 'Exporting…' : 'Download Report'}
+            </button>
+          </div>
+          {processing && progress && (
+            <div role="status" aria-label="Bulk check-in progress">
+              <div className="h-3 w-full overflow-hidden rounded-full bg-slate-100">
+                <div className="h-full bg-indigo-600 transition-all" style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }} />
+              </div>
+              <p className="mt-1 text-sm text-slate-500">Processing {progress.done} of {progress.total}…</p>
+            </div>
+          )}
+        </div>
+
+        {summary && (
+          <section aria-label="Bulk check-in summary" className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+            <h2 className="font-bold text-slate-900">
+              {summary.admitted} checked in successfully · {summary.already} already checked in ·{' '}
+              {summary.failed} failed{summary.queued ? ` · ${summary.queued} queued offline (not admitted yet)` : ''}
+            </h2>
+            <ul className="divide-y divide-slate-100 text-sm">
+              {results.map((r) => (
+                <li key={r.code} className="flex flex-wrap items-center gap-2 py-2">
+                  <span className="font-mono font-semibold">{r.code}</span>
+                  <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${
+                    r.status === 'admitted' ? 'bg-green-100 text-green-800'
+                      : r.status === 'queued' ? 'bg-amber-100 text-amber-800'
+                        : r.status === 'failed' ? 'bg-red-100 text-red-800' : 'bg-slate-100 text-slate-700'}`}>
+                    {r.status === 'admitted' ? 'Admitted' : r.status === 'queued' ? 'Queued — not admitted'
+                      : ['already-checked-in', 'duplicate'].includes(r.status) ? 'Already checked in' : 'Failed'}
+                  </span>
+                  <span className="text-slate-500">{r.message}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default BulkCheckInPage;

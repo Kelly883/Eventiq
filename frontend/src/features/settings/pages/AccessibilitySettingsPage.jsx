@@ -1,20 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { api, showToast } from '../../../lib/api';
+import React, { useEffect } from 'react';
+import { showToast } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
-import { applyAccessibilityPreferences } from '../../../lib/userPreferences';
+import { useAccessibilityPreferencesStore } from '../../accessibility-localization/store/preferencesStores';
 import AccessibilityPreview from '../../accessibility-localization/components/AccessibilityPreview';
-
-const DEFAULTS = {
-  fontSize: 16,
-  highContrast: false,
-  screenReaderOptimized: false,
-  focusIndicatorEnhanced: false,
-  motionReduced: false,
-  lineHeight: 1.5,
-  letterSpacing: 0.0,
-  wordSpacing: 0.0,
-  colorBlindnessMode: 'none',
-};
 
 const FONT_SIZE_OPTIONS = [12, 14, 16, 18, 20, 22, 24];
 const LINE_HEIGHT_OPTIONS = [1.0, 1.15, 1.5, 1.75, 2.0];
@@ -103,115 +91,60 @@ const SelectField = ({ label, description, value, onChange, options, id }) => (
 );
 
 const AccessibilitySettingsPage = () => {
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(null);
-  const [preferences, setPreferences] = useState(DEFAULTS);
-  // Last server-saved preferences. Edits are a live PREVIEW only:
-  // they are not cached and are reverted if the user leaves without
-  // saving (previously an unsaved preview persisted via the boot
-  // cache, making Save dishonest).
-  const savedRef = useRef(DEFAULTS);
-  const loadedRef = useRef(false);
-  const [isDirty, setIsDirty] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
+  // PRD 241: state lives in the accessibility store; edits are a live
+  // PREVIEW only (not cached, reverted on leave without saving).
+  const preferences = useAccessibilityPreferencesStore((state) => state.preferences);
+  const storeLoading = useAccessibilityPreferencesStore((state) => state.isLoading);
+  const saving = useAccessibilityPreferencesStore((state) => state.isSaving);
+  const error = useAccessibilityPreferencesStore((state) => state.error);
+  const loaded = useAccessibilityPreferencesStore((state) => state.loaded);
+  const isDirty = useAccessibilityPreferencesStore((state) => state.isDirty);
+  const loading = storeLoading || (!loaded && !error);
+  const loadAccessibilityPreferences = useAccessibilityPreferencesStore(
+    (state) => state.loadAccessibilityPreferences,
+  );
+  const updateAccessibilitySetting = useAccessibilityPreferencesStore(
+    (state) => state.updateAccessibilitySetting,
+  );
+  const saveAccessibilityPreferences = useAccessibilityPreferencesStore(
+    (state) => state.saveAccessibilityPreferences,
+  );
+  const resetStoreToDefaults = useAccessibilityPreferencesStore((state) => state.resetToDefaults);
+  const discardChanges = useAccessibilityPreferencesStore((state) => state.discardChanges);
+  const revertPreview = useAccessibilityPreferencesStore((state) => state.revertPreview);
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    api
-      .get('/users/me/accessibility-preferences')
-      .then((response) => {
-        if (cancelled) return;
-        const data = response.data ?? {};
-        const loaded = {
-          fontSize: data.fontSize ?? DEFAULTS.fontSize,
-          highContrast: data.highContrast ?? DEFAULTS.highContrast,
-          screenReaderOptimized: data.screenReaderOptimized ?? DEFAULTS.screenReaderOptimized,
-          focusIndicatorEnhanced: data.focusIndicatorEnhanced ?? DEFAULTS.focusIndicatorEnhanced,
-          motionReduced: data.motionReduced ?? DEFAULTS.motionReduced,
-          lineHeight: data.lineHeight ?? DEFAULTS.lineHeight,
-          letterSpacing: data.letterSpacing ?? DEFAULTS.letterSpacing,
-          wordSpacing: data.wordSpacing ?? DEFAULTS.wordSpacing,
-          colorBlindnessMode: data.colorBlindnessMode ?? DEFAULTS.colorBlindnessMode,
-        };
-        setPreferences(loaded);
-        savedRef.current = loaded;
-        loadedRef.current = true;
-        setIsDirty(false);
-        applyAccessibilityPreferences(loaded);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setError('Unable to load accessibility preferences. Please refresh and try again.');
-          showToast('Unable to load accessibility preferences', '', 'warning');
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [reloadKey]);
-
-  const updatePreference = (key, value) => {
-    setPreferences((prev) => {
-      const next = { ...prev, [key]: value };
-      // Live preview app-wide (not cached); Save persists server-side.
-      applyAccessibilityPreferences(next, { cache: false });
-      setIsDirty(JSON.stringify(next) !== JSON.stringify(savedRef.current));
-      return next;
+  const load = () => {
+    loadAccessibilityPreferences().catch(() => {
+      showToast('Unable to load accessibility preferences', '', 'warning');
     });
   };
 
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Leaving without saving discards the preview.
+  useEffect(() => revertPreview, [revertPreview]);
+
+  const updatePreference = (key, value) => updateAccessibilitySetting(key, value);
+
   const resetToDefaults = () => {
-    // Keep the stored screenReaderOptimized value: its toggle was
-    // removed (it changed nothing), but saving must not silently
-    // reset a value the server holds.
-    const next = { ...DEFAULTS, screenReaderOptimized: savedRef.current.screenReaderOptimized };
-    setPreferences(next);
-    applyAccessibilityPreferences(next, { cache: false });
-    setIsDirty(JSON.stringify(next) !== JSON.stringify(savedRef.current));
+    resetStoreToDefaults();
     showToast('Preview reset to defaults — Save to keep', '', 'info');
   };
 
-  const discardChanges = () => {
-    setPreferences(savedRef.current);
-    applyAccessibilityPreferences(savedRef.current);
-    setIsDirty(false);
-  };
-
-  // Leaving without saving discards the preview.
-  useEffect(() => {
-    return () => {
-      // Only revert a preview we actually loaded; on load failure the
-      // defaults in savedRef must not overwrite the user's real prefs.
-      if (loadedRef.current) applyAccessibilityPreferences(savedRef.current);
-    };
-  }, []);
-
   const save = async () => {
-    // Never save over preferences that failed to load: the form would
-    // be showing defaults, not the user's saved values.
-    if (!loadedRef.current) return;
-    setSaving(true);
     try {
-      await api.patch('/users/me/accessibility-preferences/update', preferences);
-      savedRef.current = preferences;
-      setIsDirty(false);
-      applyAccessibilityPreferences(preferences);
+      await saveAccessibilityPreferences();
       showToast('Accessibility preferences saved', '', 'success');
     } catch {
       // Preview stays visible but remains unsaved — say so honestly.
       showToast('Failed to save accessibility preferences', 'Your preview is not saved.', 'warning');
-    } finally {
-      setSaving(false);
     }
   };
 
-  if (error && !loadedRef.current) {
+  if (error && !loaded) {
     // Mirror the Language page: block the form entirely on load
     // failure instead of rendering defaults that Save would persist
     // over the user's real preferences.
@@ -221,7 +154,7 @@ const AccessibilitySettingsPage = () => {
         <p className="mt-2 text-sm text-[#dc2626]">{error}</p>
         <button
           type="button"
-          onClick={() => setReloadKey((k) => k + 1)}
+          onClick={load}
           className="mt-4 px-4 py-2 rounded-lg border border-[#E3E4E6] bg-white text-sm font-semibold text-[#333333] hover:bg-[#F7F8FA]"
         >
           Try again
@@ -232,7 +165,7 @@ const AccessibilitySettingsPage = () => {
 
   if (loading) {
     return (
-      <div className="space-y-6">
+      <div className="space-y-6" role="status" aria-label="Loading accessibility preferences">
         <Skeleton variant="text" className="h-8 w-48" />
         <Skeleton variant="text" className="h-4 w-96" />
         <Skeleton variant="card" className="h-64" />
@@ -416,6 +349,15 @@ const AccessibilitySettingsPage = () => {
           </div>
         </div>
       </div>
+      <details className="bg-white border border-[#E3E4E6] rounded-xl shadow-sm p-4 sm:p-6">
+        <summary className="min-h-[44px] cursor-pointer text-base font-semibold text-[#333333]">Keyboard shortcuts</summary>
+        <ul className="mt-2 space-y-1 text-sm text-[#666666]">
+          <li><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd> — move between controls</li>
+          <li><kbd>Enter</kbd> / <kbd>Space</kbd> — activate the focused button or switch</li>
+          <li><kbd>Escape</kbd> — close dialogs and menus</li>
+          <li><kbd>Arrow keys</kbd> — adjust sliders and move within lists</li>
+        </ul>
+      </details>
       <AccessibilityPreview {...preferences} />
     </div>
   );

@@ -238,6 +238,11 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
                 {alert.event_type ? alert.event_type.replace(/_/g, ' ') : '—'}
               </DetailItem>
               <DetailItem label="Flagged at">{formatFraudDate(alert.created_at)}</DetailItem>
+              <DetailItem label="IP address">{alert.ip_address || '—'}</DetailItem>
+              <DetailItem label="Device fingerprint">{alert.device_fingerprint || '—'}</DetailItem>
+              <DetailItem label="Payment method">
+                {[alert.payment_method, alert.card_country ? `card country ${alert.card_country}` : null, alert.billing_country ? `billing country ${alert.billing_country}` : null].filter(Boolean).join(' · ') || '—'}
+              </DetailItem>
             </dl>
 
             <div className="mt-5">
@@ -291,15 +296,17 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
                   placeholder="Why are you taking this action?"
                   className="w-full rounded border px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
                 />
-                <div className="mt-4">
+                <div className="sticky bottom-0 mt-4 bg-white py-2">
                   <ActionButtons
                     status={alert.status}
                     actions={actions}
                     isLoading={submitting}
                     submittingAction={submittingAction}
                     onAction={(action) => {
-                      if (action === 'reject') setConfirmAction(action);
-                      else void handleAction(action);
+                      // PRD 202: final decisions (approve/reject/dismiss)
+                      // confirm first; escalate is reversible, applies now.
+                      if (action === 'escalate') void handleAction(action);
+                      else setConfirmAction(action);
                     }}
                   />
                 </div>
@@ -315,10 +322,14 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
       </div>
       <ConfirmationDialog
         isOpen={confirmAction !== null}
-        title="Reject this alert?"
-        message="Rejecting sustains the hold on this transaction. This outcome is final."
-        confirmText="Reject alert"
-        isDangerous
+        title={confirmAction === 'approve' ? 'Approve this alert?' : confirmAction === 'dismiss' ? 'Dismiss this alert?' : 'Reject this alert?'}
+        message={confirmAction === 'approve'
+          ? 'Approving lifts the fraud hold on this transaction. This outcome is final.'
+          : confirmAction === 'dismiss'
+            ? 'Dismissing clears the fraud hold on this transaction. This outcome is final.'
+            : 'Rejecting sustains the hold on this transaction. This outcome is final.'}
+        confirmText={confirmAction === 'approve' ? 'Approve alert' : confirmAction === 'dismiss' ? 'Dismiss alert' : 'Reject alert'}
+        isDangerous={confirmAction === 'reject'}
         isLoading={submitting}
         onCancel={() => setConfirmAction(null)}
         onConfirm={() => {

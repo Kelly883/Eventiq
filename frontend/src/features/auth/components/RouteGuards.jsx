@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuthContext } from '../context/AuthContext';
 import { showToast } from '../../../lib/api';
@@ -29,6 +29,14 @@ const ToastRedirect = ({ to, state = undefined, title, description, type }) => {
 export const ProtectedRoute = ({ children, requiredRole = null, requiredRoles = null, unauthenticatedToast = true, deniedPage = null }) => {
   const { user, loading, checkAdminAccess } = useAuthContext();
   const location = useLocation();
+  // PRD 245: demoted-while-viewing. Remember that this mount once had
+  // admin access so losing it mid-view (role poll / role-change event)
+  // reads as a revocation, not a first-time access denial.
+  const hadAdminRef = useRef(false);
+  const isAdminNow = Boolean(user) && checkAdminAccess();
+  useEffect(() => {
+    if (isAdminNow) hadAdminRef.current = true;
+  }, [isAdminNow]);
 
   if (loading) {
     return <LoadingSpinner message="Checking authentication..." />;
@@ -105,17 +113,20 @@ export const ProtectedRoute = ({ children, requiredRole = null, requiredRoles = 
     // own permissions page (where they can request elevation), not a
     // dead-end denied page.
     if (location.pathname === '/admin/roles') {
+      const revoked = hadAdminRef.current;
       return (
         <ToastRedirect
           to="/settings/permissions"
           state={{
             deniedByRole: 'admin',
             attemptedPath: location.pathname,
-            message: 'Access Denied — only admins can manage roles',
+            message: revoked
+              ? 'Your admin access has been revoked'
+              : 'Access Denied — only admins can manage roles',
             messageType: 'warning',
           }}
-          title="Access Denied"
-          description="Only admins can manage roles."
+          title={revoked ? 'Admin access revoked' : 'Access Denied'}
+          description={revoked ? 'Your admin access has been revoked.' : 'Only admins can manage roles.'}
           type="warning"
         />
       );
@@ -157,9 +168,18 @@ export const ProtectedRoute = ({ children, requiredRole = null, requiredRoles = 
   return children;
 };
 
+// PRD 249: forgot/reset-password are token-gated, not auth-gated — an
+// authenticated user following a reset link must reach the page, not be
+// bounced to the dashboard (which would strand the reset flow).
+const AUTH_PAGES_OPEN_TO_AUTHENTICATED = ['/forgot-password', '/reset-password'];
+
 export const PublicRoute = ({ children }) => {
   const { user, loading } = useAuthContext();
   const location = useLocation();
+
+  if (AUTH_PAGES_OPEN_TO_AUTHENTICATED.includes(location.pathname)) {
+    return children;
+  }
 
   // Don't block public routes (login/register) on initial auth check.
   // Show the page immediately and only redirect after we know the user is logged in.

@@ -1,10 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { showToast } from '../../../lib/api';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { LoadingSpinner } from '../../common';
 import { useRefundDetail } from '../hooks/useRefundDetail';
-import { refundApiError } from '../services/refundService';
+import { downloadRefundReceipt, refundApiError } from '../services/refundService';
 import { formatRefundReason, formatRefundStatus } from '../utils/statusFormatter';
 import AppealModal from '../components/AppealModal';
 import RefundStatusBadge from '../components/RefundStatusBadge';
@@ -25,22 +25,12 @@ const UserRefundStatusPage = () => {
   // ticket's latest refund request via the ticket payload.
   const refundRequestId = paramId || searchParams.get('refundRequestId') || location.state?.refundRequestId || null;
 
-  const { refund, ticketInfo, noRefund, loading, error, appealing, refetch, appeal } =
+  const { refund, ticketInfo, noRefund, loading, error, appealing, refetch, appeal, timeline } =
     useRefundDetail(refundRequestId, { ticketId });
   const [showAppeal, setShowAppeal] = useState(false);
   const [appealReason, setAppealReason] = useState('');
   const [appealError, setAppealError] = useState(null);
 
-  const timeline = useMemo(() => {
-    if (!refund) return [];
-    const steps = [{ label: 'Submitted', date: refund.createdAt }];
-    if (refund.reviewedAt) steps.push({ label: 'Reviewed', date: refund.reviewedAt });
-    if (refund.approvedAt) steps.push({ label: 'Approved', date: refund.approvedAt });
-    if (refund.processingStartedAt) steps.push({ label: 'Processing', date: refund.processingStartedAt });
-    if (refund.completedAt) steps.push({ label: 'Completed', date: refund.completedAt });
-    if (refund.lastAppealAt) steps.push({ label: 'Appeal submitted', date: refund.lastAppealAt });
-    return steps.filter((s) => s.date);
-  }, [refund]);
 
   const handleAppeal = async () => {
     if (!appealReason.trim()) return;
@@ -135,6 +125,10 @@ const UserRefundStatusPage = () => {
         <p className="text-sm text-slate-500">
           Refund {refund.referenceNumber || refund.refundRequestId} — {formatRefundStatus(refund.status)}
         </p>
+        <button type="button" onClick={() => downloadRefundReceipt(refund)}
+          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+          Download Receipt
+        </button>
         {refund.isEligibleForAppeal && (
           <button type="button" onClick={() => setShowAppeal(true)}
             className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700">

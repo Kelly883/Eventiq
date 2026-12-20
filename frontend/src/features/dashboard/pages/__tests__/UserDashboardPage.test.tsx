@@ -5,8 +5,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const apiGet = vi.fn();
+const apiPatch = vi.fn();
 vi.mock('../../../../lib/api', () => ({
-  api: { get: (...args: unknown[]) => apiGet(...args) },
+  api: { get: (...args: unknown[]) => apiGet(...args), patch: (...args: unknown[]) => apiPatch(...args) },
   showToast: vi.fn(),
 }));
 
@@ -127,14 +128,15 @@ describe('UserDashboardPage (attendee)', () => {
   });
 
   it('shows an error state with retry, distinct from empty (failure is not 0 tickets)', async () => {
-    apiGet.mockRejectedValueOnce({
-      response: { status: 500, data: { message: 'Overview exploded' } },
-    });
+    apiGet.mockImplementation((url: string) => url?.endsWith('/dashboard-overview')
+      ? Promise.reject({ response: { status: 500, data: { message: 'Overview exploded' } } })
+      : Promise.resolve({ data: { data: {} } }));
     renderPage();
     expect(await screen.findByRole('alert')).toHaveTextContent('Overview exploded');
     expect(screen.queryByText('No upcoming events')).not.toBeInTheDocument();
 
-    apiGet.mockResolvedValue({ data: OVERVIEW });
+    apiGet.mockImplementation((url: string) => Promise.resolve(
+      url?.endsWith('/dashboard-preferences') ? { data: { data: {} } } : { data: OVERVIEW }));
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect((await screen.findAllByText('Lagos Live')).length).toBeGreaterThan(0);
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
@@ -159,6 +161,44 @@ describe('UserDashboardPage (attendee)', () => {
       },
     });
     renderPage();
-    expect(await screen.findByText('Solo Show')).toBeInTheDocument();
+    expect((await screen.findAllByText('Solo Show')).length).toBeGreaterThan(0);
+  });
+});
+
+describe('PRD 204 dashboard preferences', () => {
+  beforeEach(() => apiGet.mockReset());
+
+  it('hides recommendations/activity when preferences disable them; shows next event card', async () => {
+    apiGet.mockImplementation((url: string) => Promise.resolve(
+      url?.endsWith('/dashboard-preferences')
+        ? { data: { data: { showRecommendations: false, showActivityFeed: false, autoRefreshEnabled: true } } }
+        : { data: { data: { ...OVERVIEW.data, upcoming_events: [{ ...OVERVIEW.data.upcoming_events[0], ticket_count: 2 }] } } },
+    ));
+    renderPage();
+    expect(await screen.findByText('Next upcoming event')).toBeInTheDocument();
+    expect(screen.getByText(/2 tickets/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View Tickets' })).toHaveAttribute('href', '/my-tickets');
+    await waitFor(() => expect(screen.queryByText('Recommended Show')).not.toBeInTheDocument());
+    expect(screen.getByRole('link', { name: /Delivery Preferences/ })).toHaveAttribute('href', '/settings/delivery-preferences');
+    expect(screen.getByRole('link', { name: /^Help/ })).toHaveAttribute('href', '/help');
+  });
+  it('PRD 231: auto-refresh toggle PATCHes preferences and reverts on failure', async () => {
+    apiGet.mockImplementation((url: string) => Promise.resolve(
+      url?.endsWith('/dashboard-preferences')
+        ? { data: { data: { showRecommendations: true, showActivityFeed: true, autoRefreshEnabled: false } } }
+        : { data: OVERVIEW }));
+    apiPatch.mockResolvedValue({ data: { data: { autoRefreshEnabled: true } } });
+    renderPage();
+    const toggle = await screen.findByLabelText(/Auto-refresh every 30 seconds/i) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(apiPatch).toHaveBeenCalledWith(
+      '/users/me/dashboard-preferences', { auto_refresh_enabled: true }));
+    await waitFor(() => expect(toggle.checked).toBe(true));
+
+    apiPatch.mockRejectedValueOnce({ response: { status: 500 } });
+    fireEvent.click(toggle);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Could not save auto-refresh/);
+    await waitFor(() => expect(toggle.checked).toBe(true)); // reverted
   });
 });

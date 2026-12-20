@@ -28,9 +28,9 @@ export const useComplianceReports = () => {
   const [meta, setMeta] = useState(null);
   const hasDataRef = useRef(false);
 
-  const fetchReports = useCallback(async (targetPage = page) => {
-    if (hasDataRef.current) setIsRefetching(true);
-    setError(null);
+  const fetchReports = useCallback(async (targetPage = page, { silent = false } = {}) => {
+    if (!silent && hasDataRef.current) setIsRefetching(true);
+    if (!silent) setError(null);
     try {
       const [{ definitions: defs, generations: gens, meta: pageMeta }, checklistData] = await Promise.all([
         complianceService.getComplianceReports(targetPage),
@@ -46,7 +46,7 @@ export const useComplianceReports = () => {
       );
       hasDataRef.current = true;
     } catch (e) {
-      setError(errText(e, 'Failed to load reports'));
+      if (!silent) setError(errText(e, 'Failed to load reports'));
     } finally {
       setLoading(false);
       setIsRefetching(false);
@@ -54,6 +54,25 @@ export const useComplianceReports = () => {
   }, [page]);
 
   useEffect(() => { void fetchReports(); }, [fetchReports]);
+
+  // PRD 239: generation is async (queued job). Poll silently every 5s
+  // while any generation is queued/processing so the list/preview reach
+  // their terminal status without a manual refresh; stops when done.
+  const pendingGeneration = generations.find((g) => ['queued', 'processing'].includes(g.status))
+    ?? (['queued', 'processing'].includes(lastGeneration?.status) ? lastGeneration : null);
+  useEffect(() => {
+    if (!pendingGeneration) return undefined;
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void fetchReports(page, { silent: true });
+    }, 5000);
+    return () => clearInterval(timer);
+    // pendingGeneration identity changes each poll; key on its id/status.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingGeneration?.id, pendingGeneration?.status, fetchReports, page]);
+  const generationProgress = pendingGeneration
+    ? { generationId: pendingGeneration.id, status: pendingGeneration.status, reportCode: pendingGeneration.reportCode ?? null }
+    : null;
 
   const generateReport = async (reportCode, filters = {}) => {
     // Object payload = PRD report-type path; string = definition code.
@@ -138,6 +157,7 @@ export const useComplianceReports = () => {
     reports: definitions,
     checklist,
     lastGeneration,
+    generationProgress,
     generateReport,
     downloadReport,
     exportCsv,

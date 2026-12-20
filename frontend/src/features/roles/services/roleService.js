@@ -214,8 +214,8 @@ export const roleService = {
   },
 
   /** Step 191 audit timeline: GET /admin/audit-log/list */
-  listAuditLog: async ({ page = 1, limit = 10 } = {}) => {
-    const res = await api.get('/admin/audit-log/list', { params: { page, limit } });
+  listAuditLog: async ({ page = 1, limit = 10, action, targetUserId } = {}) => {
+    const res = await api.get('/admin/audit-log/list', { params: { page, limit, action: action || undefined, targetUserId: targetUserId || undefined } });
     return {
       logs: res.data?.logs ?? [],
       total: res.data?.total ?? 0,

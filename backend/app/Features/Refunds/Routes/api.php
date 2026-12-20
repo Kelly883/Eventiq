@@ -19,6 +19,7 @@ Route::middleware(['bearer', 'throttle:refund-status'])->prefix('refunds')->grou
 // Admin refund routes
 Route::middleware(['bearer', 'role:admin'])->prefix('admin/refunds')->group(function () {
     Route::get('/', [AdminRefundController::class, 'index']);
+    Route::get('/export', [AdminRefundController::class, 'export']);
     Route::get('/{id}', [AdminRefundController::class, 'show']);
     Route::put('/{id}/approve', [AdminRefundController::class, 'approve']);
     Route::put('/{id}/reject', [AdminRefundController::class, 'reject']);

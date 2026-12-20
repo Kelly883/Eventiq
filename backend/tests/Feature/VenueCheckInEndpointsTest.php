@@ -403,6 +403,22 @@ class VenueCheckInEndpointsTest extends TestCase
             ->assertJsonPath('data.check_in_rate', 60.0);
     }
 
+    public function test_stats_counts_any_checked_in_marker_prd233(): void
+    {
+        $user = $this->makeUser();
+        $seed = $this->seedEventWithTickets($user, 4);
+        // Writers differ: flag-only and timestamp-only must still count.
+        $seed['tickets'][0]->forceFill(['checked_in' => true])->saveQuietly();
+        $seed['tickets'][1]->forceFill(['checked_in_at' => now()])->saveQuietly();
+        $seed['tickets'][2]->forceFill(['status' => 'checked_in'])->saveQuietly();
+
+        $this->actingAs($seed['staff'], 'sanctum')
+            ->getJson('/api/venue/check-in/stats/' . $seed['event']->id)
+            ->assertOk()
+            ->assertJsonPath('data.total_checked_in', 3)
+            ->assertJsonPath('data.total_remaining', 1);
+    }
+
     // ------------------------------------------------------------------
     // POST /api/venue/check-in/detect-duplicate
     // ------------------------------------------------------------------

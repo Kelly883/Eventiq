@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useSearchParams } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ auth: { user: null as any, loading: false, checkAdminAccess: () => false } }));
+const mocks = vi.hoisted(() => ({ auth: { user: null as any, loading: false, checkAdminAccess: (): boolean => false } }));
 vi.mock('../../context/AuthContext', () => ({ useAuthContext: () => mocks.auth }));
 vi.mock('../../../../lib/api', () => ({ showToast: vi.fn() }));
 import { showToast } from '../../../../lib/api';
@@ -76,10 +76,66 @@ describe('auth routing guards (step 110)', () => {
     expect(screen.queryByText('Login page')).toBeNull();
   });
 
+  it('249: logged-in user can still reach /forgot-password and /reset-password', () => {
+    mocks.auth = { user: { id: 'u1', roles: [{ name: 'attendee' }] }, loading: false, checkAdminAccess: () => false };
+    const { unmount } = renderAt('/forgot-password');
+    expect(screen.getByText('Forgot page')).toBeTruthy();
+    unmount();
+    renderAt('/reset-password?token=abc123');
+    expect(screen.getByText('reset token: abc123')).toBeTruthy();
+  });
+
+  it('249: logged-in user hitting /register is redirected away', () => {
+    mocks.auth = { user: { id: 'u1', roles: [{ name: 'attendee' }] }, loading: false, checkAdminAccess: () => false };
+    renderAt('/register');
+    expect(screen.getByText('Dashboard page')).toBeTruthy();
+    expect(screen.queryByText('Register page')).toBeNull();
+  });
+
   it('logged-in user can reach /dashboard', () => {
     mocks.auth = { user: { id: 'u1', roles: [{ name: 'attendee' }] }, loading: false, checkAdminAccess: () => false };
     renderAt('/dashboard');
     expect(screen.getByText('Dashboard page')).toBeTruthy();
+  });
+});
+
+describe('roles wiring (step 245)', () => {
+  beforeEach(() => {
+    vi.mocked(showToast).mockClear();
+  });
+
+  const rolesTree = () => (
+    <MemoryRouter initialEntries={['/admin/roles']}>
+      <Routes>
+        <Route path="/admin/roles" element={<ProtectedRoute requiredRole="admin"><div>Roles page</div></ProtectedRoute>} />
+        <Route path="/settings/permissions" element={<div>Permissions page</div>} />
+        <Route path="/login" element={<div>Login page</div>} />
+      </Routes>
+    </MemoryRouter>
+  );
+
+  it('non-admin hitting /admin/roles lands on permissions with Access Denied toast', () => {
+    mocks.auth = { user: { id: 'u1', roles: [{ name: 'attendee' }] }, loading: false, checkAdminAccess: () => false };
+    render(rolesTree());
+    expect(screen.getByText('Permissions page')).toBeTruthy();
+    expect(showToast).toHaveBeenCalledWith('Access Denied', 'Only admins can manage roles.', 'warning', 5000);
+  });
+
+  it('admin demoted while viewing /admin/roles is redirected with revoked toast', () => {
+    mocks.auth = { user: { id: 'u1', roles: [{ name: 'admin' }] }, loading: false, checkAdminAccess: () => true };
+    const { rerender } = render(rolesTree());
+    expect(screen.getByText('Roles page')).toBeTruthy();
+    mocks.auth = { user: { id: 'u1', roles: [{ name: 'attendee' }] }, loading: false, checkAdminAccess: () => false };
+    rerender(rolesTree());
+    expect(screen.getByText('Permissions page')).toBeTruthy();
+    expect(screen.queryByText('Roles page')).toBeNull();
+    expect(showToast).toHaveBeenCalledWith('Admin access revoked', 'Your admin access has been revoked.', 'warning', 5000);
+  });
+
+  it('logged-out /admin/roles redirects to login', () => {
+    mocks.auth = { user: null, loading: false, checkAdminAccess: () => false };
+    render(rolesTree());
+    expect(screen.getByText('Login page')).toBeTruthy();
   });
 });
 

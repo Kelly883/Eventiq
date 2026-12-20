@@ -44,8 +44,10 @@ export interface NotificationPreferences {
   email_ticket_updates: boolean;
   email_event_reminders: boolean;
   email_marketing: boolean;
+  push_notifications_enabled: boolean;
   push_ticket_updates: boolean;
   push_event_reminders: boolean;
+  push_checkin_alerts: boolean;
   push_marketing: boolean;
 }
 
@@ -53,8 +55,10 @@ export const NOTIFICATION_PREFERENCE_KEYS = [
   'email_ticket_updates',
   'email_event_reminders',
   'email_marketing',
+  'push_notifications_enabled',
   'push_ticket_updates',
   'push_event_reminders',
+  'push_checkin_alerts',
   'push_marketing',
 ] as const satisfies readonly (keyof NotificationPreferences)[];
 
@@ -171,8 +175,10 @@ export async function fetchNotificationPreferences(): Promise<NotificationPrefer
     email_ticket_updates: data.email_ticket_updates ?? true,
     email_event_reminders: data.email_event_reminders ?? true,
     email_marketing: data.email_marketing ?? false,
+    push_notifications_enabled: data.push_notifications_enabled ?? true,
     push_ticket_updates: data.push_ticket_updates ?? true,
     push_event_reminders: data.push_event_reminders ?? true,
+    push_checkin_alerts: data.push_checkin_alerts ?? true,
     push_marketing: data.push_marketing ?? false,
   };
 }

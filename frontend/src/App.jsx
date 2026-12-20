@@ -28,6 +28,7 @@ const CheckInSearchPage = lazy(() => import('./features/check-in/pages/CheckInSe
 const CheckInStatsPage = lazy(() => import('./features/check-in/pages/CheckInStatsPage'));
 const CheckInExportPage = lazy(() => import('./features/check-in/pages/CheckInExportPage'));
 const CheckInHistoryPage = lazy(() => import('./features/check-in/pages/CheckInHistoryPage'));
+const BulkCheckInPage = lazy(() => import('./features/check-in/pages/BulkCheckInPage'));
 const VenueStaffEventsPage = lazy(() => import('./features/venue-staff/pages/VenueStaffEventsPage'));
 const VenueStaffDashboardPage = lazy(() => import('./features/venue-staff/pages/VenueStaffDashboardPage'));
 const NotificationsInboxPage = lazy(() => import('./features/notifications/pages/NotificationsInboxPage'));
@@ -85,6 +86,8 @@ const SettingsLayout = lazy(() => import('./features/settings/components/Setting
 const AccessibilitySettingsPage = lazy(() => import('./features/settings/pages/AccessibilitySettingsPage'));
 const LanguagePreferencePage = lazy(() => import('./features/settings/pages/LanguagePreferencePage'));
 const DeviceLocalizationSyncPage = lazy(() => import('./features/settings/pages/DeviceLocalizationSyncPage'));
+const OfflineSyncSettingsPage = lazy(() => import('./features/offline/pages/OfflineSyncSettingsPage'));
+const OfflineTicketsPage = lazy(() => import('./features/offline/pages/OfflineTicketsPage'));
 const SettingsNotFoundPage = lazy(() => import('./features/settings/pages/SettingsNotFoundPage'));
 const AccountSettingsPage = lazy(() => import('./features/settings/pages/AccountSettingsPage'));
 const NotificationPreferencesPage = lazy(() => import('./features/settings/pages/NotificationPreferencesPage'));
@@ -169,6 +172,15 @@ const VenueCheckInRedirect = ({ eventId: eventIdParam = null }) => {
   const qs = query.toString();
 
   return <Navigate to={`/check-in${qs ? `?${qs}` : ''}`} replace />;
+}
+/** PRD 206 /check-in/:eventId -> unified desk ?eventId= (extra query survives). */
+function CheckInEventRedirect() {
+  const { eventId } = useParams();
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
+  if (eventId) params.set('eventId', eventId);
+  const qs = params.toString();
+  return <Navigate to={`/check-in${qs ? `?${qs}` : ''}`} replace />;
 };
 
 const hasAnyRole = (roles, ...names) => names.some((n) => roles.includes(n));
@@ -216,6 +228,12 @@ const NAV_ITEMS = [
   {
     to: '/dashboard/organizer',
     label: 'Organizer Dashboard',
+    visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer'),
+  },
+  {
+    // PRD 246: direct route to the organizer's event list.
+    to: '/organizer/events',
+    label: 'My Events',
     visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer'),
   },
   {
@@ -525,6 +543,7 @@ function App() {
                <Route path="accessibility" element={<AccessibilitySettingsPage />} />
                <Route path="language" element={<LanguagePreferencePage />} />
                <Route path="device-localization" element={<DeviceLocalizationSyncPage />} />
+               <Route path="offline-sync" element={<OfflineSyncSettingsPage />} />
                <Route path="payment-methods" element={<PaymentMethodsPage />} />
                <Route path="*" element={<SettingsNotFoundPage />} />
              </Route>
@@ -553,6 +572,7 @@ function App() {
               <Route path="payments" element={<OrganizerPaymentSettingsPage />} />
               <Route path="*" element={<Navigate to="/organizer/settings" replace />} />
             </Route>
+            <Route path="/offline-tickets" element={<ProtectedRoute><OfflineTicketsPage /></ProtectedRoute>} />
             <Route path="/developer" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access the developer portal." />}><DeveloperPortalPage /></ProtectedRoute>} />
             <Route path="/organizer/events" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can manage events." />}><OrganizerEventListPage /></ProtectedRoute>} />
             <Route path="/organizer/events/create" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can manage events." />}><EventCreatePage /></ProtectedRoute>} />
@@ -590,6 +610,10 @@ function App() {
             <Route path="/check-in/stats" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><CheckInStatsPage /></ProtectedRoute>} />
             <Route path="/check-in/export" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><CheckInExportPage /></ProtectedRoute>} />
             <Route path="/check-in/history" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><CheckInHistoryPage /></ProtectedRoute>} />
+            <Route path="/check-in/bulk" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><BulkCheckInPage /></ProtectedRoute>} />
+            {/* PRD 206 param forms: /check-in/:eventId[/bulk] */}
+            <Route path="/check-in/:eventId/bulk" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><BulkCheckInPage /></ProtectedRoute>} />
+            <Route path="/check-in/:eventId" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><CheckInEventRedirect /></ProtectedRoute>} />
             <Route path="/venue-scan" element={<Navigate to="/venue/events" replace />} />
             <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
             <Route path="/register" element={<PublicRoute><RegisterPage /></PublicRoute>} />

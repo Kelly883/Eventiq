@@ -906,4 +906,36 @@ class MyTicketsDashboardTest extends TestCase
             ->patchJson('/api/users/me/dashboard-preferences', ['show_recommendations' => true])
             ->assertStatus(429);
     }
+
+    public function test_prd204_chronological_order_next_event_count_and_detail_fields(): void
+    {
+        $user = $this->makeUser();
+        $past = $this->seedTicket($user, now()->subDays(10)->toDateTimeString(), now()->subDays(9)->toDateTimeString());
+        $later = $this->seedTicket($user, now()->addDays(30)->toDateTimeString(), now()->addDays(31)->toDateTimeString());
+        $sooner = $this->seedTicket($user, now()->addDays(5)->toDateTimeString(), now()->addDays(6)->toDateTimeString());
+        // Second ticket for the sooner event (same order => related).
+        $mate = Ticket::factory()->create([
+            'user_id' => $user->id, 'event_id' => $sooner->event_id,
+            'ticket_tier_id' => $sooner->ticket_tier_id, 'order_id' => $sooner->order_id,
+            'status' => 'valid',
+        ]);
+        $sooner->event->forceFill(['venue_address' => '1 Marina Rd, Lagos'])->save();
+        $sooner->forceFill(['checked_in' => true, 'checked_in_at' => now(), 'checked_in_by' => $user->id])->save();
+
+        $ids = collect($this->actingAs($user, 'sanctum')->getJson('/api/my-tickets')
+            ->assertOk()->json('data'))->pluck('id')->all();
+        // Upcoming soonest first, then later upcoming, past last.
+        $this->assertSame([$sooner->id, $mate->id, $later->id, $past->id], $ids);
+
+        $overview = $this->actingAs($user, 'sanctum')
+            ->getJson('/api/users/me/dashboard-overview')->assertOk()->json('data');
+        $this->assertSame($sooner->event_id, $overview['nextUpcomingEvent']['id']);
+        $this->assertSame(2, $overview['nextUpcomingEvent']['ticket_count']);
+
+        $detail = $this->actingAs($user, 'sanctum')
+            ->getJson('/api/tickets/' . $sooner->id . '/details')->assertOk()->json('data');
+        $this->assertSame('1 Marina Rd, Lagos', $detail['venue_address']);
+        $this->assertSame($user->name, $detail['checked_in_by_name']);
+        $this->assertSame([$mate->id], collect($detail['relatedTickets'])->pluck('id')->all());
+    }
 }

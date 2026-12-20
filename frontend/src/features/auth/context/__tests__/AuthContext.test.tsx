@@ -8,7 +8,8 @@ vi.mock('../../../../lib/api', () => ({
   showToast: vi.fn(),
 }));
 vi.mock('../../../../lib/authRoles', () => ({
-  getUserRoles: (user: any) => (user?.roles || []).map((r: any) => r.name),
+  getUserRoles: (user: any) => (user?.roles || []).map((r: any) => String(r.name).toLowerCase()),
+  isAdminUser: (user: any) => (user?.roles || []).some((r: any) => r.name === 'admin'),
 }));
 vi.mock('../../../../lib/userPreferences', () => ({
   loadAndApplyUserPreferences: vi.fn(async () => {}),
@@ -18,15 +19,20 @@ vi.mock('../../../offline/services/deviceToken', () => ({
   clearStoredDeviceToken: vi.fn(async () => {}),
 }));
 vi.mock('../../services/authTokenStorage', () => ({
-  getAuthToken: vi.fn(() => null),
+  getAuthToken: vi.fn(() => (hasAuthTokenMock() ? 'stored-token' : null)),
   hasAuthToken: vi.fn(() => false),
   setAuthToken: vi.fn(),
   clearAuthToken: vi.fn(),
   isRememberedSession: vi.fn(() => false),
 }));
 
+const hasAuthTokenMock = vi.hoisted(() => {
+  let value = false;
+  return Object.assign(() => value, { set: (v: boolean) => { value = v; } });
+});
+
 import { api } from '../../../../lib/api';
-import { hasAuthToken } from '../../services/authTokenStorage';
+import { hasAuthToken, clearAuthToken } from '../../services/authTokenStorage';
 import { AuthProvider, useAuthContext } from '../AuthContext';
 
 const mockedApi = api as unknown as {
@@ -62,7 +68,8 @@ describe('AuthContext organizerId + password reset contracts', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    mockedHasToken.mockReturnValue(false);
+    hasAuthTokenMock.set(false);
+    mockedHasToken.mockImplementation(() => hasAuthTokenMock());
     ctx = null;
   });
 
@@ -85,7 +92,7 @@ describe('AuthContext organizerId + password reset contracts', () => {
   });
 
   it('resolves organizerId via GET /organizers/me on session restore and refresh', async () => {
-    mockedHasToken.mockReturnValue(true);
+    hasAuthTokenMock.set(true);
     mockOrganizerMe(7);
     render(
       <AuthProvider>
@@ -158,5 +165,45 @@ describe('AuthContext organizerId + password reset contracts', () => {
       token: 'reset-token-789',
       newPassword: 'another-new-password-1',
     });
+  });
+});
+
+describe('AuthContext step218 state', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    hasAuthTokenMock.set(false);
+    mockedHasToken.mockImplementation(() => hasAuthTokenMock());
+    ctx = null;
+  });
+
+  it('restores the session once (no /auth/me refetch loop when user is set)', async () => {
+    hasAuthTokenMock.set(true);
+    mockOrganizerMe(7);
+    render(<AuthProvider><Capture /></AuthProvider>);
+    await waitFor(() => expect(screen.getByTestId('organizer-id')).toHaveTextContent('7'));
+    // Give any erroneous user-dependent refetch a chance to fire.
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    const meCalls = mockedApi.get.mock.calls.filter(([u]) => u === '/auth/me').length;
+    expect(meCalls).toBe(1);
+    expect(ctx.isAuthenticated).toBe(true);
+    expect(ctx.hasRole('organizer')).toBe(true);
+    expect(ctx.hasRole('Organizer')).toBe(true);
+    expect(ctx.hasRole('admin')).toBe(false);
+  });
+
+  it('clears a dead stored token when restore gets 401', async () => {
+    hasAuthTokenMock.set(true);
+    mockedApi.get.mockRejectedValue(Object.assign(new Error('unauthorized'), { response: { status: 401 } }));
+    render(<AuthProvider><Capture /></AuthProvider>);
+    await waitFor(() => expect(ctx.loading).toBe(false));
+    expect(ctx.user).toBeNull();
+    expect(clearAuthToken).toHaveBeenCalled();
+  });
+
+  it('useAuthContext outside a provider throws a clear error', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() => render(<Capture />)).toThrow(/within an AuthProvider/);
+    spy.mockRestore();
   });
 });

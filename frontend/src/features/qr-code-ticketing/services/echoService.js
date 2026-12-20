@@ -57,7 +57,6 @@ export const getEchoInstance = () => {
               .catch((error) => callback(error, null));
           },
         }),
-        },
       });
       console.log('Laravel Echo client initialized successfully.');
     } catch (error) {

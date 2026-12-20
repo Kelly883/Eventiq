@@ -257,7 +257,7 @@ export const normalizeActivity = (raw: any): SalesActivityItem => ({
   currency: raw?.currency ? String(raw.currency).toUpperCase() : undefined,
 });
 
-export function useSalesActivity(filters: ActivityFilterInput) {
+export function useSalesActivity(filters: ActivityFilterInput, autoRefreshEnabled = true) {
   const streamUrl = typeof import.meta !== 'undefined'
     ? (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_ACTIVITY_STREAM_URL
     : undefined;
@@ -272,7 +272,7 @@ export function useSalesActivity(filters: ActivityFilterInput) {
       return Array.isArray(rows) ? rows.map(normalizeActivity) : [];
     },
     staleTime: ACTIVITY_STALE_TIME_MS,
-    refetchInterval: streamUrl ? false : ACTIVITY_POLL_INTERVAL_MS,
+    refetchInterval: streamUrl || !autoRefreshEnabled ? false : ACTIVITY_POLL_INTERVAL_MS,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
     retry: 1,

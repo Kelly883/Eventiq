@@ -16,8 +16,13 @@ export const deliveryService = {
     return res.data?.data ?? res.data;
   },
 
-  async resendDelivery(ticketId) {
-    const res = await api.post(`/tickets/${enc(ticketId)}/resend-delivery`);
+  async resendDelivery(ticketId, overrides) {
+    // Backend accepts optional channel/recipient overrides (step 230);
+    // no body = owner's email default.
+    const url = `/tickets/${enc(ticketId)}/resend-delivery`;
+    const res = overrides && Object.keys(overrides).length
+      ? await api.post(url, overrides)
+      : await api.post(url);
     return res.data?.data ?? res.data;
   },
 

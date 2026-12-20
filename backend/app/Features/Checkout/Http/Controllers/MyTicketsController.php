@@ -89,8 +89,13 @@ class MyTicketsController extends Controller
             });
         }
 
-        $query->orderBy('tickets.created_at', 'desc')
-            ->orderBy('tickets.id', 'desc');
+        // PRD 204: grouped chronologically — upcoming events first
+        // (soonest first), then past events (most recent first).
+        $query->join('events', 'events.id', '=', 'tickets.event_id')
+            ->orderByRaw('CASE WHEN COALESCE(events.end_datetime, events.start_datetime) > ? THEN 0 ELSE 1 END', [$now])
+            ->orderByRaw('CASE WHEN COALESCE(events.end_datetime, events.start_datetime) > ? THEN events.start_datetime END ASC', [$now])
+            ->orderByDesc('events.start_datetime')
+            ->orderBy('tickets.id');
 
         $tickets = $query->paginate($perPage);
 
@@ -309,6 +314,7 @@ class MyTicketsController extends Controller
                     'title' => $nextUpcomingEvent->event->title,
                     'start_datetime' => $nextUpcomingEvent->event->start_datetime?->toDateTimeString(),
                     'venue' => $nextUpcomingEvent->event->venue_name,
+                    'ticket_count' => (int) ($upcomingEvents->firstWhere('id', $nextUpcomingEvent->event->id)['ticket_count'] ?? 1),
                 ] : null,
                 'recentActivity' => $recentActivity,
             ];
@@ -417,11 +423,13 @@ class MyTicketsController extends Controller
                 'refund_status',
                 'checked_in',
                 'checked_in_at',
+                'checked_in_by',
                 'created_at',
             ])
             ->with([
+                'checkedInBy' => fn ($q) => $q->select(['id', 'name']),
                 'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'venue_address', 'organizer_id', 'deleted_at']),
-                'event.organizer' => fn ($q) => $q->select(['id', 'displayName']),
+                'event.organizer' => fn ($q) => $q->select(['id', 'displayName', 'avatarUrl']),
                 'ticketTier' => fn ($q) => $q->select(['id', 'name']),
                 'fraudEvents' => fn ($q) => $q->select(['id', 'ticket_id', 'order_id', 'status', 'created_at']),
                 'refundRequests' => fn ($q) => $q->select(['id', 'ticket_id', 'status', 'created_at'])->orderByDesc('created_at'),
@@ -509,7 +517,10 @@ class MyTicketsController extends Controller
                 'eventTitle' => $ticket->event->title ?? null,
                 'eventDate' => $ticket->event->start_datetime?->toDateTimeString(),
                 'eventVenue' => $ticket->event->venue_name ?? null,
+                'venue_address' => $ticket->event->venue_address ?? null,
                 'eventOrganizer' => $ticket->event?->organizer?->displayName,
+                'organizer_avatar_url' => $ticket->event?->organizer?->avatarUrl,
+                'checked_in_by_name' => $ticket->checkedInBy?->name,
                 'tierId' => $ticket->ticket_tier_id,
                 'tierName' => $ticket->ticketTier->name ?? null,
                 'purchaseDate' => $ticket->created_at?->toDateTimeString(),

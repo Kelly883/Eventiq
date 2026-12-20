@@ -23,6 +23,7 @@ const CartPage = () => {
   const [verifyError, setVerifyError] = useState(null);
   const [verify, setVerify] = useState(null);
   const [initialLoading, setInitialLoading] = useState(true);
+  const [updatingTierId, setUpdatingTierId] = useState(null);
 
   const groups = groupCartByEvent(cart);
   const mixedEvents = groups.length > 1;
@@ -87,10 +88,14 @@ const CartPage = () => {
         {cart.length === 0 ? (
           <div className="spa-card spa-card--padded spa-empty">
             <div className="spa-empty__icon" aria-hidden="true">🛒</div>
-            <h2 className="spa-empty__title">Cart is empty</h2>
+            <h2 className="spa-empty__title">Your cart is empty</h2>
             <p className="spa-empty__text">
-              Your cart doesn't have any items. <Link to="/events">Browse events</Link> to add tickets to your cart.
+              Your cart doesn't have any items yet. Browse events to add tickets to your cart.
             </p>
+            <Link to="/events" className="spa-btn spa-btn--primary">Browse Events</Link>
+            <button type="button" className="spa-btn spa-btn--secondary" disabled style={{ marginLeft: 8 }}>
+              Proceed to Checkout
+            </button>
           </div>
         ) : (
           <div className="spa-card spa-card--padded">
@@ -158,7 +163,11 @@ const CartPage = () => {
                           quantity={cartItemQuantity(item)}
                           maxQuantity={item.max_per_customer ?? item.maxPerCustomer ?? undefined}
                           note={line && !line.valid ? line.reason || 'Unavailable' : undefined}
-                          onQuantityChange={(q) => void updateQuantity(item, q)}
+                          isLoading={String(updatingTierId) === String(cartItemTierId(item))}
+                          onQuantityChange={async (q) => {
+                            setUpdatingTierId(cartItemTierId(item));
+                            try { await updateQuantity(item, q); } finally { setUpdatingTierId(null); }
+                          }}
                           onRemove={() => void removeFromCart(item)}
                         />
                       </li>
@@ -179,10 +188,21 @@ const CartPage = () => {
             ))}
 
             <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid #E3E4E6' }}>
-              <p style={{ fontSize: 14, color: '#666', marginBottom: 16 }}>
-                Total: {itemCount} ticket(s) · {formatMoney(displayTotal, displayCurrency)}
-                {!verify && ' (estimated — confirmed at checkout)'}
-              </p>
+              <div aria-label="Order summary" style={{ fontSize: 14, color: '#444', marginBottom: 16, maxWidth: 360 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Subtotal ({itemCount} ticket{itemCount === 1 ? '' : 's'})</span>
+                  <span>{formatMoney(displayTotal, displayCurrency)}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Fees</span>
+                  {/* Backend price_breakdown has no fee/tax line (subtotal == total); never invent one. */}
+                  <span>{formatMoney(0, displayCurrency)}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, borderTop: '1px solid #E3E4E6', paddingTop: 8, marginTop: 8 }}>
+                  <span>Total</span>
+                  <span>{formatMoney(displayTotal, displayCurrency)}{!verify && ' (estimated — confirmed at checkout)'}</span>
+                </div>
+              </div>
               <button
                 onClick={() => navigate('/checkout')}
                 className="spa-btn spa-btn--primary"

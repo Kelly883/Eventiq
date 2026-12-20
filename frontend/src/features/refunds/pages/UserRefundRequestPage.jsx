@@ -1,104 +1,32 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { LoadingSpinner } from '../../common';
-import { getRefundEligibility, getTicketForRefund, refundApiError, requestRefund } from '../services/refundService';
+import { useRefundRequest, REFUND_EXPLANATION_MAX } from '../hooks/useRefundRequest';
 import RefundCalculationCard from '../components/RefundCalculationCard';
 import RefundPolicyInfoCard from '../components/RefundPolicyInfoCard';
 import RefundReasonSelect from '../components/RefundReasonSelect';
 import RefundMethodRadioGroup from '../components/RefundMethodRadioGroup';
 
+// PRD 236: all fetching/form/submission state lives in useRefundRequest;
+// this page only renders state and navigates on success.
 const UserRefundRequestPage = () => {
   const { ticketId } = useParams();
   const { loading } = useAuthContext();
   const navigate = useNavigate();
-  const [form, setForm] = useState({ reason: '', explanation: '', refundMethod: 'original_payment_method' });
-  const [errors, setErrors] = useState({});
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [error, setError] = useState(null);
-  // One idempotency key per form session: a retried submit replays the
-  // original request server-side instead of creating a duplicate.
-  // Ownership/eligibility prefetch: the form is only shown for a ticket
-  // the user owns (403 other owner, 404 unknown) that is refund-eligible.
-  const [prefetch, setPrefetch] = useState({ state: ticketId ? 'loading' : 'missing', info: null, message: null });
-  // Policy/amounts/allowed options from GET /refunds/eligibility/{id};
-  // null until loaded (or if it fails — the POST stays authoritative).
-  const [eligibility, setEligibility] = useState(null);
-  useEffect(() => {
-    if (!ticketId) { setPrefetch({ state: 'missing', info: null, message: null }); return undefined; }
-    let cancelled = false;
-    setPrefetch({ state: 'loading', info: null, message: null });
-    getTicketForRefund(ticketId)
-      .then((info) => {
-        if (cancelled) return;
-        setPrefetch({
-          state: info.eligible === false ? 'ineligible' : 'ready',
-          info,
-          message: info.eligibilityReason,
-        });
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        const status = err?.response?.status;
-        setPrefetch({
-          state: status === 403 ? 'forbidden' : status === 404 ? 'not-found' : 'error',
-          info: null,
-          message: refundApiError(err, 'Failed to load this ticket. Please try again.'),
-        });
-      });
-    return () => { cancelled = true; };
-  }, [ticketId]);
-  useEffect(() => {
-    if (prefetch.state !== 'ready' || !ticketId) return undefined;
-    let cancelled = false;
-    getRefundEligibility(ticketId)
-      .then((data) => { if (!cancelled && data) setEligibility(data); })
-      .catch(() => { /* generic policy card + all options; server validates */ });
-    return () => { cancelled = true; };
-  }, [prefetch.state, ticketId]);
-  // Keep the selected method within the policy's allowed set.
-  useEffect(() => {
-    const allowed = eligibility?.allowedRefundMethods;
-    if (Array.isArray(allowed) && allowed.length && !allowed.includes(form.refundMethod)) {
-      setForm((f) => ({ ...f, refundMethod: allowed[0] }));
-    }
-  }, [eligibility]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const idempotencyKey = useRef(
-    globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `refund-${Date.now()}-${Math.random()}`,
-  );
+  const {
+    form, updateForm, errors, isSubmitting, error, prefetch, eligibility, submit,
+  } = useRefundRequest(ticketId);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const newErrors = {};
-    if (!form.reason) newErrors.reason = 'Refund reason is required';
-    if (!form.refundMethod) newErrors.refundMethod = 'Refund method is required';
-    setErrors(newErrors);
-    if (Object.keys(newErrors).length) return;
-
-    setIsSubmitting(true);
-    setError(null);
-    try {
-      const refund = await requestRefund({
-        ticketId,
-        reason: form.reason,
-        refundMethod: form.refundMethod,
-        explanation: form.explanation,
-        idempotencyKey: idempotencyKey.current,
-      });
-      const id = refund?.refundRequestId;
-      navigate(
-        `/my-tickets/${ticketId}/refund-status${id ? `?refundRequestId=${encodeURIComponent(id)}` : ''}`,
-        { state: { refundRequestId: id } },
-      );
-    } catch (err) {
-      const status = err?.response?.status;
-      if (status === 403) setError('You can only request refunds for tickets you own. Please select your ticket from My Tickets.');
-      else if (status === 404) setError('Ticket not found. Please verify the ticket ID.');
-      else setError(refundApiError(err, 'Failed to submit refund request. Please try again.'));
-    } finally {
-      setIsSubmitting(false);
-    }
+    const result = await submit();
+    if (!result) return;
+    const id = result.refundRequestId;
+    navigate(
+      `/my-tickets/${ticketId}/refund-status${id ? `?refundRequestId=${encodeURIComponent(id)}` : ''}`,
+      { state: { refundRequestId: id } },
+    );
   };
 
   if (loading || prefetch.state === 'loading') return <LoadingSpinner message="Loading ticket information..." />;
@@ -159,6 +87,19 @@ const UserRefundRequestPage = () => {
         </p>
       </div>
 
+      <section aria-label="Ticket summary" className="mb-4 rounded-lg border border-slate-200 bg-white p-4 text-sm">
+        <h2 className="font-semibold text-slate-900">{prefetch.info?.eventTitle || eligibility?.ticket?.event?.title || 'Your ticket'}</h2>
+        <dl className="mt-2 grid grid-cols-2 gap-2 text-slate-600">
+          <div><dt className="font-medium">Ticket</dt><dd>{prefetch.info?.reference ?? `#${ticketId}`}</dd></div>
+          {(eligibility?.ticket?.event?.startDatetime) && (
+            <div><dt className="font-medium">Event date</dt><dd>{new Date(eligibility.ticket.event.startDatetime).toLocaleDateString()}</dd></div>)}
+          {eligibility?.originalAmount != null && (
+            <div><dt className="font-medium">Original price</dt><dd>{eligibility.currency ?? 'NGN'} {eligibility.originalAmount}</dd></div>)}
+          {eligibility?.refundPercentage != null && (
+            <div><dt className="font-medium">Refund percentage</dt><dd>{eligibility.refundPercentage}%</dd></div>)}
+        </dl>
+      </section>
+
       {error && (
         <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-4" role="alert">
           <p className="text-sm text-red-600">{error}</p>
@@ -167,20 +108,32 @@ const UserRefundRequestPage = () => {
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <RefundReasonSelect reasons={eligibility?.allowedReasons} value={form.reason}
-          error={errors.reason} onChange={(reason) => setForm({ ...form, reason })} />
+          error={errors.reason} onChange={(reason) => updateForm({ reason })} />
 
         <div>
           <label className="mb-2 block text-sm font-medium text-slate-700" htmlFor="refund-explanation">
             Explanation (optional)
           </label>
-          <textarea id="refund-explanation" value={form.explanation} maxLength={5000}
-            onChange={(e) => setForm({ ...form, explanation: e.target.value })}
+          <textarea id="refund-explanation" value={form.explanation} maxLength={REFUND_EXPLANATION_MAX}
+            onChange={(e) => updateForm({ explanation: e.target.value })}
             className="w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             rows={3} placeholder="Enter any additional details about your refund request" />
+          {errors.explanation && <p role="alert" className="mt-1 text-sm text-red-600">{errors.explanation}</p>}
+          <p className="mt-1 text-right text-xs text-slate-400">{form.explanation.length}/{REFUND_EXPLANATION_MAX}</p>
         </div>
 
         <RefundMethodRadioGroup methods={eligibility?.allowedRefundMethods} value={form.refundMethod}
-          error={errors.refundMethod} onChange={(refundMethod) => setForm({ ...form, refundMethod })} />
+          error={errors.refundMethod} onChange={(refundMethod) => updateForm({ refundMethod })} />
+
+        <div>
+          <label className="flex items-start gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={form.termsAccepted}
+              onChange={(e) => updateForm({ termsAccepted: e.target.checked })}
+              className="mt-0.5 h-4 w-4 accent-indigo-600" />
+            <span>I understand the refund terms, including the refund percentage and processing time above.</span>
+          </label>
+          {errors.termsAccepted && <p role="alert" className="mt-1 text-sm text-red-600">{errors.termsAccepted}</p>}
+        </div>
 
         <button type="submit" disabled={isSubmitting}
           className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">

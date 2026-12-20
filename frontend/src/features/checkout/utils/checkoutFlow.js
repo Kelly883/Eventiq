@@ -242,6 +242,7 @@ export function normalizeOrder(body) {
     normalizedStatus: normalizeOrderStatus(root.status),
     total: num(root.total_amount ?? root.total ?? root.amount),
     currency: root.currency ?? null,
+    paymentGateway: root.payment_gateway ?? root.paymentGateway ?? root.payment_method ?? null,
     eventTitle: root.event?.title ?? root.event_title ?? null,
     items,
     tickets,
