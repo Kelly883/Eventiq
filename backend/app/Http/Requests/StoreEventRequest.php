@@ -91,6 +91,14 @@ class StoreEventRequest extends FormRequest
             // price > 0); quantity may be null (unlimited) but never 0.
             'ticket_tiers.*.price' => ['required_with:ticket_tiers', 'numeric', 'decimal:0,2', 'gt:0'],
             'ticket_tiers.*.quantity' => ['nullable', 'integer', 'gt:0'],
+            'ticket_tiers.*.currency' => ['nullable', 'string', 'size:3', 'alpha'],
+            'ticket_tiers.*.status' => ['nullable', 'string', 'in:published,draft,archived'],
+            'ticket_tiers.*.is_active' => ['nullable', 'boolean'],
+            'ticket_tiers.*.tier_image_url' => ['nullable', 'url', 'max:2048'],
+            'ticket_tiers.*.max_per_customer' => ['nullable', 'integer', 'gt:0'],
+            'ticket_tiers.*.tier_order' => ['nullable', 'integer', 'min:0'],
+            'ticket_tiers.*.description' => ['nullable', 'string', 'max:2000'],
+            'ticket_tiers.*.benefits_description' => ['nullable', 'string', 'max:2000'],
             'ticket_tiers.*.sales_start_date' => ['nullable', 'date'],
             'ticket_tiers.*.sales_end_date' => ['nullable', 'date'],
             // Also allow camelCase inside tiers for frontend compat

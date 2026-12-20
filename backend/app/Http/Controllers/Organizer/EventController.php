@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 
 class EventController extends Controller
@@ -134,9 +135,20 @@ class EventController extends Controller
         // Idempotency: if Idempotency-Key header provided, return cached response for duplicate
         $idempotencyKey = $request->header('Idempotency-Key');
         $idempotencyCacheKey = null;
+        $idempotencyLock = null;
         if ($idempotencyKey) {
             $idempotencyCacheKey = 'event:store:' . $user->id . ':' . sha1($idempotencyKey);
             if ($cached = \Illuminate\Support\Facades\Cache::get($idempotencyCacheKey)) {
+                return response()->json($cached, 201);
+            }
+            // Serialize concurrent duplicates: the loser waits, then
+            // re-checks the cache instead of creating a second event.
+            $idempotencyLock = \Illuminate\Support\Facades\Cache::lock($idempotencyCacheKey . ':lock', 30);
+            if (! $idempotencyLock->block(10)) {
+                return response()->json(['message' => 'Duplicate request in progress. Please retry.'], 409);
+            }
+            if ($cached = \Illuminate\Support\Facades\Cache::get($idempotencyCacheKey)) {
+                $idempotencyLock->release();
                 return response()->json($cached, 201);
             }
         }
@@ -193,8 +205,10 @@ class EventController extends Controller
                     \Illuminate\Support\Facades\Cache::put($idempotencyCacheKey, $response->getData(true), 86400);
                 } catch (\Throwable $e) {}
             }
+            $idempotencyLock?->release();
             return $response;
         } catch (\Throwable $e) {
+            $idempotencyLock?->release();
             \Illuminate\Support\Facades\Log::error('Event store failed', ['error' => $e->getMessage(), 'trace' => $e->getTraceAsString()]);
             AuditLogger::forEvent(
                 action: 'event.create_failed',
@@ -301,6 +315,25 @@ class EventController extends Controller
                     }
                     // Lock event row for concurrent update safety
                     $lockedEvent = Event::where('id', $event->id)->lockForUpdate()->firstOrFail();
+                    // Invariants against effective (merged) values, so
+                    // patching only one side cannot invert dates or
+                    // shrink capacity below tickets already sold.
+                    $effectiveStart = $validated['start_datetime'] ?? $lockedEvent->start_datetime;
+                    $effectiveEnd = $validated['end_datetime'] ?? $lockedEvent->end_datetime;
+                    if ($effectiveStart && $effectiveEnd
+                        && \Carbon\Carbon::parse($effectiveEnd)->lt(\Carbon\Carbon::parse($effectiveStart))) {
+                        throw ValidationException::withMessages([
+                            'end_datetime' => ['End date must be after or equal to start date.'],
+                        ]);
+                    }
+                    if (array_key_exists('capacity', $validated)) {
+                        $sold = (int) TicketTier::where('event_id', $lockedEvent->id)->sum('sold_count');
+                        if ((int) $validated['capacity'] < $sold) {
+                            throw ValidationException::withMessages([
+                                'capacity' => ["Capacity cannot be less than {$sold} tickets already sold."],
+                            ]);
+                        }
+                    }
                     // Update event fields if present
                     $eventData = $this->mapEventData($validated, $lockedEvent->organizer_id, true);
                     if (!empty($eventData)) {
@@ -419,6 +452,21 @@ AuditLogger::forEvent(
                 }
                 $organizerId = $locked->organizer_id;
 
+                // Deleting an event with sales would bypass the
+                // cancel flow (ticket void + refunds + attendee
+                // notification). Direct organizers to cancellation.
+                $sold = (int) TicketTier::where('event_id', $locked->id)->sum('sold_count');
+                $hasPaidSales = DB::table('orders')
+                    ->where('event_id', $locked->id)
+                    ->whereIn('status', ['completed', 'paid', 'partially_refunded'])
+                    ->where('total_amount', '>', 0)
+                    ->exists();
+                if ($sold > 0 || $hasPaidSales) {
+                    throw ValidationException::withMessages([
+                        'event' => ['This event has ticket sales and cannot be deleted. Cancel the event instead so attendees are refunded and notified.'],
+                    ]);
+                }
+
                 // Soft delete (uses SoftDeletes trait)
                 $locked->delete();
 
@@ -445,6 +493,11 @@ AuditLogger::forEvent(
             }
 
             return response()->json(null, 204);
+        } catch (ValidationException $e) {
+            return response()->json([
+                'message' => $e->validator->errors()->first('event') ?: 'Event cannot be deleted.',
+                'errors' => $e->errors(),
+            ], 422);
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::error('Event delete failed', ['event_id' => $event->id, 'error' => $e->getMessage()]);
             AuditLogger::forEvent(
@@ -535,7 +588,7 @@ AuditLogger::forEvent(
 
         // Validate file - also check actual image content via getimagesize
         $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
-            'banner' => ['required', 'file', 'image', 'mimes:jpeg,jpg,png,gif,webp', 'max:5120'],
+            'banner' => ['required_without_all:banner_image,image', 'nullable', 'file', 'image', 'mimes:jpeg,jpg,png,gif,webp', 'max:5120'],
             // Also support field name 'banner_image' for compat
             'banner_image' => ['nullable', 'file', 'image', 'mimes:jpeg,jpg,png,gif,webp', 'max:5120'],
             'image' => ['nullable', 'file', 'image', 'mimes:jpeg,jpg,png,gif,webp', 'max:5120'],
@@ -568,6 +621,15 @@ AuditLogger::forEvent(
         $imageInfo = @getimagesize($file->getRealPath());
         if (!$imageInfo || !in_array($imageInfo[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_GIF, IMAGETYPE_WEBP], true)) {
             return response()->json(['message' => 'Invalid image content. File is not a valid image.'], 422);
+        }
+        // Dimension/pixel cap: a small compressed file can expand to
+        // a decompression bomb when rendered/decoded downstream.
+        [$width, $height] = $imageInfo;
+        if ($width > 8000 || $height > 8000 || ($width * $height) > 40000000) {
+            return response()->json([
+                'message' => 'Validation failed',
+                'errors' => ['banner' => ['Banner dimensions are too large. Maximum 8000x8000 and 40 megapixels.']],
+            ], 422);
         }
 
         // Virus scan - uses ClamAV if available, falls back to basic validation
@@ -833,7 +895,7 @@ AuditLogger::forEvent(
             'early_bird_end_date' => $earlyBirdEndDate,
             'tier_order' => $tierData['tier_order'] ?? $index,
             'is_active' => $tierData['is_active'] ?? true,
-            'currency' => $tierData['currency'] ?? 'NGN',
+            'currency' => strtoupper((string) ($tierData['currency'] ?? 'NGN')),
             'status' => $tierData['status'] ?? 'published',
             'benefits_description' => $tierData['benefits_description'] ?? null,
             'description' => $tierData['benefits_description'] ?? $tierData['description'] ?? null,

@@ -748,4 +748,97 @@ class OrganizerEventControllerTest extends TestCase
         $this->app->forgetInstance('filesystem');
         config(['app.url' => $originalAppUrl]);
     }
+
+    // GAP FIXES: delete-with-sales, update invariants, tier validation,
+    // banner compat/dimensions, idempotency
+    public function test_delete_event_with_sales_returns_422_and_keeps_event(): void
+    {
+        $event = Event::factory()->create(['organizer_id' => $this->organizer->id, 'status' => 'published']);
+        TicketTier::factory()->create(['event_id' => $event->id, 'sold_count' => 3, 'quantity' => 50]);
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->deleteJson("/api/organizer/events/{$event->id}")
+            ->assertStatus(422)->assertJsonValidationErrors(['event']);
+        $this->assertDatabaseHas('events', ['id' => $event->id, 'deleted_at' => null]);
+    }
+
+    public function test_update_end_only_before_existing_start_returns_422(): void
+    {
+        $event = Event::factory()->create([
+            'organizer_id' => $this->organizer->id,
+            'start_datetime' => now()->addDays(5), 'end_datetime' => now()->addDays(5)->addHours(2),
+        ]);
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->patchJson("/api/organizer/events/{$event->id}", [
+                'end_datetime' => now()->addDays(4)->toDateTimeString(),
+            ])->assertStatus(422)->assertJsonValidationErrors(['end_datetime']);
+    }
+
+    public function test_update_capacity_below_sold_returns_422(): void
+    {
+        $event = Event::factory()->create(['organizer_id' => $this->organizer->id, 'capacity' => 100]);
+        TicketTier::factory()->create(['event_id' => $event->id, 'sold_count' => 40, 'quantity' => 100]);
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->patchJson("/api/organizer/events/{$event->id}", ['capacity' => 39])
+            ->assertStatus(422)->assertJsonValidationErrors(['capacity']);
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->patchJson("/api/organizer/events/{$event->id}", ['capacity' => 40])
+            ->assertStatus(200);
+    }
+
+    public function test_create_rejects_invalid_tier_currency_status_and_image_url(): void
+    {
+        $payload = [
+            'title' => 'Bad Tier Fields', 'start_datetime' => now()->addDays(5)->toDateTimeString(),
+            'end_datetime' => now()->addDays(5)->addHours(2)->toDateTimeString(),
+            'capacity' => 100, 'status' => 'draft',
+            'ticket_tiers' => [[
+                'name' => 'VIP', 'price' => 1000, 'quantity' => 10,
+                'currency' => 'NAIRA!', 'status' => 'live-ish',
+                'tier_image_url' => 'not-a-url', 'is_active' => 'maybe',
+            ]],
+        ];
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->postJson('/api/organizer/events', $payload)
+            ->assertStatus(422)
+            ->assertJsonValidationErrors([
+                'ticket_tiers.0.currency', 'ticket_tiers.0.status',
+                'ticket_tiers.0.tier_image_url', 'ticket_tiers.0.is_active',
+            ]);
+    }
+
+    public function test_upload_banner_accepts_compat_field_and_rejects_huge_dimensions(): void
+    {
+        Storage::fake('public');
+        $event = Event::factory()->create(['organizer_id' => $this->organizer->id]);
+        $scanner = Mockery::mock(\App\Services\VirusScanning\VirusScanner::class);
+        $scanner->shouldReceive('scan')->andReturn(ScanResult::clean('mocked'));
+        $this->app->instance(\App\Services\VirusScanning\VirusScanner::class, $scanner);
+
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->post("/api/organizer/events/{$event->id}/upload-banner", [
+                'banner_image' => UploadedFile::fake()->image('banner.jpg', 800, 600),
+            ])->assertStatus(200);
+
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->post("/api/organizer/events/{$event->id}/upload-banner", [
+                'image' => UploadedFile::fake()->image('bomb.jpg', 8001, 10),
+            ])->assertStatus(422)->assertJsonValidationErrors(['banner']);
+        Mockery::close();
+        $this->app->forgetInstance(\App\Services\VirusScanning\VirusScanner::class);
+    }
+
+    public function test_create_with_same_idempotency_key_creates_one_event(): void
+    {
+        $payload = [
+            'title' => 'Idempotent Event', 'start_datetime' => now()->addDays(5)->toDateTimeString(),
+            'end_datetime' => now()->addDays(5)->addHours(2)->toDateTimeString(),
+            'capacity' => 100, 'status' => 'draft',
+        ];
+        $headers = ['Authorization' => 'Bearer ' . $this->token, 'Idempotency-Key' => 'evt-key-1'];
+        $first = $this->withHeaders($headers)->postJson('/api/organizer/events', $payload);
+        $second = $this->withHeaders($headers)->postJson('/api/organizer/events', $payload);
+        $first->assertStatus(201);
+        $second->assertStatus(201)->assertJsonPath('data.id', $first->json('data.id'));
+        $this->assertDatabaseCount('events', 1);
+    }
 }
