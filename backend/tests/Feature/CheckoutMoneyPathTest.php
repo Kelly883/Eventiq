@@ -416,7 +416,8 @@ class CheckoutMoneyPathTest extends TestCase
 
         $paystack = Mockery::mock(PaystackService::class);
         $paystack->shouldReceive('refund')->once()
-            ->with('trx_real_123', Mockery::any(), Mockery::any())
+            ->with('trx_real_123', Mockery::any(), Mockery::any(),
+                \App\Services\PaymentGatewayService::latePaymentReference((string) $order->id))
             ->andReturn(['status' => true]);
         $this->paystackWebhook($order, $this->successVerify($order), $paystack)->assertOk();
         $this->assertSame('refunded', $order->fresh()->status);

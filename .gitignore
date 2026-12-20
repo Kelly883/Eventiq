@@ -34,14 +34,18 @@ out/
 *.sw?
 
 # Environment / Secret Files
+# Ignore every .env variant at any depth (backups like .env.bak,
+# .env.local, .env.production, ...) except example templates, which
+# stay trackable. Negations must come after the ignore patterns.
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
 *.env
 backend/.env
 frontend/.env
+!.env.example
+!.env.*.example
+!**/.env.example
+!**/.env.*.example
 *.sqlite
 
 # Firebase Admin SDK service account (never commit real credentials)

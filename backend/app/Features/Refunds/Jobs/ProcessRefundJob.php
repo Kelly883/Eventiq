@@ -19,19 +19,25 @@ use Illuminate\Support\Facades\Log;
  * payment gateway.
  *
  * Claim is atomic: a single conditional UPDATE moves approved|failed
- * -> processing and increments processing_attempts; only the worker
+ * (or a STALE processing claim left by a crashed worker) ->
+ * processing and increments processing_attempts; only the worker
  * that wins the update calls the gateway, so concurrent jobs cannot
- * double-refund. Gateway idempotency is keyed by the refund request
- * (see PaymentGatewayService::processRefund). Queue retries re-enter
+ * double-refund. The gateway refund itself is exactly-once per
+ * intent: intent persisted before the call, deterministic reference,
+ * reconcile-before-reissue on retry (see
+ * PaymentGatewayService::processRefund). Queue retries re-enter
  * from 'failed' until config('refunds.max_processing_attempts').
  */
 class ProcessRefundJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public $tries = 3;
-    public $backoff = 60;
+    public $tries = 5;
+    public $backoff = [60, 120, 300, 600];
     public $timeout = 120;
+
+    /** A processing claim older than this is a crashed worker's. */
+    private const STALE_PROCESSING_SECONDS = 180;
 
     public function __construct(
         public string $refundRequestId
@@ -42,7 +48,21 @@ class ProcessRefundJob implements ShouldQueue
         $maxAttempts = (int) config('refunds.max_processing_attempts', 3);
 
         $claimed = RefundRequest::where('id', $this->refundRequestId)
-            ->whereIn('status', [RefundStatusEnum::APPROVED->value, RefundStatusEnum::FAILED->value])
+            ->where(function ($q) {
+                $q->whereIn('status', [RefundStatusEnum::APPROVED->value, RefundStatusEnum::FAILED->value])
+                    // Crash window: a worker that died after claiming
+                    // (possibly after the gateway accepted the refund)
+                    // leaves status=processing forever. Reclaim stale
+                    // claims; processRefund reconciles the persisted
+                    // intent against the gateway before re-issuing.
+                    ->orWhere(function ($stale) {
+                        $stale->where('status', RefundStatusEnum::PROCESSING->value)
+                            ->where(function ($when) {
+                                $when->whereNull('processing_started_at')
+                                    ->orWhere('processing_started_at', '<', now()->subSeconds(self::STALE_PROCESSING_SECONDS));
+                            });
+                    });
+            })
             ->where('processing_attempts', '<', $maxAttempts)
             ->update([
                 'status' => RefundStatusEnum::PROCESSING->value,
@@ -52,7 +72,17 @@ class ProcessRefundJob implements ShouldQueue
             ]);
 
         if ($claimed === 0) {
-            Log::info("ProcessRefundJob: refund {$this->refundRequestId} not claimable (not approved/failed, already processing/completed, or attempt cap reached)");
+            $current = RefundRequest::find($this->refundRequestId);
+            if ($current
+                && $current->status === RefundStatusEnum::PROCESSING
+                && $current->processing_attempts < $maxAttempts) {
+                // Another worker holds a fresh claim, or a crashed
+                // worker's claim has not gone stale yet. Retry later
+                // instead of dropping the refund on the floor; the
+                // retry either sees it completed or reclaims it stale.
+                throw new \RuntimeException("Refund {$this->refundRequestId} is already processing; retrying.");
+            }
+            Log::info("ProcessRefundJob: refund {$this->refundRequestId} not claimable (not approved/failed, already completed, or attempt cap reached)");
             return;
         }
 
@@ -61,31 +91,49 @@ class ProcessRefundJob implements ShouldQueue
         try {
             $result = app(PaymentGatewayService::class)->processRefund($refundRequest->id);
 
+            // Void ticket/order BEFORE marking completed: a crash in
+            // between is reclaimed stale and re-runs idempotently,
+            // instead of leaving a completed refund with a valid ticket.
+            $this->markTicketRefunded($refundRequest);
+
+            // Re-read: processRefund finalized payment_gateway_refund_id
+            // / response (incl. the refund intent) on the row; the
+            // copy fetched before the call is stale.
+            $finalized = RefundRequest::find($this->refundRequestId);
             RefundRequest::where('id', $this->refundRequestId)
                 ->where('status', RefundStatusEnum::PROCESSING->value)
                 ->update([
                     'status' => RefundStatusEnum::COMPLETED->value,
                     'completed_at' => now(),
-                    'payment_gateway_refund_id' => $result['id'] ?? $result['refund_id'] ?? $refundRequest->payment_gateway_refund_id,
-                    'payment_gateway_response' => json_encode($result),
+                    'payment_gateway_refund_id' => $finalized?->payment_gateway_refund_id
+                        ?? $result['id'] ?? $result['flw_ref'] ?? $result['refund_id'] ?? null,
+                    'payment_gateway_response' => json_encode(
+                        is_array($finalized?->payment_gateway_response) && $finalized->payment_gateway_response !== []
+                            ? $finalized->payment_gateway_response
+                            : $result
+                    ),
                     'updated_at' => now(),
                 ]);
 
-            $this->markTicketRefunded($refundRequest);
             $this->logAudit('refund.completed', 'Refund successfully processed through payment gateway');
         } catch (\Throwable $e) {
             Log::error("ProcessRefundJob failed for refund request {$this->refundRequestId}: " . $e->getMessage(), [
                 'exception' => $e,
             ]);
 
+            // Preserve the persisted refund intent: overwriting
+            // payment_gateway_response here would erase the marker
+            // the retry reconciles against the gateway.
+            $current = RefundRequest::find($this->refundRequestId);
+            $response = is_array($current?->payment_gateway_response)
+                ? $current->payment_gateway_response : [];
+            $response['error'] = $e->getMessage();
+            $response['failed_at'] = now()->toDateTimeString();
             RefundRequest::where('id', $this->refundRequestId)
                 ->where('status', RefundStatusEnum::PROCESSING->value)
                 ->update([
                     'status' => RefundStatusEnum::FAILED->value,
-                    'payment_gateway_response' => json_encode([
-                        'error' => $e->getMessage(),
-                        'failed_at' => now()->toDateTimeString(),
-                    ]),
+                    'payment_gateway_response' => json_encode($response),
                     'updated_at' => now(),
                 ]);
 

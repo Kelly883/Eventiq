@@ -8,7 +8,10 @@ use App\Features\Payment\Contracts\PaymentGatewayContract;
 use App\Features\Payment\Services\FlutterwaveService;
 use App\Features\Payment\Services\PaystackService;
 use App\Features\Refunds\Models\RefundRequest;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 /**
@@ -17,6 +20,21 @@ use Illuminate\Support\Str;
  * later: implement the contract, add one line to resolveGateway() -
  * nothing else in this class changes. Retargeted from the original
  * Stripe/PayPal-based PRD spec per project direction.
+ *
+ * Refund double-spend protection (crash window): every gateway refund
+ * carries a DETERMINISTIC reference derived from the refund intent
+ * (refund request id / late-payment order id). The intent — reference,
+ * amount, gateway transaction — is persisted on the payment (and the
+ * refund request) BEFORE the gateway call, inside a per-reference
+ * cache lock. A retry that finds a pre-existing intent first
+ * reconciles against the gateway's refund list
+ * (findRefundByReference): if the gateway already created the refund
+ * (we crashed after it accepted, before recording the result), that
+ * refund is adopted and NO second refund is issued. Only a definitive
+ * "no such refund" answer allows a fresh call, with the same
+ * reference (Paystack enforces its uniqueness; Flutterwave matches it
+ * in comments). If reconciliation itself fails, we throw and issue
+ * nothing — fail closed, retry later.
  */
 class PaymentGatewayService
 {
@@ -28,23 +46,48 @@ class PaymentGatewayService
 
     private function resolveGateway(string $gateway): PaymentGatewayContract
     {
-        return match ($gateway) {
+        return match (strtolower($gateway)) {
             'paystack' => $this->paystack,
             'flutterwave' => $this->flutterwave,
             default => throw new \InvalidArgumentException("Unknown payment gateway: {$gateway}"),
         };
     }
 
+    /** Deterministic gateway refund reference for an approved refund request. */
+    public static function refundRequestReference(string $refundRequestId): string
+    {
+        return 'rfnd-' . $refundRequestId;
+    }
+
+    /** Deterministic gateway refund reference for a late-payment auto-refund. */
+    public static function latePaymentReference(string $orderId): string
+    {
+        return 'late-' . $orderId;
+    }
+
     /**
      * Processes a refund for an approved RefundRequest: looks up which
      * gateway/reference the original order was paid through, calls that
-     * gateway's refund API, and records the result on the refund request
-     * (payment_gateway_refund_id / payment_gateway_response).
+     * gateway's refund API exactly once per intent (see class doc), and
+     * records the result on the refund request
+     * (payment_gateway_refund_id / payment_gateway_response) and the
+     * funding payment (refunded_amount / refund_reference).
      */
     public function processRefund(string $refundRequestId): array
     {
         $refundRequest = RefundRequest::with('ticket.order')->findOrFail($refundRequestId);
-        $order = $refundRequest->ticket->order;
+
+        // Already recorded at the gateway (crash after finalize, before
+        // the job marked the request completed): never refund again.
+        if ($refundRequest->payment_gateway_refund_id) {
+            $stored = $refundRequest->payment_gateway_response;
+
+            return is_array($stored) && $stored !== []
+                ? $stored
+                : ['id' => $refundRequest->payment_gateway_refund_id];
+        }
+
+        $order = $refundRequest->ticket?->order ?? $refundRequest->order;
 
         if (! $order) {
             throw new \RuntimeException("Refund request {$refundRequestId}: no order found for the associated ticket.");
@@ -59,16 +102,18 @@ class PaymentGatewayService
             throw new \RuntimeException("Refund request {$refundRequestId}: refund amount must be greater than zero.");
         }
 
-        // Prefer a successful payment attempt's transaction ID, then fall back
-        // to the order-level transaction reference, then payment_intent_id.
-        $payment = Payment::where('order_id', $order->id)
-            ->where('status', 'success')
-            ->orderByDesc('id')
-            ->first();
+        $reference = self::refundRequestReference((string) $refundRequest->id);
 
-        $gatewayTransactionId = $payment->gateway_transaction_id
+        // The funding payment: prefer the one recorded on the request,
+        // then a successful attempt, then any attempt carrying this
+        // intent / a gateway transaction. (After a full-refund finalize
+        // the payment is no longer 'success', so a success-only lookup
+        // would miss it on retry and lose the intent marker.)
+        $payment = $this->fundingPayment($refundRequest, $order, $reference);
+
+        $gatewayTransactionId = $payment?->gateway_transaction_id
             ?? $order->gateway_transaction_id
-            ?? $payment->payment_intent_id
+            ?? $payment?->payment_intent_id
             ?? $order->payment_intent_id;
 
         if (! $gatewayTransactionId) {
@@ -79,52 +124,462 @@ class PaymentGatewayService
             ? $refundRequest->reason->value
             : (string) ($refundRequest->reason ?? '');
 
-        // Idempotency: the refund request id is the gateway refund
-        // reference. If this payment was already refunded for this
-        // request (job retry after a crash post-gateway-call), do not
-        // call the gateway again.
-        if ($payment && ($payment->refund_reference ?? null) === $refundRequest->id
-            && $refundRequest->payment_gateway_refund_id) {
-            return $refundRequest->payment_gateway_response ?? ['id' => $refundRequest->payment_gateway_refund_id];
+        $result = $this->executeGatewayRefund(
+            gateway: (string) $order->payment_gateway,
+            gatewayTransactionId: (string) $gatewayTransactionId,
+            amount: $amount,
+            reason: $reason,
+            reference: $reference,
+            payment: $payment,
+            refundRequest: $refundRequest,
+        );
+
+        $this->finalizeRefundRequest($refundRequest, $order, $payment, $amount, $reason, $reference, $result);
+
+        return $result;
+    }
+
+    /**
+     * Automatic full refund for money that arrived after the order
+     * reached a terminal non-paid state and cannot be fulfilled
+     * (late payment, inventory exhausted / verification mismatch).
+     * Same intent-before-gateway + reconcile-on-retry protocol as
+     * processRefund, keyed by the order. Finalizes order/payment as
+     * refunded only after the gateway refund is confirmed; on failure
+     * the payment stays refund_pending with the intent marker intact
+     * and the exception propagates so the caller can retry
+     * (webhook redelivery / queue retry) instead of silently keeping
+     * the customer's money.
+     */
+    public function refundLatePayment(
+        Order $order,
+        ?Payment $payment,
+        string $gateway,
+        string $gatewayTransactionId,
+        float $amount,
+        string $reason,
+        ?array $verification = null,
+        ?string $webhookEventId = null,
+        ?PaymentGatewayContract $client = null,
+    ): array {
+        if ($amount <= 0) {
+            throw new \RuntimeException("Late-payment refund for order {$order->id}: amount must be greater than zero.");
+        }
+        if ($gatewayTransactionId === '') {
+            throw new \RuntimeException("Late-payment refund for order {$order->id}: no gateway transaction identifier.");
         }
 
+        $reference = self::latePaymentReference((string) $order->id);
+        $payment ??= Payment::where('order_id', $order->id)->orderByDesc('created_at')->first();
+
         try {
-            $result = $this->resolveGateway($order->payment_gateway)->refund($gatewayTransactionId, $amount, $reason);
+            $result = $this->executeGatewayRefund(
+                gateway: $gateway,
+                gatewayTransactionId: $gatewayTransactionId,
+                amount: $amount,
+                reason: $reason,
+                reference: $reference,
+                payment: $payment,
+                markPaymentRefundPending: true,
+                client: $client,
+            );
         } catch (\Throwable $e) {
-            Log::error("PaymentGatewayService::processRefund failed for refund request {$refundRequestId}: " . $e->getMessage());
+            // Intent marker + refund_pending were persisted before the
+            // call; make sure the pending state is visible even when
+            // the failure was in reconciliation, then rethrow for retry.
+            if ($payment) {
+                Payment::whereKey($payment->id)
+                    ->whereNotIn('status', ['refunded', 'partially_refunded', 'charged_back'])
+                    ->update(['status' => 'refund_pending']);
+            }
             throw $e;
         }
 
-        $refundAttrs = [
-            'payment_gateway_refund_id' => $this->parseRefundId($order->payment_gateway, $result),
-            'payment_gateway_response' => $result,
-        ];
-        if (\Illuminate\Support\Facades\Schema::hasColumn('refund_requests', 'payment_id')) {
-            $refundAttrs['payment_id'] = $payment?->id ?? $refundRequest->payment_id;
-        }
-        $refundRequest->forceFill($refundAttrs)->save();
-
-        // Mark only the payment that funded this refund — not every
-        // payment on the order (partial / multi-ticket orders).
-        if ($payment) {
-            $refundedTotal = round((float) ($payment->refunded_amount ?? 0) + $amount, 2);
-            $fullyRefunded = $refundedTotal >= (float) $payment->amount;
-            $attrs = ['status' => $fullyRefunded ? 'refunded' : $payment->status];
-            foreach ([
-                'refunded_amount' => $refundedTotal,
-                'is_fully_refunded' => $fullyRefunded,
-                'refunded_at' => now(),
-                'refund_reference' => $refundRequest->id,
-                'refund_reason' => $reason,
-            ] as $col => $value) {
-                if (\Illuminate\Support\Facades\Schema::hasColumn('payments', $col)) {
-                    $attrs[$col] = $value;
-                }
+        DB::transaction(function () use ($order, $payment, $amount, $reason, $reference, $verification, $webhookEventId, $gatewayTransactionId) {
+            $lockedOrder = Order::whereKey($order->id)->lockForUpdate()->first() ?? $order;
+            if (! in_array($lockedOrder->status, ['completed', 'partially_refunded', 'chargeback'], true)) {
+                $lockedOrder->update(['status' => 'refunded']);
+            } else {
+                // Refund issued but the order was concurrently completed:
+                // tickets exist AND money went back. Surface loudly.
+                Log::error('Late-payment refund issued for an order that is not refundable-state', [
+                    'order_id' => $lockedOrder->id,
+                    'order_status' => $lockedOrder->status,
+                    'refund_reference' => $reference,
+                ]);
             }
-            $payment->forceFill($attrs)->save();
-        }
+
+            if ($payment) {
+                $lockedPayment = Payment::whereKey($payment->id)->lockForUpdate()->first() ?? $payment;
+                $attrs = [
+                    'status' => 'refunded',
+                    'refunded_amount' => $amount,
+                    'refunded_at' => now(),
+                    'refund_reason' => $reason,
+                    'is_fully_refunded' => true,
+                    'gateway_transaction_id' => $gatewayTransactionId ?: $lockedPayment->gateway_transaction_id,
+                ];
+                if ($verification !== null) {
+                    $attrs['gateway_response'] = $verification;
+                }
+                if ($webhookEventId !== null && $webhookEventId !== '') {
+                    $attrs['webhook_event_id'] = $webhookEventId;
+                }
+                foreach (array_keys($attrs) as $col) {
+                    if (! Schema::hasColumn('payments', $col)) {
+                        unset($attrs[$col]);
+                    }
+                }
+                if (Schema::hasColumn('payments', 'refund_reference')) {
+                    $attrs['refund_reference'] = $reference;
+                }
+                $lockedPayment->forceFill($attrs)->save();
+            }
+        });
 
         return $result;
+    }
+
+    /**
+     * The exactly-once gateway refund core. Persists the intent before
+     * calling the gateway; reconciles a pre-existing intent against
+     * the gateway before any fresh call. See class doc.
+     */
+    public function executeGatewayRefund(
+        string $gateway,
+        string $gatewayTransactionId,
+        float $amount,
+        string $reason,
+        string $reference,
+        ?Payment $payment = null,
+        ?RefundRequest $refundRequest = null,
+        bool $markPaymentRefundPending = false,
+        ?PaymentGatewayContract $client = null,
+    ): array {
+        $gateway = strtolower($gateway);
+        $client ??= $this->resolveGateway($gateway);
+
+        // Serialize concurrent attempts for the same intent (duplicate
+        // webhook deliveries / duplicate jobs). The DB intent +
+        // gateway reconciliation below are the durable defense; the
+        // lock closes the window where two processes both reconcile
+        // (find nothing) before either creates the refund.
+        $lock = Cache::lock('gateway-refund:' . $reference, 120);
+
+        return $lock->block(45, function () use (
+            $client, $gateway, $gatewayTransactionId, $amount, $reason,
+            $reference, $payment, $refundRequest, $markPaymentRefundPending
+        ) {
+            // With nowhere to persist the intent (no payment / refund
+            // request row), always reconcile first: a previous attempt
+            // is indistinguishable from a first one.
+            $preExistingIntent = ($payment === null && $refundRequest === null)
+                || $this->persistRefundIntent(
+                    $gateway, $gatewayTransactionId, $amount, $reason,
+                    $reference, $payment, $refundRequest, $markPaymentRefundPending
+                );
+
+            if ($preExistingIntent) {
+                // A previous attempt may have reached the gateway.
+                // Reconcile first; a lookup failure throws (fail
+                // closed) rather than risking a second refund.
+                $existing = $client->findRefundByReference($gatewayTransactionId, $reference);
+                if ($existing !== null) {
+                    $adopted = $this->adoptableGatewayRefund($gateway, $existing, $amount, $reference);
+                    if ($adopted !== null) {
+                        Log::info('Gateway refund reconciled from pre-existing intent; not re-issuing', [
+                            'gateway' => $gateway,
+                            'refund_reference' => $reference,
+                            'gateway_refund_id' => $adopted['id'] ?? $adopted['flw_ref'] ?? null,
+                        ]);
+
+                        return $adopted;
+                    }
+                    // The gateway refund for this intent definitively
+                    // failed (money never moved). Its reference is
+                    // burned at Paystack, so derive the next attempt's
+                    // reference deterministically from the failed
+                    // refund and persist it as the new intent.
+                    $reference = $this->nextReferenceAfterFailure($reference, $existing);
+                    $this->persistRefundIntent(
+                        $gateway, $gatewayTransactionId, $amount, $reason,
+                        $reference, $payment, $refundRequest, $markPaymentRefundPending,
+                        force: true
+                    );
+                }
+            }
+
+            try {
+                $result = $client->refund($gatewayTransactionId, $amount, $reason, $reference);
+            } catch (\Throwable $e) {
+                // Ambiguous outcome (timeout / 5xx / duplicate
+                // reference): the refund may exist at the gateway.
+                // One reconciliation attempt before giving up — if it
+                // is there, adopt it; otherwise rethrow with the
+                // intent intact for the retry path.
+                try {
+                    $existing = $client->findRefundByReference($gatewayTransactionId, $reference);
+                } catch (\Throwable) {
+                    $existing = null;
+                }
+                if ($existing !== null
+                    && ($adopted = $this->adoptableGatewayRefund($gateway, $existing, $amount, $reference)) !== null) {
+                    return $adopted;
+                }
+                Log::error('Gateway refund call failed; intent retained for reconciled retry', [
+                    'gateway' => $gateway,
+                    'refund_reference' => $reference,
+                    'error' => $e->getMessage(),
+                ]);
+                throw $e;
+            }
+
+            return is_array($result) ? $result : ['id' => null, 'reference' => $reference];
+        });
+    }
+
+    /**
+     * Persist the refund intent BEFORE any gateway call. Returns true
+     * when an intent for this exact reference already existed (a
+     * previous attempt may have reached the gateway → reconcile).
+     */
+    private function persistRefundIntent(
+        string $gateway,
+        string $gatewayTransactionId,
+        float $amount,
+        string $reason,
+        string $reference,
+        ?Payment $payment,
+        ?RefundRequest $refundRequest,
+        bool $markPaymentRefundPending,
+        bool $force = false,
+    ): bool {
+        return DB::transaction(function () use (
+            $gateway, $gatewayTransactionId, $amount, $reason, $reference,
+            $payment, $refundRequest, $markPaymentRefundPending, $force
+        ) {
+            $preExisting = false;
+            $intent = [
+                'reference' => $reference,
+                'gateway' => $gateway,
+                'gateway_transaction_id' => $gatewayTransactionId,
+                'amount' => $amount,
+                'state' => 'initiated',
+                'initiated_at' => now()->toIso8601String(),
+            ];
+
+            if ($refundRequest) {
+                $locked = RefundRequest::whereKey($refundRequest->id)->lockForUpdate()->first() ?? $refundRequest;
+                $response = is_array($locked->payment_gateway_response) ? $locked->payment_gateway_response : [];
+                $prior = $response['refund_intent'] ?? null;
+                if (is_array($prior) && ($prior['reference'] ?? null) === $reference) {
+                    $preExisting = true;
+                    $intent['initiated_at'] = $prior['initiated_at'] ?? $intent['initiated_at'];
+                    $intent['attempts'] = (int) ($prior['attempts'] ?? 1) + 1;
+                }
+                $response['refund_intent'] = $intent;
+                $locked->forceFill(['payment_gateway_response' => $response])->save();
+                $refundRequest->forceFill(['payment_gateway_response' => $locked->payment_gateway_response]);
+            }
+
+            if ($payment) {
+                $lockedPayment = Payment::whereKey($payment->id)->lockForUpdate()->first() ?? $payment;
+                $hasReferenceColumn = Schema::hasColumn('payments', 'refund_reference');
+                $current = $hasReferenceColumn ? $lockedPayment->refund_reference : null;
+
+                // Secondary marker in gateway_response so the intent is
+                // durable even on schemas without refund_reference.
+                $gatewayResponse = is_array($lockedPayment->gateway_response)
+                    ? $lockedPayment->gateway_response : [];
+                $priorIntent = $gatewayResponse['refund_intent'] ?? null;
+                if (is_array($priorIntent) && ($priorIntent['reference'] ?? null) === $reference) {
+                    $preExisting = true;
+                }
+
+                if ($current === $reference) {
+                    $preExisting = true;
+                } elseif ($current !== null && $current !== '' && ! $force) {
+                    // A different intent marker is on this payment. Only
+                    // overwrite it when that intent is finished;
+                    // clobbering an in-flight marker would orphan its
+                    // reconciliation and invite a double refund.
+                    if ($this->intentIsInFlight((string) $current, $lockedPayment)) {
+                        throw new \RuntimeException(
+                            "Payment {$lockedPayment->id} already has an in-flight refund intent ({$current}); refusing to start another."
+                        );
+                    }
+                }
+
+                $attrs = [];
+                if ($hasReferenceColumn) {
+                    $attrs['refund_reference'] = $reference;
+                }
+                if (Schema::hasColumn('payments', 'gateway_response')) {
+                    $gatewayResponse['refund_intent'] = $intent;
+                    $attrs['gateway_response'] = $gatewayResponse;
+                }
+                if (Schema::hasColumn('payments', 'refund_reason')) {
+                    $attrs['refund_reason'] = $reason;
+                }
+                if ($markPaymentRefundPending
+                    && ! in_array($lockedPayment->status?->value ?? (string) $lockedPayment->status, ['refunded', 'partially_refunded', 'charged_back'], true)) {
+                    $attrs['status'] = 'refund_pending';
+                }
+                $lockedPayment->forceFill($attrs)->save();
+                $payment->forceFill($attrs);
+            }
+
+            return $preExisting;
+        });
+    }
+
+    /** Is the marker currently on the payment an unfinished refund intent? */
+    private function intentIsInFlight(string $marker, Payment $payment): bool
+    {
+        if (str_starts_with($marker, 'rfnd-')) {
+            $other = RefundRequest::find(Str::after($marker, 'rfnd-'));
+            if ($other) {
+                return $other->payment_gateway_refund_id === null
+                    && in_array($other->status?->value ?? (string) $other->status, ['approved', 'processing', 'failed'], true);
+            }
+        }
+        if (str_starts_with($marker, 'late-')) {
+            $status = $payment->status?->value ?? (string) $payment->status;
+
+            return $status === 'refund_pending';
+        }
+
+        // Legacy marker (bare refund request id from the old code path).
+        $other = RefundRequest::find($marker);
+        if ($other) {
+            return $other->payment_gateway_refund_id === null
+                && in_array($other->status?->value ?? (string) $other->status, ['approved', 'processing', 'failed'], true);
+        }
+
+        return false;
+    }
+
+    /**
+     * Decide whether a gateway refund found by reconciliation can be
+     * adopted as this intent's result. Returns the record, or null
+     * when it definitively failed (money never moved → a fresh attempt
+     * under a derived reference is safe). Throws on amount mismatch:
+     * adopting the wrong money movement is worse than retrying.
+     */
+    private function adoptableGatewayRefund(string $gateway, array $existing, float $amount, string $reference): ?array
+    {
+        $status = strtolower((string) ($existing['status'] ?? ''));
+        if (in_array($status, ['failed', 'cancelled', 'canceled', 'reversed'], true)) {
+            return null;
+        }
+
+        $gatewayAmount = $gateway === 'paystack'
+            ? (isset($existing['amount']) ? ((float) $existing['amount']) / 100 : null)
+            : (isset($existing['amount_refunded']) ? (float) $existing['amount_refunded']
+                : (isset($existing['amount']) ? (float) $existing['amount'] : null));
+
+        if ($gatewayAmount !== null
+            && (int) round($gatewayAmount * 100) !== (int) round($amount * 100)) {
+            throw new \RuntimeException(
+                "Gateway refund for intent {$reference} is for {$gatewayAmount}, expected {$amount}; refusing to adopt or re-issue."
+            );
+        }
+
+        return $existing;
+    }
+
+    private function nextReferenceAfterFailure(string $reference, array $failedRefund): string
+    {
+        $failedId = (string) ($failedRefund['id'] ?? $failedRefund['flw_ref'] ?? Str::random(8));
+
+        return substr($reference, 0, 48) . '-' . substr(hash('sha256', $reference . '|' . $failedId), 0, 10);
+    }
+
+    private function fundingPayment(RefundRequest $refundRequest, Order $order, string $reference): ?Payment
+    {
+        if ($refundRequest->payment_id) {
+            $byId = Payment::find($refundRequest->payment_id);
+            if ($byId) {
+                return $byId;
+            }
+        }
+
+        $query = Payment::where('order_id', $order->id);
+        if (Schema::hasColumn('payments', 'refund_reference')) {
+            $byIntent = (clone $query)->where('refund_reference', $reference)->first();
+            if ($byIntent) {
+                return $byIntent;
+            }
+        }
+
+        return $query
+            ->orderByRaw("CASE WHEN status = 'success' THEN 0 ELSE 1 END")
+            ->orderByDesc('created_at')
+            ->first();
+    }
+
+    /**
+     * Record a confirmed gateway refund on the refund request and the
+     * funding payment, atomically and idempotently: the refunded_amount
+     * increment happens only on the transition that first sets
+     * payment_gateway_refund_id.
+     */
+    private function finalizeRefundRequest(
+        RefundRequest $refundRequest,
+        Order $order,
+        ?Payment $payment,
+        float $amount,
+        string $reason,
+        string $reference,
+        array $result,
+    ): void {
+        DB::transaction(function () use ($refundRequest, $order, $payment, $amount, $reason, $reference, $result) {
+            $locked = RefundRequest::whereKey($refundRequest->id)->lockForUpdate()->first() ?? $refundRequest;
+            if ($locked->payment_gateway_refund_id) {
+                return; // already finalized by a previous attempt
+            }
+
+            $response = is_array($result) ? $result : [];
+            $prior = is_array($locked->payment_gateway_response) ? $locked->payment_gateway_response : [];
+            if (isset($prior['refund_intent']) && is_array($prior['refund_intent'])) {
+                $response['refund_intent'] = array_merge($prior['refund_intent'], [
+                    'state' => 'finalized',
+                    'finalized_at' => now()->toIso8601String(),
+                ]);
+            }
+
+            $attrs = [
+                'payment_gateway_refund_id' => $this->parseRefundId((string) $order->payment_gateway, $result)
+                    ?? $reference,
+                'payment_gateway_response' => $response,
+            ];
+            if (Schema::hasColumn('refund_requests', 'payment_id')) {
+                $attrs['payment_id'] = $payment?->id ?? $locked->payment_id;
+            }
+            $locked->forceFill($attrs)->save();
+            $refundRequest->forceFill($attrs);
+
+            // Mark only the payment that funded this refund — not every
+            // payment on the order (partial / multi-ticket orders).
+            if ($payment) {
+                $lockedPayment = Payment::whereKey($payment->id)->lockForUpdate()->first() ?? $payment;
+                $refundedTotal = round((float) ($lockedPayment->refunded_amount ?? 0) + $amount, 2);
+                $fullyRefunded = $refundedTotal >= (float) $lockedPayment->amount;
+                $paymentAttrs = ['status' => $fullyRefunded ? 'refunded' : $lockedPayment->status];
+                foreach ([
+                    'refunded_amount' => $refundedTotal,
+                    'is_fully_refunded' => $fullyRefunded,
+                    'refunded_at' => now(),
+                    'refund_reference' => $reference,
+                    'refund_reason' => $reason,
+                ] as $col => $value) {
+                    if (Schema::hasColumn('payments', $col)) {
+                        $paymentAttrs[$col] = $value;
+                    }
+                }
+                $lockedPayment->forceFill($paymentAttrs)->save();
+            }
+        });
     }
 
     /**
@@ -136,9 +591,11 @@ class PaymentGatewayService
      */
     private function parseRefundId(string $gateway, array $response): ?string
     {
-        return $gateway === 'paystack'
+        $id = strtolower($gateway) === 'paystack'
             ? ($response['id'] ?? null)
             : ($response['flw_ref'] ?? $response['id'] ?? null);
+
+        return $id !== null && $id !== '' ? (string) $id : null;
     }
 
     /**

@@ -51,9 +51,10 @@ class PayoutPolicy
             return false;
         }
         // Maker-checker: creator/calculator cannot approve own work.
-        $maker = $payout->initiated_by ?? $payout->calculation?->calculated_by_user_id;
+        // Null maker means system-generated (see Payout::makerId()).
+        $maker = $payout->makerId();
 
-        return $maker === null || (string) $maker !== (string) $user->id;
+        return $maker === null || $maker !== (string) $user->id;
     }
 
     public function process(User $user, Payout $payout): bool

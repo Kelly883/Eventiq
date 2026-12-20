@@ -189,6 +189,11 @@ class SettlementService
                     'currency' => $currency,
                     'payout_method' => 'bank_transfer',
                     'policy_snapshot' => $policy->snapshot(),
+                    // Maker attribution for maker-checker approval: the
+                    // admin who ran generation (null only for system /
+                    // scheduled runs, whose calculated_by names the
+                    // system actor instead of a person).
+                    'initiated_by' => $calculatedByUserId,
                 ]);
                 $payout->forceFill([
                     'gross_revenue' => $gross,
@@ -466,11 +471,24 @@ class SettlementService
      * Generate settlements for every organizer for the period.
      * @return array<int, array{organizer_id:int, created:bool, skipped_reason:?string, payout_id:?string, historical_excluded:int}>
      */
-    public function generateForAll(Carbon $periodStart, Carbon $periodEnd, bool $force = false): array
-    {
+    public function generateForAll(
+        Carbon $periodStart,
+        Carbon $periodEnd,
+        bool $force = false,
+        ?string $calculatedBy = null,
+        ?string $calculatedByUserId = null,
+    ): array {
         $results = [];
-        Organizer::query()->orderBy('id')->each(function (Organizer $organizer) use ($periodStart, $periodEnd, $force, &$results) {
-            $result = $this->generateForOrganizer($organizer, $periodStart, $periodEnd, force: $force);
+        Organizer::query()->orderBy('id')->each(function (Organizer $organizer) use ($periodStart, $periodEnd, $force, $calculatedBy, $calculatedByUserId, &$results) {
+            // Thread maker attribution through: without it an admin
+            // running generate-for-all left maker null and could then
+            // approve (and process) their own settlements.
+            $result = $this->generateForOrganizer(
+                $organizer, $periodStart, $periodEnd,
+                force: $force,
+                calculatedBy: $calculatedBy,
+                calculatedByUserId: $calculatedByUserId,
+            );
             $results[] = [
                 'organizer_id' => $organizer->id,
                 'created' => $result['created'],

@@ -57,7 +57,7 @@ class ReconcilePayments extends Command
         // so reconciliation heals them instead of skipping forever.
         $query = Payment::where('created_at', '>=', $cutoff)
             ->where(function ($q) {
-                $q->whereIn('status', ['pending', 'processing', 'initiated'])
+                $q->whereIn('status', ['pending', 'processing', 'initiated', 'refund_pending'])
                     ->orWhere(function ($q2) {
                         $q2->where('status', 'success')
                             ->whereHas('order', fn ($o) => $o
@@ -158,6 +158,11 @@ class ReconcilePayments extends Command
                 $this->results['discrepancies']++;
                 if (! $dryRun) {
                     $this->logDiscrepancy($payment, $mismatch, $verification, false);
+                    $order = Order::find($payment->order_id);
+                    if ($order && in_array($order->status, ['expired', 'failed', 'abandoned', 'cancelled'], true)) {
+                        $this->refundLatePayment($payment, $order, $gateway, $verification,
+                            \App\Features\Checkout\Services\GatewayVerification::amountMajor($gateway, $verification));
+                    }
                 }
                 return;
             }
@@ -215,46 +220,94 @@ class ReconcilePayments extends Command
         $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
         $inventory = app(\App\Features\Checkout\Services\TierInventoryReservationService::class);
         if ($isLate && (! $inventory->canReReserveOrder($order) || ! $pricing->canReReserveOrder($order))) {
-            $this->error("Payment {$payment->id}: inventory exhausted for late order {$order->id} - manual refund required");
+            $this->error("Payment {$payment->id}: inventory exhausted for late order {$order->id} - auto-refunding");
             $this->results['discrepancies']++;
             if (! $dryRun) {
                 $this->logDiscrepancy($payment, 'inventory_exhausted_late_payment', $verification, false);
+                $gateway = $payment->gateway?->value ?? (string) $payment->gateway;
+                $this->refundLatePayment($payment, $order, $gateway, $verification, null);
             }
             return;
         }
 
         if (! $dryRun) {
-            $completed = DB::transaction(function () use ($payment, $order, $verification, $isLate, $pricing, $inventory, $fulfilment) {
-                $locked = Order::whereKey($order->id)->lockForUpdate()->first() ?? $order;
-                if (in_array($locked->status, ['refunded', 'chargeback', 'partially_refunded'], true)) {
-                    return false;
-                }
-                if ($isLate && (! $inventory->reReserveOrder($locked) || ! $pricing->reReserveOrder($locked))) {
-                    return false;
-                }
-                $payment->update([
-                    'status' => 'success',
-                    'action_type' => null,
-                    'paid_at' => $payment->paid_at ?? now(),
-                    'gateway_transaction_id' => \App\Features\Checkout\Services\GatewayVerification::transactionId($verification)
-                        ?? $payment->gateway_transaction_id,
-                ]);
-                if ($locked->status !== 'completed') {
-                    $locked->update(['status' => 'completed']);
-                }
-                $fulfilment->fulfil($locked);
+            try {
+                $completed = DB::transaction(function () use ($payment, $order, $verification, $isLate, $pricing, $inventory, $fulfilment) {
+                    $locked = Order::whereKey($order->id)->lockForUpdate()->first() ?? $order;
+                    if (in_array($locked->status, ['refunded', 'chargeback', 'partially_refunded'], true)) {
+                        return false;
+                    }
+                    if ($isLate && (! $inventory->reReserveOrder($locked) || ! $pricing->reReserveOrder($locked))) {
+                        // Roll back any partial re-reservation.
+                        throw new \RuntimeException('inventory_no_longer_available');
+                    }
+                    if ($locked->status !== 'completed') {
+                        $locked->update(['status' => 'completed']);
+                    }
+                    // Fulfil before marking the money success (same
+                    // transaction: a fulfilment failure rolls both back).
+                    $fulfilment->fulfil($locked->fresh());
+                    $payment->update([
+                        'status' => 'success',
+                        'action_type' => null,
+                        'paid_at' => $payment->paid_at ?? now(),
+                        'gateway_transaction_id' => \App\Features\Checkout\Services\GatewayVerification::transactionId($verification)
+                            ?? $payment->gateway_transaction_id,
+                    ]);
 
-                return true;
-            });
+                    return true;
+                });
+            } catch (\RuntimeException $e) {
+                if ($e->getMessage() !== 'inventory_no_longer_available') {
+                    throw $e;
+                }
+                $completed = false;
+            }
 
             if (! $completed) {
                 $this->results['discrepancies']++;
                 $this->logDiscrepancy($payment, 'inventory_exhausted_late_payment', $verification, false);
+                $freshOrder = $order->fresh();
+                if ($freshOrder && in_array($freshOrder->status, ['expired', 'failed', 'abandoned', 'cancelled'], true)) {
+                    $gateway = $payment->gateway?->value ?? (string) $payment->gateway;
+                    $this->refundLatePayment($payment, $freshOrder, $gateway, $verification, null);
+                }
                 return;
             }
 
             $this->captureSavedMethod($payment, $order->fresh(), $verification);
             $this->logDiscrepancy($payment, 'missed_webhook_success_recovered', $verification, false);
+        }
+    }
+
+    /**
+     * Exactly-once late-payment auto-refund (intent persisted before
+     * the gateway call, deterministic reference, reconcile on retry).
+     * Failure leaves refund_pending for the next reconciliation run.
+     */
+    private function refundLatePayment(Payment $payment, Order $order, string $gateway, array $verification, ?float $verifiedAmount): void
+    {
+        try {
+            app(\App\Services\PaymentGatewayService::class)->refundLatePayment(
+                $order,
+                $payment->fresh() ?? $payment,
+                $gateway,
+                (string) (\App\Features\Checkout\Services\GatewayVerification::transactionId($verification)
+                    ?? $payment->gateway_transaction_id
+                    ?? ($gateway === 'paystack' ? ($payment->payment_intent_id ?? '') : '')),
+                $verifiedAmount ?? (float) $payment->amount,
+                'Order expired before payment completed - automatic full refund',
+                \App\Features\Checkout\Services\GatewayVerification::data($verification),
+            );
+            $this->results['refunded']++;
+            $this->info("Payment {$payment->id}: late payment auto-refunded for order {$order->id}");
+        } catch (\Throwable $e) {
+            $this->error("Payment {$payment->id}: late-payment auto-refund failed ({$e->getMessage()}) - refund_pending, will reconcile next run");
+            Log::error('ReconcilePayments late-payment refund failed', [
+                'payment_id' => $payment->id,
+                'order_id' => $order->id,
+                'error' => $e->getMessage(),
+            ]);
         }
     }
 

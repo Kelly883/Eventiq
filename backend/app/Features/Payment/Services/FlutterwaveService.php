@@ -158,18 +158,27 @@ class FlutterwaveService implements PaymentGatewayContract
     }
 
     /**
-     * Process a Flutterwave refund
+     * Process a Flutterwave refund. Flutterwave has no unique refund
+     * reference, so the deterministic intent reference rides in
+     * `comments` (echoed back as comment/comments on the refunds list)
+     * for crash/retry reconciliation. No HTTP retry: a retried refund
+     * can double-refund.
      */
-    public function refund(string $transactionId, float $amount = null, string $reason = '')
+    public function refund(string $transactionId, float $amount = null, string $reason = '', ?string $idempotencyReference = null)
     {
         try {
             $payload = [];
             if ($amount !== null) {
                 $payload['amount'] = $amount;
             }
+            $comments = trim(($idempotencyReference ?? '') . ' ' . $reason);
+            if ($comments !== '') {
+                $payload['comments'] = $comments;
+            }
 
             $response = Http::withToken($this->secretKey)
                 ->acceptJson()
+                ->timeout((int) config('payment.refund_http_timeout', 30))
                 ->post("{$this->baseUrl}/transactions/" . urlencode($transactionId) . "/refund", $payload);
 
             if ($response->successful()) {
@@ -182,6 +191,40 @@ class FlutterwaveService implements PaymentGatewayContract
             Log::error('Flutterwave Refund Exception: ' . $e->getMessage());
             throw $e;
         }
+    }
+
+    /**
+     * GET /refunds?id={transactionId} — locate the refund created for a
+     * deterministic intent reference (matched in comment/comments).
+     * Returns null only when Flutterwave answers successfully with no
+     * matching refund; throws otherwise so callers fail closed instead
+     * of double-refunding.
+     */
+    public function findRefundByReference(string $transactionId, string $idempotencyReference): ?array
+    {
+        $response = Http::withToken($this->secretKey)
+            ->acceptJson()
+            ->timeout((int) config('payment.refund_http_timeout', 30))
+            ->get("{$this->baseUrl}/refunds", ['id' => $transactionId]);
+
+        if (! $response->successful()) {
+            throw new \Exception('Failed to list Flutterwave refunds for reconciliation: '
+                . ($response->json()['message'] ?? ('HTTP ' . $response->status())));
+        }
+
+        foreach ((array) ($response->json()['data'] ?? []) as $refund) {
+            if (! is_array($refund)) {
+                continue;
+            }
+            $comment = (string) ($refund['comment'] ?? $refund['comments'] ?? '');
+            $refundTxId = (string) ($refund['transaction_id'] ?? $refund['tx_id'] ?? '');
+            if (str_contains($comment, $idempotencyReference)
+                && ($refundTxId === '' || $refundTxId === $transactionId)) {
+                return $refund;
+            }
+        }
+
+        return null;
     }
 
     /**

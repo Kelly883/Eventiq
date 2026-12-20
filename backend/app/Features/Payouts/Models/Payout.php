@@ -152,6 +152,34 @@ class Payout extends Model
     }
 
     /**
+     * Maker for maker-checker approval: the admin who created /
+     * calculated this settlement, or null for system-generated
+     * settlements (scheduled engine runs, where calculated_by names
+     * a system actor and any admin approving is the checker).
+     * Falls back to an `admin:<user-id>` calculated_by label so rows
+     * written by a path that set the label but not the user id are
+     * still maker-checked instead of treated as system-made.
+     */
+    public function makerId(): ?string
+    {
+        if ($this->initiated_by !== null) {
+            return (string) $this->initiated_by;
+        }
+        $calculation = $this->calculation;
+        if ($calculation?->calculated_by_user_id !== null) {
+            return (string) $calculation->calculated_by_user_id;
+        }
+        $label = (string) ($calculation?->calculated_by ?? '');
+        if (str_starts_with($label, 'admin:')) {
+            $id = substr($label, strlen('admin:'));
+
+            return $id !== '' ? $id : null;
+        }
+
+        return null;
+    }
+
+    /**
      * The current immutable calculation: the row no other calculation
      * supersedes. (Append-only triggers prevent flipping is_current
      * on the old row, so currency is derived from the supersede chain;
@@ -370,9 +398,8 @@ class Payout extends Model
         // Maker-checker: whoever created/calculated a settlement can
         // never approve it. System auto-approval passes null.
         if ($approvedBy !== null) {
-            $maker = $this->initiated_by
-                ?? $this->calculation?->calculated_by_user_id;
-            if ($maker !== null && (string) $maker === (string) $approvedBy) {
+            $maker = $this->makerId();
+            if ($maker !== null && $maker === (string) $approvedBy) {
                 throw new RuntimeException(
                     'Maker-checker: the admin who created this settlement cannot approve it. Another admin must approve.'
                 );

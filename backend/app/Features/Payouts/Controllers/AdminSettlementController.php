@@ -371,8 +371,8 @@ class AdminSettlementController extends Controller
     public function approve(Request $request, Payout $payout)
     {
         $this->requireAdmin($request);
-        $maker = $payout->initiated_by ?? $payout->calculation?->calculated_by_user_id;
-        if ($maker !== null && (string) $maker === (string) $request->user()->id) {
+        $maker = $payout->makerId();
+        if ($maker !== null && $maker === (string) $request->user()->id) {
             throw ValidationException::withMessages([
                 'payout' => ['Maker-checker: the admin who created this settlement cannot approve it. Another admin must approve.'],
             ]);
@@ -503,7 +503,11 @@ class AdminSettlementController extends Controller
         return response()->json([
             'period_start' => $start->toISO8601String(),
             'period_end' => $end->toISO8601String(),
-            'results' => $settlements->generateForAll($start, $end, (bool) ($validated['force'] ?? false)),
+            'results' => $settlements->generateForAll(
+                $start, $end, (bool) ($validated['force'] ?? false),
+                calculatedBy: 'admin:' . $request->user()?->id,
+                calculatedByUserId: $request->user()?->id,
+            ),
         ]);
     }
 

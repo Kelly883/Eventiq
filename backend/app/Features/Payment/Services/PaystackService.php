@@ -125,22 +125,31 @@ class PaystackService implements PaymentGatewayContract
     }
 
     /**
-     * Process a refund
+     * Process a refund. $idempotencyReference is sent as Paystack's
+     * unique refund `reference` (8-64 chars: letters, digits, `_`, `-`),
+     * so a retry after a crash cannot create a second refund for the
+     * same intent. No HTTP retry: a retried refund can double-refund;
+     * reconciliation (findRefundByReference) owns the retry path.
      */
-    public function refund(string $transactionId, float $amount = null, string $reason = '')
+    public function refund(string $transactionId, float $amount = null, string $reason = '', ?string $idempotencyReference = null)
     {
         try {
             $payload = [
                 'transaction' => $transactionId,
-                'reason' => $reason,
+                'merchant_note' => $reason,
+                'customer_note' => $reason,
             ];
 
             if ($amount !== null) {
                 $payload['amount'] = \App\Features\Payouts\Support\Money::toMinor($amount); // kobo
             }
+            if ($idempotencyReference !== null && $idempotencyReference !== '') {
+                $payload['reference'] = $idempotencyReference;
+            }
 
             $response = Http::withToken($this->secretKey)
                 ->acceptJson()
+                ->timeout((int) config('payment.refund_http_timeout', 30))
                 ->post("{$this->baseUrl}/refund", $payload);
 
             if ($response->successful()) {
@@ -153,6 +162,36 @@ class PaystackService implements PaymentGatewayContract
             Log::error('Paystack Refund Exception: ' . $e->getMessage());
             throw $e;
         }
+    }
+
+    /**
+     * GET /refund?reference=... — locate the refund created for a
+     * deterministic intent reference. Returns null only when Paystack
+     * answers successfully with no matching refund; throws otherwise
+     * so callers fail closed instead of double-refunding.
+     */
+    public function findRefundByReference(string $transactionId, string $idempotencyReference): ?array
+    {
+        $response = Http::withToken($this->secretKey)
+            ->acceptJson()
+            ->timeout((int) config('payment.refund_http_timeout', 30))
+            ->get("{$this->baseUrl}/refund", [
+                'reference' => $idempotencyReference,
+                'perPage' => 10,
+            ]);
+
+        if (! $response->successful()) {
+            throw new \Exception('Failed to list Paystack refunds for reconciliation: '
+                . ($response->json()['message'] ?? ('HTTP ' . $response->status())));
+        }
+
+        foreach ((array) ($response->json()['data'] ?? []) as $refund) {
+            if (is_array($refund) && (string) ($refund['reference'] ?? '') === $idempotencyReference) {
+                return $refund;
+            }
+        }
+
+        return null;
     }
 
     /**

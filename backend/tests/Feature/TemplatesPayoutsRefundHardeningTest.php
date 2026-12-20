@@ -408,6 +408,53 @@ class TemplatesPayoutsRefundHardeningTest extends TestCase
         $this->assertSame('no_earnings', $result['skipped_reason']);
     }
 
+    public function test_generate_for_all_attributes_maker_and_blocks_self_approval(): void
+    {
+        $admin = $this->makeAdmin();
+        $otherAdmin = $this->makeAdmin();
+        $organizer = $this->makeOrganizer();
+        $this->policy($organizer);
+        $event = Event::factory()->create(['organizer_id' => $organizer->id]);
+        $this->order($event, '10000.00', '2026-12-03 10:00:00');
+
+        // Generate-for-all (no organizer_id): the running admin is
+        // the maker, not null.
+        $generated = $this->postJson('/api/admin/settlements/generate', [
+            'period_start' => '2026-12-01',
+            'period_end' => '2026-12-07',
+        ], $this->bearer($admin))->assertOk();
+        $result = collect($generated->json('results'))
+            ->firstWhere('organizer_id', $organizer->id);
+        $this->assertTrue($result['created']);
+        $payout = Payout::findOrFail($result['payout_id']);
+        $this->assertSame((string) $admin->id, (string) $payout->initiated_by);
+        $this->assertSame((string) $admin->id, (string) $payout->calculation->calculated_by_user_id);
+        $this->assertSame((string) $admin->id, $payout->makerId());
+
+        // Same admin cannot approve (and so cannot then process);
+        // another admin can.
+        $this->postJson("/api/admin/settlements/{$payout->id}/approve", [], $this->bearer($admin))
+            ->assertStatus(422);
+        $this->assertSame(PayoutStatus::Calculated, $payout->fresh()->status);
+        $this->postJson("/api/admin/settlements/{$payout->id}/approve", [], $this->bearer($otherAdmin))
+            ->assertOk()->assertJsonPath('data.status', 'approved');
+
+        // Legacy label-only attribution (calculated_by = admin:<id>,
+        // both user-id columns null) is still maker-checked.
+        $legacy = Payout::factory()->calculated()->create(['organizer_id' => $organizer->id]);
+        PayoutCalculation::factory()->create([
+            'payout_id' => $legacy->id,
+            'organizer_id' => $organizer->id,
+            'calculated_by' => 'admin:' . $admin->id,
+            'calculated_by_user_id' => null,
+        ]);
+        $this->assertNull($legacy->fresh()->initiated_by);
+        $this->postJson("/api/admin/settlements/{$legacy->id}/approve", [], $this->bearer($admin))
+            ->assertStatus(422);
+        $this->postJson("/api/admin/settlements/{$legacy->id}/approve", [], $this->bearer($otherAdmin))
+            ->assertOk()->assertJsonPath('data.status', 'approved');
+    }
+
     public function test_fraud_block_pre_claim_no_retry_burn_and_override(): void
     {
         $organizer = $this->makeOrganizer();

@@ -9,11 +9,14 @@ use App\Features\Payment\Jobs\SendPaymentConfirmationJob;
 use App\Features\Payment\Services\PaystackService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use App\Features\Payment\Concerns\CompletesVerifiedPayment;
+use App\Services\PaymentGatewayService;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\DB;
 
 class PaystackCallbackController
 {
+    use CompletesVerifiedPayment;
+
     public function __construct(private PaystackService $paystack)
     {
     }
@@ -49,77 +52,72 @@ class PaystackCallbackController
 
         // Exact money match for a claimed success; unknown statuses stay
         // pending; terminal orders are never resurrected or downgraded.
+        $isLate = $order && in_array($order->status, ['expired', 'failed', 'abandoned', 'cancelled'], true);
         if ($status === 'success') {
             $mismatch = \App\Features\Checkout\Services\GatewayVerification::mismatchReason(
                 'paystack', $verification, $reference,
                 (float) $payment->amount, (string) ($payment->currency ?? 'NGN'), 'paystack',
             );
             if ($mismatch !== null) {
-                Log::warning('Paystack callback verification mismatch', [
+                Log::warning('paystack callback verification mismatch', [
                     'reference' => $reference, 'reason' => $mismatch,
                     'expected_amount' => $payment->amount,
                 ]);
-                $status = 'pending'; // not proven paid; reconciliation resolves
+                if ($isLate) {
+                    // Money arrived for an order we will not fulfil at
+                    // that amount/reference: refund what arrived
+                    // (exactly-once protocol; failure leaves
+                    // refund_pending for webhook/reconcile retry).
+                    try {
+                        app(PaymentGatewayService::class)->refundLatePayment(
+                            $order, $payment, 'paystack',
+                            (string) (\App\Features\Checkout\Services\GatewayVerification::transactionId($verification)
+                                ?? $payment->gateway_transaction_id ?? ''),
+                            \App\Features\Checkout\Services\GatewayVerification::amountMajor('paystack', $verification)
+                                ?? (float) $payment->amount,
+                            'Order expired before payment completed - automatic full refund',
+                            $verification, null, $this->paystack,
+                        );
+                    } catch (\Throwable $e) {
+                        Log::error('paystack callback late-payment refund failed; will reconcile on retry', [
+                            'order_id' => $order->id, 'error' => $e->getMessage(),
+                        ]);
+                    }
+                    $status = 'pending';
+                } else {
+                    $status = 'pending'; // not proven paid; reconciliation resolves
+                }
             }
         }
 
         $paymentStatus = $payment->status?->value ?? (string) $payment->status;
-        if (! in_array($paymentStatus, ['success', 'refunded', 'partially_refunded', 'charged_back'], true)
-            && ! ($order && in_array($order->status, ['refunded', 'chargeback', 'partially_refunded'], true))) {
-            DB::transaction(function () use ($payment, $order, $status, $verification) {
-                $lockedOrder = $order
-                    ? Order::whereKey($order->id)->lockForUpdate()->first()
-                    : null;
-                if ($lockedOrder && in_array($lockedOrder->status, ['refunded', 'chargeback', 'partially_refunded'], true)) {
-                    return;
-                }
-
-                if ($status === 'success') {
-                    // Late success after expiry/failure must re-reserve.
-                    if ($lockedOrder && in_array($lockedOrder->status, ['expired', 'failed', 'abandoned', 'cancelled'], true)) {
-                        $inventory = app(\App\Features\Checkout\Services\TierInventoryReservationService::class);
-                        $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
-                        if (! $inventory->reReserveOrder($lockedOrder) || ! $pricing->reReserveOrder($lockedOrder)) {
-                            Log::error('Paystack callback: late payment inventory exhausted, manual refund required', [
-                                'order_id' => $lockedOrder->id,
-                            ]);
-                            return;
-                        }
-                    }
-                    $payment->update([
-                        'status' => 'success',
-                        'gateway_response' => $verification,
-                        'gateway_transaction_id' => \App\Features\Checkout\Services\GatewayVerification::transactionId($verification)
-                            ?? $payment->gateway_transaction_id,
-                        'paid_at' => $payment->paid_at ?? now(),
-                        'last_error' => null,
-                    ]);
-                    if ($lockedOrder && $lockedOrder->status !== 'completed') {
-                        $lockedOrder->update(['status' => 'completed']);
-                    }
-                    if ($lockedOrder) {
-                        app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->fulfil($lockedOrder->fresh());
-                    }
-                } elseif ($status === 'pending') {
-                    $payment->update(['gateway_response' => $verification]);
-                } else {
-                    $payment->update([
-                        'status' => $status,
-                        'gateway_response' => $verification,
-                        'last_error' => $status,
-                    ]);
-                    if ($lockedOrder && $lockedOrder->status === 'pending') {
-                        $lockedOrder->update(['status' => $status === 'abandoned' ? 'abandoned' : 'failed']);
-                    }
-                }
-            });
-
-            // Confirmation email only on proven success.
-            if ($status === 'success' && $order && $order->fresh()->status === 'completed') {
-                SendPaymentConfirmationJob::dispatch($payment->order_id);
-            }
-        } elseif ($order && $order->status === 'completed') {
+        if (in_array($paymentStatus, ['refunded', 'partially_refunded', 'charged_back'], true)
+            || ($order && in_array($order->status, ['refunded', 'chargeback', 'partially_refunded'], true))) {
+            // Terminal money state: never resurrect or downgrade.
+        } elseif ($paymentStatus === 'success' && $order?->status === 'completed') {
             app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->healIfNeeded($order);
+        } elseif ($paymentStatus === 'success' && ! $order) {
+            // Nothing to complete.
+        } else {
+            // Shared atomic completion: payment success is recorded
+            // only with order completion + fulfilment in one
+            // transaction; late payments re-reserve or auto-refund.
+            // A success payment on a non-completed order heals here.
+            try {
+                $completed = $this->applyVerifiedWebhookStatus(
+                    'paystack', $this->paystack, $payment, $order,
+                    $verification, $status, $reference, ''
+                );
+                if ($status === 'success' && $completed) {
+                    SendPaymentConfirmationJob::dispatch($payment->order_id);
+                }
+            } catch (\Throwable $e) {
+                // Fulfilment/refund failure rolled back / left
+                // refund_pending; webhook + reconciliation retry.
+                Log::error('paystack callback completion failed; will retry via webhook/reconciliation', [
+                    'reference' => $reference, 'error' => $e->getMessage(),
+                ]);
+            }
         }
 
         $frontendBase = rtrim(config('app.frontend_url', '/'), '/');
