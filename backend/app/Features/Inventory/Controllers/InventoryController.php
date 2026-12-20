@@ -317,6 +317,13 @@ class InventoryController extends Controller
         }
 
         $tierIdOrWindowId = $request->input('tierIdOrWindowId');
+        // PRD 273: tier ids are bigint, pricing-window ids are UUIDs;
+        // anything else is a malformed id (400), while a well-formed
+        // unknown id stays 404 below.
+        if (! \App\Support\IdGuard::isBigintId($tierIdOrWindowId)
+            && ! \App\Support\IdGuard::isUuid($tierIdOrWindowId)) {
+            return response()->json(['message' => 'Validation failed', 'errors' => ['tierIdOrWindowId' => ['Invalid tier or pricing window id']]], 400);
+        }
         $newQuantity = (int) $request->input('newQuantity');
         $reason = $request->input('reason');
 
@@ -351,7 +358,7 @@ class InventoryController extends Controller
                 // Lock the event row, then all inventories, FIRST to prevent
                 // race where two concurrent adjusts on different tiers both
                 // pass the capacity check.
-                Event::where('id', $eventId)->lockForUpdate()->first();
+                $lockedEvent = Event::where('id', $eventId)->lockForUpdate()->first();
                 $allInventories = TicketInventory::where('event_id', $eventId)->lockForUpdate()->get();
                 
                 // Tier ids are bigint, pricing-window ids are UUIDs:
@@ -382,7 +389,7 @@ class InventoryController extends Controller
                     // Check total capacity after adjustment using locked collection (race-safe)
                     $currentTotal = $allInventories->sum('total_allocated');
                     $newTotal = $currentTotal - $previousQuantity + $newQuantity;
-                    if ($event->capacity !== null && $newTotal > $event->capacity) {
+                    if ($lockedEvent?->capacity !== null && $newTotal > $lockedEvent->capacity) {
                         throw new \Illuminate\Validation\ValidationException(
                             \Illuminate\Support\Facades\Validator::make([], []),
                             response()->json([
@@ -479,6 +486,25 @@ class InventoryController extends Controller
 
                     $previousQuantity = $window->quantity_limit !== null ? (int) $window->quantity_limit : 0;
                     $quantityDelta = $newQuantity - $previousQuantity;
+
+                    // PRD 273: a pricing window may not exceed its
+                    // tier's total allocation (409 conflict). The
+                    // locked inventory row is the allocation source.
+                    if ($window->ticket_category_id) {
+                        $tierInventory = $allInventories->firstWhere('ticket_tier_id', (int) $window->ticket_category_id);
+                        $allocation = $tierInventory !== null
+                            ? (int) $tierInventory->total_allocated
+                            : (TicketTier::where('id', $window->ticket_category_id)->lockForUpdate()->value('quantity'));
+                        if ($allocation !== null && $newQuantity > (int) $allocation) {
+                            throw new \Illuminate\Validation\ValidationException(
+                                \Illuminate\Support\Facades\Validator::make([], []),
+                                response()->json([
+                                    'message' => 'Pricing window quantity cannot exceed tier allocation',
+                                    'errors' => ['newQuantity' => ['New quantity exceeds tier allocation of ' . (int) $allocation]],
+                                ], 409)
+                            );
+                        }
+                    }
 
                     if ($window->quantity_sold > $newQuantity) {
                         throw new \Illuminate\Validation\ValidationException(

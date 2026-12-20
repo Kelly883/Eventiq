@@ -17,6 +17,8 @@ class PaymentMethodController
         $methods = PaymentMethod::forUser($request->user()->id)
             ->orderByDesc('is_default')
             ->orderByDesc('created_at')
+            // Stable tie-break for same-second rows (flaky ordering).
+            ->orderByDesc('id')
             ->get();
 
         return response()->json([

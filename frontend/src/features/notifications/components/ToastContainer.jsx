@@ -26,13 +26,15 @@ export default function ToastContainer() {
         // double-invokes or rapid re-renders.
         const isDuplicate = prev.some(
           (t) => t.title === newToast.title && t.description === newToast.description && t.type === newToast.type
+            && t.actionLabel === newToast.actionLabel
         );
         if (isDuplicate) return prev;
         return [...prev, newToast];
       });
 
-      // Auto-dismiss logic
-      const duration = newToast.duration ?? 5000;
+      // Auto-dismiss (PRD 298): success/info 5s, errors/warnings 8s.
+      const duration = newToast.duration
+        ?? (newToast.type === 'error' || newToast.type === 'warning' ? 8000 : 5000);
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== newToast.id));
       }, duration);
@@ -86,6 +88,15 @@ function ToastItem({ toast, onDismiss }) {
           <p className="toast-title">{toast.title}</p>
           {toast.description && (
             <p className="toast-description">{toast.description}</p>
+          )}
+          {toast.actionLabel && toast.onAction && (
+            <button
+              type="button"
+              className="toast-action"
+              onClick={() => { toast.onAction(); onDismiss(toast.id); }}
+            >
+              {toast.actionLabel}
+            </button>
           )}
         </div>
 

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AnalyticsEmpty,
@@ -10,6 +10,7 @@ import {
 import { useAnalyticsRangeParams } from '../hooks/useAnalyticsRangeParams';
 import { useEventComparison, useOrganizerEventOptions } from '../hooks/useEventComparison';
 import { parseEventIds } from '../utils/analyticsParams';
+import { track } from '../../../lib/analytics';
 
 /**
  * Cross-event comparison for the organizer's own events. Selected events
@@ -20,6 +21,15 @@ const AnalyticsComparisonPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const { params, invalid, setRange } = useAnalyticsRangeParams();
   const { ids: selectedIds, invalid: invalidIds } = parseEventIds(searchParams.get('event_ids'));
+
+  useEffect(() => {
+    track('Analytics Comparison Viewed', {});
+  }, []);
+
+  const handleRangeChange = (patch: Partial<typeof params>) => {
+    track('Analytics Filtered', { ...params, ...patch });
+    setRange(patch);
+  };
 
   const options = useOrganizerEventOptions();
   const comparison = useEventComparison(selectedIds, params);
@@ -53,7 +63,7 @@ const AnalyticsComparisonPage = () => {
           </p>
         </div>
 
-        <AnalyticsRangeControls params={params} invalid={notices} onChange={setRange} />
+        <AnalyticsRangeControls params={params} invalid={notices} onChange={handleRangeChange} />
 
         <section className="mb-8 rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
           <h2 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500">

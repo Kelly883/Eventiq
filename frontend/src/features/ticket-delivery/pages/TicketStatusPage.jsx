@@ -113,7 +113,7 @@ const TicketStatusPage = () => {
       await api.post(`/tickets/${encodeURIComponent(ticketRef)}/${endpoint}`);
       // Success only on backend success; then refetch so the channel
       // state shown is the backend's, not a locally fabricated receipt.
-      showToast(`Ticket successfully re-delivered via ${channel.toUpperCase()}!`);
+      showToast(`Ticket resend initiated via ${channel.toUpperCase()}.`);
       await fetchTicket(ticketRef, { silent: true });
     } catch (err) {
       showToast(
@@ -170,7 +170,7 @@ const TicketStatusPage = () => {
         channel: recipientChannel,
         recipient: newRecipient.trim(),
       });
-      showToast(`Ticket re-sent via ${recipientChannel.toUpperCase()} to ${newRecipient.trim()}.`);
+      showToast(`Ticket resend initiated via ${recipientChannel.toUpperCase()} to ${newRecipient.trim()}.`);
       setNewRecipient('');
       await fetchTicket(ticketRef, { silent: true });
     } catch (err) {
@@ -198,6 +198,9 @@ const TicketStatusPage = () => {
       )}
 
       <div className="max-w-4xl mx-auto">
+        <Link to="/my-tickets" className="mb-4 inline-block text-sm font-medium text-indigo-600 hover:text-indigo-800">
+          ← Back to my tickets
+        </Link>
         <div className="text-center mb-10">
           <h1 className="text-4xl font-extrabold text-slate-900 tracking-tight mb-2" id="portal-title">
             Ticket Delivery &amp; Status Portal

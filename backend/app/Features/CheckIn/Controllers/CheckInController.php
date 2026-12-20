@@ -54,9 +54,16 @@ class CheckInController extends Controller
     {
         $this->authorizeVenueStaff($request->user());
 
-        $eventId = $request->query('event_id');
-        $status = $request->query('status');
-        $search = $request->query('search');
+        $validated = $request->validate([
+            'event_id' => ['nullable', 'integer', 'min:1'],
+            'status' => ['nullable', 'string', 'max:50'],
+            'search' => ['nullable', 'string', 'max:100'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $eventId = $validated['event_id'] ?? null;
+        $status = $validated['status'] ?? null;
+        $search = $validated['search'] ?? null;
 
         $query = CheckInTicket::query()->with(['event', 'user', 'fraudEvents', 'ticketTier', 'order.fraudEvents']);
         $query = $this->scopeToAccessibleEvents($query, $request->user());
@@ -127,10 +134,10 @@ class CheckInController extends Controller
         $this->authorizeVenueStaff($request->user());
 
         $validated = $request->validate([
-            'ticket_code' => ['required', 'string'],
-            'event_id' => ['required'],
+            'ticket_code' => ['required', 'string', 'max:255'],
+            'event_id' => ['required', 'integer', 'min:1'],
             'scanned_at' => ['nullable', 'date'],
-            'client_mutation_id' => ['nullable', 'string'],
+            'client_mutation_id' => ['nullable', 'string', 'max:64'],
         ]);
 
         $ticketCode = $validated['ticket_code'];
@@ -209,8 +216,8 @@ class CheckInController extends Controller
         $this->authorizeVenueStaff($request->user());
 
         $validated = $request->validate([
-            'q' => ['required', 'string', 'min:1'],
-            'event_id' => ['nullable', 'string'],
+            'q' => ['required', 'string', 'min:1', 'max:100'],
+            'event_id' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
             'page' => ['nullable', 'integer', 'min:1'],
         ]);
@@ -256,8 +263,7 @@ class CheckInController extends Controller
     public function stats(Request $request)
     {
         $this->authorizeVenueStaff($request->user());
-
-        $eventId = $request->query('event_id');
+        $eventId = $request->validate(['event_id' => ['nullable', 'integer', 'min:1']])['event_id'] ?? null;
 
         $query = CheckInTicket::query();
         $query = $this->scopeToAccessibleEvents($query, $request->user());
@@ -301,8 +307,14 @@ class CheckInController extends Controller
     {
         $this->authorizeVenueStaff($request->user());
 
-        $eventId = $request->query('event_id');
-        $format = $request->query('format', 'csv');
+        $validated = $request->validate([
+            'event_id' => ['nullable', 'integer', 'min:1'],
+            'format' => ['nullable', 'string', 'in:csv,json'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:1000'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $eventId = $validated['event_id'] ?? null;
+        $format = $validated['format'] ?? 'csv';
 
         if (!in_array($format, ['csv', 'json'])) {
             return response()->json(['success' => false, 'message' => 'Invalid format. Use csv or json.'], 422);
@@ -377,8 +389,13 @@ class CheckInController extends Controller
     {
         $this->authorizeVenueStaff($request->user());
 
-        $eventId = $request->query('event_id');
-        $perPage = min((int) $request->query('per_page', 50), 200);
+        $validated = $request->validate([
+            'event_id' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:200'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $eventId = $validated['event_id'] ?? null;
+        $perPage = min((int) ($validated['per_page'] ?? 50), 200);
 
         $query = AuditLog::query()
             ->with(['user:id,name'])

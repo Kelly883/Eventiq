@@ -33,6 +33,10 @@ class PricingWindowController extends Controller
     private function authorizeEventOwner(Request $request, $event): void
     {
         $user = $request->user();
+        // PRD 281: a non-existent event is 404; an existing event owned
+        // by someone else is 403 (below).
+        abort_unless(\App\Support\IdGuard::isBigintId($event)
+            && \App\Models\Event::where('id', $event)->exists(), 404, 'Event not found.');
 
         if ($user->hasRole('admin') || $user->hasRole('super-admin')) {
             return;
@@ -65,6 +69,9 @@ class PricingWindowController extends Controller
         if (!$user) {
             abort(401, 'Unauthenticated');
         }
+
+        abort_unless(\App\Support\IdGuard::isBigintId($event)
+            && \App\Models\Event::where('id', $event)->exists(), 404, 'Event not found.');
 
         if ($user->hasRole('admin') || $user->hasRole('super-admin')) {
             return;
@@ -174,6 +181,10 @@ class PricingWindowController extends Controller
 
         $data['event_id'] = $event;
         $data['quantity_sold'] = 0; // Always start at 0, managed atomically via incrementSold()
+        // PRD 281: an omitted is_active means active (the overlap check
+        // below already assumes so); the column default is 0, which
+        // silently created inactive windows that bypassed overlap.
+        $data['is_active'] = $request->has('is_active') ? $request->boolean('is_active') : true;
 
         // Overlap detection: only check when the new window will be active.
         // This runs AFTER ownership verification so unauthorized users cannot
@@ -188,14 +199,9 @@ class PricingWindowController extends Controller
                 ->where('ticket_category_id', $catId)
                 ->where('is_active', true)
                 ->whereNull('deleted_at')
-                ->where(function ($q) use ($startDate, $endDate) {
-                    $q->whereBetween('start_date_time', [$startDate, $endDate])
-                      ->orWhereBetween('end_date_time', [$startDate, $endDate])
-                      ->orWhere(function ($q) use ($startDate, $endDate) {
-                          $q->where('start_date_time', '<=', $startDate)
-                            ->where('end_date_time', '>=', $endDate);
-                      });
-                })
+                // Strict overlap (PRD 281): touching windows (end == start) do not overlap.
+                ->where('start_date_time', '<', $endDate)
+                ->where('end_date_time', '>', $startDate)
                 ->exists();
 
             if ($overlap) {
@@ -291,14 +297,9 @@ class PricingWindowController extends Controller
                     ->where('is_active', true)
                     ->whereNull('deleted_at')
                     ->where('id', '!=', $window->id)
-                    ->where(function ($q) use ($startDate, $endDate) {
-                        $q->whereBetween('start_date_time', [$startDate, $endDate])
-                          ->orWhereBetween('end_date_time', [$startDate, $endDate])
-                          ->orWhere(function ($q) use ($startDate, $endDate) {
-                              $q->where('start_date_time', '<=', $startDate)
-                                ->where('end_date_time', '>=', $endDate);
-                          });
-                    })
+                    // Strict overlap (PRD 281): touching windows (end == start) do not overlap.
+                    ->where('start_date_time', '<', $endDate)
+                    ->where('end_date_time', '>', $startDate)
                     ->exists();
 
                 if ($overlap) {
@@ -360,14 +361,8 @@ class PricingWindowController extends Controller
                 ->where('is_active', true)
                 ->whereNull('deleted_at')
                 ->where('id', '!=', $window->id)
-                ->where(function ($q) use ($window) {
-                    $q->whereBetween('start_date_time', [$window->start_date_time, $window->end_date_time])
-                      ->orWhereBetween('end_date_time', [$window->start_date_time, $window->end_date_time])
-                      ->orWhere(function ($q) use ($window) {
-                          $q->where('start_date_time', '<=', $window->start_date_time)
-                            ->where('end_date_time', '>=', $window->end_date_time);
-                      });
-                })
+                ->where('start_date_time', '<', $window->end_date_time)
+                ->where('end_date_time', '>', $window->start_date_time)
                 ->exists();
 
             if ($overlap) {

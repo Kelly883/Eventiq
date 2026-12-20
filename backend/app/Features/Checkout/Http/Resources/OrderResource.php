@@ -63,6 +63,14 @@ class OrderResource extends JsonResource
                     'reference' => $payment->gateway_reference ?? $payment->payment_intent_id,
                 ] : null;
             }),
+            // Medium-risk fraud review still open: tickets held until
+            // an admin approves (PRD 258). Single-order resource, so
+            // this lookup is one indexed query, not an N+1 list cost.
+            'requires_additional_verification' => \App\Features\Fraud\Models\FraudEvent::where('order_id', $this->id)
+                ->whereIn('status', array_merge(
+                    \App\Features\Fraud\Models\FraudEvent::storedStatusesFor('pending'),
+                    \App\Features\Fraud\Models\FraudEvent::storedStatusesFor('escalated'),
+                ))->exists(),
             'created_at' => $this->created_at,
             'updated_at' => $this->updated_at,
         ];

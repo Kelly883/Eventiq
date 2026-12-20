@@ -14,11 +14,12 @@ export const PaymentTable = ({ loading, payments, onRowClick }) => {
           <th scope="col" className="py-2 px-2">Gateway</th>
           <th scope="col" className="py-2 px-2">Status</th>
           <th scope="col" className="py-2 px-2">Date</th>
+          <th scope="col" className="py-2 px-2"><span className="sr-only">Actions</span></th>
         </tr>
       </thead>
       <tbody>
         {(payments || []).length === 0 ? (
-          <tr><td colSpan={7} className="py-6 px-2 text-gray-500">No payments found</td></tr>
+          <tr><td colSpan={8} className="py-6 px-2 text-gray-500">No payments found</td></tr>
         ) : (
           payments.map((p) => (
             <tr key={p.id} className="border-b hover:bg-gray-50 cursor-pointer" onClick={() => onRowClick?.(p)}>
@@ -29,6 +30,7 @@ export const PaymentTable = ({ loading, payments, onRowClick }) => {
               <td className="py-2 px-2 text-gray-600">{p.gateway ?? '—'}</td>
               <td className="py-2 px-2"><StatusBadge status={p.status} /></td>
               <td className="py-2 px-2 text-gray-600">{p.timestamp ? new Date(p.timestamp).toLocaleString() : '—'}</td>
+            <td className="py-2 px-2"><button type="button" className="min-h-[44px] underline" onClick={(e) => { e.stopPropagation(); onRowClick?.(p); }}>View Order</button></td>
             </tr>
           ))
         )}

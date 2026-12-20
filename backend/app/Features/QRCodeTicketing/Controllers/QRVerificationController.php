@@ -59,8 +59,8 @@ class QRVerificationController extends Controller
         }
 
         $validated = $request->validate([
-            'encrypted_payload' => ['required', 'string'],
-            'event_id' => ['nullable'],
+            'encrypted_payload' => ['required', 'string', 'max:8192'],
+            'event_id' => ['nullable', 'integer', 'min:1'],
         ]);
 
         try {
@@ -287,7 +287,7 @@ class QRVerificationController extends Controller
         }
 
         $validated = $request->validate([
-            'qr_code_data' => ['required', 'string'],
+            'qr_code_data' => ['required', 'string', 'max:8192'],
         ]);
 
         try {

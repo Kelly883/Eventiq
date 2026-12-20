@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { NavLink } from 'react-router-dom';
+import { Link, NavLink, useParams } from 'react-router-dom';
 import { usePayouts } from '../hooks';
 import { SummaryCards, PayoutTable, FilterBar, PayoutMethodDisplay } from '../components';
 import { payoutService } from '../services';
@@ -28,6 +28,7 @@ const COLUMNS = [
 ];
 
 const OrganizerPayoutDashboardPage = () => {
+  const { payoutId: deepLinkPayoutId } = useParams();
   const [filters, setFilters] = useState({});
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(PER_PAGE);
@@ -119,8 +120,17 @@ const OrganizerPayoutDashboardPage = () => {
         </div>
       )}
 
+      {deepLinkPayoutId && !loading && !error
+        && !payouts.some((p) => String(p.id) === String(deepLinkPayoutId)) && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="alert">
+          Payout {deepLinkPayoutId} is not in the current view — it may be on another page,
+          filtered out, or no longer exist.{' '}
+          <Link to="/organizer/payouts" className="font-semibold underline">View all payouts</Link>
+        </div>
+      )}
+
       <div className="bg-white shadow rounded-lg overflow-hidden">
-        <PayoutTable payouts={payouts} columns={COLUMNS} loading={loading} />
+        <PayoutTable payouts={payouts} columns={COLUMNS} loading={loading} initialExpandedId={deepLinkPayoutId ?? null} />
         <div className="px-4">
           <PaginationControls
             page={pagination.currentPage}

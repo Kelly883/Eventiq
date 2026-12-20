@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../../lib/api', () => ({
   api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
   showToast: vi.fn(),
+  showToastWithAction: vi.fn(),
 }));
 
 import { api } from '../../../lib/api';

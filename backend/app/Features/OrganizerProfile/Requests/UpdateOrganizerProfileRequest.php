@@ -50,9 +50,14 @@ class UpdateOrganizerProfileRequest extends FormRequest
             'socialLinks.instagram' => 'nullable|url|max:2048',
             'socialLinks.linkedin' => 'nullable|url|max:2048',
             'socialLinks.youtube' => 'nullable|url|max:2048',
+            // PRD 279: arbitrary keys are stored and publicly returned,
+            // so every value must be a safe URL / hex color / boolean —
+            // not just the named ones.
+            'socialLinks.*' => 'nullable|url|max:2048',
             'brandingColors' => 'nullable|array|max:10',
             'brandingColors.primaryColor' => ['nullable', 'string', 'regex:/^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/'],
             'brandingColors.accentColor' => ['nullable', 'string', 'regex:/^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/'],
+            'brandingColors.*' => ['nullable', 'string', 'regex:/^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/'],
             'timezone' => 'nullable|string|max:100',
             'currency' => 'nullable|string|size:3',
             'country' => 'nullable|string|max:2',
@@ -69,6 +74,7 @@ class UpdateOrganizerProfileRequest extends FormRequest
             'notificationPreferences.ticketSales' => 'boolean',
             'notificationPreferences.eventReminders' => 'boolean',
             'notificationPreferences.platformUpdates' => 'boolean',
+            'notificationPreferences.*' => 'boolean',
         ];
     }
 

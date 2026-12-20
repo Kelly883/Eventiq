@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Skeleton from '../../../components/Skeleton';
 import EmptyState from '../../../components/EmptyState';
-import { api, showToast } from '../../../lib/api';
+import { api, showToast, showToastWithAction } from '../../../lib/api';
+import { friendlyErrorMessage, errorStatus } from '../../../lib/friendlyError';
 import { eventStatusLabel } from '../utils/eventFormErrors';
 import { useEventList } from '../hooks/useEventList';
 
@@ -41,6 +42,7 @@ const OrganizerEventListPage = () => {
     events,
     meta: rawMeta,
     loading,
+    isFetching,
     error: listError,
     refetch,
   } = useEventList({
@@ -57,8 +59,36 @@ const OrganizerEventListPage = () => {
   // Never render a failed load as an empty list — that reads as
   // "your events are gone".
   const error = listError
-    ? listError?.response?.data?.message || 'Failed to load your events. Please try again.'
+    ? friendlyErrorMessage(listError, 'Failed to load your events. Please try again.')
     : null;
+  const errorCode = errorStatus(listError);
+
+  // PRD 299: tab/search/page failures keep already-loaded events on
+  // screen (toast + banner) and revert to the last tab that loaded.
+  // TanStack placeholderData drops the previous page once the new
+  // query errors, so retain the last successful list ourselves.
+  const lastEventsRef = useRef([]);
+  useEffect(() => {
+    if (events.length > 0 && !listError) lastEventsRef.current = events;
+  }, [events, listError]);
+  const shownEvents = events.length > 0 ? events : (listError ? lastEventsRef.current : events);
+  const lastGoodTabRef = useRef(statusFilter);
+  const toastedErrorRef = useRef(null);
+  useEffect(() => {
+    if (!listError && !isFetching) lastGoodTabRef.current = statusFilter;
+  }, [listError, isFetching, statusFilter]);
+  useEffect(() => {
+    if (!listError || shownEvents.length === 0) return;
+    if (toastedErrorRef.current !== listError) {
+      toastedErrorRef.current = listError;
+      showToast('Could not load events', error, 'error');
+    }
+    if (statusFilter !== lastGoodTabRef.current) {
+      setStatusFilter(lastGoodTabRef.current);
+      setPage(1);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listError]);
 
   const handleCreate = useCallback(() => navigate('/organizer/events/create'), [navigate]);
 
@@ -67,17 +97,21 @@ const OrganizerEventListPage = () => {
     setPage(1);
   };
 
-  const handleDelete = async (eventId) => {
-    if (!window.confirm('Delete this event?')) return;
+  const handleDelete = async (eventId, { skipConfirm = false } = {}) => {
+    if (!skipConfirm && !window.confirm('Delete this event?')) return;
     try {
       await api.delete(`/organizer/events/${eventId}`);
       showToast('Event deleted', 'The event has been deleted.', 'success');
       // Refetch so pagination/total stay truthful; step back a page if
       // this was the last item on a page beyond the first.
-      if (events.length === 1 && page > 1) setPage(page - 1);
+      if (shownEvents.length === 1 && page > 1) setPage(page - 1);
       else refetch();
     } catch (err) {
-      showToast('Delete failed', err?.response?.data?.message || 'Could not delete event.', 'error');
+      showToastWithAction('Delete failed',
+        errorStatus(err) === 429
+          ? 'Too many requests, try again in a minute'
+          : 'Failed to delete event. Please try again.',
+        'error', 'Retry', () => { void handleDelete(eventId, { skipConfirm: true }); });
     }
   };
 
@@ -128,20 +162,34 @@ const OrganizerEventListPage = () => {
 
         {/* Events list */}
         <div className="bg-white rounded-xl border border-[#E3E4E6] shadow-sm p-6 md:p-8">
+          {error && shownEvents.length > 0 && (
+            <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              {error}{' '}
+              <button type="button" onClick={() => refetch()} className="font-semibold underline">Retry</button>
+            </div>
+          )}
           {loading ? (
             <Skeleton variant="table" count={5} />
-          ) : error ? (
-            <div className="text-center py-10">
-              <p className="text-sm font-medium text-[#CC3838]">{error}</p>
-              <button
-                type="button"
-                onClick={() => refetch()}
-                className="mt-4 inline-flex px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]"
-              >
-                Retry
-              </button>
+          ) : error && shownEvents.length === 0 ? (
+            <div className="text-center py-10" role="alert">
+              <p className="text-sm font-medium text-[#CC3838]">
+                {errorCode === 403 ? 'Access Denied — only organizers can manage events.' : error}
+              </p>
+              {errorCode === 403 ? (
+                <Link to="/" className="mt-4 inline-flex px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]">
+                  Go home
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => refetch()}
+                  className="mt-4 inline-flex px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]"
+                >
+                  Retry
+                </button>
+              )}
             </div>
-          ) : events.length === 0 ? (
+          ) : shownEvents.length === 0 ? (
             search ? (
               <EmptyState
                 icon="🔍"
@@ -167,7 +215,7 @@ const OrganizerEventListPage = () => {
             )
           ) : (
             <div className="space-y-4">
-              {events.map((event) => {
+              {shownEvents.map((event) => {
                 const label = eventStatusLabel(event);
                 const start = event.start_datetime ? new Date(event.start_datetime) : null;
                 return (
@@ -237,7 +285,7 @@ const OrganizerEventListPage = () => {
           )}
 
           {/* Pagination */}
-          {!loading && !error && meta.total > 0 && (
+          {!loading && (!error || shownEvents.length > 0) && meta.total > 0 && (
             <div className="mt-6 flex flex-col sm:flex-row items-center justify-between gap-3">
               <p className="text-sm text-[#999999]">
                 Showing {rangeStart}–{rangeEnd} of {meta.total} event{meta.total === 1 ? '' : 's'}

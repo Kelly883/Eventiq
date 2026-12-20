@@ -18,6 +18,7 @@ vi.mock('../services/roleService', () => ({
 vi.mock('../../../lib/api', () => ({
   api: { get: vi.fn(), post: vi.fn() },
   showToast: vi.fn(),
+  showToastWithAction: vi.fn(),
 }));
 
 import { roleService } from '../services/roleService';

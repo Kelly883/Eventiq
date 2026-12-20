@@ -35,9 +35,11 @@ const OrganizerDashboardPage = () => {
     expandedEventId,
     filters,
     isActivityFeedVisible,
+    autoRefreshEnabled,
     setExpandedEventId,
     setFilters,
     toggleActivityFeed,
+    toggleAutoRefresh,
   } = useDashboardPreferences();
   // Step 226: load cross-device preferences and save changes back.
   useServerDashboardPreferences();
@@ -255,8 +257,26 @@ const OrganizerDashboardPage = () => {
           filterValue={filters.category}
         />
 
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700">
+            <input
+              type="checkbox"
+              checked={Boolean(autoRefreshEnabled)}
+              onChange={toggleAutoRefresh}
+              className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+            />
+            Auto-refresh (30s)
+          </label>
+          {autoRefreshEnabled && (
+            <span role="status" className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+              <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-emerald-500" aria-hidden="true" />
+              Live
+            </span>
+          )}
+        </div>
+
         <div className="mt-6">
-          <MetricCardRow dateRange={metricDateRange} category={filters.category} />
+          <MetricCardRow dateRange={metricDateRange} category={filters.category} autoRefreshEnabled={Boolean(autoRefreshEnabled)} />
         </div>
 
         {deepLinkNotice && (
@@ -469,7 +489,7 @@ const OrganizerDashboardPage = () => {
               >
                 {isActivityFeedVisible ? 'Hide sales activity' : 'Show sales activity'}
               </button>
-              {isActivityFeedVisible && <SalesActivityFeed />}
+              {isActivityFeedVisible && <SalesActivityFeed autoRefreshEnabled={Boolean(autoRefreshEnabled)} />}
             </div>
           </div>
         </div>

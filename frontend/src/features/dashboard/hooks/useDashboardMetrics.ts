@@ -164,7 +164,11 @@ export const normalizeMetrics = (payload: RawMetricsPayload | undefined): Dashbo
   };
 };
 
-export function useDashboardMetrics(dateRange: MetricDateRange = 'last_30_days', category?: string) {
+export function useDashboardMetrics(
+  dateRange: MetricDateRange = 'last_30_days',
+  category?: string,
+  autoRefreshEnabled = false,
+) {
   return useQuery({
     queryKey: ['dashboard', 'metrics', dateRange, category ?? 'all'],
     queryFn: async (): Promise<DashboardMetrics> => {
@@ -175,6 +179,9 @@ export function useDashboardMetrics(dateRange: MetricDateRange = 'last_30_days',
       return normalizeMetrics(data);
     },
     staleTime: 1000 * 60 * 5,
+    // Step 255: overview metrics refetch every 30s when auto-refresh on.
+    refetchInterval: autoRefreshEnabled ? 30_000 : false,
+    refetchIntervalInBackground: false,
     retry: 1,
   });
 }
@@ -191,6 +198,7 @@ export interface SalesActivityItem {
   price: number;
   totalAmount?: number;
   currency?: string;
+  buyerEmail?: string;
 }
 
 export interface SalesActivityResponse {
@@ -255,6 +263,7 @@ export const normalizeActivity = (raw: any): SalesActivityItem => ({
   totalAmount:
     raw?.totalAmount != null ? Number(raw.totalAmount) : undefined,
   currency: raw?.currency ? String(raw.currency).toUpperCase() : undefined,
+  buyerEmail: raw?.buyerEmail ?? raw?.buyer_email ?? undefined,
 });
 
 export function useSalesActivity(filters: ActivityFilterInput, autoRefreshEnabled = true) {

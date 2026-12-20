@@ -157,6 +157,18 @@
   color: var(--color-error);
 }
 
+.toast-action {
+  margin-top: var(--space-xs);
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+  color: inherit;
+}
+
 /* Close button uses existing .dashboard-icon-btn styling pattern */
 .toast-close {
   flex-shrink: 0;

@@ -1,9 +1,10 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, Link, useNavigate } from 'react-router-dom';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { isAdminUser } from '../../../lib/authRoles';
 import NotificationBell from '../../notifications/components/NotificationBell';
 import { AdminHeader } from './common/AdminHeader';
+import { fraudApi } from '../../fraud/services/fraudApi';
 
 const adminNavItems = [
   { to: '/admin', label: 'Dashboard', icon: '📊', description: 'Platform overview & delivery status', group: 'management' },
@@ -42,15 +43,40 @@ const adminNavItems = [
     group: 'settings',
     subItem: true,
   },
-  { to: '/admin/refunds', label: 'Refunds', icon: '💰', description: 'Platform-wide refund requests and status', group: 'management' },
+  { to: '/admin/refunds/dashboard', label: 'Refunds', icon: '💰', description: 'Platform-wide refund requests and status', group: 'management' },
 ];
 
 const AdminLayout = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, sessionExpired, logout } = useAuthContext();
+  const { user, sessionExpired, logout, refreshAuth } = useAuthContext();
 
   const isAdmin = isAdminUser(user);
+  // PRD 258: flagged-transaction badge on Fraud Detection (pending +
+  // escalated = awaiting an admin decision), refreshed every 30s and
+  // immediately after a review elsewhere in the admin shell.
+  const [fraudPendingCount, setFraudPendingCount] = useState(null);
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+    let cancelled = false;
+    const load = async () => {
+      if (document.hidden) return;
+      try {
+        const stats = await fraudApi.getStats();
+        if (!cancelled) {
+          setFraudPendingCount((stats?.pending ?? 0) + (stats?.escalated ?? 0));
+        }
+      } catch { /* keep last known count; badge is advisory */ }
+    };
+    void load();
+    const timer = setInterval(load, 30000);
+    window.addEventListener('eventiq:fraud-reviewed', load);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      window.removeEventListener('eventiq:fraud-reviewed', load);
+    };
+  }, [isAdmin, location.pathname]);
 
   // Hooks run unconditionally, before the non-admin early return below:
   // a mid-session role flip must not change the hook count.
@@ -91,6 +117,20 @@ const AdminLayout = () => {
     return () => window.removeEventListener('role-change', handleRoleChange);
   }, [user, navigate, location]);
 
+  // PRD 267: re-check role immediately on an admin-endpoint 403, and
+  // bounce to Not Authorized if this mount once had admin and lost it.
+  const hadAdminRef = useRef(false);
+  useEffect(() => { if (isAdmin) hadAdminRef.current = true; }, [isAdmin]);
+  useEffect(() => {
+    const onForbidden = () => { void refreshAuth?.(); };
+    window.addEventListener('eventiq:forbidden', onForbidden);
+    return () => window.removeEventListener('eventiq:forbidden', onForbidden);
+  }, [refreshAuth]);
+  useEffect(() => {
+    if (user && !isAdmin && hadAdminRef.current) {
+      navigate('/access-denied', { replace: true, state: { deniedByRole: 'admin', attemptedPath: location.pathname, message: 'Your administrator access has been revoked.', messageType: 'warning' } });
+    }
+  }, [user, isAdmin, navigate, location.pathname]);
 
   if (!isAdmin) {
     return (
@@ -203,10 +243,19 @@ const AdminLayout = () => {
                         }
                       >
                         <span className="text-lg">{item.icon}</span>
-                        <div>
+                        <div className="flex-1">
                           <div className="font-semibold">{item.label}</div>
                           <div className="text-xs text-slate-400 font-normal">{item.description}</div>
                         </div>
+                        {item.to === '/admin/fraud/dashboard' && fraudPendingCount > 0 && (
+                          <span
+                            data-testid="fraud-pending-badge"
+                            aria-label={`${fraudPendingCount} flagged transactions awaiting review`}
+                            className="inline-flex min-w-[1.5rem] items-center justify-center rounded-full bg-red-600 px-1.5 py-0.5 text-xs font-bold text-white"
+                          >
+                            {fraudPendingCount}
+                          </span>
+                        )}
                       </NavLink>
                     </li>
                   ))}

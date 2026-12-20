@@ -64,6 +64,8 @@ describe('NotificationPreferencesPage', () => {
       }),
     );
     await waitFor(() => expect(marketing[0]).toHaveAttribute('aria-checked', 'true'));
+    // PRD 259: success toast on save.
+    expect(showToast).toHaveBeenCalledWith('Preferences saved', expect.anything(), 'success');
     expect(showToast).not.toHaveBeenCalledWith(
       'Could not save preference',
       expect.anything(),

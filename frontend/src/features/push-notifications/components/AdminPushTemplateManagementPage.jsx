@@ -1,4 +1,5 @@
 import React from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, showToast } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
@@ -169,6 +170,12 @@ const SendTestModal = ({ template, defaultUserId, isLoading, onClose, onSend, re
 
 const AdminPushTemplateManagementPage = () => {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  // PRD 263 deep link: /admin/settings/push-templates/:templateId
+  // (the splat of the push-templates/* route) opens that template.
+  const splat = useParams()['*'] ?? '';
+  const splatHead = splat.split('/').filter(Boolean)[0] ?? null;
+  const deepLinkId = splatHead && /^\d+$/.test(splatHead) ? splatHead : null;
   const { user } = useAuthContext() ?? {};
   const [page, setPage] = React.useState(1);
   const [searchQuery, setSearchQuery] = React.useState('');
@@ -177,7 +184,7 @@ const AdminPushTemplateManagementPage = () => {
     queryFn: () => fetchTemplates({ page, search: searchQuery }),
     placeholderData: (previous) => previous,
   });
-  const templates = data?.templates ?? [];
+  const templates = React.useMemo(() => data?.templates ?? [], [data]);
   const meta = data?.meta ?? {};
   const lastPage = meta.last_page ?? 1;
   const [showCreate, setShowCreate] = React.useState(false);
@@ -187,6 +194,33 @@ const AdminPushTemplateManagementPage = () => {
   const [testResult, setTestResult] = React.useState(null);
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['push-templates'] });
+
+  const closeEditor = React.useCallback(() => {
+    setEditing(null);
+    if (deepLinkId) navigate('/admin/settings/push-templates', { replace: true });
+  }, [deepLinkId, navigate]);
+
+  // Open the deep-linked template once: from the loaded page when
+  // present, otherwise fetch it directly (it may be on another page).
+  const deepLinkOpenedRef = React.useRef(null);
+  React.useEffect(() => {
+    if (!deepLinkId || deepLinkOpenedRef.current === deepLinkId) return;
+    const inList = templates.find((t) => String(t.id) === String(deepLinkId));
+    if (inList) {
+      deepLinkOpenedRef.current = deepLinkId;
+      setEditing(inList);
+      return;
+    }
+    if (isLoading) return;
+    deepLinkOpenedRef.current = deepLinkId;
+    api.get(`/admin/push-templates/${encodeURIComponent(deepLinkId)}`)
+      .then((response) => {
+        const template = normalizeTemplate(response.data?.data || response.data);
+        if (template?.id != null) setEditing(template);
+        else showToast('Template not found', 'That push template does not exist.', 'error');
+      })
+      .catch(() => showToast('Template not found', 'That push template does not exist or could not be loaded.', 'error'));
+  }, [deepLinkId, templates, isLoading]);
 
   const createMutation = useMutation({
     mutationFn: createTemplate,
@@ -203,7 +237,7 @@ const AdminPushTemplateManagementPage = () => {
     onSuccess: () => {
       invalidate();
       showToast('Template saved', 'Push notification template updated.', 'success');
-      setEditing(null);
+      closeEditor();
     },
     onError: (err) => showToast('Save failed', err?.response?.data?.message || 'Failed to update template.', 'error'),
   });
@@ -414,7 +448,7 @@ const AdminPushTemplateManagementPage = () => {
       <TemplateModal
         isOpen={!!editing}
         initial={editing}
-        onClose={() => setEditing(null)}
+        onClose={closeEditor}
         onSubmit={(payload) => updateMutation.mutate({ id: editing.id, ...payload })}
         isLoading={updateMutation.isPending}
         error={updateMutation.isError ? (updateMutation.error?.response?.data?.message || 'Failed to update template.') : null}

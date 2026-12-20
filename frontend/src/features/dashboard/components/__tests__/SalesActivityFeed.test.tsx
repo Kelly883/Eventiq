@@ -18,6 +18,8 @@ const mockActivities = [
     tierId: 'tier-1',
     quantity: 2,
     price: 5000,
+    totalAmount: 10000,
+    buyerEmail: 'buyer@example.com',
     timestamp: new Date().toISOString(),
   },
   {
@@ -87,7 +89,7 @@ describe('SalesActivityFeed', () => {
     expect(list.getByText('Music Festival')).toBeInTheDocument()
   })
 
-  it('exports activity to CSV', () => {
+  it('exports activity to CSV', async () => {
     const createObjectURL = vi.fn((_blob: Blob) => 'blob:mock-csv')
     const revokeObjectURL = vi.fn()
     URL.createObjectURL = createObjectURL
@@ -106,7 +108,16 @@ describe('SalesActivityFeed', () => {
     const blob = createObjectURL.mock.calls[0][0]
     expect(blob.type).toContain('text/csv')
     expect(clickSpy).toHaveBeenCalledTimes(1)
-    expect(downloadName).toMatch(/^activity-export.*\.csv$/)
+    expect(downloadName).toMatch(/^activity-export-.*\.csv$/)
+    const csv = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.onerror = () => reject(reader.error)
+      reader.readAsText(blob)
+    })
+    expect(csv).toContain('Event Name,Tier Name,Quantity,Unit Price,Total Amount,Sale Timestamp,Buyer Email')
+    expect(csv).toContain('Tech Conference 2024,Early Bird,2,5000,10000')
+    expect(csv).toContain('buyer@example.com')
     clickSpy.mockRestore()
   })
 

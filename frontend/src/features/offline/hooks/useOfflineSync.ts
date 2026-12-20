@@ -27,7 +27,7 @@ const initialState: OfflineSyncState = {
  */
 export function useOfflineSync() {
   const [state, setState] = useState<OfflineSyncState>(initialState);
-  const inFlightRef = useRef<Promise<void> | null>(null);
+  const inFlightRef = useRef<Promise<boolean> | null>(null);
 
   const loadCached = useCallback(async () => {
     const [tickets, events, tiers, lastSyncedAt, syncVersion, isStale] = await Promise.all([
@@ -57,7 +57,7 @@ export function useOfflineSync() {
       .finally(() => setCacheLoaded(true));
   }, [loadCached]);
 
-  const sync = useCallback((): Promise<void> => {
+  const sync = useCallback((): Promise<boolean> => {
     // Concurrent guard: double-tap / auto+manual overlap joins the
     // in-flight sync instead of paging the endpoint twice.
     if (inFlightRef.current) return inFlightRef.current;
@@ -106,6 +106,7 @@ export function useOfflineSync() {
         nextCursor: null,
         isStale: false,
       });
+      return true;
     } catch (error) {
       const reason = (error as { response?: { data?: { reason?: string; message?: string } } })
         ?.response?.data;
@@ -119,6 +120,7 @@ export function useOfflineSync() {
               ? 'This device is out of storage for offline tickets. Clear cached tickets below, free up space, then sync again.'
               : (reason?.message ?? (error instanceof Error ? error.message : 'Sync failed'))),
       }));
+      return false;
     } finally {
       clearTimeout(abortTimer);
     }
@@ -139,6 +141,20 @@ export function useOfflineSync() {
     autoSyncTriedRef.current = true;
     void sync();
   }, [cacheLoaded, state.isStale, state.isSyncing, sync]);
+
+  // PRD 268: on reconnect, refresh cached tickets if older than 1 hour.
+  const lastSyncedRef = useRef<string | null>(null);
+  lastSyncedRef.current = state.lastSyncedAt;
+  useEffect(() => {
+    const onOnline = () => {
+      const last = lastSyncedRef.current;
+      if (!getDeviceSecret()) return;
+      if (last && Date.now() - new Date(last).getTime() < 60 * 60 * 1000) return;
+      void sync();
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [sync]);
 
   /** Clear cached tickets/events/tiers + sync metadata on this device. */
   const clearCached = useCallback(async () => {

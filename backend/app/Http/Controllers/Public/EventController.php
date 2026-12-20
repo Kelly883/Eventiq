@@ -36,7 +36,7 @@ class EventController extends Controller
         'trending', 'popular', 'popularity', 'price_asc', 'price_desc',
     ];
 
-    public function index(Request $request): AnonymousResourceCollection
+    public function index(Request $request): AnonymousResourceCollection|JsonResponse
     {
         $validated = $request->validate([
             'limit' => ['sometimes', 'integer'],
@@ -54,7 +54,33 @@ class EventController extends Controller
             'max_price' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'location' => ['sometimes', 'nullable', 'string', 'max:255'],
             'include_past' => ['sometimes', 'boolean'],
+            // PRD 274 vocabulary aliases (mirror /events/public/list;
+            // canonical names win when both are sent).
+            'dateRange' => ['sometimes', 'nullable', 'string', 'in:upcoming,this-week,this-month,thisWeek,thisMonth,custom,today,week,month,past,all'],
+            'priceMin' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'priceMax' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'sortBy' => ['sometimes', 'nullable', 'string', 'in:relevance,date,price,popularity'],
+            'sortOrder' => ['sometimes', 'nullable', 'string', 'in:asc,desc'],
+            'startDate' => ['sometimes', 'nullable', 'date'],
+            'endDate' => ['sometimes', 'nullable', 'date'],
         ]);
+
+        $validated['date_range'] ??= [
+            'this-week' => 'week', 'this-month' => 'month',
+            'thisWeek' => 'week', 'thisMonth' => 'month',
+        ][$validated['dateRange'] ?? ''] ?? ($validated['dateRange'] ?? null);
+        $validated['min_price'] ??= $validated['priceMin'] ?? null;
+        $validated['max_price'] ??= $validated['priceMax'] ?? null;
+        $validated['start_date'] ??= $validated['startDate'] ?? null;
+        $validated['end_date'] ??= $validated['endDate'] ?? null;
+        if (! isset($validated['sort']) && isset($validated['sortBy'])) {
+            $order = $validated['sortOrder'] ?? ($validated['sortBy'] === 'popularity' ? 'desc' : 'asc');
+            $validated['sort'] = match ($validated['sortBy']) {
+                'price' => $order === 'desc' ? 'price_desc' : 'price_asc',
+                'popularity' => $order === 'desc' ? 'popularity' : 'date',
+                default => $order === 'desc' ? 'date_desc' : 'date',
+            };
+        }
 
         // Step 199: the browse FilterSidebar sends price/location/custom
         // dates to this canonical endpoint. They used to be silently
@@ -102,6 +128,13 @@ class EventController extends Controller
 
         $search = trim((string) ($validated['search'] ?? $validated['q'] ?? ''));
         if ($search !== '') {
+            // PRD 274: same 2..100 bounds as the search endpoint.
+            if (strlen($search) < 2) {
+                return response()->json(['message' => 'Search query must be at least 2 characters.'], 400);
+            }
+            if (strlen($search) > 100) {
+                return response()->json(['message' => 'Search query must be at most 100 characters.'], 400);
+            }
             $query->search($search);
         }
 

@@ -22,10 +22,10 @@ class TicketResource extends JsonResource
             'ticketTierId' => $ticket->ticket_tier_id,
             'ticketId' => $ticket->ticket_id,
             'attendeeName' => $ticket->attendee_name,
-            'attendeeEmail' => $ticket->attendee_email,
+            'attendeeEmail' => \App\Features\Delivery\Controllers\DeliveryController::maskRecipient($ticket->attendee_email),
             'tier' => $ticket->tier ?? ($ticket->relationLoaded('ticketTier') ? $ticket->ticketTier?->name : null),
             'tierName' => $ticket->relationLoaded('ticketTier') ? $ticket->ticketTier?->name : ($ticket->tier ?? null),
-            'qrCodeData' => $fraudHeld ? null : $ticket->qr_code_data,
+            'qrCodeData' => null, // PRD 289: staff search/list never dumps usable QR payloads (manual check-in uses ticketId)
             'fraudHeld' => $fraudHeld,
             'fraud_held' => $fraudHeld,
             'status' => $fraudHeld ? 'fraud_flagged' : $ticket->status,

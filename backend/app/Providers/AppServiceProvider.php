@@ -61,8 +61,16 @@ class AppServiceProvider extends ServiceProvider
         });
 
         // PRD step 148: 10/min per user (reserves inventory + gateway).
+        // PRD 285: payment-intent creation 5/min per user.
         RateLimiter::for('checkout-create', function ($request) {
-            return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
+            return Limit::perMinute(5)->by($request->user()?->id ?: $request->ip());
+        });
+        // PRD 285: cart verify 30/min, order read 60/min.
+        RateLimiter::for('cart-verify', function ($request) {
+            return Limit::perMinute(30)->by($request->user()?->id ?: $request->ip());
+        });
+        RateLimiter::for('order-show', function ($request) {
+            return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });
 
         // PRD step 148: fraud checks + admin fraud reads 20/min per user.
@@ -72,6 +80,11 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('fraud-admin', function ($request) {
             return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
         });
+        // PRD 275: fraud review decisions 10/min per admin (stricter
+        // than the 20/min fraud reads; stacked on fraud-admin).
+        RateLimiter::for('fraud-review', function ($request) {
+            return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
+        });
 
         // Payout-method / saved payment-method writes (bank-account
         // verification lookups, tokenisation): 10/min per user.
@@ -79,8 +92,22 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
         });
 
+        // PRD 297: payment-method reads 30/min, set-default 20/min,
+        // organizer connect/settings 5/min (all per user).
+        RateLimiter::for('payment-method-read', fn($req) => Limit::perMinute(30)->by($req->user()?->id ?: $req->ip()));
+        RateLimiter::for('payment-method-set-default', fn($req) => Limit::perMinute(20)->by($req->user()?->id ?: $req->ip()));
+        RateLimiter::for('organizer-payment-settings', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
+
         RateLimiter::for('admin', function ($request) {
             return Limit::perMinute(120)->by($request->user()?->id ?: $request->ip());
+        });
+
+        // PRD 293: admin-console writes get a tighter bucket than the
+        // 120/min read-heavy console bucket (dashboard fan-out makes
+        // the PRD's 20/5 read/write split unusable as-is; destructive
+        // actions additionally sit behind maker-checker approvals).
+        RateLimiter::for('admin-write', function ($request) {
+            return Limit::perMinute(30)->by($request->user()?->id ?: $request->ip());
         });
 
         // Generic auth throttle for register/reset (less strict than login/forgot).
@@ -156,11 +183,9 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
         });
         RateLimiter::for('admin-audit-log', function ($request) {
-            // General limit (60/min per admin); the outer throttle:api
-            // already caps unauthenticated floods by IP. Previously the
-            // route stacked throttle:api twice (~30/min effective) and
-            // this limiter was never used.
-            return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
+            // PRD 271: 10/min per admin, same as the other three
+            // role/permission endpoints.
+            return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
         });
 
         // Organizer profile — public 20/min per IP (scraping) but per-user if authed to avoid campus NAT throttling legit users
@@ -177,15 +202,25 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
         });
 
-        // Organizer event management — 60/min general, 30/min create, 10/min banner upload
+        // Organizer event management — PRD 272: list 30/min, show
+        // 60/min, create/update/delete 10/min each, banner 5/min.
         RateLimiter::for('organizer-events', function ($request) {
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });
-        RateLimiter::for('organizer-events-create', function ($request) {
+        RateLimiter::for('organizer-events-list', function ($request) {
             return Limit::perMinute(30)->by($request->user()?->id ?: $request->ip());
         });
-        RateLimiter::for('organizer-banner', function ($request) {
+        RateLimiter::for('organizer-events-write', function ($request) {
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
+        });
+        RateLimiter::for('organizer-events-delete', function ($request) {
+            return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
+        });
+        RateLimiter::for('organizer-events-create', function ($request) {
+            return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
+        });
+        RateLimiter::for('organizer-banner', function ($request) {
+            return Limit::perMinute(5)->by($request->user()?->id ?: $request->ip());
         });
 
         // Ticketing — stricter per-user limit to prevent abuse during bulk tier edits
@@ -206,7 +241,7 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
         });
 
-        // Ticket inventory — per spec (Step 142): summary 20/min, inventory 20/min, adjust 5/min, export 10/min, audit-log 20/min (all per user)
+        // Ticket inventory — per spec (Step 142): summary 20/min, inventory 20/min, adjust 5/min, export 20/min (PRD 273 GET), audit-log 20/min (all per user)
         RateLimiter::for('inventory-summary', function ($request) {
             return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
         });
@@ -217,7 +252,7 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(5)->by($request->user()?->id ?: $request->ip());
         });
         RateLimiter::for('inventory-export', function ($request) {
-            return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
+            return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
         });
         RateLimiter::for('inventory-audit', function ($request) {
             return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
@@ -287,8 +322,9 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('analytics-detailed', function ($request) {
             return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
         });
+        // PRD 282: comparison 10/min per user.
         RateLimiter::for('analytics-comparison', function ($request) {
-            return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
+            return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
         });
         RateLimiter::for('analytics-export', function ($request) {
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
@@ -301,6 +337,10 @@ class AppServiceProvider extends ServiceProvider
         });
         RateLimiter::for('delivery-resend', function ($request) {
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
+        });
+        // PRD 286: admin delivery list 20/min per admin (not generic admin 120).
+        RateLimiter::for('admin-delivery', function ($request) {
+            return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
         });
         RateLimiter::for('qr-generate', function ($request) {
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
@@ -351,18 +391,31 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('email-templates-write', fn($req) => Limit::perMinute(10)->by($req->user()?->id ?: $req->ip()));
         RateLimiter::for('email-templates-send-test', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
 
-        // Push notification endpoints — device tokens 20/min, templates 20/min, send-test 5/min per user.
-        RateLimiter::for('push-device-token', fn($req) => Limit::perMinute(20)->by($req->user()?->id ?: $req->ip()));
+        // Push notification endpoints — device tokens 10/min (PRD 290), templates 20/min, send-test 5/min per user.
+        RateLimiter::for('push-device-token', fn($req) => Limit::perMinute(10)->by($req->user()?->id ?: $req->ip()));
         RateLimiter::for('push-templates', fn($req) => Limit::perMinute(20)->by($req->user()?->id ?: $req->ip()));
         RateLimiter::for('push-templates-send-test', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
+        RateLimiter::for('push-preferences', fn($req) => Limit::perMinute(20)->by($req->user()?->id ?: $req->ip()));
+        RateLimiter::for('push-preferences-write', fn($req) => Limit::perMinute(10)->by($req->user()?->id ?: $req->ip()));
 
         // Refund endpoints — refund request 5/hour per user (reduced from 5/min to prevent abuse).
         RateLimiter::for('refund-request', fn($req) => Limit::perHour(5)->by($req->user()?->id ?: $req->ip()));
         RateLimiter::for('refund-status', fn($req) => Limit::perMinute(20)->by($req->user()?->id ?: $req->ip()));
+        // PRD 291: appeal is a write (own bucket, not the 20/min read
+        // bucket); admin refund reads 20/min, writes 5/min, export 5/min.
+        RateLimiter::for('refund-appeal', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
+        RateLimiter::for('admin-refunds-read', fn($req) => Limit::perMinute(20)->by($req->user()?->id ?: $req->ip()));
+        RateLimiter::for('admin-refunds-write', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
+        RateLimiter::for('admin-refunds-export', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
 
         // Payout list endpoint — 20 requests per minute per organiser (or per IP),
         // returns 429 on the 21st request within the rolling window.
         RateLimiter::for('payouts-list', fn($req) => Limit::perMinute(20)->by($req->user()?->id ?: $req->ip()));
+        // PRD 292: settlement reads 20/min, writes (approve/reject/
+        // process/retry/fail/generate/baseline/policy) 5/min, export 5/min.
+        RateLimiter::for('admin-settlements-read', fn($req) => Limit::perMinute(20)->by($req->user()?->id ?: $req->ip()));
+        RateLimiter::for('admin-settlements-write', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
+        RateLimiter::for('admin-settlements-export', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
 
         RateLimiter::for('compliance-list', fn($req) => Limit::perMinute(20)->by($req->user()?->id ?: $req->ip()));
         RateLimiter::for('compliance-export', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
@@ -387,7 +440,9 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(100)->by($apiKey?->id ?: $request->ip());
         });
 
-        RateLimiter::for('user-preference-read', fn($req) => Limit::perMinute(20)->by($req->user()?->id ?: $req->ip()));
+        // PRD 296: each preference GET has its own 20/min bucket.
+        RateLimiter::for('accessibility-preference-read', fn($req) => Limit::perMinute(20)->by($req->user()?->id ?: $req->ip()));
+        RateLimiter::for('language-preference-read', fn($req) => Limit::perMinute(20)->by($req->user()?->id ?: $req->ip()));
         RateLimiter::for('accessibility-preference-update', fn($req) => Limit::perMinute(10)->by($req->user()?->id ?: $req->ip()));
         RateLimiter::for('language-preference-update', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
 

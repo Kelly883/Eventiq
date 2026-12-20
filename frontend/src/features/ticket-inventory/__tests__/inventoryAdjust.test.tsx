@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn() }));
 vi.mock('../../../lib/api', () => ({
   api: { get: mocks.get, patch: mocks.patch },
   showToast: vi.fn(),
+  showToastWithAction: vi.fn(),
 }));
 
 // @ts-ignore JS service module

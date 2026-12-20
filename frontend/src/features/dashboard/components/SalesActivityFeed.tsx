@@ -111,7 +111,8 @@ const ALL_COLUMNS = [
 
 export const SalesActivityFeed = ({
   currency = '₦',
-}: { currency?: string }) => {
+  autoRefreshEnabled = true,
+}: { currency?: string; autoRefreshEnabled?: boolean }) => {
   const displayCurrency = currency === 'NGN' ? '₦' : currency;
   // Each sale carries its own currency; only fall back to the feed-level
   // symbol for legacy rows without one.
@@ -219,7 +220,7 @@ export const SalesActivityFeed = ({
     return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
   }, [navigate]);
 
-  const { data, isLoading, isFetching, error, refetch, dataUpdatedAt } = useSalesActivity(filters);
+  const { data, isLoading, isFetching, error, refetch, dataUpdatedAt } = useSalesActivity(filters, autoRefreshEnabled);
   const [sseError, setSSEError] = useState<{message?: string; consecutiveFailures?: number; totalFailures?: number} | null>(null);
   const activities = useMemo(() => data ?? [], [data]);
 
@@ -337,22 +338,16 @@ export const SalesActivityFeed = ({
     setIsExporting(true);
     try {
       const activitiesToExport = sortedActivities.slice(0, 1000);
-      const datePart = filters.dateFrom && filters.dateTo
-        ? `${filters.dateFrom}_to_${filters.dateTo}`
-        : filters.dateFrom || filters.dateTo
-          ? filters.dateFrom || filters.dateTo
-          : 'all-time';
 
-      const eventPart = filters.event ? `_event-${filters.event}` : '';
-      const tierPart = filters.tier ? `_tier-${filters.tier}` : '';
-
-      const headers = ['Timestamp', 'Event', 'Tier', 'Quantity', 'Price'];
+      const headers = ['Event Name', 'Tier Name', 'Quantity', 'Unit Price', 'Total Amount', 'Sale Timestamp', 'Buyer Email'];
       const rows = activitiesToExport.map((a) => [
-        formatDistanceToNow(new Date(a.timestamp), { addSuffix: true }),
         a.eventName || '',
         a.tier || '',
         String(a.quantity),
         String(a.price),
+        String(a.totalAmount ?? a.price * a.quantity),
+        a.timestamp || '',
+        a.buyerEmail || '',
       ]);
       const csv = [headers, ...rows]
         .map((row) => row.map(csvCell).join(','))
@@ -363,7 +358,7 @@ export const SalesActivityFeed = ({
       const link = document.createElement('a');
       link.href = url;
       // Improved filename with date, event, and tier info
-      link.download = `activity-export${eventPart}${tierPart}-${datePart}.csv`;
+      link.download = `activity-export-${new Date().toISOString().replace(/[:.]/g, '-')}.csv`;
       link.style.display = 'none';
       document.body.appendChild(link);
       link.click();
@@ -377,7 +372,7 @@ export const SalesActivityFeed = ({
     } finally {
       setIsExporting(false);
     }
-  }, [sortedActivities, filters]);
+  }, [sortedActivities]);
 
   const hasActiveFilters = Boolean(filters.event || filters.tier || filters.dateFrom || filters.dateTo);
 

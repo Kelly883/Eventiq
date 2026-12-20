@@ -31,6 +31,11 @@ class UpdatePricingWindowRequest extends FormRequest
         }
         $eventId = $this->route('eventId') ?? $this->route('event_id') ?? $this->route('event');
 
+        // PRD 281: non-existent event is 404, not the 403 authorize()
+        // false would produce; existing-but-not-owned stays 403.
+        abort_unless(\App\Support\IdGuard::isBigintId($eventId)
+            && \App\Models\Event::where('id', $eventId)->exists(), 404, 'Event not found.');
+
         return \App\Support\IdGuard::isBigintId($eventId)
             && \App\Models\Event::where('id', $eventId)
                 ->whereHas('organizer', fn ($q) => $q->where('user_id', $user->id))

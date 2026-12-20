@@ -7,6 +7,8 @@ import RefundCalculationCard from '../components/RefundCalculationCard';
 import RefundPolicyInfoCard from '../components/RefundPolicyInfoCard';
 import RefundReasonSelect from '../components/RefundReasonSelect';
 import RefundMethodRadioGroup from '../components/RefundMethodRadioGroup';
+import RefundBreadcrumbs from '../components/RefundBreadcrumbs';
+import { showToast } from '../../../lib/api';
 
 // PRD 236: all fetching/form/submission state lives in useRefundRequest;
 // this page only renders state and navigates on success.
@@ -23,6 +25,9 @@ const UserRefundRequestPage = () => {
     const result = await submit();
     if (!result) return;
     const id = result.refundRequestId;
+    // PRD 264: success toast carrying the reference number.
+    showToast('Refund request submitted',
+      `Reference ${result.referenceNumber || id || 'pending'} — track it on the status page.`, 'success');
     navigate(
       `/my-tickets/${ticketId}/refund-status${id ? `?refundRequestId=${encodeURIComponent(id)}` : ''}`,
       { state: { refundRequestId: id } },
@@ -31,6 +36,9 @@ const UserRefundRequestPage = () => {
 
   if (loading || prefetch.state === 'loading') return <LoadingSpinner message="Loading ticket information..." />;
 
+  const breadcrumbs = (
+    <RefundBreadcrumbs ticketId={ticketId} eventName={prefetch.info?.eventTitle} current="Refund Request" />
+  );
   const backLink = (
     <Link to={ticketId ? `/my-tickets/${ticketId}` : '/my-tickets'} className="text-sm font-medium text-indigo-600 hover:text-indigo-800">
       ← Back to {ticketId ? 'ticket' : 'My Tickets'}
@@ -54,6 +62,7 @@ const UserRefundRequestPage = () => {
           : prefetch.message || 'This ticket is not eligible for a refund.';
     return (
       <div className="mx-auto max-w-2xl p-6">
+        {breadcrumbs}
         {backLink}
         <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-5" role="alert">
           <h1 className="text-lg font-bold text-slate-900">{heading}</h1>
@@ -79,6 +88,7 @@ const UserRefundRequestPage = () => {
   return (
     <div className="mx-auto max-w-2xl p-6">
       <div className="mb-6 border-b border-slate-200 pb-4">
+        {breadcrumbs}
         {backLink}
         <h1 className="mt-2 text-2xl font-bold text-slate-900">Request a Refund</h1>
         <p className="text-sm text-slate-500">

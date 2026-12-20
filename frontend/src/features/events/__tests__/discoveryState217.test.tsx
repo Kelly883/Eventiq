@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 vi.mock('../../../lib/api', () => ({
   api: { get: vi.fn(), post: vi.fn() },
   showToast: vi.fn(),
+  showToastWithAction: vi.fn(),
 }));
 vi.mock('../../../features/auth/context/AuthContext', () => ({
   useAuthContext: () => ({ user: null }),

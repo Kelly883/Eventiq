@@ -70,6 +70,8 @@ class AnalyticsController extends Controller
     {
         $event = $this->authorizeEventAccess($request, $eventId);
         $range = $this->analytics->parseRange($request, $this->organizerTimezone($request));
+        $this->logAccess($request, 'summary', (int) $event->id,
+            ['start_date' => $range['start_date'], 'end_date' => $range['end_date'], 'interval' => $range['interval']]);
         $aggregate = $this->analytics->aggregate([(int) $event->id], $range);
 
         return response()->json(['data' => $this->summaryPayload($event, $range, $aggregate, withTrends: true)]);
@@ -85,6 +87,8 @@ class AnalyticsController extends Controller
         $range = $this->analytics->parseRange($request, $this->organizerTimezone($request));
         $aggregate = $this->analytics->aggregate([(int) $event->id], $range);
 
+        $this->logAccess($request, 'detailed', (int) $event->id,
+            ['start_date' => $range['start_date'], 'end_date' => $range['end_date'], 'interval' => $range['interval']]);
         $data = $this->summaryPayload($event, $range, $aggregate, withTrends: true);
         $data['breakdowns'] = $this->analytics->breakdowns((int) $event->id, $range);
 
@@ -174,6 +178,8 @@ class AnalyticsController extends Controller
             throw ValidationException::withMessages(['endDate' => 'Hourly sales velocity is limited to a 31-day range.']);
         }
 
+        $this->logAccess($request, 'sales-velocity', (int) $event->id,
+            ['start_date' => $range['start_date'], 'end_date' => $range['end_date'], 'interval' => $interval]);
         $aggregate = $this->analytics->aggregate([(int) $event->id], $range, $interval);
         $rows = collect($this->analytics->timelineFor($aggregate, (int) $event->id))
             ->map(fn ($row) => [
@@ -221,6 +227,38 @@ class AnalyticsController extends Controller
         ]);
     }
 
+
+    /** PRD 282: audit every analytics access (who, event, filters). */
+    private function logAccess(Request $request, string $view, ?int $eventId, array $filters = []): void
+    {
+        app(AuditLogService::class)->log('analytics.viewed', 'event', $eventId, array_merge(
+            ['view' => $view], $filters), $request->user()?->id);
+    }
+
+    /**
+     * GET /api/organizer/analytics/events-list (PRD 282)
+     * The organizer's own events (id/title/status only), bounded.
+     */
+    public function getEventsList(Request $request)
+    {
+        $user = $request->user();
+        if (!$user) {
+            abort(401, 'Unauthenticated');
+        }
+        $query = Event::query();
+        if (!$user->hasRole('admin')) {
+            $organizer = $user->organizer ?? Organizer::where('user_id', $user->id)->first();
+            $organizer ? $query->where('organizer_id', $organizer->id) : $query->whereRaw('1 = 0');
+        }
+        $events = $query->orderByDesc('created_at')->orderByDesc('id')
+            ->limit(100)->get(['id', 'title', 'status']);
+        $this->logAccess($request, 'events-list', null, ['count' => $events->count()]);
+
+        return response()->json(['data' => $events->map(fn ($e) => [
+            'id' => (int) $e->id, 'title' => $e->title, 'status' => $e->status,
+        ])->values()]);
+    }
+
     /**
      * GET /api/organizer/analytics/comparison
      * ?event_ids=1,2 (optional; default the organizer's 20 most recent
@@ -252,6 +290,9 @@ class AnalyticsController extends Controller
             ->limit(SalesAnalyticsService::MAX_COMPARISON_EVENTS)
             ->get(['id', 'title']);
 
+        $this->logAccess($request, 'comparison', null,
+            ['start_date' => $range['start_date'], 'end_date' => $range['end_date'],
+             'event_ids' => $events->pluck('id')->map(fn ($id) => (int) $id)->all()]);
         $aggregate = $this->analytics->aggregate(
             $events->pluck('id')->map(fn ($id) => (int) $id)->all() ?: [0],
             $range
@@ -297,9 +338,9 @@ class AnalyticsController extends Controller
     }
 
     /**
-     * GET /api/organizer/events/{event}/analytics/export
-     * CSV of timeline + tier rows. Ownership-checked, audit-logged,
-     * range-bounded, formula-injection escaped.
+     * GET /api/organizer/events/{event}/analytics/export?format=csv|json
+     * Timeline + tier rows as CSV (default) or JSON. Ownership-checked,
+     * audit-logged, range-bounded, formula-injection escaped (CSV).
      */
     public function export(Request $request, $eventId)
     {
@@ -319,6 +360,40 @@ class AnalyticsController extends Controller
                 $row['tickets_sold'], $row['tickets_refunded'], $row['net_tickets']];
         }
 
+        $format = strtolower((string) $request->query('format', 'csv'));
+        if (! in_array($format, ['csv', 'json'], true)) {
+            throw ValidationException::withMessages([
+                'format' => 'Format must be csv or json.',
+            ]);
+        }
+
+        if ($format === 'json') {
+            app(AuditLogService::class)->log('data_export_requested', 'event', $event->id, [
+                'export' => 'event_analytics',
+                'format' => 'json',
+                'start_date' => $range['start_date'],
+                'end_date' => $range['end_date'],
+                'timezone' => $range['timezone'],
+                'interval' => $range['interval'],
+            ], $request->user()?->id);
+
+            $filename = "analytics-event-{$event->id}-{$range['start_date']}-{$range['end_date']}.json";
+            $header = array_shift($rows);
+            $records = array_map(
+                fn ($row) => array_combine($header, $row),
+                $rows
+            );
+
+            return response(json_encode([
+                'event_id' => (int) $event->id,
+                'range' => $range,
+                'rows' => $records,
+            ]), 200, [
+                'Content-Type' => 'application/json',
+                'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+            ]);
+        }
+
         $handle = fopen('php://temp', 'r+');
         foreach ($rows as $row) {
             fputcsv($handle, array_map(fn ($cell) => $this->escapeCsvCell($cell), $row));
@@ -329,6 +404,7 @@ class AnalyticsController extends Controller
 
         app(AuditLogService::class)->log('data_export_requested', 'event', $event->id, [
             'export' => 'event_analytics',
+            'format' => 'csv',
             'start_date' => $range['start_date'],
             'end_date' => $range['end_date'],
             'timezone' => $range['timezone'],

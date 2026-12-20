@@ -34,6 +34,14 @@ class PushNotificationController extends Controller
     {
         $preferences = DeliveryPreferences::firstOrCreateForUser($request->user()->id);
 
+        $unknown = array_diff(array_keys($request->all()), [
+            'push_notifications_enabled', 'push_order_confirmation', 'push_event_reminder',
+            'push_checkin_alert', 'push_promotional_offers',
+        ]);
+        if ($unknown !== []) {
+            throw \Illuminate\Validation\ValidationException::withMessages(
+                collect($unknown)->mapWithKeys(fn ($k) => [$k => 'Unknown preference field.'])->all());
+        }
         $validated = $request->validate([
             'push_notifications_enabled' => ['boolean'],
             'push_order_confirmation' => ['boolean'],
@@ -75,7 +83,10 @@ class PushNotificationController extends Controller
     {
         $validated = $request->validate([
             'template_id' => ['required', 'string', 'exists:push_notification_templates,id'],
-            'variables' => ['required', 'array'],
+            'variables' => ['required', 'array', 'max:50'],
+            'variables.*' => ['nullable', function ($attr, $value, $fail) {
+                if (!is_scalar($value) || strlen((string) $value) > 500) { $fail('Variable values must be scalars up to 500 characters.'); }
+            }],
         ]);
 
         $template = PushNotificationTemplate::findOrFail($validated['template_id']);
@@ -111,7 +122,6 @@ class PushNotificationController extends Controller
 
             return response()->json([
                 'message' => 'Failed to send test notification',
-                'error' => $e->getMessage(),
                 'rendered' => $rendered,
             ], 422);
         }

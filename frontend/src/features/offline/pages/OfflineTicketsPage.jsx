@@ -42,7 +42,7 @@ const OfflineTicketsPage = () => {
           {isStale && lastSyncedAt ? ' It is over 24 hours old — sync again while online to refresh it.' : ''}
         </p>
         {online && (
-          <Link to="/settings/offline-sync" className="mt-2 inline-flex min-h-[44px] items-center rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700">
+          <Link to="/settings/offline-sync?sync=1" className="mt-2 inline-flex min-h-[44px] items-center rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700">
             Refresh
           </Link>
         )}

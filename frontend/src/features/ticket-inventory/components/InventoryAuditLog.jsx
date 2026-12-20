@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { showToast } from '../../../lib/api';
 import { inventoryService, inventoryErrorMessage } from '../services/inventoryService';
 
 const TYPES = ['', 'manual_increase', 'manual_decrease', 'reallocation', 'system_correction'];
@@ -18,9 +19,11 @@ const InventoryAuditLog = ({ eventId, tiers = [], filters: filtersProp, onFilter
   const [page, setPage] = useState(pageProp ?? 1);
   const [filters, setFilters] = useState(filtersProp ?? { tierFilter: '', adjustmentType: '' });
 
+  const adjustmentsRef = useRef([]);
+  const lastGoodRef = useRef({ filters: filtersProp ?? { tierFilter: '', adjustmentType: '' }, page: 1 });
   const load = useCallback(async () => {
     void refreshKey; // reload trigger from parent after an adjustment
-    setLoading(true); setError(null);
+    setLoading(true);
     try {
       const params = { page, limit: LIMIT };
       if (filters.tierFilter) params.tierFilter = filters.tierFilter;
@@ -28,9 +31,22 @@ const InventoryAuditLog = ({ eventId, tiers = [], filters: filtersProp, onFilter
       if (filters.organizerFilter) params.organizerFilter = filters.organizerFilter;
       const data = await inventoryService.getAuditLogs(eventId, params);
       setAdjustments(data.adjustments ?? []);
+      adjustmentsRef.current = data.adjustments ?? [];
       setTotal(data.total ?? 0);
+      setError(null);
+      lastGoodRef.current = { filters, page };
     } catch (err) {
-      setError(inventoryErrorMessage(err, 'Could not load the audit log.'));
+      // PRD 300: pagination/filter failure keeps loaded entries and
+      // reverts to the last filter/page that loaded.
+      const message = inventoryErrorMessage(err, 'Could not load the audit log. Please try again.');
+      setError(message);
+      if (adjustmentsRef.current.length > 0) {
+        showToast('Could not load audit entries', message, 'error');
+        if (JSON.stringify(filters) !== JSON.stringify(lastGoodRef.current.filters)) {
+          setFilters(lastGoodRef.current.filters);
+        }
+        if (page !== lastGoodRef.current.page) setPage(lastGoodRef.current.page);
+      }
     } finally { setLoading(false); }
   }, [eventId, page, filters, refreshKey]);
 
@@ -64,11 +80,16 @@ const InventoryAuditLog = ({ eventId, tiers = [], filters: filtersProp, onFilter
           </select>
         </div>
       </div>
-      {loading ? (
+      {error && adjustments.length > 0 && (
+        <div role="alert" className="p-4 pb-0 text-sm text-red-700">
+          {error} <button type="button" onClick={load} className="font-semibold underline">Retry</button>
+        </div>
+      )}
+      {loading && adjustments.length === 0 ? (
         <div role="status" aria-busy="true" className="space-y-3 p-4">
           {[0, 1, 2].map((i) => <div key={i} data-testid="audit-skeleton" className="h-8 animate-pulse rounded bg-slate-100 motion-reduce:animate-none" />)}
         </div>
-      ) : error ? (
+      ) : error && adjustments.length === 0 ? (
         <div role="alert" className="p-4 text-sm text-red-700">
           {error} <button type="button" onClick={load} className="font-semibold underline">Retry</button>
         </div>

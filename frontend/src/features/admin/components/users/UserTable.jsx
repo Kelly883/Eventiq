@@ -14,11 +14,12 @@ export const UserTable = ({ loading, users, onRowClick }) => {
           <th scope="col" className="py-2 px-2">Status</th>
           <th scope="col" className="py-2 px-2">Registered</th>
           <th scope="col" className="py-2 px-2">Last login</th>
+          <th scope="col" className="py-2 px-2"><span className="sr-only">Actions</span></th>
         </tr>
       </thead>
       <tbody>
         {(users || []).length === 0 ? (
-          <tr><td colSpan={6} className="py-6 px-2 text-gray-500">No users found</td></tr>
+          <tr><td colSpan={7} className="py-6 px-2 text-gray-500">No users found</td></tr>
         ) : (
           users.map((u) => (
             <tr key={u.id} className="border-b hover:bg-gray-50 cursor-pointer" onClick={() => onRowClick?.(u)}>
@@ -28,6 +29,7 @@ export const UserTable = ({ loading, users, onRowClick }) => {
               <td className="py-2 px-2"><StatusBadge status={u.status} /></td>
               <td className="py-2 px-2 text-gray-600">{u.registeredAt ? new Date(u.registeredAt).toLocaleDateString() : '—'}</td>
               <td className="py-2 px-2 text-gray-600">{u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : '—'}</td>
+            <td className="py-2 px-2"><button type="button" className="min-h-[44px] underline" onClick={(e) => { e.stopPropagation(); onRowClick?.(u); }}>View Profile</button></td>
             </tr>
           ))
         )}

@@ -68,6 +68,13 @@ class UserManagementController extends Controller
         }
 
         $validated = $validator->validated();
+        // PRD 271: role must be a real role (canonical: superadmin/
+        // admin/organizer/attendee/venue_staff + any custom role);
+        // an unknown filter is a 400, not a silently-empty list.
+        if (! empty($validated['role'])
+            && ! Role::whereRaw('LOWER(name) = ?', [strtolower($validated['role'])])->exists()) {
+            return response()->json(['message' => 'Invalid parameters', 'errors' => ['role' => ['Unknown role']]], 400);
+        }
         $page = (int) ($validated['page'] ?? 1);
         $limit = (int) ($validated['limit'] ?? 20);
         $roleFilter = $validated['role'] ?? null;

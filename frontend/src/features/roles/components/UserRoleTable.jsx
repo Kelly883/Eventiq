@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { showToast } from '../../../lib/api';
+import { useNavigate } from 'react-router-dom';
+import { showToast, showToastWithAction } from '../../../lib/api';
+import { friendlyErrorMessage, errorStatus } from '../../../lib/friendlyError';
 import { roleService } from '../services/roleService';
 
 const ROLE_BADGE = {
@@ -10,10 +12,7 @@ const ROLE_BADGE = {
   support: 'bg-orange-100 text-orange-800',
 };
 
-const errText = (e, fallback) =>
-  e?.response?.data?.errors
-    ? Object.values(e.response.data.errors).flat()[0]
-    : e?.response?.data?.message || e?.message || fallback;
+const errText = (e, fallback) => friendlyErrorMessage(e, fallback);
 
 /**
  * Step 191 admin user table: real users from GET /admin/users/list
@@ -25,6 +24,7 @@ const errText = (e, fallback) =>
  * grants only — role-derived permissions are managed on the role.
  */
 const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }) => {
+  const navigate = useNavigate();
   const [users, setUsers] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -46,6 +46,10 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
   const [auditTotal, setAuditTotal] = useState(0);
   const [auditLoadingMore, setAuditLoadingMore] = useState(false);
   const loadSeqRef = useRef(0);
+  const usersRef = useRef([]);
+  const lastGoodRef = useRef({ roleFilter: '', page: 1 });
+  const [bulkError, setBulkError] = useState('');
+  const [toggleError, setToggleError] = useState('');
 
   const load = useCallback(async () => {
     // Stale-response guard: a slow earlier search/filter response must
@@ -60,12 +64,23 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
       });
       if (seq !== loadSeqRef.current) return;
       setUsers(data.users);
+      usersRef.current = data.users;
       setTotal(data.total);
       setError(null);
+      lastGoodRef.current = { roleFilter, page };
     } catch (e) {
       if (seq !== loadSeqRef.current) return;
-      setUsers([]);
-      setError(errText(e, 'Failed to load users.'));
+      // PRD 298: a pagination/filter failure keeps already-loaded users
+      // on screen (brief notification + banner) and reverts the
+      // filter/page to the last combination that loaded. Only a
+      // first-load failure (nothing to keep) replaces the table.
+      const message = errText(e, 'Failed to load users. Please try again.');
+      setError(message);
+      if (usersRef.current.length > 0) {
+        showToast('Could not load users', message, 'error');
+        if (roleFilter !== lastGoodRef.current.roleFilter) setRoleFilter(lastGoodRef.current.roleFilter);
+        if (page !== lastGoodRef.current.page) setPage(lastGoodRef.current.page);
+      }
     } finally {
       if (seq === loadSeqRef.current) setLoading(false);
     }
@@ -97,6 +112,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
 
   const runBulkAssign = async () => {
     setBusy(true);
+    setBulkError('');
     try {
       const result = await roleService.assignRole({
         userIds: [...selected], roleId: Number(bulkRoleId), reason: bulkReason.trim(),
@@ -114,7 +130,18 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
       setBulkReason('');
       await load();
     } catch (e) {
-      showToast('Assignment failed', errText(e, 'Could not assign role.'), 'error');
+      if (errorStatus(e) === 403) {
+        setConfirmBulk(false);
+        navigate('/settings/permissions', {
+          replace: true,
+          state: { message: 'Access Denied. Your admin access has been revoked', messageType: 'error' },
+        });
+        return;
+      }
+      // Modal stays open with the error; Confirm assignment is Retry.
+      const message = errText(e, 'Could not assign role. Please try again.');
+      setBulkError(message);
+      showToast('Assignment failed', message, 'error');
     } finally {
       setBusy(false);
     }
@@ -124,6 +151,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
     if (!pendingToggle) return;
     const { user, permission, action } = pendingToggle;
     setBusy(true);
+    setToggleError('');
     try {
       await roleService.updateUserPermissions({
         userId: user.id,
@@ -140,7 +168,13 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
       setToggleReason('');
       await load();
     } catch (e) {
-      showToast('Permission change failed', errText(e, 'Could not update permission.'), 'error');
+      const raw = e?.response?.data?.message ?? '';
+      const message = permission.riskLevel === 'high' && /confirm/i.test(raw)
+        ? 'This is a high-risk permission — confirm to proceed'
+        : errText(e, 'Could not update permission. Please try again.');
+      setToggleError(message);
+      showToastWithAction('Permission change failed', message, 'error', 'Retry',
+        () => { void runToggle(); });
     } finally {
       setBusy(false);
     }
@@ -153,8 +187,10 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
       setAuditTotal(data.total);
       setAuditError(null);
     } catch (e) {
-      setAuditError(errText(e, 'Failed to load audit log.'));
+      // Non-blocking: main page stays usable, section shows retry.
+      setAuditError(`Failed to load audit log. ${errText(e, 'Please try again.')}`);
       setAuditLogs(null);
+      showToast('Failed to load audit log', 'The rest of this page is unaffected.', 'error');
     }
   };
 
@@ -175,6 +211,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
       setAuditTotal(data.total);
     } catch (e) {
       setAuditError(errText(e, 'Failed to load more audit entries.'));
+      showToast('Could not load more audit entries', 'Already-loaded entries are still shown.', 'error');
     } finally {
       setAuditLoadingMore(false);
     }
@@ -207,7 +244,15 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
         </select>
       </div>
 
-      {error ? (
+      {error && users.length > 0 && (
+        <div role="alert" className="mt-4 text-sm text-red-700">
+          {error}{' '}
+          <button type="button" className="font-semibold underline" onClick={() => void load()}>
+            Retry
+          </button>
+        </div>
+      )}
+      {error && users.length === 0 ? (
         <div role="alert" className="mt-4 text-sm text-red-700">
           {error}{' '}
           <button type="button" className="font-semibold underline" onClick={() => void load()}>
@@ -348,7 +393,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
           </label>
           <button type="button" disabled={!bulkRoleId || busy}
             className="px-3 py-2 rounded bg-gray-900 text-white text-sm disabled:opacity-50"
-            onClick={() => setConfirmBulk(true)}>
+            onClick={() => { setBulkError(''); setConfirmBulk(true); }}>
             Apply to {selected.size} user{selected.size === 1 ? '' : 's'}
           </button>
         </div>
@@ -362,11 +407,12 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
             {selected.size === 1 ? '' : 's'}? Their current role is replaced and their
             sessions are invalidated. Privileged grants/demotions need second-admin approval.
           </p>
+          {bulkError && <p role="alert" className="mt-2 font-medium text-red-700">{bulkError}</p>}
           <div className="mt-3 flex gap-2">
             <button type="button" disabled={busy}
               className="px-3 py-1.5 rounded bg-gray-900 text-white text-sm disabled:opacity-50"
               onClick={() => void runBulkAssign()}>
-              Confirm assignment
+              {bulkError ? 'Retry assignment' : 'Confirm assignment'}
             </button>
             <button type="button" disabled={busy}
               className="px-3 py-1.5 rounded bg-white border text-sm"
@@ -384,7 +430,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
             {pendingToggle.action === 'grant' ? 'to' : 'from'}{' '}
             {pendingToggle.user.email}?
             {pendingToggle.permission.riskLevel === 'high'
-              && ' This is a high-risk permission — a reason is required and only a superadmin can grant it.'}
+              && ' This is a high-risk permission — confirm to proceed. A reason is required and only a superadmin can grant it.'}
             {' '}Their sessions will be invalidated.
           </p>
           <label className="mt-2 block text-sm text-gray-700">
@@ -392,6 +438,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
             <input className="mt-1 block w-full border rounded px-3 py-2 text-sm bg-white"
               value={toggleReason} onChange={(e) => setToggleReason(e.target.value)} />
           </label>
+          {toggleError && <p role="alert" className="mt-2 font-medium text-red-700">{toggleError}</p>}
           <div className="mt-3 flex gap-2">
             <button type="button"
               disabled={busy || (pendingToggle.permission.riskLevel === 'high' && !toggleReason.trim())}

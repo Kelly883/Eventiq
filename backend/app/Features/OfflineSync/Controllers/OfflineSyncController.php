@@ -63,13 +63,15 @@ class OfflineSyncController
             return $error;
         }
 
+        // PRD 295: only the operation the engine can apply, bounded
+        // ids/payload — junk ops must not accumulate in the inbox.
         $data = $request->validate([
-            'client_id' => ['nullable', 'string'],
-            'op_type' => ['required', 'string'],
-            'entity_id' => ['required', 'string'],
-            'client_mutation_id' => ['required', 'string'],
-            'payload' => ['required', 'array'],
-            'client_context' => ['nullable', 'array'],
+            'client_id' => ['nullable', 'string', 'max:128'],
+            'op_type' => ['required', 'string', 'in:check_in'],
+            'entity_id' => ['required', 'string', 'uuid'],
+            'client_mutation_id' => ['required', 'string', 'max:128'],
+            'payload' => ['required', 'array', 'max:50'],
+            'client_context' => ['nullable', 'array', 'max:50'],
         ]);
 
         if (isset($data['client_id']) && strtolower($data['client_id']) !== $deviceToken) {
@@ -107,6 +109,7 @@ class OfflineSyncController
             return $error;
         }
 
+        $request->validate(['limit' => ['nullable', 'integer', 'min:1', 'max:200']]);
         $limit = (int) $request->query('limit', 50);
         $engine = new OfflineSyncEngine();
         // Only apply operations queued by the caller's own device,

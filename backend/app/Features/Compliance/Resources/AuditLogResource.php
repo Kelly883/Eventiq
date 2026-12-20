@@ -47,7 +47,7 @@ class AuditLogResource extends JsonResource
                 : null,
             'source' => $resource->source,
             'ipAddress' => AuditSanitizer::maskIp($resource->ip_address),
-            'userAgent' => $resource->user_agent,
+            'userAgent' => $resource->user_agent !== null ? mb_substr($resource->user_agent, 0, 255) : null, // PRD 294 truncation
             'geolocation' => AuditSanitizer::sanitizeJsonField($resource->geolocation),
             'requestData' => $this->detail
                 ? AuditSanitizer::sanitizeJsonField($resource->request_data)

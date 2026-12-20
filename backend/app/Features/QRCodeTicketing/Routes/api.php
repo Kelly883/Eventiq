@@ -10,7 +10,7 @@ use App\Features\QRCodeTicketing\Controllers\UserQRGenerationController;
 
 // QR generation routes (organizer)
 Route::middleware('bearer')->prefix('organizer')->group(function () {
-    Route::post('/events/{event}/tickets/{ticket}/qr', [QRGenerationController::class, 'generate']);
+    Route::post('/events/{event}/tickets/{ticket}/qr', [QRGenerationController::class, 'generate'])->middleware('throttle:qr-generate');
 });
 
 // QR verification and check-in routes (venue staff)

@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn() }));
 vi.mock('../../../lib/api', () => ({
   api: { get: mocks.get, patch: mocks.patch },
   showToast: vi.fn(),
+  showToastWithAction: vi.fn(),
 }));
 
 // @ts-ignore JSX components
@@ -108,10 +109,10 @@ describe('step 189 inventory components', () => {
     const input = screen.getByLabelText(/new allocated quantity/i);
     fireEvent.change(input, { target: { value: '-5' } });
     fireEvent.click(screen.getByRole('button', { name: /save adjustment/i }));
-    expect(screen.getByText(/whole number of 0 or more/)).toBeInTheDocument();
+    expect(screen.getByText(/Quantity cannot be negative/)).toBeInTheDocument();
     fireEvent.change(input, { target: { value: '999' } });
     fireEvent.click(screen.getByRole('button', { name: /save adjustment/i }));
-    expect(screen.getByText(/exceed event capacity \(120\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Quantity exceeds event capacity by 879 tickets/)).toBeInTheDocument();
     expect(onSubmit).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: '25' } });
     fireEvent.click(screen.getByRole('button', { name: 'Increase quantity' }));

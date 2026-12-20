@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Organizer;
 
+use App\Features\EmailNotifications\Services\HtmlSanitizer;
 use App\Features\Ticketing\Services\TicketTierService;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreEventRequest;
@@ -329,9 +330,9 @@ class EventController extends Controller
                     $effectiveStart = $validated['start_datetime'] ?? $lockedEvent->start_datetime;
                     $effectiveEnd = $validated['end_datetime'] ?? $lockedEvent->end_datetime;
                     if ($effectiveStart && $effectiveEnd
-                        && \Carbon\Carbon::parse($effectiveEnd)->lt(\Carbon\Carbon::parse($effectiveStart))) {
+                        && \Carbon\Carbon::parse($effectiveEnd)->lte(\Carbon\Carbon::parse($effectiveStart))) {
                         throw ValidationException::withMessages([
-                            'end_datetime' => ['End date must be after or equal to start date.'],
+                            'end_datetime' => ['End date must be after start date.'],
                         ]);
                     }
                     if (array_key_exists('capacity', $validated)) {
@@ -836,7 +837,11 @@ AuditLogger::forEvent(
             $map['title'] = $validated['title'];
         }
         if (array_key_exists('description', $validated)) {
-            $map['description'] = $validated['description'];
+            // PRD 272: sanitize rich-text server-side before storing
+            // (allowlist; strips script/handlers/javascript: URLs).
+            $map['description'] = $validated['description'] === null
+                ? null
+                : HtmlSanitizer::clean($validated['description']);
         }
         if (isset($validated['category'])) {
             $map['category'] = $validated['category'];

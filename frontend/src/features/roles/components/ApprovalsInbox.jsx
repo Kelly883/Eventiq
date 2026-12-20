@@ -3,9 +3,9 @@ import { roleService } from '../services/roleService';
 import { ConfirmDialog } from '../../admin/components/common/ConfirmDialog';
 import { PaginationControls } from '../../admin/components/common/PaginationControls';
 import { showToast } from '../../../lib/api';
+import { friendlyErrorMessage } from '../../../lib/friendlyError';
 
-const errText = (e, fallback) =>
-  e?.response?.data?.message || e?.message || fallback;
+const errText = (e, fallback) => friendlyErrorMessage(e, fallback);
 
 const personLabel = (person) =>
   person ? person.name || person.email || person.id || 'Unknown' : 'Unknown';

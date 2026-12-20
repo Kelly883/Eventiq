@@ -38,6 +38,10 @@ export type AuditLogAction =
   | 'admin_account_created'
   | 'user_permission_changed'
   | 'data_export_requested'
+  | 'analytics.viewed'
+  | 'payout_list_viewed'
+  | 'accessibility_preferences_updated'
+  | 'language_preferences_updated'
   | 'check_in'
   | 'pricing_window.created'
   | 'pricing_window.updated'
@@ -157,6 +161,10 @@ export const AUDIT_LOG_ACTIONS: readonly AuditLogAction[] = [
   'admin_account_created',
   'user_permission_changed',
   'data_export_requested',
+  'analytics.viewed',
+  'payout_list_viewed',
+  'accessibility_preferences_updated',
+  'language_preferences_updated',
   'check_in',
   'pricing_window.created',
   'pricing_window.updated',

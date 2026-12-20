@@ -26,6 +26,8 @@ function renderAt(path: string) {
         <Route path="/forgot-password" element={<PublicRoute><div>Forgot page</div></PublicRoute>} />
         <Route path="/reset-password" element={<PublicRoute><ResetProbe /></PublicRoute>} />
         <Route path="/dashboard" element={<ProtectedRoute><div>Dashboard page</div></ProtectedRoute>} />
+        <Route path="/my-tickets" element={<ProtectedRoute><div>My Tickets page</div></ProtectedRoute>} />
+        <Route path="/my-tickets/:ticketId" element={<ProtectedRoute><div>Ticket detail page</div></ProtectedRoute>} />
         <Route path="/settings/accessibility" element={<ProtectedRoute><div>Accessibility page</div></ProtectedRoute>} />
       </Routes>
     </MemoryRouter>,
@@ -90,6 +92,35 @@ describe('auth routing guards (step 110)', () => {
     renderAt('/register');
     expect(screen.getByText('Dashboard page')).toBeTruthy();
     expect(screen.queryByText('Register page')).toBeNull();
+  });
+
+  it('260: logged-out /my-tickets and ticket deep link redirect to login', () => {
+    const first = renderAt('/my-tickets');
+    expect(screen.getByText('Login page')).toBeTruthy();
+    expect(screen.queryByText('My Tickets page')).toBeNull();
+    first.unmount();
+    renderAt('/my-tickets/42');
+    expect(screen.getByText('Login page')).toBeTruthy();
+    expect(screen.queryByText('Ticket detail page')).toBeNull();
+  });
+
+  it('260: after login, return target wins over dashboard (my-tickets + ticket)', () => {
+    mocks.auth = { user: { id: 'u1', roles: [{ name: 'attendee' }] }, loading: false, checkAdminAccess: () => false };
+    const tree = (from: string) => (
+      <MemoryRouter initialEntries={[{ pathname: '/login', state: { from } }]}>
+        <Routes>
+          <Route path="/login" element={<PublicRoute><div>Login page</div></PublicRoute>} />
+          <Route path="/dashboard" element={<div>Dashboard page</div>} />
+          <Route path="/my-tickets" element={<div>My Tickets page</div>} />
+          <Route path="/my-tickets/:ticketId" element={<div>Ticket detail page</div>} />
+        </Routes>
+      </MemoryRouter>
+    );
+    const first = render(tree('/my-tickets'));
+    expect(screen.getByText('My Tickets page')).toBeTruthy();
+    first.unmount();
+    render(tree('/my-tickets/42'));
+    expect(screen.getByText('Ticket detail page')).toBeTruthy();
   });
 
   it('logged-in user can reach /dashboard', () => {

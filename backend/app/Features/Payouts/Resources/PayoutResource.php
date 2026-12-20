@@ -7,6 +7,28 @@ use Illuminate\Http\Resources\Json\JsonResource;
 
 class PayoutResource extends JsonResource
 {
+    /** PRD 292: never return a full bank account number / tax id.
+     * Legacy payout_method_details JSON is masked on read. */
+    private static function sanitizeMethodDetails($details): ?array
+    {
+        if (! is_array($details)) {
+            return null;
+        }
+        $out = [];
+        foreach ($details as $key => $value) {
+            $k = strtolower((string) $key);
+            if (preg_match('/account_?number|iban|tax_?id|ssn|routing/', $k)) {
+                $digits = preg_replace('/\D/', '', (string) $value);
+                $out[$key] = $digits !== '' ? '****'.substr($digits, -4) : null;
+            } elseif (is_scalar($value) || $value === null) {
+                $out[$key] = $value;
+            }
+            // Nested structures are dropped, not echoed.
+        }
+
+        return $out;
+    }
+
     public function toArray($request)
     {
         $status = $this->status instanceof PayoutStatus ? $this->status->value : $this->status;
@@ -32,7 +54,7 @@ class PayoutResource extends JsonResource
             'payoutAmountFormatted' => $this->calculateNetAmount(),
             'currency' => $this->currency,
             'payoutMethod' => $this->payout_method,
-            'payoutMethodDetails' => $this->payout_method_details,
+            'payoutMethodDetails' => self::sanitizeMethodDetails($this->payout_method_details),
             'paymentGatewayPayoutId' => $this->payment_gateway_payout_id,
             'status' => $status,
             'statusLabel' => $this->getStatusLabel(),

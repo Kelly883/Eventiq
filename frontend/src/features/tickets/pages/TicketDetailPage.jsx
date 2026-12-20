@@ -140,6 +140,17 @@ const TicketDetailPage = () => {
 
   return (
     <div className="py-6 px-4 bg-white rounded-xl border border-slate-200">
+      <nav aria-label="Ticket" className="mb-4 flex flex-wrap items-center gap-4 text-sm font-medium">
+        <Link to="/my-tickets" className="text-indigo-600 hover:text-indigo-800">
+          ← Back to My Tickets
+        </Link>
+        <Link to="/events" className="text-slate-600 hover:text-slate-900">
+          Browse Events
+        </Link>
+        <Link to="/cart" className="text-slate-600 hover:text-slate-900">
+          View Cart
+        </Link>
+      </nav>
       <div className="mb-6 space-y-1">
         {ticket.attendeeName && <p className="text-sm text-slate-500">Attendee: {ticket.attendeeName}</p>}
         {ticket.attendeeEmail && <p className="text-sm text-slate-500">Email: {ticket.attendeeEmail}</p>}

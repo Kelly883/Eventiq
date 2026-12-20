@@ -397,6 +397,7 @@ class AdminSettlementController extends Controller
     public function reject(Request $request, Payout $payout)
     {
         $this->requireAdmin($request);
+        $request->validate(['notes' => ['nullable', 'string', 'max:1000']]);
         // Rejection of an unpaid settlement is cancellation.
         try {
             $payout->markAsCancelled($request->input('notes', 'Rejected by admin'));
@@ -444,6 +445,7 @@ class AdminSettlementController extends Controller
             }
             throw ValidationException::withMessages(['payout' => [$e->getMessage()]]);
         }
+        $this->audit('payout.process_triggered', $payout, $request);
         $payout->load(['calculation', 'organizer', 'settlementPolicy']);
         return new PayoutResource($payout);
     }
@@ -456,6 +458,9 @@ class AdminSettlementController extends Controller
                 'payout' => ['Payout is not retryable (status, retry limit, or backoff).'],
             ]);
         }
+        $this->audit('payout.retry_requested', $payout, $request, [
+            'retry_count' => $payout->retry_count,
+        ]);
         ProcessOrganizerPayoutJob::dispatch($payout->id, $request->user()?->id);
         return response()->json(['message' => 'Retry dispatched.', 'data' => new PayoutResource($payout)]);
     }
@@ -463,8 +468,13 @@ class AdminSettlementController extends Controller
     public function failPayout(Request $request, Payout $payout)
     {
         $this->requireAdmin($request);
+        $request->validate(['notes' => ['nullable', 'string', 'max:1000']]);
         try {
             $payout->markAsFailed($request->input('notes', 'Marked failed by admin'));
+            $this->audit('payout.failed', $payout->fresh(), $request, [
+                'notes' => $request->input('notes'),
+                'retry_count' => $payout->retry_count,
+            ]);
         } catch (\RuntimeException $e) {
             throw ValidationException::withMessages(['payout' => [$e->getMessage()]]);
         }

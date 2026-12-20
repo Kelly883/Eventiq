@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, Link } from 'react-router-dom';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { api, showToast } from '../../../lib/api';
+import { friendlyErrorMessage } from '../../../lib/friendlyError';
 import { getUserRoles } from '../../../lib/authRoles';
 import { roleService } from '../services/roleService';
 
@@ -52,16 +53,28 @@ const UserPermissionsPage = () => {
       setMyPerms(permsResult.value);
       setPermsError(null);
     } else {
-      setPermsError(permsResult.reason?.response?.data?.message || 'Could not load your permissions.');
+      setPermsError(friendlyErrorMessage(permsResult.reason, 'Could not load your permissions. Please try again.'));
     }
     if (requestsResult.status === 'fulfilled') {
       setMyRequests(requestsResult.value);
       setRequestsError(null);
     } else {
-      setRequestsError(requestsResult.reason?.response?.data?.message || 'Could not load your access requests.');
+      setRequestsError(friendlyErrorMessage(requestsResult.reason, 'Could not load your access requests. Please try again.'));
     }
   }, []);
   useEffect(() => { void loadMine(); }, [loadMine, requestStatus]);
+
+  // PRD 298: role changed while viewing (e.g. an admin just granted or
+  // revoked a role) — notify and reload permissions in place.
+  const prevRolesRef = useRef(null);
+  const rolesKey = userRoles.join(',');
+  useEffect(() => {
+    if (prevRolesRef.current && prevRolesRef.current !== rolesKey) {
+      showToast('Your permissions have changed', 'Reloading your permissions…', 'info');
+      void loadMine();
+    }
+    if (rolesKey) prevRolesRef.current = rolesKey;
+  }, [rolesKey, loadMine]);
 
   const permGroups = {};
   (myPerms?.permissions ?? []).forEach((perm) => {
@@ -87,10 +100,9 @@ const UserPermissionsPage = () => {
         setRequestStatus('pending');
         showToast('Already Pending', err?.response?.data?.message || 'A request is already under review.', 'info');
       } else {
-        const msg =
-          err?.response?.data?.errors?.reason?.[0] ||
-          err?.response?.data?.message ||
-          'Could not submit your request. Please try again.';
+        // 400/422: specific validation message; 429: rate-limit wording;
+        // network/5xx: friendly fallback (never raw axios text).
+        const msg = friendlyErrorMessage(err, 'Could not submit your request. Please try again.');
         setStatusMessage(msg);
         showToast('Request Failed', msg, 'error');
       }
@@ -98,6 +110,23 @@ const UserPermissionsPage = () => {
       setSubmitting(false);
     }
   };
+
+  // PRD 298: nothing loaded at all (e.g. no connection on first load)
+  // is a full-screen error with Retry, not a half-empty page.
+  if (myPerms === null && myRequests === null && permsError && requestsError) {
+    return (
+      <div className="mx-auto max-w-3xl">
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-8 text-center">
+          <h1 className="text-xl font-bold text-red-800 mb-2">Something went wrong</h1>
+          <p className="text-sm text-red-700 mb-4">{permsError}</p>
+          <button type="button" onClick={() => void loadMine()}
+            className="px-4 py-2 rounded-lg bg-red-600 text-white text-sm font-semibold hover:bg-red-700">
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -298,7 +327,14 @@ const UserPermissionsPage = () => {
                     />
                   </div>
                   {statusMessage && (
-                    <p role="alert" className="text-sm text-red-600">{statusMessage}</p>
+                    <div role="alertdialog" aria-label="Request failed"
+                      className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                      <p>{statusMessage}</p>
+                      <button type="submit" disabled={submitting}
+                        className="mt-2 font-semibold underline disabled:opacity-50">
+                        Retry
+                      </button>
+                    </div>
                   )}
                   <div className="flex items-center gap-3">
                     <button

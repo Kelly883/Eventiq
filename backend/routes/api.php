@@ -134,10 +134,15 @@ Route::middleware('bearer')->group(function () {
         // empty OrganizerController stubs that used to be registered
         // here shadowed it and returned empty 200s.
 
-        // Organizer events — throttled per organizer (60/min) with stricter create (30/min) and banner (10/min)
-        Route::middleware('throttle:organizer-events')->group(function () {
-            Route::apiResource('events', EventController::class)->except(['store'])->parameters(['events' => 'id']);
-        });
+        // Organizer events — PRD 272 per-method limits per organizer:
+        // list 30/min, show 60/min, update 10/min, delete 10/min,
+        // create 10/min (below), banner 5/min (below).
+        Route::apiResource('events', EventController::class)->except(['store'])
+            ->parameters(['events' => 'id'])
+            ->middlewareFor('index', 'throttle:organizer-events-list')
+            ->middlewareFor('show', 'throttle:organizer-events')
+            ->middlewareFor('update', 'throttle:organizer-events-write')
+            ->middlewareFor('destroy', 'throttle:organizer-events-delete');
         Route::post('events', [EventController::class, 'store'])->middleware('throttle:organizer-events-create');
         Route::post('events/{eventId}/upload-banner', [EventController::class, 'uploadBanner'])->middleware('throttle:organizer-banner');
         Route::post('events/{eventId}/restore', [EventController::class, 'restore'])->middleware('throttle:organizer-events');
@@ -196,7 +201,7 @@ Route::middleware('bearer')->group(function () {
 
     // Admin delivery routes (dashboard backend; see
     // AdminDeliveryController for the response contract)
-    Route::middleware(['role:admin', 'throttle:admin'])->prefix('admin/delivery')->group(function () {
+    Route::middleware(['role:admin', 'throttle:admin-delivery'])->prefix('admin/delivery')->group(function () {
         Route::get('/events', [\App\Features\Delivery\Controllers\AdminDeliveryController::class, 'index']);
         Route::get('/stats', [\App\Features\Delivery\Controllers\AdminDeliveryController::class, 'stats']);
         Route::get('/events/{id}', [\App\Features\Delivery\Controllers\AdminDeliveryController::class, 'show']);
@@ -262,16 +267,16 @@ Route::middleware('bearer')->group(function () {
 Route::middleware(['bearer', 'role:admin', 'throttle:admin'])->prefix('admin')->group(function () {
     // whereNumber: a non-numeric id is a routing 404, never a
     // Postgres invalid-input 500 from implicit binding.
-    Route::apiResource('roles', RoleController::class)->whereNumber('role');
-    Route::post('roles/{role}/assign', [RoleController::class, 'assignRole'])->whereNumber('role');
-    Route::post('roles/{role}/remove', [RoleController::class, 'removeRole'])->whereNumber('role');
+    Route::apiResource('roles', RoleController::class)->whereNumber('role')->middleware('throttle:admin-write');
+    Route::post('roles/{role}/assign', [RoleController::class, 'assignRole'])->whereNumber('role')->middleware('throttle:admin-write');
+    Route::post('roles/{role}/remove', [RoleController::class, 'removeRole'])->whereNumber('role')->middleware('throttle:admin-write');
 
     Route::get('permissions', [PermissionController::class, 'index']);
-    Route::put('roles/{roleId}/permissions', [PermissionController::class, 'updateRolePermissions'])->whereNumber('roleId');
+    Route::put('roles/{roleId}/permissions', [PermissionController::class, 'updateRolePermissions'])->whereNumber('roleId')->middleware('throttle:admin-write');
     Route::get('audit-log', [PermissionController::class, 'auditLog']);
     Route::get('permission-requests', [PermissionController::class, 'getPermissionRequests']);
-    Route::post('permission-requests/{request}/approve', [PermissionController::class, 'approvePermissionRequest'])->whereNumber('request');
-    Route::post('permission-requests/{request}/reject', [PermissionController::class, 'rejectPermissionRequest'])->whereNumber('request');
+    Route::post('permission-requests/{request}/approve', [PermissionController::class, 'approvePermissionRequest'])->whereNumber('request')->middleware('throttle:admin-write');
+    Route::post('permission-requests/{request}/reject', [PermissionController::class, 'rejectPermissionRequest'])->whereNumber('request')->middleware('throttle:admin-write');
 });
 
 // Offline sync routes

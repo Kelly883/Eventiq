@@ -56,7 +56,7 @@ const DeliveryStatusPage = () => {
       const endpoint = channel === 'email' ? 'resend-email' : channel === 'sms' ? 'resend-sms' : 'resend-dashboard';
       await api.post(`/tickets/${encodeURIComponent(ticketRef)}/${endpoint}`);
       // Success only on backend success; refetch for the real status.
-      showToast(`Ticket re-delivered via ${channel.toUpperCase()}!`);
+      showToast(`Ticket resend initiated via ${channel.toUpperCase()}.`);
       await fetchTicket(true);
     } catch (err) {
       showToast(err?.response?.data?.message || `Failed to re-deliver via ${channel.toUpperCase()}.`, 'error');

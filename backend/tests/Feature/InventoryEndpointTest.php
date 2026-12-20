@@ -300,7 +300,8 @@ class InventoryEndpointTest extends TestCase
             ['tierIdOrWindowId' => 'nonexistent-id', 'newQuantity' => 50]
         );
 
-        $response->assertStatus(404);
+        // PRD 273: malformed id shape is 400 (well-formed unknown stays 404).
+        $response->assertStatus(400);
     }
 
     public function test_adjust_works_for_pricing_window(): void

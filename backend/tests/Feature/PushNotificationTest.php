@@ -385,7 +385,7 @@ class PushNotificationTest extends TestCase
     {
         $user = $this->makeUser();
 
-        for ($i = 0; $i < 20; $i++) {
+        for ($i = 0; $i < 10; $i++) { // PRD 290: 10/min
             $this->actingAs($user, 'sanctum')
                 ->postJson('/api/notifications/device-tokens', [
                     'token' => "token-{$i}",

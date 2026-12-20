@@ -5,7 +5,7 @@ const TILES = [
   { id: 'users', label: 'User Management', to: '/admin/users', icon: '👥', description: 'Accounts, roles and suspensions' },
   { id: 'events', label: 'Event Moderation', to: '/admin/events', icon: '📅', description: 'Review and moderate events' },
   { id: 'payments', label: 'Payment Reconciliation', to: '/admin/payments', icon: '💳', description: 'Payments and settlements' },
-  { id: 'disputes', label: 'Dispute Resolution', to: '/admin/refunds', icon: '💰', description: 'Refunds and disputes' },
+  { id: 'disputes', label: 'Dispute Resolution', to: '/admin/refunds/dashboard', icon: '💰', description: 'Refunds and disputes' },
   { id: 'settings', label: 'System Configuration', to: '/admin/settings', icon: '⚙️', description: 'Platform settings and templates' },
   { id: 'reports', label: 'Reports', to: '/admin/compliance/audit-logs', icon: '📋', description: 'Audit logs and compliance reports' },
   { id: 'approvals', label: 'Pending approvals', to: '/admin/approvals', icon: '✅', description: 'Second-admin approvals' },

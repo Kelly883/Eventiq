@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { showToast } from '../../../lib/api';
 import { useOfflineSync } from '../hooks/useOfflineSync';
 import { getDeviceSecret } from '../services/deviceToken';
 import { DeviceOfflineToggle } from '../components/DeviceOfflineToggle';
@@ -15,6 +16,21 @@ const OfflineSyncSettingsPage = () => {
   const { tickets, lastSyncedAt, isSyncing, syncError, sync, clearCached } = useOfflineSync();
   const [clearing, setClearing] = useState(false);
   const [enabled, setEnabled] = useState(() => Boolean(getDeviceSecret()));
+  const [searchParams] = useSearchParams();
+  const handleSync = async () => {
+    const ok = await sync();
+    if (ok) showToast('Tickets synced successfully', 'Cached tickets are up to date on this device.', 'success');
+    return ok;
+  };
+  // PRD 268: Refresh from Offline Tickets lands here with ?sync=1 and
+  // triggers a sync automatically (once, online + enabled only).
+  const autoSyncRef = useRef(false);
+  useEffect(() => {
+    if (autoSyncRef.current || searchParams.get('sync') !== '1') return;
+    autoSyncRef.current = true;
+    if (enabled && (typeof navigator === 'undefined' || navigator.onLine)) void handleSync();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, enabled]);
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4 p-4 sm:p-6">
       <header>
@@ -25,7 +41,7 @@ const OfflineSyncSettingsPage = () => {
         </p>
       </header>
       <div className="flex flex-wrap items-center gap-3">
-        <OfflineSyncStatus isSyncing={isSyncing} lastSyncedAt={lastSyncedAt} syncError={syncError} onSync={() => void sync()} />
+        <OfflineSyncStatus isSyncing={isSyncing} lastSyncedAt={lastSyncedAt} syncError={syncError} onSync={() => void handleSync()} />
         <Link to="/offline-tickets" className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-300 px-4 text-sm font-medium text-slate-700 hover:bg-slate-50">
           View cached tickets ({tickets.length})
         </Link>
@@ -34,7 +50,7 @@ const OfflineSyncSettingsPage = () => {
         <h2 className="text-base font-semibold text-slate-900">This device</h2>
         <div className="mt-3">
           <DeviceOfflineToggle initialEnabled={enabled} lastSyncAt={lastSyncedAt}
-            onChange={(next) => { setEnabled(next); if (next) void sync(); }} />
+            onChange={(next) => { setEnabled(next); if (next) void handleSync(); }} />
         </div>
         {tickets.length > 0 && clearCached && (
           <button type="button" disabled={clearing || isSyncing}

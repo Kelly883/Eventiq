@@ -193,11 +193,14 @@ class PushTemplateManagementController extends Controller
         $validated = $request->validate([
             'user_id' => ['required', 'string', 'exists:users,id'],
             'template_id' => ['sometimes', 'nullable', 'string'],
-            'title' => ['sometimes', 'nullable', 'string', 'max:65'],
-            'body' => ['sometimes', 'nullable', 'string', 'max:178'],
+            'title' => ['sometimes', 'nullable', 'string', 'max:65', 'not_regex:/<[^>]+>/'],
+            'body' => ['sometimes', 'nullable', 'string', 'max:178', 'not_regex:/<[^>]+>/'],
             'bypass_preferences' => ['sometimes', 'boolean'],
             'idempotency_key' => ['sometimes', 'nullable', 'string', 'max:128'],
-            'variables' => ['sometimes', 'nullable', 'array'],
+            'variables' => ['sometimes', 'nullable', 'array', 'max:50'],
+            'variables.*' => ['nullable', function ($attr, $value, $fail) {
+                if (!is_scalar($value) || strlen((string) $value) > 500) { $fail('Variable values must be scalars up to 500 characters.'); }
+            }],
         ]);
         if (! $this->policy()->sendTest($request->user())) {
             abort(403);

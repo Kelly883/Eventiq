@@ -25,6 +25,12 @@ class StoreRefundRequest extends FormRequest
             // No unique: rule — replaying a key must return the original
             // request (service-level idempotency), not a 422.
             'idempotency_key' => ['nullable', 'string', 'max:255'],
+            // PRD 291: owner/amount/status are server-derived; smuggled
+            // values are rejected, never silently honoured or ignored.
+            'user_id' => ['prohibited'],
+            'status' => ['prohibited'],
+            'refund_amount' => ['prohibited'],
+            'approved_amount' => ['prohibited'],
         ];
     }
 }

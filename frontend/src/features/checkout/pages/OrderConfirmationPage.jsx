@@ -153,6 +153,7 @@ const OrderConfirmationPage = () => {
           onCheckStatus={handleCheckStatus}
           checkingStatus={checking}
           pollTimedOut={pollTimedOut}
+          requiresAdditionalVerification={order.requiresAdditionalVerification}
         />
       </div>
     </div>

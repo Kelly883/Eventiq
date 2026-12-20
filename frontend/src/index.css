@@ -173,6 +173,11 @@ body {
   outline: 3px solid #000000 !important;
   outline-offset: 2px !important;
 }
+/* Screen-reader optimized: stronger focus visibility. */
+:root[data-screen-reader-optimized='true'] :focus-visible {
+  outline: 3px solid currentColor !important;
+  outline-offset: 2px !important;
+}
 /* Color-blindness modes: best-effort hue rotation filters. */
 :root[data-color-blindness='protanopia'] body { filter: saturate(0.85) hue-rotate(-12deg); }
 :root[data-color-blindness='deuteranopia'] body { filter: saturate(0.85) hue-rotate(12deg); }

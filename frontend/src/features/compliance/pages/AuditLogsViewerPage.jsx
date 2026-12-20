@@ -4,6 +4,7 @@ import { AuditLogsTable, FilterPanel, ExportButton, BulkActionBar } from '../com
 import { useUrlListState } from '../../admin/hooks/useUrlListState';
 import { PaginationControls } from '../../admin/components/common/PaginationControls';
 import { showToast } from '../../../lib/api';
+import { Link } from 'react-router-dom';
 import '../../../styles/shared-pages.css';
 
 const AuditLogsViewerPage = () => {
@@ -65,6 +66,7 @@ const AuditLogsViewerPage = () => {
       <div className="spa-container">
         <div className="spa-page__header" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
           <h1 className="spa-page__title">Audit Logs</h1>
+          <Link className="underline text-sm" to="/admin/compliance/reports">Compliance Reports</Link>
           <div className="flex gap-2">
             <button
               type="button"

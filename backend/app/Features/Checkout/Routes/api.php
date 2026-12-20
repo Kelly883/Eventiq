@@ -21,13 +21,13 @@ Route::post('/webhooks/payment-provider', [WebhookController::class, 'handle'])-
 // cart (no account data), is throttled, and uses the user when a bearer
 // token happens to be present (max_per_customer held-ticket counting).
 Route::post('/cart/verify', [CartController::class, 'verify'])
-    ->middleware(['bearer.optional', 'throttle:60,1']);
+    ->middleware(['bearer.optional', 'throttle:cart-verify']);
 
 Route::middleware('bearer')->group(function () {
     Route::get('/cart', [CartController::class, 'index']);
     Route::put('/cart', [CartController::class, 'update']);
     Route::post('/checkout/create-payment-intent', [CheckoutController::class, 'createPaymentIntent'])->middleware('throttle:checkout-create');
-    Route::get('/orders/{orderId}', [OrderController::class, 'show']);
+    Route::get('/orders/{orderId}', [OrderController::class, 'show'])->middleware('throttle:order-show');
     // GET /my-tickets is registered once in routes/api.php with
     // throttle:my-tickets (a duplicate here was dead/shadowed).
 

@@ -204,6 +204,7 @@ const RTL_LANGUAGES = new Set(['ar']);
 
 interface LocalizationStore {
   preferences: LocalizationPreferences;
+  savedPreferences: LocalizationPreferences;
   isLoading: boolean;
   isSaving: boolean;
   loadError: string | null;
@@ -217,12 +218,14 @@ interface LocalizationStore {
     value: LocalizationPreferences[K],
   ) => void;
   saveLocalizationPreferences: () => Promise<void>;
+  revertLanguagePreview: () => void;
   getCurrentLocale: () => string;
   resetStore: () => void;
 }
 
 const localizationInitial = {
   preferences: LOCALIZATION_DEFAULTS,
+  savedPreferences: LOCALIZATION_DEFAULTS,
   isLoading: false,
   isSaving: false,
   loadError: null as string | null,
@@ -243,8 +246,7 @@ export const useLocalizationPreferencesStore = create<LocalizationStore>()((set,
       try {
         const response = await api.get('/users/me/language-preferences');
         const data = response.data ?? {};
-        set({
-          preferences: {
+        const loadedPrefs = {
             // A previously-saved language without a bundle displays as en.
             language: SUPPORTED_LANGUAGES.includes(data.language) ? data.language : 'en',
             region: data.region ?? LOCALIZATION_DEFAULTS.region,
@@ -253,7 +255,10 @@ export const useLocalizationPreferencesStore = create<LocalizationStore>()((set,
             currency: data.currency ?? LOCALIZATION_DEFAULTS.currency,
             numberFormat: data.numberFormat ?? LOCALIZATION_DEFAULTS.numberFormat,
             rtlEnabled: data.rtlEnabled ?? false,
-          },
+          };
+        set({
+          preferences: loadedPrefs,
+          savedPreferences: loadedPrefs,
           loaded: true,
           loadError: null,
         });
@@ -277,6 +282,16 @@ export const useLocalizationPreferencesStore = create<LocalizationStore>()((set,
       saved: false,
       preferences: { ...state.preferences, language: code, rtlEnabled: RTL_LANGUAGES.has(code) },
     }));
+    // PRD 269: live preview app-wide (i18next + dir) before Save;
+    // not cached, reverted on leave without saving.
+    void applyLanguagePreference(code, get().preferences.region, { cache: false });
+  },
+
+  revertLanguagePreview: () => {
+    const { preferences, savedPreferences } = get();
+    if (preferences.language === savedPreferences.language) return;
+    set({ preferences: savedPreferences, saved: false });
+    void applyLanguagePreference(savedPreferences.language, savedPreferences.region, { cache: false });
   },
 
   updateLocaleFormat: (key, value) => {
@@ -304,7 +319,7 @@ export const useLocalizationPreferencesStore = create<LocalizationStore>()((set,
       await applyLanguagePreference(preferences.language, preferences.region);
       // Date/time patterns are applied to dashboard and ticket dates.
       cacheDateTimeFormats(preferences.dateFormat, preferences.timeFormat);
-      set({ saved: true });
+      set({ saved: true, savedPreferences: preferences });
     } catch (err) {
       set({ saveError: 'Failed to save language preferences. Your changes were not saved.' });
       throw err;
@@ -349,16 +364,16 @@ interface DeviceSyncStore extends DeviceSyncSnapshot {
   error: string | null;
   loadDevices: () => void;
   setSyncSnapshot: (snapshot: DeviceSyncSnapshot) => void;
-  registerSyncHandler: (handler: (() => Promise<void>) | null) => void;
-  syncAllDevices: () => Promise<void>;
-  syncDevice: (deviceId: string) => Promise<void>;
+  registerSyncHandler: (handler: (() => Promise<boolean | void>) | null) => void;
+  syncAllDevices: () => Promise<boolean>;
+  syncDevice: (deviceId: string) => Promise<boolean>;
   resetStore: () => void;
 }
 
 // The real sync implementation lives in the useOfflineSync hook
 // (IndexedDB paging, tombstones, auto-sync). The page registers it
 // here so store actions run the genuine sync instead of a copy.
-let syncHandler: (() => Promise<void>) | null = null;
+let syncHandler: (() => Promise<boolean | void>) | null = null;
 
 const buildThisDevice = (snapshot: DeviceSyncSnapshot): DeviceInfo => {
   let cachedA11y: Partial<AccessibilityPreferences> | null = null;
@@ -430,17 +445,20 @@ export const useDeviceSyncStore = create<DeviceSyncStore>()((set, get) => ({
   syncDevice: async (deviceId) => {
     if (deviceId !== 'this-device') {
       set({ error: 'Only this device can be synced from here.' });
-      return;
+      return false;
     }
     if (!syncHandler) {
       set({ error: 'Offline sync is not available on this page yet.' });
-      return;
+      return false;
     }
     set({ syncingDeviceId: deviceId, error: null });
     try {
-      await syncHandler();
+      const ok = await syncHandler();
+      if (ok === false) set({ error: get().syncError ?? 'Sync failed' });
+      return ok !== false;
     } catch (err) {
       set({ error: errorMessage(err, 'Sync failed') });
+      return false;
     } finally {
       set({ syncingDeviceId: null });
     }
@@ -449,7 +467,7 @@ export const useDeviceSyncStore = create<DeviceSyncStore>()((set, get) => ({
   syncAllDevices: async () => {
     // One real device: bulk sync is this device's sync, not a fake
     // POST /users/me/devices/sync-all.
-    await get().syncDevice('this-device');
+    return get().syncDevice('this-device');
   },
 
   resetStore: () => {

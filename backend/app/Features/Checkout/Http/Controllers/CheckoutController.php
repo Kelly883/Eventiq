@@ -52,6 +52,10 @@ class CheckoutController extends Controller
             'items.*.ticket_tier_id' => ['required', 'integer'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:1000'],
             'idempotency_key' => ['nullable', 'string', 'max:255'],
+            // PRD 285 PCI: raw card data must never reach this server;
+            // reject it outright instead of silently ignoring it.
+            'card_number' => ['prohibited'], 'cardNumber' => ['prohibited'],
+            'cvv' => ['prohibited'], 'cvc' => ['prohibited'], 'pan' => ['prohibited'],
         ]);
 
         $user = $request->user();

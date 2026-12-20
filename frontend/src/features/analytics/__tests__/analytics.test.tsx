@@ -201,7 +201,7 @@ describe('analyticsService URLs', () => {
     } as never);
     const exported = await analyticsService.exportCsv(7, RANGE);
     expect(apiGet).toHaveBeenLastCalledWith('/organizer/events/7/analytics/export', {
-      params: RANGE,
+      params: { ...RANGE, format: 'csv' },
       responseType: 'blob',
     });
     expect(exported.filename).toBe('lagos-live.csv');
@@ -272,7 +272,9 @@ describe('analytics pages', () => {
     // Conversion is honestly unavailable (no page-view writer), never a number.
     expect(screen.getByText(/Conversion rate unavailable: page views are not tracked/)).toBeInTheDocument();
     expect(screen.queryByText(/conversion[^.]*\d+%/i)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Export CSV' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Export Report' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'CSV' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'JSON' })).toBeInTheDocument();
     expect(apiGet).toHaveBeenCalledWith('/organizer/events/7/analytics/summary', {
       params: RANGE,
     });
@@ -359,10 +361,12 @@ describe('analytics pages', () => {
       </Routes>,
       '/organizer/events/7/analytics/detailed?startDate=2026-11-01&endDate=2026-11-30&interval=week&timezone=Africa%2FLagos',
     );
-    expect(await screen.findByText('Orders by status')).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Orders by status' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Orders by status' }));
     expect(screen.getByText('paid')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Orders by payment method' }));
     expect(screen.getByText('card')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Export CSV' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Export Detailed Report' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('link', { name: /Back to analytics dashboard/ }));
     expect(await screen.findByText('Dashboard page')).toBeInTheDocument();

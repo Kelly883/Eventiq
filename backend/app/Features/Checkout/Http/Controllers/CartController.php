@@ -57,6 +57,8 @@ class CartController extends Controller
             'items.*.ticket_tier_id' => ['required', 'integer'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:1000'],
             'event_id' => ['nullable', 'integer'],
+            'card_number' => ['prohibited'], 'cardNumber' => ['prohibited'],
+            'cvv' => ['prohibited'], 'cvc' => ['prohibited'], 'pan' => ['prohibited'],
         ]);
 
         $result = $validator->validate(

@@ -1,11 +1,11 @@
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { MemoryRouter, Routes, Route, Outlet } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ useInventoryData: vi.fn() }));
 vi.mock('../hooks/useInventoryData', () => ({ useInventoryData: mocks.useInventoryData }));
-vi.mock('../../../lib/api', () => ({ api: { get: vi.fn(), patch: vi.fn() }, showToast: vi.fn() }));
+vi.mock('../../../lib/api', () => ({ api: { get: vi.fn(), patch: vi.fn() }, showToast: vi.fn(), showToastWithAction: vi.fn() }));
 
 // @ts-ignore JSX component
 import TicketInventoryDashboardPage from '../pages/TicketInventoryDashboardPage';
@@ -67,7 +67,27 @@ describe('inventory routing (step 109)', () => {
       summary: null, tiers: [], loading: false, error: 'forbidden', status: 403, refetch: vi.fn(),
     });
     renderAt('/organizer/events/42/inventory');
-    expect(screen.getByText('Access Denied')).toBeTruthy();
+    expect(screen.getByText(/Access Denied — only event organizers can manage inventory/)).toBeTruthy();
     expect(screen.queryByText('Detailed Inventory')).toBeNull();
   });
+  it('step 253: breadcrumb Events > event name > Inventory', () => {
+    render(
+      <MemoryRouter initialEntries={['/organizer/events/42/inventory']}>
+        <Routes>
+          <Route path="/organizer/events/:eventId" element={<Outlet context={{ event: { id: 42, title: 'Jazz Night' }, eventId: '42' }} />}>
+            <Route path="inventory" element={<TicketInventoryDashboardPage />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    const crumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(crumb.textContent).toContain('Events');
+    expect(crumb.textContent).toContain('Jazz Night');
+    expect(crumb.textContent).toContain('Inventory');
+    expect(screen.getByRole('link', { name: 'Jazz Night' }).getAttribute('href'))
+      .toBe('/organizer/events/42');
+    expect(screen.getByRole('link', { name: 'Events' }).getAttribute('href'))
+      .toBe('/organizer/events');
+  });
+
 });

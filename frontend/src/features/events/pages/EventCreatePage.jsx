@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { api, showToast } from '../../../lib/api';
+import { api, showToast, showToastWithAction } from '../../../lib/api';
+import { friendlyErrorMessage } from '../../../lib/friendlyError';
 import { mapEventFormErrors } from '../utils/eventFormErrors';
 import { validateEventTiers } from '../utils/tierValidation';
 
@@ -37,6 +38,7 @@ const EventCreatePage = () => {
   const [errors, setErrors] = useState({});
   const [savingDraft, setSavingDraft] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [saveError, setSaveError] = useState(null); // {message, kind: 'draft'|'publish'}
 
   const handleInputChange = useCallback((e) => {
     const { name, value, type, checked } = e.target;
@@ -154,7 +156,9 @@ const EventCreatePage = () => {
       } else if (status === 422) {
         showToast('Invalid banner', msg, 'error');
       } else {
-        showToast('Banner upload failed', msg, 'warning');
+        showToastWithAction('Banner upload failed',
+          'Failed to upload banner. Please try again.', 'warning', 'Retry',
+          () => { void uploadBannerForEvent(eventId); });
       }
       // Do not block navigation — event is already created
     }
@@ -163,6 +167,7 @@ const EventCreatePage = () => {
   const handleSaveDraft = useCallback(async (e) => {
     e.preventDefault();
     if (!validateForm()) return;
+    setSaveError(null);
     setSavingDraft(true);
     try {
       const payload = buildPayload('draft');
@@ -176,11 +181,12 @@ const EventCreatePage = () => {
     } catch (err) {
       const { fieldErrors, message } = mapEventFormErrors(err);
       if (Object.keys(fieldErrors).length) setErrors((prev) => ({ ...prev, ...fieldErrors }));
-      const msg = message || 'Failed to save draft';
       const status = err?.response?.status;
-      if (status === 429) {
-        showToast('Too many requests', 'Please wait a moment and try again.', 'warning');
+      if (Object.keys(fieldErrors).length) {
+        showToast('Save failed', message || 'Please fix the highlighted fields.', 'error');
       } else {
+        const msg = friendlyErrorMessage(err, 'Failed to save event. Please try again.');
+        setSaveError({ message: msg, kind: 'draft' });
         showToast('Save failed', msg, 'error');
       }
     } finally {
@@ -191,6 +197,7 @@ const EventCreatePage = () => {
   const handlePublish = useCallback(async (e) => {
     e.preventDefault();
     if (!validateForm()) return;
+    setSaveError(null);
     setPublishing(true);
     try {
       const payload = buildPayload('published');
@@ -204,11 +211,12 @@ const EventCreatePage = () => {
     } catch (err) {
       const { fieldErrors, message } = mapEventFormErrors(err);
       if (Object.keys(fieldErrors).length) setErrors((prev) => ({ ...prev, ...fieldErrors }));
-      const msg = message || 'Failed to publish event';
       const status = err?.response?.status;
-      if (status === 429) {
-        showToast('Too many requests', 'Please wait a moment and try again.', 'warning');
+      if (Object.keys(fieldErrors).length) {
+        showToast('Publish failed', message || 'Please fix the highlighted fields.', 'error');
       } else {
+        const msg = friendlyErrorMessage(err, 'Failed to save event. Please try again.');
+        setSaveError({ message: msg, kind: 'publish' });
         showToast('Publish failed', msg, 'error');
       }
     } finally {
@@ -526,6 +534,21 @@ const EventCreatePage = () => {
             </button>
             <input ref={fileInputRef} type="file" className="hidden" accept="image/jpeg,image/png,image/gif,image/webp" onChange={handleBannerChange} />
           </div>
+
+          {saveError && (
+            <div role="alertdialog" aria-label="Save failed"
+              className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+              <p>{saveError.message}</p>
+              <button type="button" disabled={isSaving}
+                onClick={() => {
+                  const retry = saveError.kind === 'draft' ? handleSaveDraft : handlePublish;
+                  void retry({ preventDefault() {} });
+                }}
+                className="mt-2 font-semibold underline disabled:opacity-50">
+                Retry
+              </button>
+            </div>
+          )}
 
           {/* Sticky footer */}
           <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-[#E3E4E6] shadow-[0_-4px_12px_rgba(0,0,0,0.05)]">

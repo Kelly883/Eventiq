@@ -248,6 +248,9 @@ export function normalizeOrder(body) {
     tickets,
     ticketCount: num(root.ticket_count ?? root.ticketCount) ?? (tickets.length || null),
     createdAt: root.created_at ?? root.createdAt ?? null,
+    requiresAdditionalVerification:
+      root.requires_additional_verification === true ||
+      root.requiresAdditionalVerification === true,
   };
 }
 

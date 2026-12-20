@@ -3,7 +3,10 @@
 use App\Features\ApiKeys\Controllers\ApiKeyController;
 use Illuminate\Support\Facades\Route;
 
-Route::middleware('bearer')->prefix('organizer/api-keys')->group(function () {
+// PRD 277: legacy alias carries the same role + throttle as
+// /developer/api-keys — an attendee with an organizer profile row
+// must not mint keys through the back door.
+Route::middleware(['bearer', 'role:organizer', 'throttle:developer-portal'])->prefix('organizer/api-keys')->group(function () {
     Route::get('/', [ApiKeyController::class, 'index']);
     Route::post('/', [ApiKeyController::class, 'store'])->middleware('throttle:developer-portal-create');
     Route::delete('/{id}', [ApiKeyController::class, 'destroy'])->middleware('throttle:developer-portal-delete');

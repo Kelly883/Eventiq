@@ -79,6 +79,40 @@ describe('OrganizerEventLayout', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 
+  it('shows tier-count badge on the Ticket Tiers tab (step 251)', async () => {
+    mockedApi.get.mockResolvedValue({
+      data: { data: { id: 5, title: 'Jazz Night', status: 'published', raw_status: 'published', ticket_tiers: [{ id: 1 }, { id: 2 }, { id: 3 }] } },
+    });
+    renderLayout('/organizer/events/5');
+    const badge = await screen.findByLabelText('3 ticket tiers configured');
+    expect(badge.textContent).toBe('3');
+    expect(screen.getByRole('link', { name: /Ticket Tiers/ })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Pricing/ })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Inventory/ })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Analytics/ })).toBeTruthy();
+  });
+
+  it('step 253: low-stock badge on Inventory tab only when a tier is low', async () => {
+    mockedApi.get.mockResolvedValue({
+      data: { data: { id: 5, title: 'Jazz Night', status: 'published', raw_status: 'published',
+        ticket_tiers: [{ id: 1, quantity: 100, sold_count: 95 }, { id: 2, quantity: 100, sold_count: 10 }, { id: 3, quantity: 50, sold_count: 50 }] } },
+    });
+    renderLayout('/organizer/events/5');
+    // 5 available = low; 90 available = fine; 0 available = sold out, not low.
+    const badge = await screen.findByLabelText('1 tier low on stock');
+    expect(badge.textContent).toBe('1');
+  });
+
+  it('step 253: no low-stock badge when stock is healthy', async () => {
+    mockedApi.get.mockResolvedValue({
+      data: { data: { id: 5, title: 'Jazz Night', status: 'published', raw_status: 'published',
+        ticket_tiers: [{ id: 1, quantity: 100, sold_count: 10 }] } },
+    });
+    renderLayout('/organizer/events/5');
+    await screen.findByLabelText('1 ticket tier configured');
+    expect(screen.queryByLabelText(/low on stock/)).toBeNull();
+  });
+
   it('renders the tab outlet on success and redirects unknown subpaths to overview', async () => {
     mockedApi.get.mockResolvedValue({
       data: { data: { id: 5, title: 'Jazz Night', status: 'published', raw_status: 'published' } },

@@ -1,9 +1,12 @@
+import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor, act } from '@testing-library/react';
 
 vi.mock('../../../lib/api', () => ({
   api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
   showToast: vi.fn(),
+  showToastWithAction: vi.fn(),
 }));
 vi.mock('../../../features/auth/context/AuthContext', () => ({
   useAuthContext: () => ({ user: null }),
@@ -34,6 +37,13 @@ const mockedApi = api as unknown as {
 beforeEach(() => {
   vi.clearAllMocks();
 });
+
+// useEventList is TanStack Query based; it needs a client (retry off so
+// error cases settle immediately instead of after backoff).
+function queryWrapper({ children }: { children: React.ReactNode }) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
 
 describe('event discovery folder structure (PRD step 10)', () => {
   it('feature barrel exports discovery pages, components, hooks, services, utils', () => {
@@ -136,7 +146,7 @@ describe('event discovery folder structure (PRD step 10)', () => {
         meta: { current_page: 1, last_page: 1, total: 1, per_page: 15 },
       },
     });
-    const { result } = renderHook(() => useEventList());
+    const { result } = renderHook(() => useEventList(), { wrapper: queryWrapper });
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.events).toEqual([{ id: 1, title: 'Gig' }]);
     expect(result.current.meta.total).toBe(1);
@@ -146,7 +156,7 @@ describe('event discovery folder structure (PRD step 10)', () => {
 
   it('useEventList surfaces errors instead of fake empty success', async () => {
     mockedApi.get.mockRejectedValue(new Error('down'));
-    const { result } = renderHook(() => useEventList());
+    const { result } = renderHook(() => useEventList(), { wrapper: queryWrapper });
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.events).toEqual([]);
     expect(result.current.error.message).toBe('down');

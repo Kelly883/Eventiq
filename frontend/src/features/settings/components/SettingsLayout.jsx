@@ -109,7 +109,7 @@ const SettingsLayout = () => {
             {/* PRD step 133: explicit way back to the settings menu from
                 the preference pages (browser back alone dead-ends on a
                 deep link opened in a fresh tab). */}
-            {['/settings/accessibility', '/settings/language', '/settings/device-localization'].includes(location.pathname) && (
+            {['/settings/accessibility', '/settings/language', '/settings/device-localization', '/settings/delivery-preferences', '/settings/notifications', '/settings/offline-sync'].includes(location.pathname) && (
               <Link
                 to="/settings"
                 className="mb-4 inline-block rounded-lg px-3 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"

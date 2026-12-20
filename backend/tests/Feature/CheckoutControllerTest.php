@@ -163,6 +163,34 @@ class CheckoutControllerTest extends TestCase
             ->assertJsonPath('data.id', $order->id);
     }
 
+    public function test_order_show_flags_open_fraud_review_for_confirmation(): void
+    {
+        // PRD 258: medium-risk order under review must tell the buyer
+        // tickets are held; no open review => flag false.
+        $user = $this->makeUser();
+        $tier = $this->seedTicketTier($user);
+        $order = Order::factory()->create([
+            'user_id' => $user->id,
+            'event_id' => $tier->event_id,
+        ]);
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson("/api/orders/{$order->id}")
+            ->assertOk()
+            ->assertJsonPath('data.requires_additional_verification', false);
+
+        \App\Features\Fraud\Models\FraudEvent::factory()->create([
+            'order_id' => $order->id,
+            'user_id' => $user->id,
+            'status' => 'pending',
+        ]);
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson("/api/orders/{$order->id}")
+            ->assertOk()
+            ->assertJsonPath('data.requires_additional_verification', true);
+    }
+
     public function test_my_tickets_requires_authentication(): void
     {
         $response = $this->getJson('/api/my-tickets');

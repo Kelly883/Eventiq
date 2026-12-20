@@ -11,7 +11,10 @@ import { getAuthToken, clearAuthToken } from '../features/auth/services/authToke
 /*                              Toast System                                  */
 /* -------------------------------------------------------------------------- */
 
-type Toast = { id: number; title: string; description: string; type: string; duration?: number };
+type Toast = {
+  id: number; title: string; description: string; type: string; duration?: number;
+  actionLabel?: string; onAction?: () => void;
+};
 type ToastListener = (toast: Toast) => void;
 
 let _toastId = 0;
@@ -24,6 +27,26 @@ export function addToastListener(listener: ToastListener): () => void {
 
 export function showToast(title: string, description: string, type: string = 'info', duration?: number) {
   const toast: Toast = { id: ++_toastId, title, description, type, duration };
+  if (_toastListeners.size > 0) {
+    _toastListeners.forEach((fn) => fn(toast));
+  } else if (typeof window !== 'undefined') {
+    console.warn(`[toast:${type}] ${title}: ${description}`);
+  }
+}
+
+/** PRD 298-300: error toast with a Retry (or other) action button. */
+export function showToastWithAction(
+  title: string,
+  description: string,
+  type: string,
+  actionLabel: string,
+  onAction: () => void,
+) {
+  const toast: Toast = {
+    id: ++_toastId, title, description, type,
+    duration: type === 'success' ? 5000 : 8000,
+    actionLabel, onAction,
+  };
   if (_toastListeners.size > 0) {
     _toastListeners.forEach((fn) => fn(toast));
   } else if (typeof window !== 'undefined') {
@@ -204,6 +227,16 @@ api.interceptors.response.use(
       return Promise.reject(error);
     }
 
+    // PRD 267: a 403 from an admin endpoint may mean the admin role was
+    // revoked mid-session. Notify the admin shell to re-check auth
+    // immediately instead of waiting for the 60s role poll. (A mere
+    // permission-scoped 403 keeps the admin in place after re-check.)
+    if (error.response?.status === 403 && typeof window !== 'undefined'
+      && String(originalConfig?.url ?? '').includes('/admin/')) {
+      window.dispatchEvent(new CustomEvent('eventiq:forbidden', {
+        detail: { url: originalConfig?.url },
+      }));
+    }
     // If it's not a 401, just reject
     if (error.response?.status !== 401) {
       return Promise.reject(error);

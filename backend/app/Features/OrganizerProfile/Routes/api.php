@@ -34,7 +34,8 @@ Route::middleware('bearer')->group(function () {
 Route::middleware('bearer')->group(function () {
     Route::prefix('organizer')->group(function () {
         Route::get('/profile', [OrganizerProfileController::class, 'edit']);
-        Route::put('/profile', [OrganizerProfileController::class, 'update']);
-        Route::patch('/profile', [OrganizerProfileController::class, 'update']);
+        // PRD 279: legacy alias shares the canonical 5/min update limit.
+        Route::put('/profile', [OrganizerProfileController::class, 'update'])->middleware('throttle:organizer-update');
+        Route::patch('/profile', [OrganizerProfileController::class, 'update'])->middleware('throttle:organizer-update');
     });
 });

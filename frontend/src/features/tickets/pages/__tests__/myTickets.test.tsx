@@ -85,6 +85,8 @@ describe('UserTicketsDashboardPage (my-tickets list)', () => {
     expect(screen.getAllByText(/Eko Hall/).length).toBeGreaterThan(0);
     expect(screen.getByText(/Code: TKT-9/)).toBeInTheDocument();
     expect(screen.queryByText(/Ticket #t1/)).not.toBeInTheDocument();
+    // PRD 259: per-ticket View Status into the delivery status page.
+    expect(screen.getByRole('link', { name: 'View Status' })).toHaveAttribute('href', '/my-tickets/t1/status');
   });
 });
 
@@ -231,6 +233,10 @@ describe('PRD 204 additions', () => {
     expect(screen.getByRole('link', { name: /TKT-10/ })).toHaveAttribute('href', '/my-tickets/t2');
     expect(screen.getByRole('button', { name: 'Share Ticket' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Report Issue' })).toHaveAttribute('href', '/help');
+    // PRD 260: back to tickets + browse/cart actions on the detail.
+    expect(screen.getByRole('link', { name: /Back to My Tickets/ })).toHaveAttribute('href', '/my-tickets');
+    expect(screen.getByRole('link', { name: 'Browse Events' })).toHaveAttribute('href', '/events');
+    expect(screen.getByRole('link', { name: 'View Cart' })).toHaveAttribute('href', '/cart');
     expect(mockedApi.get).toHaveBeenCalledWith('/tickets/t1/details');
   });
 

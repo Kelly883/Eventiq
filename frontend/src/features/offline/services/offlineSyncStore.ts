@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { onlineManager } from '@tanstack/react-query';
-import { api } from '../../../lib/api';
+import { api, showToast } from '../../../lib/api';
 import { indexedDbStore } from './indexedDbStore';
 import { offlineTicketStore } from './offlineTicketStore';
 import {
@@ -29,6 +29,10 @@ export interface EnqueueScanResult {
    */
   status: 'admitted' | 'failed' | 'queued' | 'duplicate' | 'already-checked-in';
   message: string;
+  /** PRD 261: attendee name from the synced ticket cache, when known. */
+  attendeeName?: string | null;
+  /** PRD 261: scan timestamp (ISO) for the confirmation toast. */
+  scannedAt?: string;
 }
 
 export interface SyncOutcome {
@@ -91,7 +95,22 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
 
         // If transitioning from offline to online, trigger queue sync automatically
         if (isOnline && !previousOnline) {
-          get().syncQueue();
+          const queued = get().queue.length;
+          void get().syncQueue().then((outcomes) => {
+            // PRD 262: confirm the reconnect sync, but only when scans
+            // were actually waiting — a bare reconnect is not news.
+            if (!queued) return;
+            const synced = Object.values(outcomes).filter((o) => o.status === 'synced').length;
+            const failed = Object.values(outcomes).filter((o) => o.status === 'failed').length;
+            if (synced > 0) {
+              showToast('Back online — check-ins synced',
+                `${synced} queued check-in${synced === 1 ? '' : 's'} confirmed by the server.${failed ? ` ${failed} rejected — see Recent Scans.` : ''}`,
+                failed ? 'warning' : 'success');
+            } else if (failed > 0) {
+              showToast('Back online — sync finished with rejections',
+                `${failed} queued check-in${failed === 1 ? ' was' : 's were'} rejected — see Recent Scans.`, 'warning');
+            }
+          });
         }
       },
 
@@ -145,8 +164,10 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
           return { status: 'already-checked-in' as const, message: 'Already checked in on this device.' };
         }
         // Known checked-in from the synced ticket cache: warn, don't enqueue.
+        let attendeeName: string | null = null;
         try {
           const cached = await offlineTicketStore.getTicketByCode(code);
+          attendeeName = cached?.attendeeName ?? null;
           // Fraud-held (per last sync): never admit offline, never
           // queue — the server hold must be cleared by an admin first.
           if (cached?.fraudHeld) {
@@ -203,7 +224,7 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
           const outcomes = await get().syncQueue();
           const outcome = outcomes[newScan.id];
           if (outcome?.status === 'synced') {
-            return { status: 'admitted' as const, message: 'Admitted — check-in confirmed by server.' };
+            return { status: 'admitted' as const, message: 'Admitted — check-in confirmed by server.', attendeeName, scannedAt: adjustedScannedAt };
           }
           if (outcome?.status === 'failed') {
             return {
@@ -215,7 +236,7 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
           // (sync already running / network dropped mid-flight).
           const settled = get().history.find((h) => h.id === newScan.id);
           if (settled?.status === 'synced') {
-            return { status: 'admitted' as const, message: 'Admitted — check-in confirmed by server.' };
+            return { status: 'admitted' as const, message: 'Admitted — check-in confirmed by server.', attendeeName, scannedAt: adjustedScannedAt };
           }
           if (settled?.status === 'failed') {
             return {

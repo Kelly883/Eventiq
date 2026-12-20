@@ -69,7 +69,7 @@ class LanguagePreferenceController extends Controller
         // it is always derived from the language by the model.
         $validated = $request->validate([
             'language' => ['sometimes', 'string', Rule::in(LanguagePreference::SUPPORTED_LANGUAGES)],
-            'region' => ['sometimes', 'nullable', 'string', 'regex:/^[A-Z]{2}$/'],
+            'region' => ['sometimes', 'nullable', 'string', Rule::in(LanguagePreference::SUPPORTED_REGIONS)],
             'dateFormat' => ['sometimes', 'string', Rule::in(LanguagePreference::DATE_FORMATS)],
             'timeFormat' => ['sometimes', 'string', Rule::in(LanguagePreference::TIME_FORMATS)],
             'currency' => ['sometimes', 'nullable', 'string', Rule::in(LanguagePreference::SUPPORTED_CURRENCIES)],
@@ -98,14 +98,24 @@ class LanguagePreferenceController extends Controller
         $old = $pref->only(array_keys($update));
         $pref->update($update);
 
+        // PRD 296: audit records which fields changed, never the
+        // preference values themselves (accessibility/language data
+        // is sensitive user-behaviour data).
+        $changed = [];
+        foreach ($update as $field => $value) {
+            if (($old[$field] ?? null) != $value) {
+                $changed[] = $field;
+            }
+        }
+
         \App\Services\Audit\AuditLogger::log(
             'language_preferences_updated',
             $request->user(),
             'language_preference',
             $pref->id,
             'Updated language preferences',
-            $old,
-            $update,
+            array_fill_keys($changed, null),
+            array_fill_keys($changed, true),
             $request
         );
 

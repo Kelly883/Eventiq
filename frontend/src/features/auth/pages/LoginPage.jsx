@@ -124,6 +124,7 @@ const LoginPage = () => {
 
     try {
       const { user: authenticatedUser } = await login(email, password, rememberMe, captchaToken || undefined);
+      setPassword(''); // PRD 278: never keep the password in state after success
       window.dispatchEvent(new CustomEvent('session-extended'));
       // Ref snapshot: the mount effect already removed the stored flag,
       // so reading sessionStorage here would always miss the return path.

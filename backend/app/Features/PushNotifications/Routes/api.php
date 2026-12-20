@@ -13,10 +13,10 @@ Route::middleware('bearer')->group(function () {
         Route::post('/device-tokens', [DeviceTokenController::class, 'store']);
         Route::delete('/device-tokens/{token}', [DeviceTokenController::class, 'destroy']);
     });
-    Route::get('/push-notifications/preferences', [PushNotificationController::class, 'preferences']);
-    Route::put('/push-notifications/preferences', [PushNotificationController::class, 'updatePreferences']);
-    Route::get('/push-notifications/templates', [PushNotificationController::class, 'templates']);
-    Route::post('/push-notifications/test', [PushNotificationController::class, 'test']);
+    Route::get('/push-notifications/preferences', [PushNotificationController::class, 'preferences'])->middleware('throttle:push-preferences');
+    Route::put('/push-notifications/preferences', [PushNotificationController::class, 'updatePreferences'])->middleware('throttle:push-preferences-write');
+    Route::get('/push-notifications/templates', [PushNotificationController::class, 'templates'])->middleware('throttle:push-preferences');
+    Route::post('/push-notifications/test', [PushNotificationController::class, 'test'])->middleware('throttle:push-templates-send-test');
 });
 
 // Admin push templates. Canonical PATCH; PUT accepted as alias.

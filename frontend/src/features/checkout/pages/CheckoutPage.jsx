@@ -77,6 +77,12 @@ const CheckoutPage = () => {
   const [actionSubmitting, setActionSubmitting] = useState(false);
   const [actionError, setActionError] = useState(null);
   const [orderResponse, setOrderResponse] = useState(null); // items/total/currency from order response
+  // PRD 258 fraud outcomes: high-risk 403 blocks payment with a
+  // support path; medium-risk requiresAdditionalVerification lets
+  // payment proceed (Paystack/Flutterwave) with tickets held for
+  // review — it must not disable paying (Kelechi's medium-hold rule).
+  const [fraudBlocked, setFraudBlocked] = useState(false);
+  const [verificationNotice, setVerificationNotice] = useState(false);
 
   const submittingRef = useRef(false);
   const pollStartedRef = useRef(null);
@@ -143,6 +149,15 @@ const CheckoutPage = () => {
     }
   }, []);
 
+  const cartSignature = JSON.stringify(cart.map((i) => [cartItemTierId(i), cartItemQuantity(i)]));
+  const prevCartSignatureRef = useRef(cartSignature);
+  useEffect(() => {
+    if (prevCartSignatureRef.current !== cartSignature) {
+      prevCartSignatureRef.current = cartSignature;
+      setFraudBlocked(false);
+    }
+  }, [cartSignature]);
+
   useEffect(() => {
     if (cart.length > 0) void runVerify();
     // Re-verify when the cart contents change, not on every render.
@@ -172,11 +187,16 @@ const CheckoutPage = () => {
     // Saved-method (or polled) success: clear cart + idempotency key so
     // the next purchase starts fresh.
     await clearCart();
-    navigate(`/order/${encodeURIComponent(orderId)}/confirmation`);
+    // replace: browser Back from confirmation must not return to a
+    // paid checkout (PRD 257); cart/idempotency already cleared above.
+    navigate(`/order/${encodeURIComponent(orderId)}/confirmation`, { replace: true });
   }, [clearCart, navigate]);
 
   const handleChargeResult = useCallback((result) => {
     if (!result) return false;
+    if (result.requires_additional_verification || result.requiresAdditionalVerification) {
+      setVerificationNotice(true);
+    }
     if (result.order_id || result.items || result.total_amount != null || result.total != null) {
       setOrderResponse(normalizeOrder({
         id: result.order_id ?? result.id,
@@ -331,6 +351,9 @@ const CheckoutPage = () => {
         items: data.items,
         tickets: data.tickets,
       }));
+      if (data?.requires_additional_verification || data?.requiresAdditionalVerification) {
+        setVerificationNotice(true);
+      }
       const gatewayUrl = data?.gateway_data?.authorization_url || data?.gateway_data?.link;
       if (gatewayUrl) {
         window.location.assign(gatewayUrl);
@@ -351,7 +374,11 @@ const CheckoutPage = () => {
       const charge = chargeResponseFromError(err);
       if (charge && handleChargeResult(charge)) return;
       const status = err?.response?.status;
-      if (status === 401) {
+      if (status === 403 && (err?.response?.data?.reason === 'high_risk' ||
+          /suspicious|blocked/i.test(err?.response?.data?.message || ''))) {
+        setFraudBlocked(true);
+        setError(null);
+      } else if (status === 401) {
         // Mid-checkout expiry: cart + idempotency key are preserved;
         // login returns to /checkout.
         setSessionExpired(true);
@@ -438,7 +465,7 @@ const CheckoutPage = () => {
   const actionCopy = ACTION_COPY[actionType];
   const payDisabled =
     loading || methodsLoading || verifyLoading || mixedEvents || eventId == null ||
-    !verify || !verify.valid || !priceChangeConfirmed || Boolean(pendingCharge) || unknownOutcome;
+    !verify || !verify.valid || !priceChangeConfirmed || Boolean(pendingCharge) || unknownOutcome || fraudBlocked;
 
   const summaryItems = cart.map((item, index) => {
     const line = verify?.items.find((i) => String(i.ticketTierId) === String(cartItemTierId(item)));
@@ -521,6 +548,19 @@ const CheckoutPage = () => {
             <div className="spa-alert spa-alert--warning" role="alert" style={{ marginBottom: 16 }}>
               Your session expired. Your cart is saved.{' '}
               <Link to="/login" state={{ from: { pathname: '/checkout' } }}>Sign in to continue checkout</Link>
+            </div>
+          )}
+          {fraudBlocked && (
+            <div className="spa-alert spa-alert--warning" role="alert" style={{ marginBottom: 16 }}>
+              <strong>We&apos;re unable to process your payment at this time due to security concerns.</strong>{' '}
+              Please <Link to="/contact">contact support</Link> for help completing your order.
+            </div>
+          )}
+          {verificationNotice && (
+            <div className="spa-alert spa-alert--warning" role="status" style={{ marginBottom: 16 }}>
+              Your transaction requires additional verification. Your order is under
+              review and your tickets will be held until it is approved — we&apos;ll
+              email you when the review is complete.
             </div>
           )}
           {verifyError && step !== 3 && (

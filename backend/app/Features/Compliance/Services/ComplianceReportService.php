@@ -120,7 +120,7 @@ class ComplianceReportService
                     $log->user_id,
                     $this->enumValue($log->status),
                     $this->enumValue($log->compliance_classification),
-                    $log->ip_address,
+                    \App\Support\AuditSanitizer::maskIp($log->ip_address), // PRD 294: report files mask IPs like every API surface
                     $log->source,
                     $log->created_at?->toIso8601String(),
                 ]));

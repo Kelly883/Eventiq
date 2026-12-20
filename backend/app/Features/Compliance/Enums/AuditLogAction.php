@@ -97,6 +97,7 @@ enum AuditLogAction: string
     case PAYOUT_LIST_VIEWED = 'payout_list_viewed';
     case ACCESSIBILITY_PREFERENCES_UPDATED = 'accessibility_preferences_updated';
     case LANGUAGE_PREFERENCES_UPDATED = 'language_preferences_updated';
+    case ANALYTICS_VIEWED = 'analytics.viewed'; // PRD 282 analytics access trail
 
     /**
      * Canonicalize legacy/dot-name aliases to the stored enum value so

@@ -197,7 +197,9 @@ class OrganizerProfileController extends Controller
                 ]);
             });
         } catch (\Throwable $e) {
-            return response()->json(['message' => 'Failed to update profile', 'error' => $e->getMessage()], 500);
+            // PRD 279: never leak exception detail to clients.
+            \Illuminate\Support\Facades\Log::error('organizer profile update failed', ['error' => $e->getMessage()]);
+            return response()->json(['message' => 'Failed to update profile'], 500);
         }
     }
 

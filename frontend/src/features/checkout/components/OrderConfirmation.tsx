@@ -35,6 +35,8 @@ interface OrderConfirmationProps {
   onCheckStatus?: () => void;
   checkingStatus?: boolean;
   pollTimedOut?: boolean;
+  /** Medium-risk fraud review: payment done/pending, tickets held. */
+  requiresAdditionalVerification?: boolean;
 }
 
 export default function OrderConfirmation({
@@ -51,6 +53,7 @@ export default function OrderConfirmation({
   checkingStatus = false,
   pollTimedOut = false,
   paymentMethod = null,
+  requiresAdditionalVerification = false,
 }: OrderConfirmationProps) {
   const formattedTotal = formatCurrency(total, currency);
   const succeeded = status === 'success';
@@ -100,6 +103,14 @@ export default function OrderConfirmation({
                   : "We're confirming your payment with the provider. This page updates automatically — please do not pay again while it is pending."}
               </p>
             </>
+          )}
+
+          {requiresAdditionalVerification && status !== 'failed' && (
+            <div role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-left text-sm text-amber-900">
+              <strong>Your order is under review.</strong> This transaction requires
+              additional verification, so your tickets are held until it is approved.
+              We&apos;ll email you when the review is complete — please do not pay again.
+            </div>
           )}
 
           {items && items.length > 0 && (

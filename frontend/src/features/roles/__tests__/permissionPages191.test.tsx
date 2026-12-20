@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 vi.mock('../../../lib/api', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
   showToast: vi.fn(),
+  showToastWithAction: vi.fn(),
 }));
 const authState = vi.hoisted(() => ({
   user: { id: 'admin-1', role: 'superadmin', roles: [{ name: 'superadmin' }] },

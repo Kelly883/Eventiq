@@ -210,12 +210,45 @@ class Webhook extends Model
     {
         $newCount = $this->failure_count + 1;
         $maxFailures = ($this->retry_policy ?? [])['max_failures'] ?? 10;
+        $wasActive = $this->status === WebhookStatus::Active->value;
+        $disabling = $wasActive && $newCount >= $maxFailures;
 
         $this->forceFill([
             'failure_count' => $newCount,
             'last_failure_at' => now(),
             'status' => $newCount >= $maxFailures ? WebhookStatus::Failed->value : $this->status,
         ])->save();
+
+        // PRD 277: auto-disable must not be silent — audit it and
+        // notify the organizer (once, on the transition only).
+        if ($disabling) {
+            try {
+                AuditLog::create([
+                    'user_id' => $this->organizer?->user_id,
+                    'action' => 'webhook_auto_disabled',
+                    'target_type' => self::class,
+                    'target_id' => $this->id,
+                    'target_name' => $this->url,
+                    'status' => 'failure',
+                    'source' => 'webhook_delivery',
+                    'compliance_classification' => 'internal',
+                    'retention_date' => now()->addYears(7),
+                    'metadata' => ['failure_count' => $newCount, 'error' => $errorMessage],
+                ]);
+            } catch (\Throwable) {
+                // Audit must never break delivery bookkeeping.
+            }
+            app(\App\Features\Notifications\Services\InboxNotificationService::class)->notify(
+                $this->organizer?->user_id !== null ? (string) $this->organizer->user_id : null,
+                'webhook_disabled',
+                'Webhook disabled after repeated failures',
+                "Your webhook {$this->url} was disabled after {$newCount} consecutive delivery failures. Fix the endpoint, then re-enable it in the developer portal.",
+                ['url' => '/developer'],
+                'webhook_disabled:'.$this->id.':'.$newCount,
+                'general',
+                false,
+            );
+        }
     }
 
     public function scopeForOrganizer($query, $organizerId)

@@ -1,4 +1,5 @@
 import { api } from '../../../lib/api';
+import { friendlyErrorMessage } from '../../../lib/friendlyError';
 
 /**
  * Ticket-inventory API — contract verified against the backend
@@ -54,10 +55,14 @@ export const inventoryService = {
   },
 };
 
-/** Human-readable message from an axios/Laravel error envelope. */
-export function inventoryErrorMessage(err, fallback = 'Something went wrong') {
+/** Human-readable message from an axios/Laravel error envelope.
+ * PRD 300: never surface raw axios/server-5xx text. */
+export function inventoryErrorMessage(err, fallback = 'Something went wrong. Please try again.') {
+  const status = err?.response?.status;
   const data = err?.response?.data;
-  const fieldErrors = data?.errors ? Object.values(data.errors).flat() : [];
-  if (fieldErrors.length) return fieldErrors.join(' ');
-  return data?.message ?? err?.message ?? fallback;
+  if ((status === 400 || status === 422) && data?.errors) {
+    const fieldErrors = Object.values(data.errors).flat();
+    if (fieldErrors.length) return fieldErrors.join(' ');
+  }
+  return friendlyErrorMessage(err, fallback);
 }

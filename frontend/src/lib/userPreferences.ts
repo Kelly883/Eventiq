@@ -155,12 +155,17 @@ export function getCurrentLocale(): string {
 export async function applyLanguagePreference(
   language: string | null | undefined,
   region?: string | null,
+  options: { cache?: boolean } = {},
 ): Promise<void> {
   if (!language || typeof language !== 'string') return;
   const locale = region ? `${language}-${region}` : language;
   try {
-    localStorage.setItem(LANGUAGE_CACHE_KEY, language);
-    localStorage.setItem(LOCALE_CACHE_KEY, locale);
+    // Preview applies (language page, before Save) must not write the
+    // boot cache, mirroring accessibility preview.
+    if (options.cache !== false) {
+      localStorage.setItem(LANGUAGE_CACHE_KEY, language);
+      localStorage.setItem(LOCALE_CACHE_KEY, locale);
+    }
   } catch {
     // ignore
   }

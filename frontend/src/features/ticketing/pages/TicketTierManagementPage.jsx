@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useOutletContext } from 'react-router-dom';
 import { api, showToast } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
 import { ticketingService } from '../services/ticketingService';
@@ -15,6 +15,8 @@ import { isoToLocalInput } from '../../pricing/utils';
  */
 const TicketTierManagementPage = () => {
   const { eventId, tierId } = useParams();
+  // Present when rendered under OrganizerEventLayout; null standalone.
+  const outletContext = useOutletContext();
 
   const [event, setEvent] = useState(null);
   const [tiers, setTiers] = useState([]);
@@ -89,7 +91,7 @@ const TicketTierManagementPage = () => {
   // Reliable guard: data-router useBlocker covers link clicks, navigate(),
   // and browser back/forward before the transition commits; the hook also
   // registers beforeunload for refresh/tab-close.
-  useUnsavedChangesBlocker(isDirty && !saving);
+  const blocker = useUnsavedChangesBlocker(isDirty && !saving, undefined, undefined, true);
 
   const updateTier = useCallback((idx, field, value) => {
     setTiers((prev) => prev.map((t, i) => (i === idx ? { ...t, [field]: value } : t)));
@@ -162,15 +164,18 @@ const TicketTierManagementPage = () => {
     if (Object.keys(nextErrors).length) {
       const first = Object.values(nextErrors)[0];
       showToast('Validation failed', first, 'error');
-      return;
+      return false;
     }
     setSaving(true);
     try {
       await ticketingService.updateTicketTiers(eventId, tiers, { confirmDeleteSoldTiers: deletedSoldTier });
       showToast('Ticket tiers saved', 'Ticket tiers updated successfully!', 'success');
       setSavedAt(new Date());
-      // Refresh list from backend to get IDs/normalized data
+      // Refresh list from backend to get IDs/normalized data, and the
+      // layout's tier-count badge.
       await fetchData();
+      outletContext?.refreshEvent?.();
+      return true;
     } catch (err) {
       if (err?.response?.status === 422) {
         const { fieldErrors: mapped, message } = mapTicketingErrors(err);
@@ -179,10 +184,11 @@ const TicketTierManagementPage = () => {
       } else {
         showToast('Save failed', err?.response?.data?.message || err.message || 'Failed to save tiers', 'error');
       }
+      return false;
     } finally {
       setSaving(false);
     }
-  }, [tiers, eventId, fetchData, deletedSoldTier]);
+  }, [tiers, eventId, fetchData, deletedSoldTier, outletContext]);
 
   if (loading) {
     return (
@@ -478,6 +484,33 @@ const TicketTierManagementPage = () => {
             )}
           </div>
         </div>
+
+
+        {blocker?.state === 'blocked' && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="unsaved-tiers-title">
+            <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+              <h2 id="unsaved-tiers-title" className="text-lg font-bold text-[#333333]">Unsaved ticket tier changes</h2>
+              <p className="mt-2 text-sm text-[#666666]">You have unsaved ticket tier changes. Do you want to save them before leaving?</p>
+              <div className="mt-6 flex flex-wrap justify-end gap-2">
+                <button type="button" disabled={saving} onClick={() => blocker.reset()} className="px-4 py-2 rounded-lg border border-[#D1D2D4] bg-white text-sm font-medium disabled:opacity-50">Cancel</button>
+                <button type="button" disabled={saving} onClick={() => blocker.proceed()} className="px-4 py-2 rounded-lg border border-[#FF6B6B] text-[#FF6B6B] bg-white text-sm font-medium disabled:opacity-50">Discard</button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={async () => {
+                    const ok = await handleSave();
+                    // On failure stay put (error toast already shown) so
+                    // the organizer can fix and retry.
+                    if (ok) blocker.proceed(); else blocker.reset();
+                  }}
+                  className="px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold disabled:opacity-50"
+                >
+                  {saving ? 'Saving...' : 'Save'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Footer help */}
         <p className="mt-4 text-center text-xs text-[#999999]">

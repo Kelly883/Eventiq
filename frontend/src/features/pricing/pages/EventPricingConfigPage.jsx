@@ -107,10 +107,10 @@ const EventPricingConfigPage = () => {
       const payload = buildWindowPayload(form);
       if (formState.mode === 'edit') {
         await updateWindow(formState.window.id, payload);
-        showToast('Pricing window updated', 'Your changes are live in the preview.', 'success');
+        showToast('Pricing updated', 'Your changes are live in the preview.', 'success');
       } else {
         await createWindow(payload);
-        showToast('Pricing window created', 'Window created — preview now shows updated pricing.', 'success');
+        showToast('Pricing updated', 'Window created — preview now shows updated pricing.', 'success');
       }
       closeForm();
     } catch (err) {
@@ -221,18 +221,38 @@ const EventPricingConfigPage = () => {
             </div>
           ) : windowsError ? (
             <div className="rounded-lg border border-[#FF6B6B]/30 bg-[#FF6B6B]/5 p-6 text-center" role="alert">
-              <h4 className="text-sm font-semibold text-[#333333]">Could not load pricing windows</h4>
+              <h4 className="text-sm font-semibold text-[#333333]">
+                {windowsError?.response?.status === 403
+                  ? 'Access Denied'
+                  : windowsError?.response?.status === 404
+                    ? 'Event not found'
+                    : 'Could not load pricing windows'}
+              </h4>
               <p className="mt-1 text-xs text-[#999999] max-w-md mx-auto">
-                {windowsError?.response?.data?.message ||
-                  'Something went wrong while loading pricing windows. Your existing windows are not affected.'}
+                {windowsError?.response?.status === 403
+                  ? 'You do not own this event, so you cannot manage its pricing.'
+                  : windowsError?.response?.status === 404
+                    ? 'This event may have been deleted or the link is invalid.'
+                    : windowsError?.response?.data?.message ||
+                      'Something went wrong while loading pricing windows. Your existing windows are not affected.'}
               </p>
-              <button
-                type="button"
-                onClick={refetch}
-                className="mt-4 inline-flex px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]"
-              >
-                Retry
-              </button>
+              <div className="mt-4 flex justify-center gap-2">
+                <Link
+                  to="/organizer/events"
+                  className="inline-flex px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]"
+                >
+                  ← Back to Events
+                </Link>
+                {![403, 404].includes(windowsError?.response?.status) && (
+                  <button
+                    type="button"
+                    onClick={refetch}
+                    className="inline-flex px-4 py-2 rounded-lg border border-[#D1D2D4] bg-white text-sm font-medium"
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
             </div>
           ) : windows.length > 0 ? (
             <>

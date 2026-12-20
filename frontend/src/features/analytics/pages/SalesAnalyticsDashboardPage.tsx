@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   AnalyticsEmpty,
@@ -6,7 +6,7 @@ import {
   AnalyticsLoading,
   AnalyticsRangeControls,
   CurrencyTotalsCards,
-  ExportCsvButton,
+  ExportReportButton,
   TiersSection,
   TimelineSection,
   analyticsButtonClass,
@@ -15,6 +15,7 @@ import { RevenueBreakdownChart, SalesVelocityChart } from '../components/Analyti
 import { useAnalyticsRangeParams } from '../hooks/useAnalyticsRangeParams';
 import { useAnalyticsSummary } from '../hooks/useAnalyticsSummary';
 import { analyticsSearch } from '../utils/analyticsParams';
+import { track } from '../../../lib/analytics';
 
 /**
  * Canonical per-event analytics dashboard:
@@ -26,6 +27,15 @@ const SalesAnalyticsDashboardPage = () => {
   const { eventId } = useParams();
   const { params, invalid, search, setRange } = useAnalyticsRangeParams();
   const { data, isLoading, isError, error, refetch } = useAnalyticsSummary(eventId, params);
+
+  useEffect(() => {
+    track('Analytics Dashboard Viewed', { event_id: eventId });
+  }, [eventId]);
+
+  const handleRangeChange = (patch: Partial<typeof params>) => {
+    track('Analytics Filtered', { event_id: eventId, ...params, ...patch });
+    setRange(patch);
+  };
 
   const hasSales = (data?.totals_by_currency ?? []).some(
     (total) => total.orders > 0 || total.tickets_sold > 0,
@@ -60,12 +70,12 @@ const SalesAnalyticsDashboardPage = () => {
               <button type="button" onClick={() => refetch()} className={analyticsButtonClass}>
                 Refresh
               </button>
-              <ExportCsvButton eventId={eventId} params={params} />
+              <ExportReportButton eventId={eventId} params={params} />
             </div>
           )}
         </div>
 
-        <AnalyticsRangeControls params={params} invalid={invalid} onChange={setRange} />
+        <AnalyticsRangeControls params={params} invalid={invalid} onChange={handleRangeChange} />
 
         {!eventId ? (
           <AnalyticsEmpty message="Choose an event from your events list to view its analytics." />
@@ -81,8 +91,13 @@ const SalesAnalyticsDashboardPage = () => {
               </div>
             )}
             <p className="mb-4 flex items-center gap-2 text-xs text-slate-500" role="status">
-              <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
-              Live — refreshes every 30 seconds
+              <span
+                key={data.lastUpdatedAt ?? 'live'}
+                className="inline-block h-2 w-2 animate-pulse rounded-full bg-emerald-500"
+                aria-hidden="true"
+              />
+              <span className="font-semibold text-emerald-600">Live</span>
+              — refreshes every 30 seconds
               {data.lastUpdatedAt
                 ? ` · last updated ${new Date(data.lastUpdatedAt).toLocaleTimeString()}`
                 : ''}

@@ -14,11 +14,12 @@ export const EventTable = ({ loading, events, onRowClick }) => {
           <th scope="col" className="py-2 px-2">Attendees</th>
           <th scope="col" className="py-2 px-2">Revenue</th>
           <th scope="col" className="py-2 px-2">Starts</th>
+          <th scope="col" className="py-2 px-2"><span className="sr-only">Actions</span></th>
         </tr>
       </thead>
       <tbody>
         {(events || []).length === 0 ? (
-          <tr><td colSpan={7} className="py-6 px-2 text-gray-500">No events found</td></tr>
+          <tr><td colSpan={8} className="py-6 px-2 text-gray-500">No events found</td></tr>
         ) : (
           events.map((ev) => (
             <tr key={ev.id} className="border-b hover:bg-gray-50 cursor-pointer" onClick={() => onRowClick?.(ev)}>
@@ -29,6 +30,7 @@ export const EventTable = ({ loading, events, onRowClick }) => {
               <td className="py-2 px-2 text-gray-600">{ev.attendeeCount}</td>
               <td className="py-2 px-2 text-gray-600">{ev.revenue}</td>
               <td className="py-2 px-2 text-gray-600">{ev.startDatetime ? new Date(ev.startDatetime).toLocaleString() : '—'}</td>
+            <td className="py-2 px-2"><button type="button" className="min-h-[44px] underline" onClick={(e) => { e.stopPropagation(); onRowClick?.(ev); }}>View Event</button></td>
             </tr>
           ))
         )}

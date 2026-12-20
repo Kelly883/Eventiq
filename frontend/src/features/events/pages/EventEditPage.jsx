@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useParams, useNavigate, useOutletContext } from 'react-router-dom';
-import { api, showToast } from '../../../lib/api';
+import { api, showToast, showToastWithAction } from '../../../lib/api';
+import { friendlyErrorMessage, errorStatus } from '../../../lib/friendlyError';
 import { mapEventFormErrors } from '../utils/eventFormErrors';
 import { validateEventTiers } from '../utils/tierValidation';
 import { editableEventStatus, rawEventStatus } from '../utils/eventStatus';
@@ -47,6 +48,8 @@ const EventEditPage = () => {
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState({});
   const [deletedSoldTier, setDeletedSoldTier] = useState(false);
+  const [saveError, setSaveError] = useState(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   const handleInputChange = useCallback((e) => {
     const { name, value, type, checked } = e.target;
@@ -105,6 +108,7 @@ const EventEditPage = () => {
   const handleSaveChanges = useCallback(async (e) => {
     e.preventDefault();
     if (!validateForm()) return;
+    setSaveError(null);
     setSaving(true);
     try {
       await api.patch(`/organizer/events/${eventId}`, {
@@ -147,7 +151,7 @@ const EventEditPage = () => {
           const bMsg = bannerErr?.response?.data?.message || 'Banner upload failed';
           if (bStatus === 413) showToast('File too large', 'Maximum size is 5MB.', 'error');
           else if (bStatus === 422) showToast('Invalid banner', bMsg, 'error');
-          else showToast('Banner upload failed', bMsg, 'warning');
+          else showToast('Banner upload failed', 'Failed to upload banner. Please try again.', 'warning');
         }
       }
       showToast('Changes saved', 'Event updated successfully!', 'success');
@@ -155,25 +159,32 @@ const EventEditPage = () => {
     } catch (err) {
       const { fieldErrors, message } = mapEventFormErrors(err);
       if (Object.keys(fieldErrors).length) setErrors((prev) => ({ ...prev, ...fieldErrors }));
-      const msg = message || 'Failed to save changes';
-      const status = err?.response?.status;
-      if (status === 404) setError('Event not found');
-      else if (status === 429) showToast('Too many requests', 'Please wait and try again.', 'warning');
-      else showToast('Save failed', msg, 'error');
+      const status = errorStatus(err);
+      if (status === 404) setError('Event no longer available');
+      else if (status === 403) setError('Access Denied');
+      else if (Object.keys(fieldErrors).length) {
+        showToast('Save failed', message || 'Please fix the highlighted fields.', 'error');
+      } else {
+        const msg = friendlyErrorMessage(err, 'Failed to save event. Please try again.');
+        setSaveError(msg);
+        showToast('Save failed', msg, 'error');
+      }
     } finally {
       setSaving(false);
     }
   }, [validateForm, form, tiers, bannerFile, eventId, navigate, deletedSoldTier]);
 
-  const handleArchive = useCallback(async () => {
-    if (!window.confirm('Archive this event? This will hide it from listings.')) return;
+  const handleArchive = useCallback(async ({ skipConfirm = false } = {}) => {
+    if (!skipConfirm && !window.confirm('Archive this event? This will hide it from listings.')) return;
     setSaving(true);
     try {
       await api.delete(`/organizer/events/${eventId}`);
       showToast('Event archived', 'Event has been archived.', 'success');
       navigate('/organizer/events');
     } catch (err) {
-      showToast('Archive failed', err?.response?.data?.message || 'Could not archive event', 'error');
+      showToastWithAction('Archive failed',
+        friendlyErrorMessage(err, 'Failed to archive event. Please try again.'),
+        'error', 'Retry', () => { void handleArchive({ skipConfirm: true }); });
     } finally {
       setSaving(false);
     }
@@ -249,24 +260,24 @@ const EventEditPage = () => {
         if (cancelled) return;
         const data = res.data?.event || res.data?.data || res.data;
         if (!data || !data.id) {
-          setError('Event not found');
+          setError('Event no longer available');
           return;
         }
         populatedEventIdRef.current = String(eventId);
         populateForm(data);
       } catch (err) {
         if (cancelled) return;
-        const status = err?.response?.status;
-        if (status === 404) setError('Event not found');
-        else if (status === 403) setError('You do not own this event');
-        else setError(err?.response?.data?.message || 'Failed to load event');
+        const status = errorStatus(err);
+        if (status === 404) setError('Event no longer available');
+        else if (status === 403) setError('Access Denied');
+        else setError(friendlyErrorMessage(err, 'Failed to load event. Please try again.'));
       } finally {
         if (!cancelled) setLoading(false);
       }
     }
     fetchEvent();
     return () => { cancelled = true; };
-  }, [eventId, layoutEvent, populateForm]);
+  }, [eventId, layoutEvent, populateForm, reloadKey]);
 
   if (loading) {
     return (
@@ -281,19 +292,22 @@ const EventEditPage = () => {
   }
 
   if (error) {
-    const is404 = error.toLowerCase().includes('not found');
+    const is404 = error.toLowerCase().includes('no longer available') || error.toLowerCase().includes('not found');
+    const is403 = error.toLowerCase().includes('access denied');
     return (
       <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10">
         <div className="mx-auto max-w-xl text-center bg-white rounded-xl border border-[#E3E4E6] p-10 shadow-sm">
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#F7F8FA] border border-[#E3E4E6] text-2xl">
             {is404 ? '🔍' : '⚠️'}
           </div>
-          <h2 className="text-2xl font-bold text-[#333333]">{is404 ? 'Event Not Found' : 'Unable to load event'}</h2>
+          <h2 className="text-2xl font-bold text-[#333333]">{is404 ? 'Event no longer available' : is403 ? 'Access Denied' : 'Unable to load event'}</h2>
           <p className="mt-2 text-sm text-[#999999]">{error}</p>
           <p className="mt-1 text-xs text-[#B3B3B3]">Event ID: {eventId}</p>
           <div className="mt-6 flex justify-center gap-3">
             <Link to="/organizer/events" className="inline-flex px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]">← Back to Events</Link>
-            <button type="button" onClick={() => window.location.reload()} className="px-4 py-2 rounded-lg border border-[#D1D2D4] bg-white text-sm font-medium text-[#333333] hover:bg-[#F7F8FA]">Retry</button>
+            {!is404 && !is403 && (
+              <button type="button" onClick={() => { setError(null); setLoading(true); setReloadKey((k) => k + 1); }} className="px-4 py-2 rounded-lg border border-[#D1D2D4] bg-white text-sm font-medium text-[#333333] hover:bg-[#F7F8FA]">Retry</button>
+            )}
           </div>
         </div>
       </div>
@@ -464,6 +478,13 @@ const EventEditPage = () => {
                     e.target.value = '';
                     return;
                   }
+                  // PRD 272: validate type client-side too (mirrors create page).
+                  const allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+                  if (!allowed.includes(f.type) && !['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(f.name.split('.').pop().toLowerCase())) {
+                    showToast('Invalid file type', 'Only jpg, png, gif, webp allowed.', 'error');
+                    e.target.value = '';
+                    return;
+                  }
                   setBannerFile(f);
                   const r = new FileReader();
                   r.onload = () => setBannerPreview(r.result);
@@ -472,6 +493,17 @@ const EventEditPage = () => {
               }} />
             </label>
           </div>
+
+          {saveError && (
+            <div role="alertdialog" aria-label="Save failed"
+              className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+              <p>{saveError}</p>
+              <button type="submit" disabled={saving}
+                className="mt-2 font-semibold underline disabled:opacity-50">
+                Retry
+              </button>
+            </div>
+          )}
 
           {/* Sticky footer */}
           <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-[#E3E4E6] shadow-[0_-4px_12px_rgba(0,0,0,0.05)]">

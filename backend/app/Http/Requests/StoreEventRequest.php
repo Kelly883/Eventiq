@@ -105,7 +105,7 @@ class StoreEventRequest extends FormRequest
             'description' => ['nullable', 'string', 'max:5000'],
             'category' => ['nullable', 'string', 'max:100'],
             'start_datetime' => ['required', 'date'],
-            'end_datetime' => ['required', 'date', 'after_or_equal:start_datetime'],
+            'end_datetime' => ['required', 'date', 'after:start_datetime'],
             'venue_name' => ['nullable', 'string', 'max:255'],
             'venue_address' => ['nullable', 'string', 'max:500'],
             'capacity' => ['required', 'integer', 'min:0'],

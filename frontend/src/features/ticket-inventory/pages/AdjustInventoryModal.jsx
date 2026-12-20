@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { inventoryErrorMessage } from '../services/inventoryService';
+import { showToast } from '../../../lib/api';
+import { errorStatus } from '../../../lib/friendlyError';
 import { useAdjustInventory } from '../hooks/useAdjustInventory';
 import AdjustInventoryForm from '../components/AdjustInventoryForm';
 
@@ -23,6 +25,21 @@ const AdjustInventoryModal = ({ eventId, tiers = [], initialTargetId = null, eve
       onAdjusted?.(result);
       onClose?.();
     } catch (err) {
+      const status = errorStatus(err);
+      if (status === 404) {
+        // Tier/window vanished (deleted elsewhere): say so and close.
+        showToast('Tier not found', 'This ticket tier or pricing window no longer exists.', 'error');
+        onClose?.();
+        return;
+      }
+      if (status === 409) {
+        setSubmitError("This adjustment would exceed the tier's allocation");
+        return;
+      }
+      if (status === 429) {
+        setSubmitError('Too many adjustments. Please wait a moment and try again');
+        return;
+      }
       const errors = err?.response?.data?.errors ?? {};
       const mapped = {};
       if (errors.newQuantity) mapped.newQuantity = [].concat(errors.newQuantity).join(' ');
@@ -55,6 +72,7 @@ const AdjustInventoryModal = ({ eventId, tiers = [], initialTargetId = null, eve
           onCancel={onClose}
           isLoading={saving}
           serverErrors={serverErrors}
+          onFieldChange={() => setServerErrors({})}
           submitError={submitError}
         />
       </div>

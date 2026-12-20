@@ -92,9 +92,22 @@ class OfflineSyncService
             ];
         }
 
-        $since = $this->parseSince($request->query('last_sync_at') ?? $request->query('since'));
-        $perPage = max(1, min((int) $request->query('per_page', 200), 500));
+        // PRD 295: malformed sync params are 422, never a silent
+        // full resync (bad since) or a Postgres uuid-cast 500 (cursor).
+        $sinceRaw = $request->query('last_sync_at') ?? $request->query('since');
+        $since = $this->parseSince($sinceRaw);
+        if ($sinceRaw !== null && $since === null) {
+            return $this->error(422, 'Invalid last_sync_at timestamp.');
+        }
+        $perPageRaw = $request->query('per_page', 200);
+        if (! is_numeric($perPageRaw) || (int) $perPageRaw < 1 || (int) $perPageRaw > 500) {
+            return $this->error(422, 'per_page must be between 1 and 500.');
+        }
+        $perPage = (int) $perPageRaw;
         $cursor = $request->query('cursor');
+        if ($cursor !== null && ! \Illuminate\Support\Str::isUuid((string) $cursor)) {
+            return $this->error(422, 'Invalid cursor.');
+        }
 
         $eventIds = $this->accessibleEventIds($user);
 
@@ -171,6 +184,9 @@ class OfflineSyncService
         }
 
         try {
+            // An unencoded +00:00 offset arrives as ' 00:00'.
+            $value = preg_replace('/ (\d{2}:\d{2})$/', '+$1', trim($value)) ?? $value;
+
             return Carbon::parse($value)->utc();
         } catch (\Throwable) {
             return null;

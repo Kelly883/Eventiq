@@ -11,6 +11,7 @@ import RefundStatusBadge from '../components/RefundStatusBadge';
 import RefundMethodBadge from '../components/RefundMethodBadge';
 import RefundTimeline from '../components/RefundTimeline';
 import RefundHistoryList from '../components/RefundHistoryList';
+import RefundBreadcrumbs from '../components/RefundBreadcrumbs';
 
 const fmtDate = (v) => (v ? new Date(v).toLocaleDateString() : null);
 
@@ -49,6 +50,13 @@ const UserRefundStatusPage = () => {
     return <LoadingSpinner message="Loading refund status..." />;
   }
 
+  const breadcrumbs = (
+    <RefundBreadcrumbs
+      ticketId={ticketId}
+      eventName={ticketInfo?.eventTitle ?? refund?.ticket?.event?.title}
+      current="Refund Status"
+    />
+  );
   const backLink = (
     <Link to={ticketId ? `/my-tickets/${ticketId}` : '/my-tickets'} className="text-sm font-medium text-indigo-600 hover:text-indigo-800">
       ← Back to {ticketId ? 'ticket' : 'My Tickets'}
@@ -59,6 +67,7 @@ const UserRefundStatusPage = () => {
   if (!refundRequestId && !ticketId) {
     return (
       <div className="mx-auto max-w-2xl p-6">
+        {breadcrumbs}
         {backLink}
         <h1 className="mt-2 text-2xl font-bold text-slate-900">Refund Status</h1>
         <p className="mt-2 text-sm text-slate-500">
@@ -71,6 +80,7 @@ const UserRefundStatusPage = () => {
   if (noRefund) {
     return (
       <div className="mx-auto max-w-2xl p-6">
+        {breadcrumbs}
         {backLink}
         <h1 className="mt-2 text-2xl font-bold text-slate-900">Refund Status</h1>
         <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-5">
@@ -96,6 +106,7 @@ const UserRefundStatusPage = () => {
   if (error) {
     return (
       <div className="mx-auto max-w-2xl p-6">
+        {breadcrumbs}
         {backLink}
         <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-5" role="alert">
           <p className="text-sm font-medium text-red-800">{error}</p>
@@ -113,6 +124,7 @@ const UserRefundStatusPage = () => {
   return (
     <div className="mx-auto max-w-2xl p-6">
       <div className="mb-6 border-b border-slate-200 pb-4">
+        {breadcrumbs}
         {backLink}
         <h1 className="mt-2 text-2xl font-bold text-slate-900">Refund Status</h1>
         {ticketReference && (

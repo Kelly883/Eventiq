@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { api } from '../../../lib/api';
 import { MetricCard } from '../../delivery/components/MetricCard';
 import { DeliveryStatusBadge } from '../../delivery/components/DeliveryStatusBadge';
@@ -189,6 +190,9 @@ const AdminDeliveryDashboardPage = () => {
   return (
     <div className="p-6 space-y-6">
       <div>
+        <Link to="/admin" className="mb-2 inline-block text-sm font-medium text-indigo-600 hover:text-indigo-800">
+          ← Back to admin dashboard
+        </Link>
         <h1 className="text-2xl font-bold text-slate-900">Ticket Delivery</h1>
         <p className="text-sm text-slate-500 mt-1">
           Monitor ticket delivery across email, SMS and dashboard, and retry failures.

@@ -22,7 +22,7 @@ class UserQRGenerationController extends Controller
     public function generate(Request $request)
     {
         $validated = $request->validate([
-            'ticket_id' => ['required', 'string', 'uuid', 'exists:tickets,id'],
+            'ticket_id' => ['required', 'string', 'uuid'], // no exists: rule (enumeration oracle); unknown -> 404 below
         ]);
 
         $user = $request->user();
@@ -41,15 +41,6 @@ class UserQRGenerationController extends Controller
             return response()->json(['message' => 'You can only generate QR codes for your own tickets.'], 403);
         }
 
-        // Per-ticket cooldown: prevent invalidating a recently generated QR
-        if ($ticket->qr_code_generated_at && now()->lt($ticket->qr_code_generated_at->addSeconds((int) env('QR_CODE_REGENERATION_COOLDOWN', 60)))) {
-            $cooldownRemaining = now()->diffInSeconds($ticket->qr_code_generated_at->addSeconds((int) env('QR_CODE_REGENERATION_COOLDOWN', 60)));
-            return response()->json([
-                'message' => "Please wait {$cooldownRemaining} seconds before regenerating this QR code.",
-                'cooldown_seconds' => $cooldownRemaining,
-            ], 429);
-        }
-
         // Fraud-held QR is withheld everywhere (MyTickets/delivery
         // null it out); generation must not hand it back either.
         if ($ticket->fraudHeld()) {
@@ -57,6 +48,15 @@ class UserQRGenerationController extends Controller
                 'message' => 'QR code withheld while this ticket is under fraud investigation.',
                 'reason' => 'fraud_flagged',
             ], 403);
+        }
+
+        // Per-ticket cooldown: prevent invalidating a recently generated QR
+        if ($ticket->qr_code_generated_at && now()->lt($ticket->qr_code_generated_at->addSeconds((int) env('QR_CODE_REGENERATION_COOLDOWN', 60)))) {
+            $cooldownRemaining = now()->diffInSeconds($ticket->qr_code_generated_at->addSeconds((int) env('QR_CODE_REGENERATION_COOLDOWN', 60)));
+            return response()->json([
+                'message' => "Please wait {$cooldownRemaining} seconds before regenerating this QR code.",
+                'cooldown_seconds' => $cooldownRemaining,
+            ], 429);
         }
 
         // Check if ticket is valid

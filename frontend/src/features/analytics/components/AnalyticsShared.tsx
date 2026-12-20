@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatCurrency } from '../../../lib/currencyUtils';
+import { track } from '../../../lib/analytics';
 import {
   analyticsService,
   downloadCsvFile,
@@ -348,9 +349,14 @@ export function TiersSection({ tiers }: { tiers: TierTotals[] }) {
 export function ExportCsvButton({
   eventId,
   params,
+  label = 'Export CSV',
+  onExport,
 }: {
   eventId: string;
   params: AnalyticsRangeParams;
+  label?: string;
+  /** Custom export (e.g. detailed current-tab CSV); defaults to server CSV. */
+  onExport?: () => Promise<void>;
 }) {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -359,8 +365,13 @@ export function ExportCsvButton({
     setExporting(true);
     setError(null);
     try {
-      const { blob, filename } = await analyticsService.exportCsv(eventId, params);
-      downloadCsvFile(blob, filename);
+      if (onExport) {
+        await onExport();
+      } else {
+        const { blob, filename } = await analyticsService.exportCsv(eventId, params);
+        downloadCsvFile(blob, filename);
+      }
+      track('Analytics Report Exported', { event_id: eventId, format: 'csv' });
     } catch (err) {
       setError(analyticsErrorMessage(err));
     } finally {
@@ -371,8 +382,53 @@ export function ExportCsvButton({
   return (
     <span className="inline-flex flex-col items-start gap-1">
       <button type="button" onClick={handleExport} disabled={exporting} className={buttonClass}>
-        {exporting ? 'Exporting…' : 'Export CSV'}
+        {exporting ? 'Exporting…' : label}
       </button>
+      {error && (
+        <span role="alert" className="text-xs text-rose-600">
+          Export failed: {error}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Step 254: Export Report with CSV / JSON format choice. */
+export function ExportReportButton({
+  eventId,
+  params,
+}: {
+  eventId: string;
+  params: AnalyticsRangeParams;
+}) {
+  const [exporting, setExporting] = useState<'csv' | 'json' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleExport = async (format: 'csv' | 'json') => {
+    setExporting(format);
+    setError(null);
+    try {
+      const { blob, filename } = await analyticsService.exportReport(eventId, params, format);
+      downloadCsvFile(blob, filename);
+      track('Analytics Report Exported', { event_id: eventId, format });
+    } catch (err) {
+      setError(analyticsErrorMessage(err));
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  return (
+    <span className="inline-flex flex-col items-start gap-1">
+      <span className="inline-flex items-center gap-1" role="group" aria-label="Export Report">
+        <span className="text-xs font-semibold text-slate-500">Export Report</span>
+        <button type="button" onClick={() => handleExport('csv')} disabled={exporting !== null} className={buttonClass}>
+          {exporting === 'csv' ? 'Exporting…' : 'CSV'}
+        </button>
+        <button type="button" onClick={() => handleExport('json')} disabled={exporting !== null} className={buttonClass}>
+          {exporting === 'json' ? 'Exporting…' : 'JSON'}
+        </button>
+      </span>
       {error && (
         <span role="alert" className="text-xs text-rose-600">
           Export failed: {error}

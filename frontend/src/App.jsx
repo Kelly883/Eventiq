@@ -8,6 +8,7 @@ import SessionModal from './features/auth/components/SessionModal';
 import { useFCMTokenSync } from './features/push-notifications/hooks/useFCMTokenSync';
 import { useForegroundPushNotifications } from './features/push-notifications/hooks/useForegroundPushNotifications';
 import NotificationBell from './features/notifications/components/NotificationBell';
+import CartNavLink from './features/checkout/components/CartNavLink';
 import { ProtectedRoute, PublicRoute } from './features/auth/components/RouteGuards';
 import { useAuthContext } from './features/auth/context/AuthContext';
 import { safeRedirectPath, normalizeFromPath } from './features/auth/utils';
@@ -183,6 +184,25 @@ function CheckInEventRedirect() {
   return <Navigate to={`/check-in${qs ? `?${qs}` : ''}`} replace />;
 };
 
+/**
+ * PRD 256: /events/calendar/day/:date is a deep link into the calendar
+ * day panel (an overlay on the calendar page, not its own page).
+ * Preserve any filter query params; the calendar validates the date.
+ */
+const CalendarDayRedirect = () => {
+  const { date } = useParams();
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
+  if (date) params.set('selectedDate', date);
+  const qs = params.toString();
+  return <Navigate to={`/events/calendar${qs ? `?${qs}` : ''}`} replace />;
+};
+
+const OfflineSyncSettingsRedirect = () => {
+  const location = useLocation();
+  return <Navigate to={`/settings/offline-sync${location.search}`} replace />;
+};
+
 const hasAnyRole = (roles, ...names) => names.some((n) => roles.includes(n));
 
 // Visibility rules keep the nav honest: users only see destinations they can
@@ -204,6 +224,11 @@ const NAV_ITEMS = [
     to: '/cart',
     label: 'Cart',
     visible: () => true,
+  },
+  {
+    to: '/dashboard',
+    label: 'Dashboard',
+    visible: (isLoggedIn) => isLoggedIn,
   },
   {
     to: '/my-tickets',
@@ -247,7 +272,7 @@ const NAV_ITEMS = [
     visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'venue_staff', 'organizer', 'admin'),
   },
   {
-    to: '/admin',
+    to: '/admin/dashboard',
     label: 'Admin',
     visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'admin'),
   },
@@ -317,6 +342,16 @@ function App() {
 
   // Track if recovery banner has been dismissed in this session
   const [recoveryBannerDismissed, setRecoveryBannerDismissed] = useState(false);
+  // PRD 268: subtle global offline indicator (logged-in only, so guests
+  // who never use offline tickets are unaffected).
+  const [isOffline, setIsOffline] = useState(() => typeof navigator !== 'undefined' && !navigator.onLine);
+  useEffect(() => {
+    const on = () => setIsOffline(false);
+    const off = () => setIsOffline(true);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
+  }, []);
 
   // Session modal state — shows a proper modal overlay when session expires
   const [sessionModal, setSessionModal] = useState({ isOpen: false, title: '', message: '', type: 'warning' });
@@ -420,6 +455,14 @@ function App() {
         onClose={() => setSessionModal((prev) => ({ ...prev, isOpen: false }))}
       />
       {recoveryBanner}
+      {isOffline && user && location.pathname !== '/offline-tickets' && (
+        <div className="app-recovery-banner" role="status">
+          <div className="app-recovery-banner-inner">
+            <p><strong>You are offline.</strong> Cached tickets remain available.</p>
+            <NavLink to="/offline-tickets" className="app-recovery-banner-btn">Offline tickets</NavLink>
+          </div>
+        </div>
+      )}
       {/* Navigation Bar — hidden on auth pages, homepage, and authenticated app layouts
           (DashboardLayout, AdminLayout, MyTicketsLayout, SettingsLayout, etc. have their own headers) */}
       {!isAuthPage && !isHomepage && !location.pathname.startsWith('/dashboard') && !location.pathname.startsWith('/admin') && !location.pathname.startsWith('/my-tickets') && !location.pathname.startsWith('/settings') && !location.pathname.startsWith('/organizer') && !location.pathname.startsWith('/venue') && !location.pathname.startsWith('/check-in') && !location.pathname.startsWith('/notifications') && !location.pathname.startsWith('/favorites') && (
@@ -435,6 +478,16 @@ function App() {
             <nav className="app-header-nav" aria-label="Main">
               {NAV_ITEMS.map((item) => {
                 if (!item.visible(isLoggedIn, roles)) return null;
+                if (item.to === '/cart') {
+                  return (
+                    <CartNavLink
+                      key={item.to}
+                      className={({ isActive }) =>
+                        `app-header-link ${isActive ? 'active' : ''}`
+                      }
+                    />
+                  );
+                }
                 return (
                   <NavLink
                     key={item.to}
@@ -494,6 +547,7 @@ function App() {
               <Route path="/" element={<Homepage />} />
               <Route path="/events" element={<AttendeeLayout><EventBrowsePage /></AttendeeLayout>} />
             <Route path="/events/calendar" element={<AttendeeLayout><EventCalendarPage /></AttendeeLayout>} />
+            <Route path="/events/calendar/day/:date" element={<CalendarDayRedirect />} />
             <Route path="/cart" element={<CartPage />} />
             <Route path="/checkout" element={<ProtectedRoute><CheckoutPage /></ProtectedRoute>} />
             <Route path="/checkout/callback" element={<ProtectedRoute><CheckoutCallbackPage /></ProtectedRoute>} />
@@ -510,7 +564,7 @@ function App() {
               <Route path="/admin" element={<ProtectedRoute requiredRole="admin" unauthenticatedToast={false}><AdminLayout /></ProtectedRoute>}>
                 <Route index element={<AdminDashboardPage />} />
                 {/* Alias: external/bookmarked links use /admin/dashboard */}
-                <Route path="dashboard" element={<Navigate to="/admin" replace />} />
+                <Route path="dashboard" element={<AdminDashboardPage />} />
                 <Route path="users" element={<AdminUserManagementPage />} />
                 <Route path="events" element={<AdminEventModerationPage />} />
                 <Route path="roles" element={<AdminRoleManagementPage />} />
@@ -522,6 +576,7 @@ function App() {
                 <Route path="compliance/reports" element={<ComplianceReportsPage />} />
                 <Route path="settings/*" element={<AdminSettingsPage />} />
                 <Route path="settlements/dashboard" element={<AdminSettlementDashboardPage />} />
+                <Route path="settlements/:settlementId" element={<AdminSettlementDashboardPage />} />
                 <Route path="payouts" element={<AdminSettlementDashboardPage />} />
                 <Route path="payouts/dashboard" element={<AdminSettlementDashboardPage />} />
                 <Route path="payments" element={<AdminPaymentReconciliationPage />} />
@@ -557,6 +612,7 @@ function App() {
               <Route index element={<OrganizerDashboardPage />} />
             </Route>
             <Route path="/organizer/payouts" element={<ProtectedRoute requiredRole="organizer"><OrganizerPayoutDashboardPage /></ProtectedRoute>} />
+            <Route path="/organizer/payouts/:payoutId" element={<ProtectedRoute requiredRole="organizer"><OrganizerPayoutDashboardPage /></ProtectedRoute>} />
             <Route
               path="/organizer/settings"
               element={
@@ -573,6 +629,8 @@ function App() {
               <Route path="*" element={<Navigate to="/organizer/settings" replace />} />
             </Route>
             <Route path="/offline-tickets" element={<ProtectedRoute><OfflineTicketsPage /></ProtectedRoute>} />
+            {/* PRD 268 alias: canonical page lives under settings */}
+            <Route path="/offline-sync-settings" element={<ProtectedRoute><OfflineSyncSettingsRedirect /></ProtectedRoute>} />
             <Route path="/developer" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access the developer portal." />}><DeveloperPortalPage /></ProtectedRoute>} />
             <Route path="/organizer/events" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can manage events." />}><OrganizerEventListPage /></ProtectedRoute>} />
             <Route path="/organizer/events/create" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can manage events." />}><EventCreatePage /></ProtectedRoute>} />

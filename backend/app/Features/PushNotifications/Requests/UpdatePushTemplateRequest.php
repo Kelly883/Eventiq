@@ -30,13 +30,13 @@ class UpdatePushTemplateRequest extends FormRequest
 
     public function rules(): array
     {
-        $noCrlf = ['not_regex:/[\r\n]/'];
+        $noCrlf = ['not_regex:/[\r\n]/', 'not_regex:/<[^>]+>/']; // plain-text push: no HTML/script (PRD 290)
 
         return [
             'name' => ['sometimes', 'required', 'string', 'max:255', ...$noCrlf],
             'type' => ['sometimes', 'required', 'string', 'max:50', 'regex:/^[a-z0-9_]+$/'],
             'title' => ['sometimes', 'required', 'string', 'max:65', ...$noCrlf],
-            'body' => ['sometimes', 'required', 'string', 'max:178'],
+            'body' => ['sometimes', 'required', 'string', 'max:178', 'not_regex:/<[^>]+>/'],
             'variables' => ['sometimes', 'nullable', 'array', 'max:100'],
             'variables.*' => ['string', 'max:100', 'regex:/^[A-Za-z_][A-Za-z0-9_.]*$/'],
             'is_active' => ['sometimes', 'boolean'],

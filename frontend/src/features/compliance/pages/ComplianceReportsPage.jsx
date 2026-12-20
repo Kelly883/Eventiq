@@ -2,6 +2,7 @@ import React from 'react';
 import { useComplianceReports } from '../hooks/useComplianceReports';
 import { ReportGenerator, ComplianceChecklist, ExportButton } from '../components';
 import { showToast } from '../../../lib/api';
+import { Link } from 'react-router-dom';
 import '../../../styles/shared-pages.css';
 
 const READY_STATUSES = ['completed', 'complete', 'ready', 'done', 'succeeded'];
@@ -52,6 +53,7 @@ const ComplianceReportsPage = () => {
       <div className="spa-container">
         <div className="spa-page__header" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
           <h1 className="spa-page__title">Compliance Reports</h1>
+          <Link className="underline text-sm" to="/admin/compliance/audit-logs">Audit Logs</Link>
           <div className="flex gap-2">
             <button type="button" className="px-3 py-2 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50" onClick={() => refetch()} disabled={isRefetching}>
               {isRefetching ? 'Refreshing…' : 'Refresh'}

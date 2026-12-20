@@ -15,8 +15,11 @@ import { useBlocker } from 'react-router-dom';
  * opening a nested preview route that keeps the form mounted underneath);
  * it receives { currentLocation, nextLocation } and defaults to blocking
  * every pathname change.
+ * `manualDialog` (4th arg): when true the hook does NOT auto-confirm;
+ * the caller renders its own dialog from the returned blocker
+ * (blocker.state === 'blocked', then blocker.proceed()/reset()).
  */
-export function useUnsavedChangesBlocker(isDirty, confirmLeave, shouldBlock) {
+export function useUnsavedChangesBlocker(isDirty, confirmLeave, shouldBlock, manualDialog = false) {
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
       isDirty &&
@@ -25,14 +28,14 @@ export function useUnsavedChangesBlocker(isDirty, confirmLeave, shouldBlock) {
   );
 
   useEffect(() => {
-    if (blocker.state !== 'blocked') return;
+    if (blocker.state !== 'blocked' || manualDialog) return;
     const confirm = confirmLeave || ((msg) => window.confirm(msg));
     if (confirm('You have unsaved changes. Leave without saving?')) {
       blocker.proceed();
     } else {
       blocker.reset();
     }
-  }, [blocker, confirmLeave]);
+  }, [blocker, confirmLeave, manualDialog]);
 
   useEffect(() => {
     if (!isDirty) return undefined;

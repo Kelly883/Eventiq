@@ -31,7 +31,7 @@ class DashboardController extends Controller
 
         $organizer = $this->getOrganizerForUser($user);
         if (!$organizer) {
-            abort(403, 'You do not have access to this dashboard.');
+            abort(403, 'User does not have Organizer role'); // PRD 283 wording
         }
     }
 
@@ -209,6 +209,10 @@ class DashboardController extends Controller
             'status' => 'nullable|in:published,draft,cancelled,flagged,completed,all,upcoming,past',
             'category' => 'nullable|string|max:80',
             'search' => 'nullable|string|max:255',
+            // PRD 283: dashboard query vocabulary is validated wherever
+            // it can appear, not silently ignored.
+            'dateRange' => 'nullable|in:last_7_days,last_30_days,last_90_days,all_time,7days,30days,90days,all',
+            'eventFilter' => 'nullable|in:all,upcoming,past,draft',
         ]);
 
         $perPage = $validated['limit'] ?? $validated['perPage'] ?? 20;
@@ -221,6 +225,9 @@ class DashboardController extends Controller
         $query = $this->getEventQueryForOrganizer($request)
             ->with(['organizer:id,displayName']);
 
+        if (!empty($validated['eventFilter']) && $validated['eventFilter'] !== 'all' && $status === 'all') {
+            $this->applyEventBucket($query, $validated['eventFilter']);
+        }
         if ($status === 'completed' || $status === 'past') {
             $this->applyEventBucket($query, 'past');
         } elseif ($status === 'upcoming') {
@@ -629,6 +636,15 @@ class DashboardController extends Controller
                 '7days' => 'last_7_days', '30days' => 'last_30_days',
                 '90days' => 'last_90_days', 'all' => 'all_time',
             ][$request->input('default_date_range')] ?? $request->input('default_date_range')]);
+        }
+
+        // PRD 283: reject unknown fields instead of silently dropping
+        // them (a typo'd or probing key must not look like success).
+        $allowed = array_merge(array_keys($aliases), array_values($aliases));
+        $unknown = array_diff(array_keys($request->all()), $allowed);
+        if ($unknown !== []) {
+            throw \Illuminate\Validation\ValidationException::withMessages(
+                collect($unknown)->mapWithKeys(fn ($k) => [$k => 'Unknown preference field.'])->all());
         }
 
         $validated = $request->validate([

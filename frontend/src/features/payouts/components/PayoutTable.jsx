@@ -17,7 +17,7 @@ const DEFAULT_COLUMNS = [
  * Props: payouts, columns?, isLoading|loading, onSort, onRowExpand,
  * onRowClick, onAction (admin, status-gated, maker-checker + cooling-off).
  */
-const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowExpand, onRowClick, onAction, actingId, currentUserId, selectedIds = null, onToggleSelect = null }) => {
+const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowExpand, onRowClick, onAction, actingId, currentUserId, selectedIds = null, onToggleSelect = null, initialExpandedId = null }) => {
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined'
     && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches);
   useEffect(() => {
@@ -29,7 +29,14 @@ const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowE
     return () => mq.removeEventListener?.('change', onChange);
   }, []);
   const [sort, setSort] = useState({ key: null, dir: 1 });
-  const [expanded, setExpanded] = useState(null);
+  const [expanded, setExpanded] = useState(initialExpandedId);
+  // PRD 265 deep link: expand the linked payout once its row loads.
+  useEffect(() => {
+    if (initialExpandedId != null
+      && payouts.some((p) => String(p.id) === String(initialExpandedId))) {
+      setExpanded(payouts.find((p) => String(p.id) === String(initialExpandedId)).id);
+    }
+  }, [initialExpandedId, payouts]);
   const cols = columns?.length ? columns : DEFAULT_COLUMNS;
   const rows = useMemo(() => {
     if (!sort.key) return payouts;

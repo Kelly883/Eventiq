@@ -185,7 +185,7 @@ class HtmlSanitizer
         }
         // Relative / root-relative / fragment links only; no
         // protocol-relative //host.
-        return (bool) preg_match('#^(/[^/]|#|\./|\../|[A-Za-z0-9._~-])#', $compact);
+        return (bool) preg_match('#^(/[^/]|\#|\./|\../|[A-Za-z0-9._~-])#', $compact);
     }
 
     private static function cleanStyleAttribute(string $style): string
@@ -220,6 +220,48 @@ class HtmlSanitizer
         $css = preg_replace('/url\s*\(\s*[\'"]?(?!https?:)[^)]*\)/i', 'none', $css) ?? $css;
 
         return $css;
+    }
+
+    /**
+     * PRD 276: sanitize MJML source before storage. The compiled
+     * html_body is allowlist-cleaned, but mjml_body round-trips to
+     * the editor and to the MJML renderer, so dangerous blocks
+     * (script/iframe/form/svg/… incl. inside <mj-raw>), on* event
+     * handlers, and javascript:/data:/vbscript: href/src values
+     * must not persist. Legitimate MJML tags, attributes, mj-style
+     * CSS and {{placeholders}} are preserved verbatim.
+     */
+    public static function cleanMjml(?string $mjml): string
+    {
+        $mjml = (string) $mjml;
+        if (trim($mjml) === '') {
+            return $mjml;
+        }
+        $drop = implode('|', self::DROP_WITH_CONTENTS);
+        // Paired dangerous blocks, then any stray opening/closing tags.
+        $mjml = preg_replace('#<('.$drop.')\b[^>]*>.*?</\1\s*>#is', '', $mjml) ?? $mjml;
+        $mjml = preg_replace('#</?('.$drop.')\b[^>]*>#is', '', $mjml) ?? $mjml;
+        // Event-handler attributes (quoted or bare).
+        $mjml = preg_replace('/\son[a-z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $mjml) ?? $mjml;
+        // Dangerous URL schemes in href/src (whitespace/control-char
+        // smuggling included); placeholder URLs are left alone.
+        $mjml = preg_replace_callback(
+            '/\b(href|src)\s*=\s*("([^"]*)"|\'([^\']*)\')/i',
+            function (array $m): string {
+                $value = $m[3] !== '' ? $m[3] : ($m[4] ?? '');
+                if (str_contains($value, '{{')) {
+                    return $m[0];
+                }
+                $compact = preg_replace('/[\x00-\x20]+/', '', trim($value)) ?? $value;
+
+                return preg_match('/^(javascript|vbscript|data|file|blob):/i', $compact)
+                    ? $m[1].'="#"'
+                    : $m[0];
+            },
+            $mjml
+        ) ?? $mjml;
+
+        return $mjml;
     }
 
     /** Header-safe single line: no CR/LF (header injection guard). */

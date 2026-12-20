@@ -144,6 +144,7 @@ class OrganizerPayoutController extends Controller
             }
             $query->where('organizer_id', $organizerId);
         }
+        $request->validate(['currency' => ['nullable', 'string', 'size:3']]);
         $currency = strtoupper((string) $request->input('currency', $user->organizer?->currency ?? 'NGN'));
 
         return response()->json(

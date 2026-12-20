@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Features\PushNotifications\Models\PushNotificationDevice;
 use App\Features\OfflineSync\Services\OfflineSyncEngine;
+use App\Models\AuditLog;
 use App\Models\PasswordResetToken;
 use App\Models\Session;
 use App\Models\User;
@@ -81,6 +82,8 @@ class AuthController extends Controller
             foreach ($loginKeys as $key => $max) {
                 RateLimiter::hit($key, 15 * 60);
             }
+            self::auditAuth($request, 'auth.login_failed', $user, 'failure',
+                ['email_hash' => hash('sha256', $email)]);
             return response()->json(['message' => 'Invalid email or password'], 401);
         }
 
@@ -130,6 +133,8 @@ class AuthController extends Controller
         ]);
 
         $user->update(['lastLoginAt' => now()]);
+        self::auditAuth($request, 'auth.login_succeeded', $user, 'success',
+            ['remember_me' => $rememberMe]);
 
         // Repair + load complete role data (role, role_id, roles pivot,
         // roleRelation) so the frontend never has to guess which shape
@@ -202,6 +207,8 @@ class AuthController extends Controller
             throw $e;
         }
 
+        self::auditAuth($request, 'auth.registered', $user);
+
         // Do not return user object — that would leak existence via body difference
         return response()->json(['message' => $genericMessage], 200);
     }
@@ -244,6 +251,7 @@ class AuthController extends Controller
             });
 
             $user->notify(new ResetPasswordNotification($plainToken));
+            self::auditAuth($request, 'auth.password_reset_requested', $user);
         } else {
             // Equalize timing with the exists path (bcrypt ~400ms),
             // matching login/register, so response time cannot be
@@ -339,7 +347,35 @@ class AuthController extends Controller
             return response()->json(['message' => 'This link has expired or is invalid'], 400);
         }
 
+        self::auditAuth($request, 'auth.password_reset_completed', $result->user);
+
         return response()->json(['message' => 'Password reset successfully']);
+    }
+
+    /**
+     * PRD 278: audit authentication events. Never records passwords,
+     * tokens, or the raw email of unknown accounts (sha256 only) so
+     * the audit trail itself cannot become an enumeration oracle.
+     */
+    private static function auditAuth(Request $request, string $action, ?User $user, string $status = 'success', array $metadata = []): void
+    {
+        try {
+            AuditLog::create([
+                'user_id' => $user?->id,
+                'action' => $action,
+                'target_type' => User::class,
+                'target_id' => $user?->id,
+                'status' => $status,
+                'source' => 'auth',
+                'ip_address' => $request->ip(),
+                'user_agent' => substr((string) $request->userAgent(), 0, 512),
+                'compliance_classification' => 'internal',
+                'retention_date' => now()->addYears(7),
+                'metadata' => $metadata ?: null,
+            ]);
+        } catch (\Throwable) {
+            // Auditing must never break authentication.
+        }
     }
 
     private static function trimEmailInput(Request $request): void
@@ -439,6 +475,10 @@ class AuthController extends Controller
                     }
                 }
             }
+        }
+
+        if ($user) {
+            self::auditAuth($request, 'auth.logout', $user);
         }
 
         Auth::guard('web')->logout();

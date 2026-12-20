@@ -4,6 +4,7 @@ import BrandLogo from '../common/components/BrandLogo';
 import { useAuthContext } from '../auth/context/AuthContext';
 import { getUserRoles, getDashboardTarget, getDashboardLabel } from '../../lib/authRoles';
 import NotificationBell from '../notifications/components/NotificationBell';
+import CartNavLink from '../checkout/components/CartNavLink';
 
 const Header = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -45,6 +46,7 @@ const Header = () => {
           <Link to="/events" className="nav-link">Categories</Link>
           <Link to="/events/calendar" className="nav-link">Calendar</Link>
           <Link to="/organizer/events/create" className="nav-link">For Organizers</Link>
+          <CartNavLink className="nav-link" />
         </nav>
 
         <div className="nav-actions">
@@ -89,6 +91,7 @@ const Header = () => {
           <Link to="/events" className="mobile-nav-link" onClick={handleNavClick}>Categories</Link>
           <Link to="/events/calendar" className="mobile-nav-link" onClick={handleNavClick}>Calendar</Link>
           <Link to="/organizer/events/create" className="mobile-nav-link" onClick={handleNavClick}>For Organizers</Link>
+          <CartNavLink className="mobile-nav-link" onClick={handleNavClick} />
           <Link to="/trust" className="mobile-nav-link" onClick={handleNavClick}>Trust &amp; Safety</Link>
           <div className="mobile-nav-actions">
             {isLoggedIn ? (

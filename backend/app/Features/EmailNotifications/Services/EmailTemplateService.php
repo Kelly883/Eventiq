@@ -19,7 +19,7 @@ class EmailTemplateService
     }
 
     /**
-     * Create/update a template. mjml_body is preserved verbatim and
+     * Create/update a template. mjml_body is preserved (sanitized, PRD 276) and
      * compiled to html_body; an explicit html_body edit clears
      * mjml_body so the editor never resurrects stale MJML (selection
      * sync). Activating deactivates siblings of the same type.
@@ -47,6 +47,8 @@ class EmailTemplateService
         $hasMjml = ! empty($data['mjml_body']);
         $hasHtml = ! empty($data['html_body']);
         if ($hasMjml) {
+            // PRD 276: never persist dangerous MJML source verbatim.
+            $data['mjml_body'] = HtmlSanitizer::cleanMjml($data['mjml_body']);
             $attributes['mjml_body'] = $data['mjml_body'];
             $compiled = $this->compileMjml($data['mjml_body']);
             if ($compiled['html'] !== null && trim(strip_tags($compiled['html'])) !== '') {
@@ -63,7 +65,8 @@ class EmailTemplateService
             $attributes['mjml_body'] = null;
         } elseif (! $template) {
             $attributes['html_body'] = $data['html_body'] ?? '';
-            $attributes['mjml_body'] = $data['mjml_body'] ?? null;
+            $attributes['mjml_body'] = isset($data['mjml_body'])
+                ? HtmlSanitizer::cleanMjml($data['mjml_body']) : null;
         }
 
         if ($template) {

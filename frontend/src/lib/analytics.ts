@@ -4,9 +4,19 @@ import mixpanel from 'mixpanel-browser';
 const token = import.meta.env.VITE_MIXPANEL_TOKEN;
 let initialized = false;
 
-// Expose mixpanel globally for console/debug access
-if (typeof window !== 'undefined') {
-  (window as any).mixpanel = mixpanel;
+// PRD 282: never expose the SDK globally (console access could send
+// arbitrary properties), and never send sensitive data to Mixpanel —
+// no user ids, emails, names, or revenue amounts. Properties are
+// stripped against this denylist at the single choke point below.
+const SENSITIVE_KEYS = new Set([
+  'email', 'name', 'phone', 'price', 'revenue', 'amount', 'total',
+  'user_id', 'userid', 'userId', 'distinct_id', 'order_id', 'orderId',
+]);
+function sanitize(properties?: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (!properties) return properties;
+  return Object.fromEntries(
+    Object.entries(properties).filter(([k]) => !SENSITIVE_KEYS.has(k)),
+  );
 }
 
 /**
@@ -39,28 +49,28 @@ export function initAnalytics(): void {
  */
 export function track(eventName: string, properties?: Record<string, unknown>): void {
   if (!initialized) return;
-  mixpanel.track(eventName, properties);
+  mixpanel.track(eventName, sanitize(properties));
 }
 
 /**
  * Specifically tracks a ticket purchase event with metadata.
  */
-export function trackTicketPurchased(tierName: string, price: number, timestamp: string | Date = new Date()): void {
+export function trackTicketPurchased(tierName: string, _price?: number, timestamp: string | Date = new Date()): void {
+  // PRD 282: price/revenue must not leave the app via Mixpanel.
   track('ticket_purchased', {
     tier: tierName,
-    price: price,
     timestamp: typeof timestamp === 'string' ? timestamp : timestamp.toISOString(),
   });
 }
 
-export function identify(userId: string): void {
-  if (!initialized) return;
-  mixpanel.identify(userId);
+export function identify(_userId?: string): void {
+  // PRD 282: user ids must not be sent to Mixpanel; events stay
+  // anonymous. Kept as a no-op so call sites need no change.
 }
 
 export function setUserProperties(properties: Record<string, unknown>): void {
   if (!initialized) return;
-  mixpanel.people.set(properties);
+  mixpanel.people.set(sanitize(properties) ?? {});
 }
 
 export { mixpanel };

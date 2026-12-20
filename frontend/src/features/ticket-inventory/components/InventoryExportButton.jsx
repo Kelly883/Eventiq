@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { inventoryService, inventoryErrorMessage } from '../services/inventoryService';
 import { downloadBlobResponse, datedFilename } from '../../admin/utils/csv';
-import { showToast } from '../../../lib/api';
+import { showToastWithAction } from '../../../lib/api';
 
 /** Downloads the real server export (GET .../inventory/export?format=csv|json). */
 const InventoryExportButton = ({ eventId, onExportStart, onExportComplete }) => {
@@ -24,13 +24,16 @@ const InventoryExportButton = ({ eventId, onExportStart, onExportComplete }) => 
         URL.revokeObjectURL(url);
         onExportComplete?.(true);
       } else if (!result.ok) {
-        showToast('Export failed', result.json?.message ?? 'The server did not return a file.', 'error');
+        showToastWithAction('Export failed', 'Export failed. Please try again.', 'error', 'Retry',
+          () => { void handleExport(); });
         onExportComplete?.(false);
       } else {
         onExportComplete?.(true);
       }
     } catch (err) {
-      showToast('Export failed', inventoryErrorMessage(err, 'Could not export inventory.'), 'error');
+      showToastWithAction('Export failed',
+        inventoryErrorMessage(err, 'Export failed. Please try again.'), 'error', 'Retry',
+        () => { void handleExport(); });
       onExportComplete?.(false);
     } finally {
       setExporting(false);

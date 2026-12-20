@@ -6,6 +6,7 @@ import AccountDropdown from './dashboard/AccountDropdown';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { getUserRoles } from '../../../lib/authRoles';
 import NotificationBell from '../../notifications/components/NotificationBell';
+import CartNavLink from '../../checkout/components/CartNavLink';
 import '../dashboard.css';
 
 /**
@@ -28,6 +29,7 @@ const AttendeeLayout = ({ children }) => {
     { to: '/dashboard', label: t('nav.dashboard', { defaultValue: 'Dashboard' }), end: true },
     { to: '/events', label: t('nav.browseEvents', { defaultValue: 'Browse Events' }), end: true },
     { to: '/events/calendar', label: t('nav.calendar', { defaultValue: 'Calendar' }), end: true },
+    { to: '/cart', label: 'Cart', end: true },
     { to: '/my-tickets', label: t('nav.myTickets', { defaultValue: 'My Tickets' }), end: false },
     ...(user ? [{ to: '/favorites', label: 'Favorites', end: false }] : []),
     ...(user ? [{ to: '/notifications', label: 'Notifications', end: false }] : []),
@@ -55,7 +57,16 @@ const AttendeeLayout = ({ children }) => {
       <header className="bg-white border-b border-slate-200">
         <div className="mx-auto max-w-7xl flex items-center justify-between gap-4 px-4 sm:px-6 py-3">
           <nav aria-label={t('nav.dashboard', { defaultValue: 'Dashboard' })} className="flex items-center gap-1 overflow-x-auto">
-            {links.map((link) => (
+            {links.map((link) => link.to === '/cart' ? (
+              <CartNavLink
+                key={link.to}
+                className={({ isActive }) =>
+                  `whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                    isActive ? 'bg-indigo-50 text-indigo-700' : 'text-slate-700 hover:bg-slate-100'
+                  }`
+                }
+              />
+            ) : (
               <NavLink
                 key={link.to}
                 to={link.to}

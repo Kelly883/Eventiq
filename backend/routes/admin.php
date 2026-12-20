@@ -23,30 +23,30 @@ Route::middleware(['bearer', 'role:admin', 'throttle:admin'])->prefix('admin')->
     Route::get('/dashboard/metrics', [AdminDashboardController::class, 'metrics']);
     Route::get('/users', [AdminUserController::class, 'index']);
     Route::get('/users/{id}', [AdminUserController::class, 'show'])->whereUuid('id');
-    Route::patch('/users/{id}', [AdminUserController::class, 'update'])->whereUuid('id');
-    Route::post('/users/{id}/suspend', [AdminUserController::class, 'suspend'])->whereUuid('id');
-    Route::post('/users/{id}/unsuspend', [AdminUserController::class, 'unsuspend'])->whereUuid('id');
+    Route::patch('/users/{id}', [AdminUserController::class, 'update'])->whereUuid('id')->middleware('throttle:admin-write');
+    Route::post('/users/{id}/suspend', [AdminUserController::class, 'suspend'])->whereUuid('id')->middleware('throttle:admin-write');
+    Route::post('/users/{id}/unsuspend', [AdminUserController::class, 'unsuspend'])->whereUuid('id')->middleware('throttle:admin-write');
     Route::get('/events', [AdminEventController::class, 'index']);
     Route::get('/events/{id}', [AdminEventController::class, 'show'])->whereNumber('id');
-    Route::post('/events/{id}/flag', [AdminEventController::class, 'flag'])->whereNumber('id');
-    Route::post('/events/{id}/unflag', [AdminEventController::class, 'unflag'])->whereNumber('id');
-    Route::post('/events/{id}/approve', [AdminEventController::class, 'approve'])->whereNumber('id');
-    Route::post('/events/{id}/cancel', [AdminEventController::class, 'cancel'])->whereNumber('id');
+    Route::post('/events/{id}/flag', [AdminEventController::class, 'flag'])->whereNumber('id')->middleware('throttle:admin-write');
+    Route::post('/events/{id}/unflag', [AdminEventController::class, 'unflag'])->whereNumber('id')->middleware('throttle:admin-write');
+    Route::post('/events/{id}/approve', [AdminEventController::class, 'approve'])->whereNumber('id')->middleware('throttle:admin-write');
+    Route::post('/events/{id}/cancel', [AdminEventController::class, 'cancel'])->whereNumber('id')->middleware('throttle:admin-write');
     Route::get('/payments', [AdminPaymentController::class, 'list']);
     Route::get('/payments/reconciliation', [AdminPaymentController::class, 'index']);
     Route::get('/settings', [AdminSettingController::class, 'index']);
     Route::get('/settings/{key}', [AdminSettingController::class, 'show']);
-    Route::put('/settings/{key}', [AdminSettingController::class, 'update']);
+    Route::put('/settings/{key}', [AdminSettingController::class, 'update'])->middleware('throttle:admin-write');
     Route::get('/audit-logs', [AdminAuditLogController::class, 'index']);
     Route::get('/tickets', [AdminTicketController::class, 'index']);
     Route::get('/tickets/{id}', [AdminTicketController::class, 'show'])->whereUuid('id');
-    Route::post('/tickets/{id}/purge', [AdminTicketController::class, 'purge'])->whereUuid('id');
+    Route::post('/tickets/{id}/purge', [AdminTicketController::class, 'purge'])->whereUuid('id')->middleware('throttle:admin-write');
 
     // Maker-checker approvals (admin creation, purge, destructive
     // settings, role deletion, event cancel with sales).
     Route::get('/approvals', [AdminApprovalController::class, 'index']);
-    Route::post('/approvals/{id}/approve', [AdminApprovalController::class, 'approve'])->whereUuid('id');
-    Route::post('/approvals/{id}/reject', [AdminApprovalController::class, 'reject'])->whereUuid('id');
+    Route::post('/approvals/{id}/approve', [AdminApprovalController::class, 'approve'])->whereUuid('id')->middleware('throttle:admin-write');
+    Route::post('/approvals/{id}/reject', [AdminApprovalController::class, 'reject'])->whereUuid('id')->middleware('throttle:admin-write');
 });
 
 // Step 137: User Role & Permission Management — 4 admin endpoints (spec)
@@ -59,20 +59,20 @@ Route::middleware(['throttle:api', 'bearer'])->prefix('admin')->group(function (
     // GET /api/admin/users/list — paginated users with roles/permissions (10/min)
     Route::middleware(['throttle:admin-users', 'isAdmin'])->group(function () {
         Route::get('/users/list', [\App\Http\Controllers\Admin\UserManagementController::class, 'listUsers']);
-        Route::post('/users/admin-accounts', [\App\Http\Controllers\Admin\UserManagementController::class, 'createAdminAccount']);
+        Route::post('/users/admin-accounts', [\App\Http\Controllers\Admin\UserManagementController::class, 'createAdminAccount'])->middleware('throttle:admin-write');
     });
 
     // POST /api/admin/roles/assign — assign role to users (10/min)
     Route::middleware(['throttle:admin-roles-assign', 'isAdmin'])->group(function () {
-        Route::post('/roles/assign', [\App\Http\Controllers\Admin\UserManagementController::class, 'assignRole']);
+        Route::post('/roles/assign', [\App\Http\Controllers\Admin\UserManagementController::class, 'assignRole'])->middleware('throttle:admin-write');
     });
 
     // POST /api/admin/permissions/update — grant/revoke permissions (10/min)
     Route::middleware(['throttle:admin-permissions', 'isAdmin'])->group(function () {
-        Route::post('/permissions/update', [\App\Http\Controllers\Admin\UserManagementController::class, 'updatePermissions']);
+        Route::post('/permissions/update', [\App\Http\Controllers\Admin\UserManagementController::class, 'updatePermissions'])->middleware('throttle:admin-write');
     });
 
-    // GET /api/admin/audit-log/list — audit logs sorted desc, filtered (general api limit: 60/min)
+    // GET /api/admin/audit-log/list — audit logs sorted desc, filtered (10/min per admin, PRD 271)
     Route::middleware(['throttle:admin-audit-log', 'isAdmin'])->group(function () {
         Route::get('/audit-log/list', [\App\Http\Controllers\Admin\UserManagementController::class, 'auditLogList']);
     });
@@ -80,7 +80,7 @@ Route::middleware(['throttle:api', 'bearer'])->prefix('admin')->group(function (
     // Admin role second-approval flow (four-eyes) — also 10/min per admin
     Route::middleware(['throttle:admin-roles-assign', 'isAdmin'])->group(function () {
         Route::get('/roles/requests', [\App\Http\Controllers\Admin\UserManagementController::class, 'listRoleRequests']);
-        Route::post('/roles/requests/{id}/approve', [\App\Http\Controllers\Admin\UserManagementController::class, 'approveRoleRequest'])->whereUuid('id');
-        Route::post('/roles/requests/{id}/reject', [\App\Http\Controllers\Admin\UserManagementController::class, 'rejectRoleRequest'])->whereUuid('id');
+        Route::post('/roles/requests/{id}/approve', [\App\Http\Controllers\Admin\UserManagementController::class, 'approveRoleRequest'])->whereUuid('id')->middleware('throttle:admin-write');
+        Route::post('/roles/requests/{id}/reject', [\App\Http\Controllers\Admin\UserManagementController::class, 'rejectRoleRequest'])->whereUuid('id')->middleware('throttle:admin-write');
     });
 });

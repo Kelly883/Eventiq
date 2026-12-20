@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminApi, type AdminListFilters } from '../services/apiClient';
 import type { AdminUser, AdminUserUpdate, AuditLog } from '../types/admin.types';
 import { normalizePagination, type AdminPagination } from '../utils/pagination';
+import { showToast } from '../../../lib/api';
 
 const errorMessage = (e: unknown, fallback: string): string => {
   const err = e as { response?: { data?: { message?: string } }; message?: string };
@@ -91,25 +92,28 @@ export const useUserManagement = (filters: AdminListFilters = {}) => {
     };
   }, [selectedUserId]);
 
-  const runAction = useCallback(async (action: () => Promise<AdminUser>) => {
+  const runAction = useCallback(async (action: () => Promise<AdminUser>, successTitle = 'User updated') => {
     setActionError(null);
     try {
       const updated = await action();
       setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
       setSelectedUser((prev) => (prev?.id === updated.id ? updated : prev));
+      showToast(successTitle, updated.email ?? '', 'success');
       return updated;
     } catch (e) {
-      setActionError(errorMessage(e, 'Action failed'));
+      const message = errorMessage(e, 'Action failed');
+      setActionError(message);
+      showToast('Action failed', `${message} Use Retry in the dialog to try again.`, 'error');
       throw e;
     }
   }, []);
 
   const suspendUser = useCallback(
-    (id: string, reason: string) => runAction(() => adminApi.suspendUser(id, { reason })),
+    (id: string, reason: string) => runAction(() => adminApi.suspendUser(id, { reason }), 'User suspended'),
     [runAction],
   );
   const unsuspendUser = useCallback(
-    (id: string) => runAction(() => adminApi.unsuspendUser(id)),
+    (id: string) => runAction(() => adminApi.unsuspendUser(id), 'User unsuspended'),
     [runAction],
   );
   const updateUser = useCallback(

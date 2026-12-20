@@ -46,6 +46,7 @@ const RegisterPage = () => {
 
     try {
       const res = await register(email, password, name, passwordConfirm);
+      setPassword(''); setPasswordConfirm(''); // PRD 278
       // Backend returns generic message to avoid enumeration — same whether
       // email was new or already existed
       const msg = res?.message || 'If this email is not already registered, an account has been created. You can now sign in.';

@@ -15,4 +15,9 @@ Route::middleware('bearer')->prefix('organizer')->group(function () {
         ->middleware('throttle:analytics-export');
     Route::get('/analytics/comparison', [AnalyticsController::class, 'getComparison'])
         ->middleware('throttle:analytics-comparison');
+    // PRD 282 endpoint names (aliases of the frontend contract above).
+    Route::get('/analytics/compare-events', [AnalyticsController::class, 'getComparison'])
+        ->middleware('throttle:analytics-comparison');
+    Route::get('/analytics/events-list', [AnalyticsController::class, 'getEventsList'])
+        ->middleware('throttle:analytics-summary');
 });

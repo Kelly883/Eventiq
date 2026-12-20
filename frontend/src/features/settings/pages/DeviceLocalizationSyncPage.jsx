@@ -45,7 +45,10 @@ const DeviceLocalizationSyncPage = () => {
     });
   }, [isSyncing, syncError, tickets.length, lastSyncedAt, syncVersion, isStale, setSyncSnapshot]);
 
-  const syncNow = () => syncAllDevices();
+  const syncNow = async () => {
+    const ok = await syncAllDevices();
+    if (ok) showToast('Device synced successfully', 'Tickets and preferences are up to date on this device.', 'success');
+  };
 
   const handleRotate = async () => {
     setRotating(true);

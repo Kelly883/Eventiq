@@ -73,11 +73,13 @@ const Card = ({
 export function MetricCardRow({
   dateRange = 'last_30_days',
   category,
+  autoRefreshEnabled = false,
 }: {
   dateRange?: MetricDateRange;
   category?: string;
+  autoRefreshEnabled?: boolean;
 }) {
-  const { data: metrics, isLoading, error } = useDashboardMetrics(dateRange, category);
+  const { data: metrics, isLoading, error } = useDashboardMetrics(dateRange, category, autoRefreshEnabled);
   const revenue = metrics?.revenueByCurrency ?? [];
   // The backend revenue trend sums across currencies, so it is only
   // meaningful when there is at most one currency in play.

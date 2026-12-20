@@ -75,6 +75,20 @@ class UpdateTicketTiersRequest extends FormRequest
             'ticketTiers.*.status' => ['sometimes', 'string', 'in:published,draft,archived'],
             'ticketTiers.*.is_active' => ['sometimes', 'boolean'],
             'ticketTiers.*.tier_order' => ['sometimes', 'integer', 'min:0'],
+            // PRD 280: camelCase aliases the service maps into columns
+            // carry the same rules as their snake_case twins — an
+            // alias must never bypass validation (or be silently
+            // dropped by validated()).
+            'ticketTiers.*.salesStartDate' => ['nullable', 'date'],
+            'ticketTiers.*.salesEndDate' => ['nullable', 'date'],
+            'ticketTiers.*.earlyBirdPrice' => ['nullable', 'numeric', 'decimal:0,2', 'gt:0'],
+            'ticketTiers.*.earlyBirdEndDate' => ['nullable', 'date'],
+            'ticketTiers.*.maxPerCustomer' => ['nullable', 'integer', 'gt:0'],
+            'ticketTiers.*.minPurchase' => ['nullable', 'integer', 'min:1'],
+            'ticketTiers.*.maxPurchase' => ['nullable', 'integer', 'min:1'],
+            'ticketTiers.*.tierImageUrl' => ['nullable', 'string', 'max:2048'],
+            'ticketTiers.*.benefitsDescription' => ['nullable', 'string', 'max:2000'],
+            'ticketTiers.*.tierOrder' => ['sometimes', 'integer', 'min:0'],
             'tiers' => ['sometimes', 'array'],
             'tiers.*.name' => ['sometimes', 'string'],
         ];
@@ -188,8 +202,15 @@ class UpdateTicketTiersRequest extends FormRequest
 
                 $tierImageUrl = $tier['tier_image_url'] ?? $tier['tierImageUrl'] ?? null;
                 if ($tierImageUrl) {
-                    if (str_starts_with($tierImageUrl, 'data:') || str_starts_with($tierImageUrl, 'blob:')) {
-                        // ok
+                    if (str_starts_with($tierImageUrl, 'data:')) {
+                        // PRD 280: only raster image data URLs; text/html
+                        // and svg+xml data URLs are stored-XSS carriers.
+                        if (! preg_match('#^data:image/(png|jpe?g|webp|gif);base64,#i', $tierImageUrl)) {
+                            $v->errors()->add("ticketTiers.{$index}.tier_image_url", 'Tier image URL must be a valid URL.');
+                        }
+                    } elseif (str_starts_with($tierImageUrl, 'blob:')) {
+                        // blob: URLs are session-local and dangle once stored.
+                        $v->errors()->add("ticketTiers.{$index}.tier_image_url", 'Tier image URL must be a valid URL.');
                     } elseif (str_contains($tierImageUrl, '@')) {
                         $v->errors()->add("ticketTiers.{$index}.tier_image_url", 'Tier image URL must not contain userinfo.');
                     } elseif (filter_var($tierImageUrl, FILTER_VALIDATE_URL) === false) {

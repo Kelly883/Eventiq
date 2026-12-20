@@ -61,6 +61,8 @@ class DeliverWebhookJob implements ShouldQueue
             'X-Eventiq-Event-Id' => $this->eventId,
             'X-Eventiq-Timestamp' => (string) $timestamp,
             'X-Eventiq-Signature' => $signature,
+            // PRD 277 canonical header name (same HMAC value).
+            'X-Webhook-Signature' => $signature,
             'User-Agent' => 'Eventiq-Webhooks/1.0',
         ], (int) ($webhook->timeout_seconds ?? config('webhooks.timeout_seconds', 10)));
 

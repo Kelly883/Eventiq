@@ -109,6 +109,20 @@ export const ProtectedRoute = ({ children, requiredRole = null, requiredRoles = 
 
   if (requiredRole === 'admin' && !checkAdminAccess()) {
     if (deniedPage) return deniedPage;
+    // PRD 265: an organizer reaching for admin settlements lands on
+    // their own payouts page with an Access Denied toast, not a dead end.
+    if (location.pathname.startsWith('/admin/settlements')
+      && getUserRoles(user).includes('organizer')) {
+      return (
+        <ToastRedirect
+          to="/organizer/payouts"
+          state={{ deniedByRole: 'admin', attemptedPath: location.pathname }}
+          title="Access Denied"
+          description="Settlements are admin-only — here are your payouts."
+          type="warning"
+        />
+      );
+    }
     // PRD step 111: non-admins heading for role management land on their
     // own permissions page (where they can request elevation), not a
     // dead-end denied page.
@@ -149,6 +163,19 @@ export const ProtectedRoute = ({ children, requiredRole = null, requiredRoles = 
 
   if (requiredRole === 'organizer' && !getUserRoles(user).includes('organizer')) {
     if (deniedPage) return deniedPage;
+    // PRD 265: an admin (without organizer role) reaching for organizer
+    // payouts lands on the admin settlements dashboard.
+    if (location.pathname.startsWith('/organizer/payouts') && checkAdminAccess()) {
+      return (
+        <ToastRedirect
+          to="/admin/settlements/dashboard"
+          state={{ deniedByRole: 'organizer', attemptedPath: location.pathname }}
+          title="Access Denied"
+          description="Organizer payouts are organizer-only — here are platform settlements."
+          type="warning"
+        />
+      );
+    }
     return (
       <ToastRedirect
         to="/dashboard"

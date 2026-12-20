@@ -273,6 +273,15 @@ const UserTicketsDashboardPage = () => {
                 <p className="mt-1 text-xs text-slate-500">
                   {[ticket.attendeeName, ticket.fraudHeld ? 'Held for review — QR disabled' : null, !ticket.fraudHeld && ticket.refundEligible ? 'Refund available' : null, ticket.refundStatus ? `Refund: ${ticket.refundStatus}` : null].filter(Boolean).join(' · ')}
                 </p>
+                <p className="mt-1 flex flex-wrap items-center gap-3 text-sm">
+                  <Link to={`/my-tickets/${ticket.id}/status`}
+                    className="font-medium text-indigo-600 hover:text-indigo-800">
+                    View Status
+                  </Link>
+                  {ticket.deliveryStatus && (
+                    <span className="text-xs text-slate-500">Delivery: {String(ticket.deliveryStatus)}</span>
+                  )}
+                </p>
               </div>
             ))}
           </EventSection>

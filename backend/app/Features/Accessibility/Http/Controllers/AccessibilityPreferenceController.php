@@ -90,14 +90,24 @@ class AccessibilityPreferenceController extends Controller
         $old = $pref->only(array_keys($update));
         $pref->update($update);
 
+        // PRD 296: audit records which fields changed, never the
+        // preference values themselves (accessibility/language data
+        // is sensitive user-behaviour data).
+        $changed = [];
+        foreach ($update as $field => $value) {
+            if (($old[$field] ?? null) != $value) {
+                $changed[] = $field;
+            }
+        }
+
         \App\Services\Audit\AuditLogger::log(
             'accessibility_preferences_updated',
             $request->user(),
             'accessibility_preference',
             $pref->id,
             'Updated accessibility preferences',
-            $old,
-            $update,
+            array_fill_keys($changed, null),
+            array_fill_keys($changed, true),
             $request
         );
 

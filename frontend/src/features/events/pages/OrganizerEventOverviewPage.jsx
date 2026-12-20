@@ -64,6 +64,13 @@ const OrganizerEventOverviewPage = () => {
           <p className="mt-1 text-xs text-[#999999]">Sales velocity, conversion rates, and performance metrics.</p>
           <span className="mt-3 inline-flex text-xs font-medium text-[#FF6B6B]">View →</span>
         </Link>
+        {/* PRD 261/262: door entry point carrying this event into the desk. */}
+        <Link to={`/venue/check-in/${eventId}`} className="bg-white rounded-xl border border-[#E3E4E6] p-6 shadow-sm hover:border-[#FF6B6B]/50 hover:shadow-md transition-all group">
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#F7F8FA] border border-[#E3E4E6] group-hover:bg-[#FF6B6B] group-hover:text-white transition-colors">✅</div>
+          <h3 className="mt-3 text-sm font-semibold text-[#333333]">Start Check-In</h3>
+          <p className="mt-1 text-xs text-[#999999]">Scan QR tickets and check attendees in at the door.</p>
+          <span className="mt-3 inline-flex text-xs font-medium text-[#FF6B6B]">Check In →</span>
+        </Link>
       </div>
 
       <div className="mt-6">

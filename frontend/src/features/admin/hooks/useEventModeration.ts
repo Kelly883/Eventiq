@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminApi, type AdminListFilters } from '../services/apiClient';
 import type { AdminEvent } from '../types/admin.types';
 import { normalizePagination, type AdminPagination } from '../utils/pagination';
+import { showToast } from '../../../lib/api';
 
 const errorMessage = (e: unknown, fallback: string): string => {
   const err = e as { response?: { data?: { message?: string } }; message?: string };
@@ -75,7 +76,7 @@ export const useEventModeration = (filters: AdminListFilters = {}) => {
   }, [selectedEventId]);
 
   const runAction = useCallback(
-    async (action: () => Promise<AdminEvent | { pendingApproval: true; message: string }>) => {
+    async (action: () => Promise<AdminEvent | { pendingApproval: true; message: string }>, successTitle = 'Event updated') => {
       setActionError(null);
       setActionNotice(null);
       try {
@@ -84,13 +85,17 @@ export const useEventModeration = (filters: AdminListFilters = {}) => {
           setActionNotice(
             `${updated.message} A second admin can approve it in Pending Approvals; nothing has changed yet.`,
           );
+          showToast('Pending second approval', updated.message, 'warning');
           return updated;
         }
         setEvents((prev) => prev.map((ev) => (ev.id === updated.id ? updated : ev)));
         setSelectedEvent((prev) => (prev?.id === updated.id ? updated : prev));
+        showToast(successTitle, updated.title ?? '', 'success');
         return updated;
       } catch (e) {
-        setActionError(errorMessage(e, 'Action failed'));
+        const message = errorMessage(e, 'Action failed');
+        setActionError(message);
+        showToast('Action failed', `${message} Use Retry in the dialog to try again.`, 'error');
         throw e;
       }
     },
@@ -98,19 +103,19 @@ export const useEventModeration = (filters: AdminListFilters = {}) => {
   );
 
   const approveEvent = useCallback(
-    (id: number, reason?: string) => runAction(() => adminApi.approveEvent(id, reason)),
+    (id: number, reason?: string) => runAction(() => adminApi.approveEvent(id, reason), 'Event approved'),
     [runAction],
   );
   const flagEvent = useCallback(
-    (id: number, reason: string) => runAction(() => adminApi.flagEvent(id, { reason })),
+    (id: number, reason: string) => runAction(() => adminApi.flagEvent(id, { reason }), 'Event flagged'),
     [runAction],
   );
   const unflagEvent = useCallback(
-    (id: number, reason?: string) => runAction(() => adminApi.unflagEvent(id, reason)),
+    (id: number, reason?: string) => runAction(() => adminApi.unflagEvent(id, reason), 'Event unflagged'),
     [runAction],
   );
   const cancelEvent = useCallback(
-    (id: number, reason: string) => runAction(() => adminApi.cancelEvent(id, { reason })),
+    (id: number, reason: string) => runAction(() => adminApi.cancelEvent(id, { reason }), 'Event cancelled'),
     [runAction],
   );
 

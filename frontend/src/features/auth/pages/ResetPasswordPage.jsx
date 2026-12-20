@@ -41,6 +41,7 @@ const ResetPasswordPage = () => {
       // No token pre-validation endpoint exists (token-only POST is a
       // 422); an expired/invalid token surfaces as 400 on submit.
       await resetPassword(token, email, password);
+      setPassword(''); setPasswordConfirm(''); // PRD 278
       setSuccess(true);
       navigate('/login', { state: { message: 'Password reset successfully', messageType: 'success' } });
     } catch (err) {

@@ -4,8 +4,6 @@ namespace App\Features\QRCodeTicketing\Controllers;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Crypt;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
 
 class QRGenerationController extends Controller
@@ -50,6 +48,15 @@ class QRGenerationController extends Controller
             ], 404);
         }
 
+        // PRD 288: fraud-held / non-usable tickets must not get a
+        // fresh QR minted through the organizer surface either.
+        if ($ticket->fraudHeld()) {
+            return response()->json(['success' => false, 'message' => 'QR code withheld while this ticket is under fraud investigation.', 'reason' => 'fraud_flagged'], 403);
+        }
+        if (!in_array($ticket->status, ['valid', 'checked_in'], true)) {
+            return response()->json(['success' => false, 'message' => 'Cannot generate QR code for a ' . $ticket->status . ' ticket.'], 422);
+        }
+
         try {
             $meta = app(\App\Features\QRCodeTicketing\Services\QRCodeService::class)->generateForTicketWithMeta($ticket);
             $encryptedPayload = $meta['encrypted_payload'];
@@ -63,10 +70,9 @@ class QRGenerationController extends Controller
 
             $qrSvg = \App\Support\QrImage::png($encryptedPayload);
 
-            // In real app, write QR image to disk/storage
-            $filename = "qr-codes/ticket_{$ticketId}.png";
-            Storage::disk('public')->put($filename, $qrSvg);
-            $qrUrl = Storage::disk('public')->url($filename);
+            // PRD 288: never persist the QR image on the public disk
+            // at a predictable path; it is returned inline only.
+            $qrUrl = null;
 
             // Return response
             return response()->json([
@@ -85,7 +91,6 @@ class QRGenerationController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Failed to generate secure QR Code.',
-                'error' => $e->getMessage(),
             ], 500);
         }
     }

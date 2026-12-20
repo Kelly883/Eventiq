@@ -10,6 +10,7 @@ use App\Features\Public\Resources\EventResource;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
 
@@ -50,10 +51,10 @@ class EventController extends Controller
             // PRD step 145 parameter vocabulary (aliases; canonical
             // names win when both are sent).
             'limit' => ['sometimes', 'integer'],
-            'dateRange' => ['sometimes', 'nullable', 'string', 'in:upcoming,this-week,this-month,custom,today,week,month,past,all'],
+            'dateRange' => ['sometimes', 'nullable', 'string', 'in:upcoming,this-week,this-month,thisWeek,thisMonth,custom,today,week,month,past,all'],
             'priceMin' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'priceMax' => ['sometimes', 'nullable', 'numeric', 'min:0'],
-            'sortBy' => ['sometimes', 'nullable', 'string', 'in:date,price,popularity'],
+            'sortBy' => ['sometimes', 'nullable', 'string', 'in:relevance,date,price,popularity'],
             'sortOrder' => ['sometimes', 'nullable', 'string', 'in:asc,desc'],
             'startDate' => ['sometimes', 'nullable', 'date'],
             'endDate' => ['sometimes', 'nullable', 'date'],
@@ -61,7 +62,7 @@ class EventController extends Controller
 
         // Normalize PRD aliases into the canonical vocabulary.
         $validated['date_range'] ??= [
-            'this-week' => 'week', 'this-month' => 'month',
+            'this-week' => 'week', 'this-month' => 'month', 'thisWeek' => 'week', 'thisMonth' => 'month',
         ][$validated['dateRange'] ?? ''] ?? ($validated['dateRange'] ?? null);
         $validated['min_price'] ??= $validated['priceMin'] ?? null;
         $validated['max_price'] ??= $validated['priceMax'] ?? null;
@@ -121,10 +122,13 @@ class EventController extends Controller
         // substring, case-insensitive on SQLite and Postgres alike.
         $location = trim((string) ($validated['location'] ?? ''));
         if ($location !== '') {
-            $like = '%'.strtolower($location).'%';
+            // Escape LIKE wildcards: '%'/'_' in user input are literal
+            // (mirrors the canonical controller), never a match-all.
+            $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $location);
+            $like = '%'.$escaped.'%';
             $query->where(function ($q) use ($like) {
-                $q->whereRaw('LOWER(events.venue_name) LIKE ?', [$like])
-                    ->orWhereRaw('LOWER(events.venue_address) LIKE ?', [$like]);
+                $q->whereRaw("LOWER(events.venue_name) LIKE LOWER(?) ESCAPE '!'", [$like])
+                    ->orWhereRaw("LOWER(events.venue_address) LIKE LOWER(?) ESCAPE '!'", [$like]);
             });
         }
 
@@ -197,6 +201,16 @@ class EventController extends Controller
      */
     public function filters(): JsonResponse
     {
+        // PRD 274: filter options change infrequently — cache 1 hour
+        // server-side and advertise it so CDNs/browsers can too.
+        $data = Cache::remember('public_event_filters_v1', 3600, fn () => $this->buildFilters());
+
+        return response()->json(['data' => $data])
+            ->header('Cache-Control', 'public, max-age=3600');
+    }
+
+    private function buildFilters(): array
+    {
         $priceRange = DB::table('ticket_tiers')
             ->join('events', 'ticket_tiers.event_id', '=', 'events.id')
             ->where('events.status', 'published')
@@ -212,8 +226,7 @@ class EventController extends Controller
             ->selectRaw('MIN(ticket_tiers.price) as min_price, MAX(ticket_tiers.price) as max_price')
             ->first();
 
-        return response()->json([
-            'data' => [
+        return [
                 'categories' => Event::publicCategoryCounts(),
                 'price_range' => [
                     'min' => $priceRange && $priceRange->min_price !== null ? (float) $priceRange->min_price : 0,
@@ -227,8 +240,7 @@ class EventController extends Controller
                     ['value' => 'this-month', 'label' => 'This month'],
                     ['value' => 'custom', 'label' => 'Custom range'],
                 ],
-            ],
-        ]);
+        ];
     }
 
     /**
@@ -427,7 +439,7 @@ class EventController extends Controller
             'limit' => ['sometimes', 'integer'],
             'page' => ['sometimes', 'integer', 'min:1'],
             'sort' => ['sometimes', 'nullable', 'string', 'in:date,date_asc,date_desc,popularity,popular,price_asc,price_desc'],
-            'sortBy' => ['sometimes', 'nullable', 'string', 'in:date,price,popularity'],
+            'sortBy' => ['sometimes', 'nullable', 'string', 'in:relevance,date,price,popularity'],
             'sortOrder' => ['sometimes', 'nullable', 'string', 'in:asc,desc'],
         ]);
 

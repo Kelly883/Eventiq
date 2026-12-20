@@ -273,6 +273,28 @@ class AdminFraudController extends Controller
         return response()->json(['data' => $result->toAlertArray()]);
     }
 
+    /**
+     * POST /api/admin/fraud/review-transaction (PRD 275 literal path)
+     * Body: { fraudEventId, decision: approve|reject|dismiss|escalate, notes? }
+     * Delegates to review() so transitions, audit logging and holds
+     * behave identically to the canonical PATCH endpoint.
+     */
+    public function reviewTransaction(Request $request)
+    {
+        $validated = $request->validate([
+            'fraudEventId' => ['required', 'string'],
+            'decision' => ['required', 'string', 'in:' . implode(',', array_keys(self::REVIEW_ACTIONS))],
+            'notes' => ['nullable', 'string', 'max:2000'],
+            'note' => ['nullable', 'string', 'max:2000'],
+        ]);
+        $request->merge([
+            'action' => $validated['decision'],
+            'note' => $validated['notes'] ?? $validated['note'] ?? null,
+        ]);
+
+        return $this->review($request, $validated['fraudEventId']);
+    }
+
     private function findAlert(string $id): ?FraudEvent
     {
         // Non-UUID ids are a 404, never a database type error (PG uuid).

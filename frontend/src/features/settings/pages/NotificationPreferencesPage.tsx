@@ -103,19 +103,25 @@ const NotificationPreferencesPage: React.FC = () => {
 
   const handleToggle = async (key: keyof NotificationPreferences, value: boolean) => {
     if (!preferences || savingKey) return;
-    // PRD 208: first master enable asks the browser for permission.
-    // Denial does not block the account preference, but the user is
-    // told this device will not receive pushes until allowed.
+    // PRD 208/263: first master enable asks the browser for permission.
+    // If permission is denied (now or previously), the preference is
+    // NOT saved as enabled — an "on" toggle that can never deliver on
+    // this device would mislead the user. They can allow notifications
+    // in browser settings and toggle again.
     if (key === 'push_notifications_enabled' && value
       && typeof Notification !== 'undefined' && Notification.permission === 'default') {
       try {
         const permission = await Notification.requestPermission();
-        setPermissionWarning(permission === 'granted' ? null
-          : 'Browser notifications are not allowed for Eventiq on this device, so you will not receive push notifications here until you allow them.');
+        if (permission !== 'granted') {
+          setPermissionWarning('Browser notifications are not allowed for Eventiq on this device, so push notifications stay off. Allow notifications for this site, then turn this on again.');
+          return;
+        }
+        setPermissionWarning(null);
       } catch { /* permission API unavailable; EnablePushButton covers token setup */ }
     } else if (key === 'push_notifications_enabled' && value
       && typeof Notification !== 'undefined' && Notification.permission === 'denied') {
-      setPermissionWarning('Browser notifications are blocked for Eventiq on this device, so you will not receive push notifications here until you allow them in browser settings.');
+      setPermissionWarning('Browser notifications are blocked for Eventiq on this device, so push notifications stay off. Allow notifications for this site in browser settings, then turn this on again.');
+      return;
     }
     const previous = preferences;
     setSaveError(null);
@@ -125,6 +131,7 @@ const NotificationPreferencesPage: React.FC = () => {
       const echoed = await updateNotificationPreferences({ [key]: value });
       // Server echo wins for any key it returns.
       setPreferences((current) => (current ? { ...current, ...echoed } : current));
+      showToast('Preferences saved', 'Your delivery preferences have been updated.', 'success');
     } catch (error) {
       // Roll back — a failed save must never look like a saved toggle.
       setPreferences(previous);

@@ -47,19 +47,19 @@ Route::middleware(['bearer', 'throttle:payment-action'])
 // reusable/chargeable. Organizer "connect" is payout-methods onboarding +
 // read-only payment-settings below; there is no Stripe Connect redirect.
 Route::middleware('bearer')->prefix('user/payment-methods')->group(function () {
-    Route::get('/', [PaymentMethodController::class, 'index']);
+    Route::get('/', [PaymentMethodController::class, 'index'])->middleware('throttle:payment-method-read');
     Route::post('/', [PaymentMethodController::class, 'store'])->middleware('throttle:payment-method-write');
-    Route::get('/{id}', [PaymentMethodController::class, 'show']);
+    Route::get('/{id}', [PaymentMethodController::class, 'show'])->middleware('throttle:payment-method-read');
     Route::put('/{id}', [PaymentMethodController::class, 'update'])->middleware('throttle:payment-method-write');
     Route::delete('/{id}', [PaymentMethodController::class, 'destroy'])->middleware('throttle:payment-method-write');
-    Route::post('/{id}/set-default', [PaymentMethodController::class, 'setDefault'])->middleware('throttle:payment-method-write');
+    Route::post('/{id}/set-default', [PaymentMethodController::class, 'setDefault'])->middleware('throttle:payment-method-set-default');
 });
 
 // Organizer payment settings (auth + organizer role enforced).
 // Read-only: gateway subaccount/recipient config + connect status are managed
 // through onboarding, not by the organizer. No writable endpoint is exposed.
 Route::middleware(['bearer', 'role:organizer'])->prefix('organizer/payment-settings')->group(function () {
-    Route::get('/', [OrganizerPaymentSettingsController::class, 'index']);
+    Route::get('/', [OrganizerPaymentSettingsController::class, 'index'])->middleware('throttle:organizer-payment-settings');
 });
 
 // User transaction history

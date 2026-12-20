@@ -1,4 +1,5 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { showToast } from '../../../lib/api';
 import { usePaymentMethodsStore } from '../store/paymentStores';
 import PaymentPageHeader from '../components/PaymentPageHeader';
@@ -31,6 +32,16 @@ export default function PaymentMethodsPage() {
   const setDefaultMethod = usePaymentMethodsStore((state) => state.setDefaultMethod);
 
   const fetchMethods = () => fetchList().catch(() => undefined);
+  // PRD 270: ?highlight=<id> (e.g. from a just-saved-method link)
+  // scrolls to and rings that card once the list loads.
+  const [searchParams] = useSearchParams();
+  const highlightId = searchParams.get('highlight');
+  const highlightRef = useRef(null);
+  useEffect(() => {
+    if (highlightId && methods.some((m) => String(m.id) === highlightId)) {
+      highlightRef.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    }
+  }, [highlightId, methods]);
 
   useEffect(() => {
     fetchMethods();
@@ -110,7 +121,9 @@ export default function PaymentMethodsPage() {
       ) : (
         <ul className="space-y-3" aria-label="Saved payment methods">
           {methods.map((method) => (
-            <li key={method.id}>
+            <li key={method.id} id={`payment-method-${method.id}`}
+              ref={String(method.id) === highlightId ? highlightRef : undefined}
+              className={String(method.id) === highlightId ? 'rounded-xl ring-2 ring-indigo-500' : undefined}>
               <PaymentMethodCard
                 method={method}
                 busy={busyId !== null}

@@ -94,10 +94,17 @@ const OrganizerEventLayout = () => {
     }
   }, [event, eventId, togglingStatus]);
 
+  const eventTiers = event?.ticket_tiers || event?.ticketTiers || event?.tiers || [];
+  const tierCount = eventTiers.length;
+  // Backend low-stock rule (InventoryController): 0 < available <= threshold (default 10).
+  const lowStockCount = eventTiers.filter((t) => {
+    const available = t.available_count ?? (t.quantity != null ? t.quantity - (t.sold_count ?? 0) : null);
+    return available != null && available > 0 && available <= 10;
+  }).length;
   const tabs = [
     { to: `/organizer/events/${eventId}`, label: 'Overview', icon: '📋', end: true },
-    { to: `/organizer/events/${eventId}/ticketing`, label: 'Ticket Tiers', icon: '🎟️' },
-    { to: `/organizer/events/${eventId}/inventory`, label: 'Inventory', icon: '📦' },
+    { to: `/organizer/events/${eventId}/ticketing`, label: 'Ticket Tiers', icon: '🎟️', badge: tierCount, badgeLabel: `${tierCount} ticket tier${tierCount === 1 ? '' : 's'} configured` },
+    { to: `/organizer/events/${eventId}/inventory`, label: 'Inventory', icon: '📦', ...(lowStockCount > 0 ? { badge: lowStockCount, badgeLabel: `${lowStockCount} tier${lowStockCount === 1 ? '' : 's'} low on stock`, badgeTone: 'alert' } : {}) },
     { to: `/organizer/events/${eventId}/pricing`, label: 'Pricing', icon: '💰' },
     { to: `/organizer/events/${eventId}/analytics`, label: 'Analytics', icon: '📈' },
     { to: `/organizer/events/${eventId}/edit`, label: 'Edit', icon: '✎' },
@@ -224,6 +231,14 @@ const OrganizerEventLayout = () => {
               }`}
             >
               {tab.icon} {tab.label}
+              {tab.badge != null && (
+                <span
+                  aria-label={tab.badgeLabel}
+                  className={`ml-1.5 inline-flex min-w-5 items-center justify-center rounded-full px-1 text-xs font-semibold ${tab.badgeTone === 'alert' ? 'bg-[#FFDA6B] text-[#7A5C00] border border-[#E6C34D]' : isActiveTab(tab) ? 'bg-white/25 text-white' : 'bg-[#F7F8FA] text-[#333333] border border-[#E3E4E6]'}`}
+                >
+                  {tab.badge}
+                </span>
+              )}
             </Link>
           ))}
         </div>

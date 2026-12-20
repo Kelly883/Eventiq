@@ -75,6 +75,14 @@ const MyTicketsLayout = () => {
           <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">
             {getPageTitle()}
           </h1>
+          {!isDetailView && (
+            <Link
+              to="/dashboard"
+              className="px-3 py-1.5 rounded-lg text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+            >
+              ← Dashboard
+            </Link>
+          )}
           {isDetailView && (
             <Link
               to="/my-tickets"

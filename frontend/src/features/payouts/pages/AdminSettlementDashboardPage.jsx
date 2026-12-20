@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import { showToast } from '../../../lib/api';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { useSettlementData } from '../hooks';
@@ -7,6 +8,7 @@ import { SummaryCards, PayoutTable, FilterBar, ExportButton } from '../component
 const PER_PAGE = 20;
 
 const AdminSettlementDashboardPage = () => {
+  const { settlementId: deepLinkSettlementId } = useParams();
   const { user } = useAuthContext() ?? {};
   const [filters, setFilters] = useState({});
   const [page, setPage] = useState(1);
@@ -33,15 +35,15 @@ const AdminSettlementDashboardPage = () => {
   const handleAction = (action, payout) => {
     const amount = `${payout.currency ?? 'NGN'} ${Number(payout.amount || 0).toLocaleString()}`;
     if (action === 'approve' && window.confirm(`Approve payout #${payout.id} (${amount})?`)) {
-      run('Payout approved.', () => approvePayout(payout.id));
+      run(`Payout approved for ${amount}.`, () => approvePayout(payout.id));
     } else if (action === 'reject') {
       const notes = window.prompt('Reason for rejecting this payout:', 'Rejected by admin');
-      if (notes != null) run('Payout rejected.', () => rejectPayout(payout.id, notes));
+      if (notes != null) run(`Payout rejected (${amount}).`, () => rejectPayout(payout.id, notes));
     } else if (action === 'cancel') {
       const notes = window.prompt('Reason for cancelling this payout:', 'Cancelled by admin');
       if (notes != null) run('Payout cancelled.', () => cancelPayout(payout.id, notes));
     } else if (action === 'process' && window.confirm(`Process payout #${payout.id} (${amount}) via the payment gateway?`)) {
-      run('Payout processing started.', () => processPayout(payout.id));
+      run(`Payout processing started for ${amount}.`, () => processPayout(payout.id));
     } else if (action === 'retry' && window.confirm(`Retry payout #${payout.id}?`)) {
       run('Payout retry dispatched.', () => retryPayout(payout.id));
     }
@@ -83,9 +85,40 @@ const AdminSettlementDashboardPage = () => {
     return Object.entries(counts);
   })();
 
-  const handleGenerate = () => {
-    if (!window.confirm('Generate settlements for the last completed period for all organizers?')) return;
-    run('Settlements generated.', () => generateSettlements({}));
+  // PRD 265 Manual Payout Trigger: modal selecting the organizer
+  // (blank = all) and period (blank = last completed period).
+  const [showManualTrigger, setShowManualTrigger] = useState(false);
+  const [manualForm, setManualForm] = useState({ organizerId: '', periodStart: '', periodEnd: '' });
+  const [manualError, setManualError] = useState('');
+  const handleManualTrigger = async (e) => {
+    e.preventDefault();
+    const payload = {};
+    if (manualForm.organizerId.trim()) {
+      const organizerId = Number(manualForm.organizerId.trim());
+      if (!Number.isInteger(organizerId) || organizerId <= 0) {
+        setManualError('Organizer ID must be a positive whole number, or left blank for all organizers.');
+        return;
+      }
+      payload.organizer_id = organizerId;
+    }
+    if (Boolean(manualForm.periodStart) !== Boolean(manualForm.periodEnd)) {
+      setManualError('Choose both period dates, or leave both blank for the last completed period.');
+      return;
+    }
+    if (manualForm.periodStart && manualForm.periodEnd < manualForm.periodStart) {
+      setManualError('Period end must be on or after period start.');
+      return;
+    }
+    if (manualForm.periodStart) {
+      payload.period_start = manualForm.periodStart;
+      payload.period_end = manualForm.periodEnd;
+    }
+    setManualError('');
+    setShowManualTrigger(false);
+    await run(payload.organizer_id
+      ? `Manual payout triggered for organizer #${payload.organizer_id}.`
+      : 'Manual payout triggered for all organizers.',
+    () => generateSettlements(payload));
   };
 
   return (
@@ -98,11 +131,11 @@ const AdminSettlementDashboardPage = () => {
         <div className="flex gap-2">
           <button
             type="button"
-            onClick={handleGenerate}
+            onClick={() => setShowManualTrigger(true)}
             disabled={generating}
             className="px-4 py-2 text-sm font-medium text-white bg-emerald-600 rounded-md hover:bg-emerald-700 disabled:opacity-50"
           >
-            {generating ? 'Generating…' : 'Generate settlements'}
+            {generating ? 'Generating…' : 'Manual Payout Trigger'}
           </button>
           <ExportButton
             filters={filters}
@@ -144,6 +177,15 @@ const AdminSettlementDashboardPage = () => {
       </div>
       {bulkResult && <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">{bulkResult}</p>}
 
+      {deepLinkSettlementId && !loading && !error
+        && !settlements.some((p) => String(p.id) === String(deepLinkSettlementId)) && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="alert">
+          Settlement {deepLinkSettlementId} is not in the current view — it may be on another
+          page, filtered out, or no longer exist.{' '}
+          <Link to="/admin/settlements/dashboard" className="font-semibold underline">View all settlements</Link>
+        </div>
+      )}
+
       <div className="bg-white shadow rounded-lg overflow-hidden">
         <PayoutTable
           payouts={settlements}
@@ -153,8 +195,64 @@ const AdminSettlementDashboardPage = () => {
           onAction={handleAction}
           selectedIds={selectedIds}
           onToggleSelect={toggleSelect}
+          initialExpandedId={deepLinkSettlementId ?? null}
         />
       </div>
+
+      {showManualTrigger && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <form
+            onSubmit={handleManualTrigger}
+            role="dialog" aria-modal="true" aria-label="Manual Payout Trigger"
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <h2 className="text-lg font-bold text-gray-900">Manual Payout Trigger</h2>
+            <p className="mt-1 text-sm text-gray-500">
+              Generate settlements now. Leave the organizer blank for all organizers and
+              the dates blank for the last completed period. Generated payouts still need
+              approval before any money moves.
+            </p>
+            <label className="mt-4 block text-sm font-medium text-gray-700" htmlFor="manual-organizer-id">
+              Organizer ID (optional)
+            </label>
+            <input
+              id="manual-organizer-id" inputMode="numeric" value={manualForm.organizerId}
+              onChange={(e) => setManualForm((f) => ({ ...f, organizerId: e.target.value }))}
+              placeholder="All organizers"
+              className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+            <div className="mt-4 grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-medium text-gray-700" htmlFor="manual-period-start">Period start</label>
+                <input
+                  id="manual-period-start" type="date" value={manualForm.periodStart}
+                  onChange={(e) => setManualForm((f) => ({ ...f, periodStart: e.target.value }))}
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700" htmlFor="manual-period-end">Period end</label>
+                <input
+                  id="manual-period-end" type="date" value={manualForm.periodEnd}
+                  onChange={(e) => setManualForm((f) => ({ ...f, periodEnd: e.target.value }))}
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+            </div>
+            {manualError && <p role="alert" className="mt-3 text-sm text-red-600">{manualError}</p>}
+            <div className="mt-6 flex justify-end gap-3">
+              <button type="button" onClick={() => setShowManualTrigger(false)}
+                className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50">
+                Cancel
+              </button>
+              <button type="submit" disabled={generating}
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
+                {generating ? 'Triggering…' : 'Trigger payout generation'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {lastPage > 1 && (
         <div className="flex items-center justify-between text-sm text-gray-600">

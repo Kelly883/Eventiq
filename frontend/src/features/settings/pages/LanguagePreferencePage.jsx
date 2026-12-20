@@ -42,6 +42,8 @@ const LanguagePreferencePage = () => {
   const saveLocalizationPreferences = useLocalizationPreferencesStore(
     (state) => state.saveLocalizationPreferences,
   );
+  const revertLanguagePreview = useLocalizationPreferencesStore((state) => state.revertLanguagePreview);
+  useEffect(() => revertLanguagePreview, [revertLanguagePreview]);
 
   const load = () => {
     loadLocalizationPreferences().catch(() => {

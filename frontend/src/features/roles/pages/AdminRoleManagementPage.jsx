@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { showToast } from '../../../lib/api';
+import { friendlyErrorMessage, errorStatus } from '../../../lib/friendlyError';
 import { LoadingSpinner } from '../../common';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { isSuperAdminUser } from '../../../lib/authRoles';
@@ -10,10 +11,7 @@ import UserRoleTable from '../components/UserRoleTable';
 import { ConfirmDialog } from '../../admin/components/common/ConfirmDialog';
 import '../../../styles/shared-pages.css';
 
-const errText = (e, fallback) =>
-  e?.response?.data?.errors
-    ? Object.values(e.response.data.errors).flat()[0]
-    : e?.response?.data?.message || e?.message || fallback;
+const errText = (e, fallback) => friendlyErrorMessage(e, fallback);
 
 const ROLE_NAME_RE = /^[a-z][a-z0-9_-]*$/;
 
@@ -26,7 +24,9 @@ const ROLE_NAME_RE = /^[a-z][a-z0-9_-]*$/;
  * the approvals inbox below / at /admin/approvals.
  */
 const AdminRoleManagementPage = () => {
+  const navigate = useNavigate();
   const { user } = useAuthContext();
+  const loadedOnceRef = useRef(false);
   const isSuperAdmin = isSuperAdminUser(user);
   const [roles, setRoles] = useState([]);
   const [permissions, setPermissions] = useState([]);
@@ -54,15 +54,30 @@ const AdminRoleManagementPage = () => {
       setRoles(rolesData);
       setPermissions(permissionsData);
       setError(null);
+      loadedOnceRef.current = true;
     } catch (err) {
-      const status = err?.response?.status;
-      if (status === 401) showToast('Session expired', 'Please log in again to continue.', 'warning');
-      else if (status === 403) showToast('Access Denied', 'You do not have admin permissions.', 'error');
+      const status = errorStatus(err);
+      if (status === 401) {
+        showToast('Session expired', 'Please log in again to continue.', 'warning');
+      } else if (status === 403) {
+        // Demoted mid-session (or never an admin): leave the admin page
+        // for the user's own permissions page with an explanation.
+        navigate('/settings/permissions', {
+          replace: true,
+          state: {
+            message: loadedOnceRef.current
+              ? 'Your admin access has been revoked'
+              : 'Access Denied. You do not have admin permissions.',
+            messageType: 'error',
+          },
+        });
+        return;
+      }
       setError(errText(err, 'Failed to load roles. Please try again later.'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [navigate]);
 
   useEffect(() => {
     void load();
@@ -138,7 +153,18 @@ const AdminRoleManagementPage = () => {
       setConfirm(null);
       await load();
     } catch (e) {
-      setActionError(errText(e, 'Action failed.'));
+      const status = errorStatus(e);
+      if (status === 403) {
+        setConfirm(null);
+        navigate('/settings/permissions', {
+          replace: true,
+          state: { message: 'Access Denied. Your admin access has been revoked', messageType: 'error' },
+        });
+        return;
+      }
+      // ConfirmDialog stays open with this error: its confirm button is
+      // the Retry. 429 gets the exact rate-limit wording via errText.
+      setActionError(errText(e, 'Action failed. Please try again.'));
     } finally {
       setBusy(false);
     }

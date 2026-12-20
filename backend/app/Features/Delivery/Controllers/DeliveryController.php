@@ -45,8 +45,8 @@ class DeliveryController extends Controller
                 'delivery_status' => $latest?->status ?? 'pending',
                 'delivery_method' => $latest?->channel,
                 'deliveryMethod' => $latest?->channel,
-                'recipient_email' => $latest?->channel === 'email' ? $latest->recipient : $ticket->attendee_email,
-                'recipient_phone' => $latest?->channel === 'sms' ? $latest->recipient : null,
+                'recipient_email' => self::maskRecipient($latest?->channel === 'email' ? $latest->recipient : $ticket->attendee_email),
+                'recipient_phone' => $latest?->channel === 'sms' ? self::maskRecipient($latest->recipient) : null,
                 'delivery_timestamp' => $latest?->delivered_at?->toDateTimeString(),
                 'viewed_timestamp' => null,
                 'attempt_count' => $latest?->attempt_count ?? 0,
@@ -133,6 +133,19 @@ class DeliveryController extends Controller
         ]);
     }
 
+    /** PRD 286: raw email/phone never leaves the API (owner or admin). */
+    public static function maskRecipient(?string $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return $value;
+        }
+        if (str_contains($value, '@')) {
+            [$name, $domain] = explode('@', $value, 2);
+            return substr($name, 0, 2).'•••@'.$domain;
+        }
+        return strlen($value) > 4 ? '•••'.substr($value, -4) : '•••';
+    }
+
     public static function present(DeliveryEvent $d): array
     {
         return [
@@ -144,7 +157,7 @@ class DeliveryController extends Controller
             'order_id' => $d->order_id,
             'channel' => $d->channel,
             'status' => $d->status,
-            'recipient' => $d->recipient,
+            'recipient' => self::maskRecipient($d->recipient),
             'subject' => $d->subject,
             'attempt_count' => $d->attempt_count,
             'max_attempts' => $d->max_attempts,

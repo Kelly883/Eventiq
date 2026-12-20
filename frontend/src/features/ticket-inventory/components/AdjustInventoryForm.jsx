@@ -10,7 +10,7 @@ import React, { useMemo, useState } from 'react';
  * the `serverErrors`/`submitError` props.
  */
 const AdjustInventoryForm = ({ tiers = [], initialTargetId = null, eventCapacity = null,
-  onSubmit, onCancel, isLoading = false, serverErrors = {}, submitError = null }) => {
+  onSubmit, onCancel, isLoading = false, serverErrors = {}, submitError = null, onFieldChange }) => {
   const targets = useMemo(() => {
     const list = [];
     for (const tier of tiers) {
@@ -51,12 +51,15 @@ const AdjustInventoryForm = ({ tiers = [], initialTargetId = null, eventCapacity
     const errs = {};
     if (!targetId) errs.target = 'Choose a ticket tier or pricing window.';
     const qty = Number(newQuantity);
-    if (newQuantity === '' || !Number.isInteger(qty) || qty < 0) {
+    if (newQuantity === '' || !Number.isInteger(qty)) {
       errs.newQuantity = 'Enter a whole number of 0 or more.';
+    } else if (qty < 0) {
+      errs.newQuantity = 'Quantity cannot be negative.';
     } else if (target && qty < target.sold) {
       errs.newQuantity = `New quantity cannot be less than already sold (${target.sold}).`;
     } else if (eventCapacity != null && qty > eventCapacity) {
-      errs.newQuantity = `New quantity cannot exceed event capacity (${eventCapacity}).`;
+      const over = qty - eventCapacity;
+      errs.newQuantity = `Quantity exceeds event capacity by ${over} ticket${over === 1 ? '' : 's'}`;
     }
     if (reason.length > 500) errs.reason = 'Reason must be 500 characters or fewer.';
     setFieldErrors(errs);
@@ -85,7 +88,7 @@ const AdjustInventoryForm = ({ tiers = [], initialTargetId = null, eventCapacity
           <label htmlFor="adjust-target" className="mb-1 block text-sm font-medium text-slate-700">Ticket tier / pricing window</label>
           <select id="adjust-target" value={targetId} onChange={(e) => selectTarget(e.target.value)} disabled={isLoading}
             aria-invalid={Boolean(errors.target)}
-            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
+            className={`w-full rounded-lg border px-3 py-2 text-sm ${errors.target ? 'border-red-500' : 'border-slate-200'}`}>
             {targets.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
           </select>
           {errors.target && <p role="alert" className="mt-1 text-xs text-red-600">{errors.target}</p>}
@@ -108,9 +111,14 @@ const AdjustInventoryForm = ({ tiers = [], initialTargetId = null, eventCapacity
             <button type="button" onClick={() => step(-1)} disabled={isLoading} aria-label="Decrease quantity"
               className="rounded-lg border border-slate-200 px-3 font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">−</button>
             <input id="adjust-quantity" type="number" min="0" step="1" inputMode="numeric"
-              value={newQuantity} onChange={(e) => setNewQuantity(e.target.value)} disabled={isLoading}
+              value={newQuantity} disabled={isLoading}
+              onChange={(e) => {
+                setNewQuantity(e.target.value);
+                setFieldErrors((prev) => ({ ...prev, newQuantity: undefined }));
+                onFieldChange?.();
+              }}
               aria-invalid={Boolean(errors.newQuantity)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+              className={`w-full rounded-lg border px-3 py-2 text-sm ${errors.newQuantity ? 'border-red-500' : 'border-slate-200'}`} />
             <button type="button" onClick={() => step(1)} disabled={isLoading} aria-label="Increase quantity"
               className="rounded-lg border border-slate-200 px-3 font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">+</button>
           </div>
@@ -123,7 +131,15 @@ const AdjustInventoryForm = ({ tiers = [], initialTargetId = null, eventCapacity
             className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
           {errors.reason && <p role="alert" className="mt-1 text-xs text-red-600">{errors.reason}</p>}
         </div>
-        {submitError && <p role="alert" className="text-sm text-red-600">{submitError}</p>}
+        {submitError && (
+          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            <p>{submitError}</p>
+            <button type="submit" disabled={isLoading}
+              className="mt-1 font-semibold underline disabled:opacity-50">
+              Retry
+            </button>
+          </div>
+        )}
       </div>
       <div className="mt-6 flex flex-wrap justify-end gap-2">
         <button type="button" onClick={onCancel} disabled={isLoading}

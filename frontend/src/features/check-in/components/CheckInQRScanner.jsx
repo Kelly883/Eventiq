@@ -3,6 +3,7 @@ import { useOfflineSyncStore } from '../../offline/services/offlineSyncStore';
 import { isValidScanPayload, normalizeManualCode } from '../utils/scanCode';
 import CameraScanner from './CameraScanner';
 import DuplicateWarning from './DuplicateWarning';
+import { showToast } from '../../../lib/api';
 
 export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disabled = false }) => {
   const [inputCode, setInputCode] = useState('');
@@ -48,7 +49,13 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
     try {
       const result = await enqueueScan(code, eventId);
       if (result.status === 'admitted') {
-        flashMessage('success', `Admitted: ${code} — ${result.message}`);
+        const who = result.attendeeName ? `${result.attendeeName} (${code})` : code;
+        const when = result.scannedAt ? new Date(result.scannedAt).toLocaleTimeString() : new Date().toLocaleTimeString();
+        flashMessage('success', `Admitted: ${who} at ${when} — ${result.message}`);
+        // PRD 261: confirmation toast with attendee + timestamp; the
+        // inline verdict carries the View Analytics link (toasts are
+        // text-only in this app).
+        showToast('Check-in confirmed', `${who} checked in at ${when}.`, 'success');
       } else if (result.status === 'queued') {
         flashMessage('warning', `${code}: ${result.message}`);
       } else {
@@ -126,6 +133,11 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
             >
               <span className="animate-ping h-1.5 w-1.5 bg-current rounded-full" />
               {scanMessage.text}
+              {scanMessage.type === 'success' && eventId && (
+                <a href={`/organizer/events/${eventId}/analytics`} className="ml-2 font-bold underline">
+                  View Analytics
+                </a>
+              )}
             </div>
           )}
         </div>

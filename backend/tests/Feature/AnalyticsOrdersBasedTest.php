@@ -385,6 +385,27 @@ class AnalyticsOrdersBasedTest extends TestCase
         ]);
     }
 
+    public function test_export_json_format_and_invalid_format(): void
+    {
+        $this->makeOrder(['quantity' => 1, 'unit_price' => 10]);
+
+        $response = $this->withHeaders([
+            'Authorization' => 'Bearer ' . $this->token,
+            'Accept' => '*/*',
+        ])->get("/api/organizer/events/{$this->event->id}/analytics/export?format=json");
+        $response->assertOk();
+        $this->assertStringContainsString('application/json', $response->headers->get('Content-Type'));
+        $this->assertStringContainsString('.json', $response->headers->get('Content-Disposition'));
+        $payload = json_decode($response->getContent(), true);
+        $this->assertSame((int) $this->event->id, $payload['event_id']);
+        $this->assertNotEmpty($payload['rows']);
+        $this->assertArrayHasKey('section', $payload['rows'][0]);
+
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->getJson("/api/organizer/events/{$this->event->id}/analytics/export?format=xml")
+            ->assertStatus(422);
+    }
+
     public function test_public_analytics_does_not_leak_revenue(): void
     {
         $this->makeOrder(['quantity' => 2, 'unit_price' => 5000]);

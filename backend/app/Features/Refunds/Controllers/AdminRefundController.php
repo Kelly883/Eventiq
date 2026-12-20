@@ -138,8 +138,28 @@ class AdminRefundController extends Controller
                 $r->status?->value ?? $r->status,
                 $r->created_at?->toIso8601String(), $r->completed_at?->toIso8601String(),
             ];
-            $csv .= implode(',', array_map(
-                fn ($c) => '"'.str_replace('"', '""', (string) ($c ?? '')).'"', $cells))."\n";
+            $csv .= implode(',', array_map(function ($c) {
+                $text = (string) ($c ?? '');
+                // Spreadsheet formula-injection guard (PRD 291): a
+                // buyer email/reference starting =,+,-,@ must not
+                // execute when the export is opened.
+                if (preg_match('/^[=+\-@\t\r]/', $text)) {
+                    $text = "'".$text;
+                }
+
+                return '"'.str_replace('"', '""', $text).'"';
+            }, $cells))."\n";
+        }
+
+        // PRD 291: exports of buyer PII are audit-logged (who/when/
+        // filters/row count), never the exported rows themselves.
+        try {
+            app(\App\Features\Compliance\Services\AuditLogService::class)->log(
+                'refund.export', 'refund_request', null,
+                ['filters' => $validated, 'row_count' => $rows->count()],
+                $request->user()?->id,
+            );
+        } catch (\Throwable) {
         }
 
         return response($csv, 200, [

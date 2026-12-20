@@ -145,7 +145,37 @@ describe('CheckoutPage', () => {
     await waitFor(() => expect(pay).not.toBeDisabled());
     fireEvent.click(pay);
     await waitFor(() => expect(clearCartMock).toHaveBeenCalled());
-    expect(navigateMock).toHaveBeenCalledWith('/order/ord-9/confirmation');
+    expect(navigateMock).toHaveBeenCalledWith('/order/ord-9/confirmation', { replace: true });
+  });
+
+  it('PRD 258: high-risk 403 blocks payment and offers a support link', async () => {
+    svc.createPaymentIntent.mockRejectedValue({
+      response: { status: 403, data: { reason: 'high_risk', message: 'Transaction blocked due to suspicious activity. Please contact support.' } },
+    });
+    render(<CheckoutPage />);
+    const pay = await goToPaymentStep();
+    await waitFor(() => expect(pay).not.toBeDisabled());
+    fireEvent.click(pay);
+    expect(await screen.findByText(/unable to process your payment at this time due to security concerns/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /contact support/i })).toHaveAttribute('href', '/contact');
+    expect(screen.getByRole('button', { name: /Pay .*Complete Order/i })).toBeDisabled();
+  });
+
+  it('PRD 258: medium-risk verification notice shows while payment proceeds (tickets held)', async () => {
+    mockedListMethods.mockResolvedValue([
+      { id: 'm-1', gateway: 'paystack', chargeable: true, isDefault: true, label: 'Visa •• 4242' },
+    ]);
+    svc.createPaymentIntent.mockResolvedValue({
+      order_id: 'ord-3', payment_id: 'p-3', charge_status: 'requires_action',
+      requires_action: true, action: { type: 'pending' },
+      requires_additional_verification: true, message: 'Confirming.',
+    });
+    render(<CheckoutPage />);
+    const pay = await goToPaymentStep();
+    await waitFor(() => expect(pay).not.toBeDisabled());
+    fireEvent.click(pay);
+    expect(await screen.findByText(/requires additional verification/i)).toBeInTheDocument();
+    expect(screen.getByText(/tickets will be held until it is approved/i)).toBeInTheDocument();
   });
 
   it('open_url pending offers status checking, not abandon-and-repay', async () => {
@@ -171,7 +201,7 @@ describe('CheckoutPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Check status now/i }));
     await waitFor(() => expect(clearCartMock).toHaveBeenCalled());
-    expect(navigateMock).toHaveBeenCalledWith('/order/ord-2/confirmation');
+    expect(navigateMock).toHaveBeenCalledWith('/order/ord-2/confirmation', { replace: true });
   });
 
   it('mid-checkout 401 preserves the cart and offers login return', async () => {

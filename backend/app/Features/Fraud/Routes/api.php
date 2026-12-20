@@ -26,7 +26,9 @@ Route::middleware(['bearer', 'role:admin', 'throttle:fraud-check'])->prefix('fra
 Route::middleware(['bearer', 'role:admin', 'throttle:fraud-admin'])->prefix('admin/fraud')->group(function () {
     Route::get('/alerts', [AdminFraudController::class, 'alerts']);
     Route::get('/alerts/{id}', [AdminFraudController::class, 'alert'])->whereUuid('id');
-    Route::patch('/alerts/{id}/review', [AdminFraudController::class, 'review'])->whereUuid('id');
+    Route::patch('/alerts/{id}/review', [AdminFraudController::class, 'review'])->whereUuid('id')->middleware('throttle:fraud-review');
+    // PRD 275 literal path: POST review-transaction {fraudEventId, decision, notes?} (10/min)
+    Route::post('/review-transaction', [AdminFraudController::class, 'reviewTransaction'])->middleware('throttle:fraud-review');
     Route::get('/stats', [AdminFraudController::class, 'stats']);
     // Legacy (kept working for older dashboard builds)
     Route::get('/flagged-transactions', [AdminFraudController::class, 'flaggedTransactions']);

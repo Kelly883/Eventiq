@@ -41,7 +41,8 @@ class StoreDeviceTokenRequest extends FormRequest
             // not a push provider.
             'provider' => ['required', 'string', 'in:fcm,apns,offline'],
             'device_type' => ['required', 'string', 'in:web,ios,android'],
-            'previous_token' => ['nullable', 'string'],
+            'previous_token' => ['nullable', 'string', 'max:255'],
+            'user_id' => ['prohibited'], // owner is always the authenticated user (PRD 290)
             'offline_enabled' => ['nullable', 'boolean'],
             // Explicit transfer of a live token from another user.
             'transfer' => ['nullable', 'boolean'],

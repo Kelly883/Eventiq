@@ -19,5 +19,9 @@ describe('safeRedirectPath', () => {
     expect(safeRedirectPath('/organizer/settings', organizer)).toBe('/organizer/settings');
     expect(safeRedirectPath('/admin', organizer)).toBe('/access-denied');
     expect(safeRedirectPath('/dashboard', attendee)).toBe('/dashboard');
+    // PRD 259/260: ticket deep links survive the login round-trip.
+    expect(safeRedirectPath('/my-tickets/42/status', attendee)).toBe('/my-tickets/42/status');
+    expect(safeRedirectPath('/my-tickets/42', attendee)).toBe('/my-tickets/42');
+    expect(safeRedirectPath('/my-tickets', attendee)).toBe('/my-tickets');
   });
 });

@@ -365,6 +365,18 @@ class MyTicketsController extends Controller
             $request->merge($normalized);
         }
 
+        // PRD 287: reject unknown fields (incl. a smuggled user_id
+        // naming someone else) instead of silently ignoring them.
+        $allowed = array_merge(array_keys($aliases), [
+            'default_ticket_filter', 'default_date_range', 'show_recommendations',
+            'show_activity_feed', 'auto_refresh_enabled',
+        ]);
+        $unknown = array_diff(array_keys($request->all()), $allowed);
+        if ($unknown !== []) {
+            throw \Illuminate\Validation\ValidationException::withMessages(
+                collect($unknown)->mapWithKeys(fn ($k) => [$k => 'Unknown preference field.'])->all());
+        }
+
         $validated = $request->validate([
             'default_ticket_filter' => ['nullable', 'string', 'in:all,upcoming,past'],
             'default_date_range' => ['nullable', 'string', 'in:7days,30days,90days,all'],
@@ -478,7 +490,7 @@ class MyTicketsController extends Controller
                 'id' => $d->id,
                 'channel' => $d->channel,
                 'status' => $d->status,
-                'recipient' => $d->recipient,
+                'recipient' => \App\Features\Delivery\Controllers\DeliveryController::maskRecipient($d->recipient),
                 'attempt_count' => $d->attempt_count,
                 'max_attempts' => $d->max_attempts,
                 'error_message' => $d->error_message ?? $d->eventData?->error_message,

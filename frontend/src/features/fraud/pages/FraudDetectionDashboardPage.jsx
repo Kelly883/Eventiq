@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { showToast } from '../../../lib/api';
 import { fraudApi, fraudErrorMessage } from '../services/fraudApi';
 import {
@@ -48,7 +49,10 @@ const FraudDetectionDashboardPage = () => {
   const [statsLoading, setStatsLoading] = useState(true);
   const [statsError, setStatsError] = useState('');
 
+  const [searchParams, setSearchParams] = useSearchParams();
   const [selected, setSelected] = useState(null); // { alert, rowElement }
+  const [deepLinkError, setDeepLinkError] = useState('');
+  const deepLinkAttemptRef = useRef(null);
   const [bulkIds, setBulkIds] = useState(() => new Set());
   const [bulkAction, setBulkAction] = useState(null); // 'approve' | 'reject' pending confirm
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -154,6 +158,7 @@ const FraudDetectionDashboardPage = () => {
     }
     setBulkIds(new Set(failures));
     await Promise.all([fetchAlerts(), fetchStats()]);
+    window.dispatchEvent(new Event('eventiq:fraud-reviewed'));
     setBulkBusy(false);
     if (failures.length > 0) {
       setBulkError(`${ids.length - failures.length} of ${ids.length} alerts ${action === 'approve' ? 'approved' : 'rejected'}; ${failures.length} failed and remain selected.`);
@@ -192,14 +197,55 @@ const FraudDetectionDashboardPage = () => {
 
   const handleRowClick = useCallback((alert, rowElement) => {
     setSelected({ alert, rowElement });
-  }, []);
+    // Keep the URL shareable: ?fraudEventId= opens this modal (PRD 258).
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('fraudEventId', String(alert.id));
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
+
+  const clearDeepLink = useCallback(() => {
+    deepLinkAttemptRef.current = null;
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('fraudEventId');
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
+
+  // Deep link: /admin/fraud/dashboard?fraudEventId={id} opens the
+  // review modal for that transaction; a deleted/invalid id shows a
+  // dismissible notice instead of a blank modal or a crash.
+  const fraudEventId = searchParams.get('fraudEventId');
+  useEffect(() => {
+    if (!fraudEventId) return;
+    if (selected && String(selected.alert.id) === fraudEventId) return;
+    if (deepLinkAttemptRef.current === fraudEventId) return;
+    deepLinkAttemptRef.current = fraudEventId;
+    let cancelled = false;
+    fraudApi.getAlert(fraudEventId)
+      .then((alert) => {
+        if (!cancelled && alert) {
+          setDeepLinkError('');
+          setSelected({ alert, rowElement: null });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDeepLinkError('That flagged transaction could not be found — it may have been deleted or the link is invalid.');
+        }
+      });
+    return () => { cancelled = true; };
+  }, [fraudEventId, selected]);
 
   const handleCloseModal = useCallback(() => {
     setSelected((current) => {
       if (current) restoreFocusToRow(current.alert.id, current.rowElement);
       return null;
     });
-  }, [restoreFocusToRow]);
+    clearDeepLink();
+  }, [restoreFocusToRow, clearDeepLink]);
 
   // Throws on failure so the modal stays open with the error; on success
   // closes, refetches list AND stats, toasts, and restores focus.
@@ -210,6 +256,8 @@ const FraudDetectionDashboardPage = () => {
       const updated = await fraudApi.reviewAlert(alert.id, action, note);
       await Promise.all([fetchAlerts(), fetchStats()]);
       setSelected(null);
+      clearDeepLink();
+      window.dispatchEvent(new Event('eventiq:fraud-reviewed'));
       showToast(
         'Alert reviewed',
         `Alert #${alert.id} ${fraudStatusLabel(updated?.status).toLowerCase()} (${FRAUD_ACTION_LABELS[action].toLowerCase()}).`,
@@ -217,7 +265,7 @@ const FraudDetectionDashboardPage = () => {
       );
       restoreFocusToRow(alert.id, rowElement);
     },
-    [selected, fetchAlerts, fetchStats, restoreFocusToRow],
+    [selected, fetchAlerts, fetchStats, restoreFocusToRow, clearDeepLink],
   );
 
   const hasActiveFilters = Boolean(filters.search || filters.status || filters.risk_level || filters.start_date || filters.end_date || filters.gateway || filters.reason);
@@ -299,6 +347,15 @@ const FraudDetectionDashboardPage = () => {
         ) : null}
 
         <FilterBar filters={filters} onFilterChange={handleFilterChange} />
+        {deepLinkError && (
+          <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+            <p className="text-sm font-medium text-amber-900">{deepLinkError}</p>
+            <button type="button" onClick={() => { setDeepLinkError(''); clearDeepLink(); }}
+              className="rounded border border-amber-300 bg-white px-3 py-1.5 text-sm font-medium text-amber-900">
+              Dismiss
+            </button>
+          </div>
+        )}
 
         <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm" aria-busy={listLoading}>
           <div className="mb-4 flex items-center justify-between">

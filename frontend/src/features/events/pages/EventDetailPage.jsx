@@ -325,7 +325,15 @@ const EventDetailPage = () => {
         />
 
         <div className="mb-4 text-sm text-slate-500">
-          <Link to="/events/calendar" className="font-medium text-indigo-600 underline">
+          <Link
+            to={
+              typeof location.state?.fromCalendar === 'string' &&
+              /^\/events\/calendar(\?|$)/.test(location.state.fromCalendar)
+                ? location.state.fromCalendar
+                : '/events/calendar'
+            }
+            className="font-medium text-indigo-600 underline"
+          >
             ← Back to Calendar
           </Link>
           <span className="mx-2">|</span>

@@ -75,12 +75,12 @@ describe('TicketStatusPage', () => {
     await waitFor(() => expect(apiPost).toHaveBeenCalled());
     expect(apiPost.mock.calls[0][0]).toMatch(/^\/tickets\/TKT-9\/resend-/);
     expect(await screen.findByText(/SMS provider down|Failed to re-deliver/i)).toBeInTheDocument();
-    expect(screen.queryByText(/successfully re-delivered/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/resend initiated/i)).not.toBeInTheDocument();
 
     apiPost.mockResolvedValue({ data: { ok: true } });
     const buttons = screen.getAllByRole('button', { name: /Resend Code/i });
     fireEvent.click(buttons[0]);
-    expect(await screen.findByText(/successfully re-delivered via EMAIL/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Ticket resend initiated via EMAIL/i)).toBeInTheDocument();
     expect(apiPost).toHaveBeenCalledWith('/tickets/TKT-9/resend-email');
   });
 });
@@ -209,7 +209,7 @@ describe('PRD 203 additions', () => {
     fireEvent.change(screen.getByLabelText(/Ticket Code/i), { target: { value: 'TKT-9' } });
     fireEvent.click(screen.getByRole('button', { name: /Check Status/i }));
     expect((await screen.findAllByText(/Access Denied — you don't own this ticket/)).length).toBeGreaterThan(0);
-    expect(screen.getByRole('link', { name: /Back to my tickets/ })).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: /Back to my tickets/ })[0]).toHaveAttribute('href', '/my-tickets');
   });
 
   it('admin: method breakdown, channel/date filters, bulk retry, CSV, realtime toggle', async () => {
@@ -236,5 +236,18 @@ describe('PRD 203 additions', () => {
     await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(2));
     expect(apiPost).toHaveBeenCalledWith('/admin/delivery/events/5/retry');
     expect(apiPost).toHaveBeenCalledWith('/admin/delivery/events/7/retry');
+  });
+});
+
+describe('PRD 259 delivery wiring', () => {
+  beforeEach(() => vi.clearAllMocks());
+  it('ticket status always offers Back to my tickets (deep-link safe)', () => {
+    render(<TicketStatusPage />);
+    expect(screen.getByRole('link', { name: /Back to my tickets/ })).toHaveAttribute('href', '/my-tickets');
+  });
+  it('admin delivery offers Back to admin dashboard', async () => {
+    apiGet.mockResolvedValue({ data: { data: [], meta: { current_page: 1, last_page: 1, total: 0 } } });
+    wrap(<AdminDeliveryDashboardPage />);
+    expect(await screen.findByRole('link', { name: /Back to admin dashboard/ })).toHaveAttribute('href', '/admin');
   });
 });

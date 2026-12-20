@@ -34,7 +34,8 @@ class TicketCheckInController extends Controller
         }
 
         $validated = $request->validate([
-            'qr_code_data' => ['nullable', 'string'],
+            'qr_code_data' => ['nullable', 'string', 'max:8192'],
+            'event_id' => ['nullable', 'integer', 'min:1'],
         ]);
 
         // Shared check-in service (fraud hold incl. order-level,
@@ -186,7 +187,7 @@ class TicketCheckInController extends Controller
 
         $validated = $request->validate([
             'reason' => ['required', 'string', 'max:500'],
-            'fraud_event_id' => ['nullable', 'string'],
+            'fraud_event_id' => ['nullable', 'string', 'uuid'],
         ]);
 
         $outcome = null;
@@ -306,7 +307,7 @@ class TicketCheckInController extends Controller
         }
 
         $validated = $request->validate([
-            'event_id' => ['required'],
+            'event_id' => ['required', 'integer', 'min:1'],
             'last_sync_at' => ['nullable', 'date'],
             'lastSyncAt' => ['nullable', 'date'],
             'lastSync' => ['nullable', 'date'],
@@ -356,7 +357,7 @@ class TicketCheckInController extends Controller
                     'status' => $t->status,
                     'checked_in_at' => $t->checked_in_at?->toDateTimeString(),
                     'attendee_name' => $t->attendee_name,
-                    'attendee_email' => $t->attendee_email,
+                    'attendee_email' => \App\Features\Delivery\Controllers\DeliveryController::maskRecipient($t->attendee_email),
                 ]),
                 'pagination' => [
                     'current_page' => $checkIns->currentPage(),
@@ -422,7 +423,7 @@ class TicketCheckInController extends Controller
         }
 
         $validated = $request->validate([
-            'event_id' => ['required'],
+            'event_id' => ['required', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max' => 500],
         ]);
 
@@ -463,7 +464,7 @@ class TicketCheckInController extends Controller
                     'checked_in_at' => $t->checked_in_at?->toDateTimeString(),
                     'sync_status' => $t->sync_status,
                     'attendee_name' => $t->attendee_name,
-                    'attendee_email' => $t->attendee_email,
+                    'attendee_email' => \App\Features\Delivery\Controllers\DeliveryController::maskRecipient($t->attendee_email),
                 ]),
                 'pagination' => [
                     'current_page' => $pending->currentPage(),
@@ -494,9 +495,9 @@ class TicketCheckInController extends Controller
         }
 
         $validated = $request->validate([
-            'event_id' => ['required'],
+            'event_id' => ['required', 'integer', 'min:1'],
             'ticket_ids' => ['required', 'array', 'max:100'],
-            'ticket_ids.*' => ['required', 'string'],
+            'ticket_ids.*' => ['required', 'string', 'max:100'],
         ]);
 
         $eventId = $validated['event_id'];
@@ -576,9 +577,9 @@ class TicketCheckInController extends Controller
         }
 
         $validated = $request->validate([
-            'event_id' => ['required'],
-            'qr_code_data' => ['nullable', 'string'],
-            'ticket_id' => ['nullable', 'string'],
+            'event_id' => ['required', 'integer', 'min:1'],
+            'qr_code_data' => ['nullable', 'string', 'max:8192'],
+            'ticket_id' => ['nullable', 'string', 'max:100'],
         ]);
 
         $eventId = $validated['event_id'];
@@ -740,9 +741,9 @@ class TicketCheckInController extends Controller
         }
 
         $validated = $request->validate([
-            'event_id' => ['required'],
+            'event_id' => ['required', 'integer', 'min:1'],
             'local_check_ins' => ['present', 'array', 'max:500'],
-            'local_check_ins.*.ticket_id' => ['required', 'string'],
+            'local_check_ins.*.ticket_id' => ['required', 'string', 'max:100'],
             'local_check_ins.*.checked_in_at' => ['required', 'date'],
             'local_check_ins.*.scan_id' => ['nullable', 'string', 'max:64'],
             'last_sync_at' => ['nullable', 'date'],

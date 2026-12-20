@@ -257,9 +257,18 @@ export const analyticsService = {
     eventId: string | number,
     params: AnalyticsRangeParams,
   ): Promise<{ blob: Blob; filename: string }> {
+    return this.exportReport(eventId, params, 'csv');
+  },
+
+  /** Export the analytics report as CSV or JSON (step 254). */
+  async exportReport(
+    eventId: string | number,
+    params: AnalyticsRangeParams,
+    format: 'csv' | 'json',
+  ): Promise<{ blob: Blob; filename: string }> {
     try {
       const response = await api.get(`/organizer/events/${eventId}/analytics/export`, {
-        params: rangeQuery(params),
+        params: { ...rangeQuery(params), format },
         responseType: 'blob',
       });
       const headers = (response.headers ?? {}) as Record<string, string | undefined>;
@@ -267,7 +276,7 @@ export const analyticsService = {
         blob: response.data as Blob,
         filename: filenameFromContentDisposition(
           headers['content-disposition'],
-          `event-${eventId}-analytics.csv`,
+          `event-analytics-${params.startDate}.${format}`,
         ),
       };
     } catch (error) {

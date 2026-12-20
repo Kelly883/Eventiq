@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 
 vi.mock('../../services/fraudApi', () => ({
   fraudApi: {
@@ -73,7 +74,7 @@ describe('FraudDetectionDashboardPage states', () => {
   it('shows a loading skeleton, then stats cards and alert rows', async () => {
     let resolveList: (v: unknown) => void = () => {};
     api.listAlerts.mockReturnValue(new Promise((resolve) => { resolveList = resolve; }));
-    render(<FraudDetectionDashboardPage />);
+    render(<MemoryRouter><FraudDetectionDashboardPage /></MemoryRouter>);
     expect(screen.getByLabelText('Loading fraud alerts')).toBeInTheDocument();
     expect(screen.queryByText('No suspicious transactions detected')).not.toBeInTheDocument();
 
@@ -93,7 +94,7 @@ describe('FraudDetectionDashboardPage states', () => {
     api.listAlerts
       .mockRejectedValueOnce({ response: { data: { message: 'Server exploded' } } })
       .mockResolvedValue(listResult([ALERT]));
-    render(<FraudDetectionDashboardPage />);
+    render(<MemoryRouter><FraudDetectionDashboardPage /></MemoryRouter>);
 
     expect(await screen.findByText('Couldn’t load fraud alerts')).toBeInTheDocument();
     expect(screen.getByText('Server exploded')).toBeInTheDocument();
@@ -105,7 +106,7 @@ describe('FraudDetectionDashboardPage states', () => {
 
   it('renders a genuine empty result as the empty state, distinct from error', async () => {
     api.listAlerts.mockResolvedValue(listResult([]));
-    render(<FraudDetectionDashboardPage />);
+    render(<MemoryRouter><FraudDetectionDashboardPage /></MemoryRouter>);
     expect(await screen.findByText('No suspicious transactions detected')).toBeInTheDocument();
     expect(screen.queryByText('Couldn’t load fraud alerts')).not.toBeInTheDocument();
   });
@@ -114,7 +115,7 @@ describe('FraudDetectionDashboardPage states', () => {
     api.getStats
       .mockRejectedValueOnce({ response: { data: { message: 'Stats down' } } })
       .mockResolvedValue(STATS);
-    render(<FraudDetectionDashboardPage />);
+    render(<MemoryRouter><FraudDetectionDashboardPage /></MemoryRouter>);
     expect(await screen.findByText('Stats down')).toBeInTheDocument();
     expect(await screen.findByText('Amina Bello')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry statistics' }));
@@ -124,7 +125,7 @@ describe('FraudDetectionDashboardPage states', () => {
 
 describe('filters and pagination', () => {
   it('status and risk filters refetch from page 1 with canonical params', async () => {
-    render(<FraudDetectionDashboardPage />);
+    render(<MemoryRouter><FraudDetectionDashboardPage /></MemoryRouter>);
     await screen.findByText('Amina Bello');
 
     fireEvent.change(screen.getByLabelText('Filter by status'), { target: { value: 'pending' } });
@@ -145,7 +146,7 @@ describe('filters and pagination', () => {
   });
 
   it('search is debounced then refetches with the search term', async () => {
-    render(<FraudDetectionDashboardPage />);
+    render(<MemoryRouter><FraudDetectionDashboardPage /></MemoryRouter>);
     await screen.findByText('Amina Bello');
     const callsBefore = api.listAlerts.mock.calls.length;
 
@@ -166,7 +167,7 @@ describe('filters and pagination', () => {
     api.listAlerts.mockResolvedValue(
       listResult([ALERT], { current_page: 1, last_page: 3, total: 40 }),
     );
-    render(<FraudDetectionDashboardPage />);
+    render(<MemoryRouter><FraudDetectionDashboardPage /></MemoryRouter>);
     await screen.findByText('Amina Bello');
     fireEvent.click(screen.getByLabelText('Next page'));
     await waitFor(() =>
@@ -176,7 +177,7 @@ describe('filters and pagination', () => {
 
   it('filtered empty state offers clearing the filters', async () => {
     api.listAlerts.mockResolvedValue(listResult([]));
-    render(<FraudDetectionDashboardPage />);
+    render(<MemoryRouter><FraudDetectionDashboardPage /></MemoryRouter>);
     await screen.findByText('No suspicious transactions detected');
     fireEvent.change(screen.getByLabelText('Filter by status'), { target: { value: 'rejected' } });
     expect(await screen.findByText('No fraud alerts match these filters')).toBeInTheDocument();
@@ -191,7 +192,7 @@ describe('filters and pagination', () => {
 
 describe('review modal', () => {
   const openModal = async () => {
-    render(<FraudDetectionDashboardPage />);
+    render(<MemoryRouter><FraudDetectionDashboardPage /></MemoryRouter>);
     const row = await screen.findByRole('button', { name: /Review fraud alert 7/ });
     fireEvent.click(row);
     const dialog = await screen.findByRole('dialog');
@@ -273,7 +274,7 @@ describe('review modal', () => {
     };
     api.listAlerts.mockResolvedValue(listResult([terminal]));
     api.getAlert.mockResolvedValue(terminal);
-    render(<FraudDetectionDashboardPage />);
+    render(<MemoryRouter><FraudDetectionDashboardPage /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: /Review fraud alert 7/ }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/outcome is final/)).toBeInTheDocument();
@@ -300,7 +301,7 @@ describe('review modal', () => {
 
 describe('PRD 202 dashboard additions', () => {
   it('shows flagged-24h and blocked-orders cards, reason filter, realtime toggle, CSV export', async () => {
-    render(<FraudDetectionDashboardPage />);
+    render(<MemoryRouter><FraudDetectionDashboardPage /></MemoryRouter>);
     expect(await screen.findByText('Flagged (24h)')).toBeInTheDocument();
     expect(screen.getByText('Blocked orders')).toBeInTheDocument();
     expect(screen.getByLabelText('Real-time updates')).toBeInTheDocument();
@@ -314,7 +315,7 @@ describe('PRD 202 dashboard additions', () => {
   it('bulk approve confirms then reviews each selected alert via the real endpoint', async () => {
     const second = { ...ALERT, id: 8, user: { id: 4, name: 'Bola', email: 'bola@example.com' } };
     api.listAlerts.mockResolvedValue(listResult([ALERT, second]));
-    render(<FraudDetectionDashboardPage />);
+    render(<MemoryRouter><FraudDetectionDashboardPage /></MemoryRouter>);
     fireEvent.click(await screen.findByLabelText('Select fraud alert 7 for bulk review'));
     fireEvent.click(screen.getByLabelText('Select fraud alert 8 for bulk review'));
     fireEvent.click(screen.getByRole('button', { name: 'Approve selected' }));
@@ -330,11 +331,37 @@ describe('PRD 202 dashboard additions', () => {
     const blocked = { ...ALERT, status: 'auto_blocked', ip_address: '203.0.113.7', device_fingerprint: 'fp-1', payment_method: 'card', card_country: 'NG' };
     api.listAlerts.mockResolvedValue(listResult([blocked]));
     api.getAlert.mockResolvedValue(blocked);
-    render(<FraudDetectionDashboardPage />);
+    render(<MemoryRouter><FraudDetectionDashboardPage /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: /Review fraud alert 7/ }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('button', { name: 'Approve this alert' })).toBeEnabled();
     expect(within(dialog).getByText('203.0.113.7')).toBeInTheDocument();
     expect(within(dialog).getByText(/card country NG/)).toBeInTheDocument();
+  });
+});
+
+describe('PRD 258 deep link', () => {
+  it('?fraudEventId= opens the review modal for that transaction', async () => {
+    render(
+      <MemoryRouter initialEntries={['/admin/fraud/dashboard?fraudEventId=7']}>
+        <FraudDetectionDashboardPage />
+      </MemoryRouter>,
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/Amina Bello/)).toBeInTheDocument();
+    expect(api.getAlert).toHaveBeenCalledWith('7');
+  });
+
+  it('invalid fraudEventId shows a dismissible notice, no modal', async () => {
+    api.getAlert.mockRejectedValue({ response: { status: 404, data: { message: 'Fraud alert not found.' } } });
+    render(
+      <MemoryRouter initialEntries={['/admin/fraud/dashboard?fraudEventId=nope']}>
+        <FraudDetectionDashboardPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/could not be found/i)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(screen.queryByText(/could not be found/i)).not.toBeInTheDocument());
   });
 });

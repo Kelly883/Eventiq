@@ -288,4 +288,40 @@ describe('EventPricingConfigPage + preview route', () => {
       expect(mockedService.restorePricingWindow).toHaveBeenCalledWith('5', 11),
     );
   });
+  it('step 252: 403 shows Access Denied with back link, no retry', async () => {
+    mockedService.getPricingWindows.mockRejectedValue({
+      response: { status: 403, data: { message: 'Forbidden' } },
+    });
+    renderPricing();
+    expect(await screen.findByText('Access Denied')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Back to Events/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('step 252: 404 shows Event not found with back link', async () => {
+    mockedService.getPricingWindows.mockRejectedValue({
+      response: { status: 404, data: {} },
+    });
+    renderPricing();
+    expect(await screen.findByText('Event not found')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Back to Events/ })).toBeTruthy();
+  });
+
+  it('step 252: saving shows Pricing updated toast', async () => {
+    renderPricing();
+    await screen.findByText('No pricing windows yet');
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Pricing Window' }));
+    fireEvent.change(screen.getByLabelText('Window Name *'), { target: { value: 'Flash' } });
+    fireEvent.change(screen.getByLabelText('Ticket Tier *'), { target: { value: '7' } });
+    fireEvent.change(screen.getByLabelText('Start *'), { target: { value: '2027-01-10T10:00' } });
+    fireEvent.change(screen.getByLabelText('End *'), { target: { value: '2027-01-12T10:00' } });
+    fireEvent.change(screen.getByLabelText('Price (NGN) *'), { target: { value: '2500' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Window' }));
+    await waitFor(() =>
+      expect(mockedToast).toHaveBeenCalledWith(
+        'Pricing updated', expect.any(String), 'success',
+      ),
+    );
+  });
+
 });

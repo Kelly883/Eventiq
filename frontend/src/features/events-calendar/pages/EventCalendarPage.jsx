@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { api } from '../../../lib/api';
 import { getUserRoles } from '../../../lib/authRoles';
@@ -32,6 +32,7 @@ const monthKeyOf = (date) =>
 
 const EventCalendarPage = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuthContext();
 
@@ -42,8 +43,21 @@ const EventCalendarPage = () => {
   const viewParam = searchParams.get('view');
   const category = searchParams.get('category') || '';
   const locationFilter = searchParams.get('location') || '';
-  const minPriceParam = searchParams.get('min_price');
-  const maxPriceParam = searchParams.get('max_price');
+  // PRD 256 deep links use priceMin/priceMax; canonical min_price/
+  // max_price (what FilterSidebar writes) wins when both are present,
+  // mirroring CalendarFilterRequest's alias handling on the backend.
+  const minPriceParam = searchParams.get('min_price') ?? searchParams.get('priceMin');
+  const maxPriceParam = searchParams.get('max_price') ?? searchParams.get('priceMax');
+  const parsePrice = (value) => {
+    if (value == null || value === '') return null;
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? n : NaN;
+  };
+  const minPrice = parsePrice(minPriceParam);
+  const maxPrice = parsePrice(maxPriceParam);
+  const priceRangeInvalid =
+    Number.isNaN(minPrice) || Number.isNaN(maxPrice) ||
+    (minPrice != null && maxPrice != null && maxPrice < minPrice);
 
   const selectedDate =
     selectedDateParam && parseLocalDateKey(selectedDateParam) ? selectedDateParam : null;
@@ -57,6 +71,9 @@ const EventCalendarPage = () => {
   if (monthParam && !monthDate) invalidParams.push(`“${monthParam}” is not a valid month`);
   if (viewParam && !VALID_VIEWS.includes(viewParam)) {
     invalidParams.push(`“${viewParam}” is not a valid calendar view`);
+  }
+  if (priceRangeInvalid) {
+    invalidParams.push('the price range is not valid');
   }
 
   const [visibleDate, setVisibleDate] = useState(
@@ -147,8 +164,11 @@ const EventCalendarPage = () => {
       selectedDate: selectedDateParam && !selectedDate ? null : selectedDateParam,
       month: monthParam && !monthDate ? null : monthParam,
       view: viewParam && !VALID_VIEWS.includes(viewParam) ? null : viewParam,
+      ...(priceRangeInvalid
+        ? { min_price: null, max_price: null, priceMin: null, priceMax: null }
+        : {}),
     });
-  }, [updateParams, selectedDateParam, selectedDate, monthParam, monthDate, viewParam]);
+  }, [updateParams, selectedDateParam, selectedDate, monthParam, monthDate, viewParam, priceRangeInvalid]);
 
   // Refetch when the visible month changes (week/day navigation inside the
   // same month is already covered by the month-grid range).
@@ -160,8 +180,8 @@ const EventCalendarPage = () => {
     const params = calendarMonthParams(new Date(year, month, 1));
     if (category) params.category = category;
     if (locationFilter) params.location = locationFilter;
-    if (minPriceParam) params.min_price = Number(minPriceParam);
-    if (maxPriceParam) params.max_price = Number(maxPriceParam);
+    if (!priceRangeInvalid && minPrice != null) params.min_price = minPrice;
+    if (!priceRangeInvalid && maxPrice != null) params.max_price = maxPrice;
     lastFetchRef.current = params;
 
     async function fetchEvents() {
@@ -201,7 +221,7 @@ const EventCalendarPage = () => {
     return () => {
       cancelled = true;
     };
-  }, [visibleMonthKey, retryCount, category, locationFilter, minPriceParam, maxPriceParam]);
+  }, [visibleMonthKey, retryCount, category, locationFilter, minPrice, maxPrice, priceRangeInvalid]);
 
   // Step 200: silent availability refresh every 30s; transient
   // failures keep the last good month instead of flashing empty/error.
@@ -243,18 +263,28 @@ const EventCalendarPage = () => {
   // that would land them on Access Denied.
   const isOrganizer = getUserRoles(user).includes('organizer');
 
+  // Carry the exact calendar URL (filters + selectedDate + month) so
+  // the detail page's Back to Calendar returns to this filtered view;
+  // browser back already does via history.
   const handleSelectEvent = useCallback(
-    (event) => navigate(`/events/${event.id}`),
-    [navigate],
+    (event) =>
+      navigate(`/events/${event.id}`, {
+        state: { fromCalendar: `/events/calendar${location.search}` },
+      }),
+    [navigate, location.search],
   );
 
-  const hasFilters = Boolean(category || locationFilter || minPriceParam || maxPriceParam);
+  const hasFilters = Boolean(category || locationFilter || (!priceRangeInvalid && (minPrice != null || maxPrice != null)));
   const handleFiltersChange = useCallback(
     (next) => updateParams({
       category: next.category || null,
       location: next.location || null,
       min_price: next.minPrice != null && next.minPrice > 0 ? next.minPrice : null,
       max_price: next.maxPrice != null && next.maxPrice < 100000 ? next.maxPrice : null,
+      // Drop PRD aliases so Clear filters / edits can't be undone by a
+      // stale priceMin/priceMax left in a deep link.
+      priceMin: null,
+      priceMax: null,
     }),
     [updateParams],
   );
@@ -343,8 +373,8 @@ const EventCalendarPage = () => {
                   currentFilters={{
                     category: category || undefined,
                     location: locationFilter || undefined,
-                    minPrice: minPriceParam ? Number(minPriceParam) : undefined,
-                    maxPrice: maxPriceParam ? Number(maxPriceParam) : undefined,
+                    minPrice: !priceRangeInvalid && minPrice != null ? minPrice : undefined,
+                    maxPrice: !priceRangeInvalid && maxPrice != null ? maxPrice : undefined,
                   }}
                   onChange={handleFiltersChange}
                 />
@@ -359,7 +389,7 @@ const EventCalendarPage = () => {
                 onSelectEvent={handleSelectEvent}
                 view={view}
                 onViewChange={handleViewChange}
-                filters={{ category, location: locationFilter, minPrice: minPriceParam, maxPrice: maxPriceParam }}
+                filters={{ category, location: locationFilter, minPrice: priceRangeInvalid ? null : minPrice, maxPrice: priceRangeInvalid ? null : maxPrice }}
               />
               </div>
             </div>

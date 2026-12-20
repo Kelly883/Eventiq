@@ -322,6 +322,15 @@ const CheckInDashboardPage = () => {
         )}
 
         <CheckInNavigation eventId={eventId} />
+        {/* PRD 262: explicit report entry (export page calls the venue export API). */}
+        <p style={{ marginTop: '12px', fontSize: '13px' }}>
+          <Link
+            to={eventId ? `/check-in/export?eventId=${eventId}` : '/check-in/export'}
+            style={{ color: '#4f46e5', fontWeight: 600, textDecoration: 'underline' }}
+          >
+            Download Report
+          </Link>
+        </p>
 
         {/* Metrics display */}
         <CheckInStatsDisplay

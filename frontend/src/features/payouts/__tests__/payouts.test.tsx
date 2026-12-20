@@ -1,6 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 
 vi.mock('../../../lib/api', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
@@ -128,7 +129,7 @@ describe('AdminSettlementDashboardPage actions + pagination + filters', () => {
     });
     mockedApi.post.mockResolvedValue({ data: { data: row } });
 
-    render(<AdminSettlementDashboardPage />);
+    render(<MemoryRouter><AdminSettlementDashboardPage /></MemoryRouter>);
     expect(await screen.findByText('Ada Events')).toBeInTheDocument();
     expect(mockedApi.get).toHaveBeenCalledWith('/admin/settlements', {
       params: { page: 1, per_page: 20 },
@@ -137,7 +138,11 @@ describe('AdminSettlementDashboardPage actions + pagination + filters', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith('/admin/settlements/5/approve'));
 
-    fireEvent.click(screen.getByRole('button', { name: /Generate settlements/i }));
+    // PRD 265: Manual Payout Trigger modal (blank = all organizers,
+    // last completed period) replaces the bare confirm.
+    fireEvent.click(screen.getByRole('button', { name: /Manual Payout Trigger/i }));
+    expect(screen.getByRole('dialog', { name: 'Manual Payout Trigger' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Trigger payout generation/i }));
     await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith('/admin/settlements/generate', {}));
 
     fireEvent.change(screen.getByLabelText('Currency'), { target: { value: 'USD' } });
