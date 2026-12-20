@@ -74,10 +74,4 @@ const QRCodeDisplay = ({ data, size = 200, label = 'QR Code', lazy = false }) =>
   );
 };
 
-QRCodeDisplay.defaultProps = {
-  size: 200,
-  label: 'QR Code',
-  lazy: false,
-};
-
 export default QRCodeDisplay;

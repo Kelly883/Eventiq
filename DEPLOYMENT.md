@@ -174,3 +174,22 @@ curl -i http://localhost:8080/health
 
 Worker/scheduler locally: append the command, e.g.
 `docker run ... eventiq-api php artisan queue:work --queue=default,webhooks,compliance`.
+
+## 6. Auth model — custom sessions, not Sanctum PATs
+
+Sanctum is installed (stateful domains + CSRF cookie, `api` guard), but
+**login does not issue a Sanctum personal access token**. It issues a
+custom 64-char token, SHA-256-hashed in the `sessions` table (5-session
+cap; 7-day absolute / 30-min idle by default, 30-day / 7-day idle with
+remember-me). The `bearer` middleware (`BearerTokenAuth`) accepts a
+Sanctum session/PAT **or** the custom token, cross-checks the bearer
+against the Sanctum-resolved user, and enforces idle/absolute expiry,
+password-change invalidation, and suspended / `must_change_password`
+gates. Sanctum PATs exist only via CLI admin creation.
+
+Frontend: the shared axios instance (`frontend/src/lib/api.ts`) injects
+`Authorization: Bearer …` from token storage (remember-me →
+`localStorage`, otherwise `sessionStorage` — documented XSS tradeoff)
+plus `X-Device-Token`. **All authenticated calls must go through that
+instance**; raw `fetch()` sends cookies only and 401s against
+bearer-only endpoints in production.

@@ -1,4 +1,5 @@
 import React from 'react';
+import { api } from '../../../lib/api';
 
 /**
  * QRCodeDisplay – Renders a QR code using qrcode.react.
@@ -49,18 +50,11 @@ export const QRCodeDisplay: React.FC<QRCodeDisplayProps> = ({
   const handleDownload = async () => {
     try {
       // Call the ticket PDF service to generate PDF with QR code
-      const res = await fetch('/api/tickets/pdf/qr', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ qrCodeData }),
-        credentials: 'include',
-      })
+      // Shared axios instance so the Authorization bearer interceptor
+      // applies (raw fetch sent cookies only -> 401 on bearer endpoints).
+      const res = await api.post('/tickets/pdf/qr', { qrCodeData }, { responseType: 'blob' })
 
-      if (!res.ok) throw new Error('Failed to generate PDF')
-
-      const blob = await res.blob()
+      const blob = res.data as Blob
       const url = window.URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url

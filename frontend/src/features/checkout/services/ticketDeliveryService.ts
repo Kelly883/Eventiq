@@ -11,6 +11,8 @@
  * states so the UI can respond gracefully.
  */
 
+import { api } from '../../../lib/api';
+
 const TICKET_PRINT_STYLE = `
   <style>
     @page { size: A4; margin: 12mm; }
@@ -127,18 +129,20 @@ export function downloadTicketPdf({ ticket, event, ticketTier, qrDataUrl }: Tick
  * Returns the pass download URL on success.
  */
 export async function addToWallet({ ticketId, baseUrl = '' }: { ticketId: string | number; baseUrl?: string }): Promise<string | undefined> {
-  const response = await fetch(`${baseUrl}/api/tickets/${encodeURIComponent(ticketId)}/wallet-pass`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-  });
-
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.error || `Wallet provisioning failed (${response.status})`);
+  // Route through the shared axios instance so the Authorization bearer
+  // (and device token) interceptors apply; raw fetch sent cookies only
+  // and 401s against bearer-only endpoints in production.
+  let data: any;
+  try {
+    const response = await api.post(
+      `/tickets/${encodeURIComponent(ticketId)}/wallet-pass`,
+      {},
+      baseUrl ? { baseURL: `${baseUrl.replace(/\/+$/, '')}/api` } : undefined,
+    );
+    data = response.data;
+  } catch (err: any) {
+    throw new Error(err?.response?.data?.error || `Wallet provisioning failed (${err?.response?.status ?? 'network'})`);
   }
-
-  const data = await response.json();
   const passUrl = data.data?.passUrl || data.passUrl || data.data?.url || data.url;
   
   // If we got a pass URL, navigate to it to trigger the download
