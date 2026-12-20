@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AnalyticsEmpty,
   AnalyticsError,
@@ -16,6 +16,7 @@ import { useAnalyticsRangeParams } from '../hooks/useAnalyticsRangeParams';
 import { useAnalyticsSummary } from '../hooks/useAnalyticsSummary';
 import { analyticsSearch } from '../utils/analyticsParams';
 import { track } from '../../../lib/analytics';
+import { showToast } from '../../../lib/api';
 
 /**
  * Canonical per-event analytics dashboard:
@@ -27,6 +28,39 @@ const SalesAnalyticsDashboardPage = () => {
   const { eventId } = useParams();
   const { params, invalid, search, setRange } = useAnalyticsRangeParams();
   const { data, isLoading, isError, error, refetch } = useAnalyticsSummary(eventId, params);
+  const navigate = useNavigate();
+  const [refreshCoolingDown, setRefreshCoolingDown] = useState(false);
+  const cooldownTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // PRD 309: an expired session toasts, then returns to login after 2s
+  // (long enough to read the toast).
+  useEffect(() => {
+    const status = (error as { response?: { status?: number } } | null)?.response?.status;
+    if (!isError || status !== 401) return;
+    showToast?.('Session expired', 'Please log in again.', 'error');
+    const timer = setTimeout(() => navigate('/login'), 2000);
+    return () => clearTimeout(timer);
+  }, [isError, error, navigate]);
+
+  useEffect(() => () => {
+    if (cooldownTimer.current) clearTimeout(cooldownTimer.current);
+  }, []);
+
+  // PRD 309: a failed refresh keeps the metrics on screen (React Query
+  // retains data) and toasts; 429 also disables Refresh briefly.
+  const handleRefresh = async () => {
+    const result = await refetch();
+    if (!result.isError) return;
+    const status = (result.error as { response?: { status?: number } } | null)?.response?.status;
+    if (status === 429) {
+      showToast?.('Too many requests, please wait a moment', 'Refresh is paused briefly.', 'error');
+      setRefreshCoolingDown(true);
+      if (cooldownTimer.current) clearTimeout(cooldownTimer.current);
+      cooldownTimer.current = setTimeout(() => setRefreshCoolingDown(false), 30000);
+    } else if (status !== 401) {
+      showToast?.('Data refresh failed', 'Showing the last loaded analytics.', 'error');
+    }
+  };
 
   useEffect(() => {
     track('Analytics Dashboard Viewed', { event_id: eventId });
@@ -67,7 +101,7 @@ const SalesAnalyticsDashboardPage = () => {
               >
                 Compare events
               </Link>
-              <button type="button" onClick={() => refetch()} className={analyticsButtonClass}>
+              <button type="button" onClick={handleRefresh} disabled={refreshCoolingDown} className={analyticsButtonClass}>
                 Refresh
               </button>
               <ExportReportButton eventId={eventId} params={params} />
@@ -79,11 +113,14 @@ const SalesAnalyticsDashboardPage = () => {
 
         {!eventId ? (
           <AnalyticsEmpty message="Choose an event from your events list to view its analytics." />
-        ) : isLoading ? (
+        ) : isLoading && !data ? (
           <AnalyticsLoading />
-        ) : isError ? (
+        ) : isError && !data ? (
           <AnalyticsError error={error} onRetry={() => refetch()} />
         ) : data ? (
+          params.startDate > new Date().toISOString().slice(0, 10) ? (
+            <AnalyticsEmpty message="No data available for future dates." />
+          ) : (
           <>
             {!hasSales && (
               <div className="mb-6">
@@ -127,6 +164,7 @@ const SalesAnalyticsDashboardPage = () => {
             )}
             <TiersSection tiers={data.tiers} />
           </>
+          )
         ) : null}
       </div>
     </div>

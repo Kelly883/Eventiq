@@ -25,6 +25,8 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
   const [organizer, setOrganizer] = useState(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [notFound, setNotFound] = useState(false);
+  const [profileReload, setProfileReload] = useState(0);
   const [eventStatus, setEventStatus] = useState('upcoming');
   const [events, setEvents] = useState(null);
   const [eventsTotal, setEventsTotal] = useState(0);
@@ -42,6 +44,7 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
     setEventsError(null);
     if (!organizerId) {
       setFailed(false);
+      setNotFound(false);
       setLoading(false);
       return undefined;
     }
@@ -51,16 +54,19 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
     let cancelled = false;
     setLoading(true);
     setFailed(false);
+    setNotFound(false);
     api.get(`/organizers/${encodeURIComponent(String(organizerId))}`)
       .then((res) => { if (!cancelled) setOrganizer(res.data.data); })
       .catch((err) => {
         if (cancelled) return;
-        console.error('Failed to fetch organizer profile:', err);
-        setFailed(true);
+        // PRD 306: only a real 404 is "not found"; network/server
+        // failures are a retryable load error, not a missing organizer.
+        if (err?.response?.status === 404) setNotFound(true);
+        else setFailed(true);
       })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [organizerId]);
+  }, [organizerId, profileReload]);
 
   // Step 192: public event cards from GET /organizers/:id/events.
   useEffect(() => {
@@ -75,7 +81,9 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
         setEventsTotal(total);
       })
       .catch(() => {
-        if (!cancelled) setEventsError('Could not load this organizer’s events.');
+        if (cancelled) return;
+        setEventsError('Could not load this organizer’s events.');
+        showToast('Events not loaded', 'Could not load this organizer’s events. Please try again later.', 'error');
       });
     return () => { cancelled = true; };
   }, [organizerId, organizer, eventStatus, eventsReload]);
@@ -115,14 +123,38 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
     return <LoadingSpinner message="Loading profile..." />;
   }
 
-  if (failed || !organizer) {
+  if (failed) {
+    return (
+      <div role="alert" className="bg-white rounded-xl border border-red-200 p-12 text-center shadow-sm">
+        <h1 className="text-xl font-bold text-slate-900 mb-2">Could not load this profile</h1>
+        <p className="text-sm text-slate-500">
+          Something went wrong while loading this organizer. Please check your connection and try again.
+        </p>
+        <button
+          type="button"
+          onClick={() => setProfileReload((n) => n + 1)}
+          className="mt-4 px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  if (notFound || !organizer) {
     return (
       <div className="bg-white rounded-xl border border-slate-200 p-12 text-center shadow-sm">
         <div className="text-4xl mb-4">🔍</div>
-        <h1 className="text-xl font-bold text-slate-900 mb-2">Organizer Not Found</h1>
+        <h1 className="text-xl font-bold text-slate-900 mb-2">Organizer not found</h1>
         <p className="text-sm text-slate-500">
           This organizer profile doesn&apos;t exist or is no longer available.
         </p>
+        <Link
+          to="/events"
+          className="mt-4 inline-block px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700"
+        >
+          Back to browse events
+        </Link>
       </div>
     );
   }
@@ -266,7 +298,7 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
             <p className="text-sm text-slate-500" role="status">Loading events…</p>
           ) : events.length === 0 ? (
             <p className="text-sm text-slate-500">
-              No {eventStatus} events yet.
+              No events yet.
             </p>
           ) : (
             <div className="grid gap-4 sm:grid-cols-2">

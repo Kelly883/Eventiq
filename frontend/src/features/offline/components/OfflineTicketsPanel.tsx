@@ -10,7 +10,7 @@ import { OfflineSyncStatus } from './OfflineSyncStatus';
  * ticket cards (available with no connection once synced).
  */
 export const OfflineTicketsPanel: React.FC = () => {
-  const { tickets, events, tiers, lastSyncedAt, isSyncing, syncError, sync } = useOfflineSync();
+  const { tickets, events, tiers, lastSyncedAt, isSyncing, syncError, sync, clearSyncError } = useOfflineSync();
   const [enabled, setEnabled] = useState<boolean>(() => Boolean(getDeviceSecret()));
   const eventById = useMemo(() => new Map(events.map((e) => [String(e.id), e])), [events]);
   const tierById = useMemo(() => new Map(tiers.map((t) => [String(t.id), t])), [tiers]);
@@ -20,7 +20,7 @@ export const OfflineTicketsPanel: React.FC = () => {
         <DeviceOfflineToggle initialEnabled={enabled} lastSyncAt={lastSyncedAt}
           onChange={(next) => { setEnabled(next); if (next) void sync(); }} />
         <OfflineSyncStatus isSyncing={isSyncing} lastSyncedAt={lastSyncedAt} syncError={syncError}
-          onSync={() => void sync()} />
+          onSync={() => void sync()} onDismissError={clearSyncError} />
       </div>
       {tickets.length > 0 ? (
         <div className="mt-4 space-y-3">

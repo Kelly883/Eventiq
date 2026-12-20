@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { toast } from '../../../lib/toast';
 import { organizerService, organizerApiError } from '../services/organizerService';
@@ -35,6 +35,7 @@ const TOGGLES = [
 
 const OrganizerProfileSettingsPage = () => {
   const { organizerId } = useAuthContext();
+  const navigate = useNavigate();
   const [settings, setSettings] = useState(null);
   const [saved, setSaved] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -66,7 +67,9 @@ const OrganizerProfileSettingsPage = () => {
         setSaved(data);
       } catch (err) {
         if (cancelled) return;
-        if (err?.response?.status === 404) {
+        if (err?.response?.status === 401) {
+          navigate('/login');
+        } else if (err?.response?.status === 404) {
           setNotSetUp(true);
         } else {
           setLoadError(organizerApiError(err, 'Could not load your profile settings.'));
@@ -76,7 +79,7 @@ const OrganizerProfileSettingsPage = () => {
       }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [navigate]);
 
   const dirty = settings && saved && JSON.stringify(settings) !== JSON.stringify(saved);
 
@@ -110,7 +113,9 @@ const OrganizerProfileSettingsPage = () => {
       setSaved(updated);
       toast.success('Profile settings saved.');
     } catch (err) {
-      toast.error(organizerApiError(err, 'Failed to save settings. Your changes were not saved.'));
+      // PRD 306: failed save reverts toggles to the saved state.
+      setSettings(saved);
+      toast.error(organizerApiError(err, 'Could not save settings. Check your connection and try again.'));
     } finally {
       setSaving(false);
     }

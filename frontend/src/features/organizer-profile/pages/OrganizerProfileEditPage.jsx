@@ -53,6 +53,8 @@ const OrganizerProfileEditPage = () => {
   const [loadError, setLoadError] = useState(null);
   const [notSetUp, setNotSetUp] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [saveError, setSaveError] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -65,7 +67,9 @@ const OrganizerProfileEditPage = () => {
         setSavedForm(next);
       } catch (err) {
         if (cancelled) return;
-        if (err?.response?.status === 404) {
+        if (err?.response?.status === 401) {
+          navigate('/login');
+        } else if (err?.response?.status === 404) {
           setNotSetUp(true);
         } else {
           setLoadError(organizerApiError(err, 'Could not load your organizer profile.'));
@@ -75,7 +79,7 @@ const OrganizerProfileEditPage = () => {
       }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [navigate]);
 
   const dirty = JSON.stringify(form) !== JSON.stringify(savedForm);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -114,10 +118,18 @@ const OrganizerProfileEditPage = () => {
   const handleInputChange = (e) => {
     const { name, value } = e.target;
     setForm((prev) => ({ ...prev, [name]: value }));
+    setFieldErrors((prev) => ({ ...prev, [name]: '' }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    // PRD 306: inline validation highlights the field, no submit.
+    if (!form.displayName.trim()) {
+      setFieldErrors({ displayName: 'Display name is required.' });
+      return;
+    }
+    setFieldErrors({});
+    setSaveError(null);
     setSaving(true);
     try {
       const payload = {
@@ -151,6 +163,19 @@ const OrganizerProfileEditPage = () => {
       // unsaved-changes blocker does not intercept this navigation.
       if (organizerId) navigate(`/o/${organizerId}`);
     } catch (err) {
+      const serverErrors = err?.response?.data?.errors;
+      if (err?.response?.status === 422 && serverErrors) {
+        // PRD 306: map server validation onto the invalid fields inline.
+        const mapped = {};
+        Object.entries(serverErrors).forEach(([key, messages]) => {
+          const fieldName = key === 'display_name' ? 'displayName' : key;
+          mapped[fieldName] = Array.isArray(messages) ? messages[0] : messages;
+        });
+        setFieldErrors(mapped);
+      } else {
+        // PRD 306: dismissible banner with Retry; form data is kept.
+        setSaveError(organizerApiError(err, 'Failed to save profile. Your changes were not saved.'));
+      }
       toast.error(organizerApiError(err, 'Failed to save profile. Your changes were not saved.'));
     } finally {
       setSaving(false);
@@ -198,7 +223,8 @@ const OrganizerProfileEditPage = () => {
         {header}
         <div className="spa-card spa-card--padded">
           <p role="alert">{loadError}</p>
-          <button type="button" className="spa-btn spa-btn--primary" onClick={() => window.location.reload()}>Retry</button>
+          <button type="button" className="spa-btn spa-btn--primary" onClick={() => window.location.reload()}>Retry</button>{' '}
+          <Link to="/my/profile" style={{ fontWeight: 600, color: '#4f46e5' }}>Back to my profile</Link>
         </div>
       </div></div>
     );
@@ -207,7 +233,18 @@ const OrganizerProfileEditPage = () => {
   const field = (name, label, props = {}) => (
     <div className="spa-field">
       <label htmlFor={name}>{label}</label>
-      <input id={name} name={name} value={form[name]} onChange={handleInputChange} className="spa-input" {...props} />
+      <input
+        id={name}
+        name={name}
+        value={form[name]}
+        onChange={handleInputChange}
+        className="spa-input"
+        aria-invalid={fieldErrors[name] ? 'true' : undefined}
+        {...props}
+      />
+      {fieldErrors[name] && (
+        <p role="alert" style={{ fontSize: '13px', color: '#b91c1c', marginTop: '4px' }}>{fieldErrors[name]}</p>
+      )}
     </div>
   );
 
@@ -216,12 +253,22 @@ const OrganizerProfileEditPage = () => {
       <div className="spa-container" style={{ maxWidth: '768px' }}>
         {header}
         <div className="spa-card spa-card--padded">
-          <form onSubmit={handleSubmit}>
+          {saveError && (
+            <div role="alert" style={{ marginBottom: '16px', padding: '12px', border: '1px solid #fecaca', borderRadius: '8px', background: '#fef2f2', color: '#b91c1c', fontSize: '14px' }}>
+              <span>{saveError}</span>{' '}
+              <button type="button" className="spa-btn spa-btn--primary" onClick={() => handleSubmit({ preventDefault: () => {} })}>Retry</button>{' '}
+              <button type="button" className="spa-btn spa-btn--secondary" onClick={() => setSaveError(null)}>Dismiss</button>
+            </div>
+          )}
+          <form onSubmit={handleSubmit} noValidate>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '16px' }}>
               {field('displayName', 'Display Name', { required: true, maxLength: 255 })}
               <div className="spa-field">
                 <label htmlFor="bio">Bio</label>
-                <textarea id="bio" name="bio" value={form.bio} onChange={handleInputChange} className="spa-input" style={{ height: '96px', resize: 'vertical' }} rows={3} maxLength={500} />
+                <textarea id="bio" name="bio" value={form.bio} onChange={handleInputChange} className="spa-input" style={{ height: '96px', resize: 'vertical' }} rows={3} maxLength={500} aria-invalid={fieldErrors.bio ? 'true' : undefined} />
+                {fieldErrors.bio && (
+                  <p role="alert" style={{ fontSize: '13px', color: '#b91c1c', marginTop: '4px' }}>{fieldErrors.bio}</p>
+                )}
                 <span style={{ fontSize: '12px', color: '#64748b' }}>{form.bio.length}/500</span>
               </div>
               <div className="spa-field">
@@ -235,6 +282,11 @@ const OrganizerProfileEditPage = () => {
                 <span style={{ fontSize: '12px', color: '#64748b' }}>
                   {uploadingAvatar ? 'Uploading…' : 'JPEG/PNG/WebP, max 5MB. Uploads immediately.'}
                 </span>
+                {uploadingAvatar && (
+                  <div role="progressbar" aria-label="Uploading avatar" aria-busy="true" style={{ marginTop: '8px', height: '6px', borderRadius: '3px', background: '#e2e8f0', overflow: 'hidden' }}>
+                    <div style={{ width: '50%', height: '100%', background: '#4f46e5' }} />
+                  </div>
+                )}
               </div>
               {field('email', 'Email', { type: 'email' })}
               {field('phone', 'Phone')}

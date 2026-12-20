@@ -10,6 +10,7 @@ import { DashboardHeader } from '../components/dashboard/DashboardHeader';
 import { SalesActivityFeed } from '../components/SalesActivityFeed';
 import { toEventStatusFilter, toMetricDateRange } from '../utils/dashboardFilters';
 import { useAuthContext } from '../../auth/context/AuthContext';
+import { showToast } from '../../../lib/api';
 
 /** Event ids are numeric (bigint primary keys). */
 const isValidEventId = (value: unknown): boolean =>
@@ -50,6 +51,24 @@ const OrganizerDashboardPage = () => {
   const [deepLinkNotice, setDeepLinkNotice] = useState<string | null>(null);
   const handledDeepLinkRef = useRef<string | null>(null);
   const handledDetailErrorRef = useRef<string | null>(null);
+  const [isOnline, setIsOnline] = useState(
+    () => typeof navigator === 'undefined' || navigator.onLine !== false,
+  );
+  // PRD 310: snapshot of filters before a change, so a failed filter
+  // query can revert the selection instead of stranding the user.
+  const pendingFilterRef = useRef<{ previous: typeof filters; sawFetching: boolean } | null>(null);
+  const handled401Ref = useRef<unknown>(null);
+
+  useEffect(() => {
+    const goOffline = () => setIsOnline(false);
+    const goOnline = () => setIsOnline(true);
+    window.addEventListener('offline', goOffline);
+    window.addEventListener('online', goOnline);
+    return () => {
+      window.removeEventListener('offline', goOffline);
+      window.removeEventListener('online', goOnline);
+    };
+  }, []);
 
   // Persisted filters from older builds may hold values the UI no longer
   // offers; fall back to 'all' rather than sending an unknown status.
@@ -134,6 +153,55 @@ const OrganizerDashboardPage = () => {
     search: debouncedSearch,
   });
 
+  const eventsErrorStatus = (eventsError as { response?: { status?: number } } | null)
+    ?.response?.status;
+  const eventsErrorIsTimeout = Boolean(eventsError) && (
+    (eventsError as { code?: string }).code === 'ECONNABORTED'
+    || /timeout/i.test((eventsError as { message?: string }).message ?? '')
+  );
+
+  // PRD 310: expired session -> toast + login.
+  useEffect(() => {
+    if (!eventsError || eventsErrorStatus !== 401 || handled401Ref.current === eventsError) return;
+    handled401Ref.current = eventsError;
+    showToast?.('Session expired', 'Please log in again.', 'error');
+    navigate('/login');
+  }, [eventsError, eventsErrorStatus, navigate]);
+
+  // PRD 310: failed filter change reverts to the previous selection.
+  useEffect(() => {
+    const pending = pendingFilterRef.current;
+    if (!pending) return;
+    if (eventsFetching) {
+      pending.sawFetching = true;
+      return;
+    }
+    if (eventsError) {
+      pendingFilterRef.current = null;
+      showToast?.('Failed to apply filter', 'Showing your previous events.', 'error');
+      setFilters(pending.previous);
+    } else if (pending.sawFetching) {
+      pendingFilterRef.current = null;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventsError, eventsFetching]);
+
+  const applyFilters = (patch: Partial<typeof filters>) => {
+    if (!pendingFilterRef.current) {
+      pendingFilterRef.current = { previous: { ...filters }, sawFetching: false };
+    }
+    setFilters(patch);
+  };
+
+  const handleLoadMore = async () => {
+    try {
+      const result = await fetchNextPage() as { isError?: boolean } | undefined;
+      if (result?.isError) throw new Error('load more failed');
+    } catch {
+      showToast?.('Failed to load more events', 'Your loaded events are still shown.', 'error');
+    }
+  };
+
   const metricDateRange = toMetricDateRange(effectiveDateRange);
 
   const selectedId = isValidEventId(expandedEventId) ? String(expandedEventId) : null;
@@ -204,7 +272,7 @@ const OrganizerDashboardPage = () => {
   const visibleEvents = events;
 
   const handleFilterChange = (filter: string) => {
-    setFilters({ ...filters, category: filter });
+    applyFilters({ category: filter });
   };
 
   const handleDateRangeChange = (range: { from: Date; to: Date }) => {
@@ -213,7 +281,7 @@ const OrganizerDashboardPage = () => {
     if (days <= 7) dateRange = 'today';
     else if (days <= 30) dateRange = 'this-month';
     else if (days <= 90) dateRange = '90d';
-    setFilters({ ...filters, dateRange });
+    applyFilters({ dateRange });
   };
 
   const handleCreateEvent = () => {
@@ -245,6 +313,39 @@ const OrganizerDashboardPage = () => {
   const hasActiveFilters =
     searchQuery !== '' || effectiveStatus !== 'all' || filters.category !== 'all';
 
+  // PRD 310: initial load failure is a full-screen state, no partial data.
+  if (eventsError && events.length === 0 && !eventsLoading && eventsErrorStatus !== 401) {
+    const heading = eventsErrorStatus === 403
+      ? 'Access Denied — only organizers can view dashboard'
+      : eventsErrorIsTimeout
+        ? 'Request timed out'
+        : 'Unable to load dashboard';
+    return (
+      <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+        <div className="mx-auto max-w-xl rounded-xl border border-rose-200 bg-rose-50 p-10 text-center shadow-sm" role="alert">
+          <h1 className="text-2xl font-bold text-slate-900">{heading}</h1>
+          <p className="mt-2 text-sm text-slate-600">
+            {eventsErrorStatus !== undefined && eventsErrorStatus >= 500
+              ? 'Something went wrong. Please try again.'
+              : 'Please check your connection and try again.'}
+          </p>
+          <div className="mt-6 flex justify-center gap-3">
+            <Link to="/" className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700">
+              Back to home
+            </Link>
+            <button
+              type="button"
+              onClick={() => refetchEvents()}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white"
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
@@ -257,11 +358,18 @@ const OrganizerDashboardPage = () => {
           filterValue={filters.category}
         />
 
+        {!isOnline && (
+          <div role="alert" className="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+            No internet connection. Auto-refresh is paused until you are back online.
+          </div>
+        )}
         <div className="mt-6 flex flex-wrap items-center gap-3">
           <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700">
             <input
               type="checkbox"
+              aria-label="Auto-refresh"
               checked={Boolean(autoRefreshEnabled)}
+              disabled={!isOnline}
               onChange={toggleAutoRefresh}
               className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
             />
@@ -276,7 +384,7 @@ const OrganizerDashboardPage = () => {
         </div>
 
         <div className="mt-6">
-          <MetricCardRow dateRange={metricDateRange} category={filters.category} autoRefreshEnabled={Boolean(autoRefreshEnabled)} />
+          <MetricCardRow dateRange={metricDateRange} category={filters.category} autoRefreshEnabled={Boolean(autoRefreshEnabled) && isOnline} />
         </div>
 
         {deepLinkNotice && (
@@ -340,7 +448,7 @@ const OrganizerDashboardPage = () => {
                   <select
                     id="dashboard-event-status"
                     value={effectiveStatus}
-                    onChange={(e) => setFilters({ status: e.target.value })}
+                    onChange={(e) => applyFilters({ status: e.target.value })}
                     className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-sm p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
                     {STATUS_OPTIONS.map((option) => (
@@ -360,7 +468,7 @@ const OrganizerDashboardPage = () => {
                   <select
                     id="dashboard-date-range"
                     value={effectiveDateRange === 'this-week' ? 'today' : effectiveDateRange}
-                    onChange={(e) => setFilters({ dateRange: e.target.value })}
+                    onChange={(e) => applyFilters({ dateRange: e.target.value })}
                     className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-sm p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
                     <option value="all">All Dates</option>
@@ -402,7 +510,13 @@ const OrganizerDashboardPage = () => {
               {eventsError && (
                 <div role="alert" className="mt-4 p-4 bg-rose-50 border border-rose-200 rounded-lg">
                   <p className="text-sm text-rose-600">
-                    Failed to load events.{' '}
+                    {eventsErrorStatus !== undefined && eventsErrorStatus >= 500
+                      ? 'Something went wrong. Your loaded events are still shown.'
+                      : eventsErrorStatus === 403
+                        ? 'Access Denied — only organizers can view dashboard'
+                        : eventsErrorIsTimeout
+                          ? 'Request timed out. Your loaded events are still shown.'
+                          : 'Failed to load events.'}{' '}
                     <button
                       type="button"
                       onClick={() => refetchEvents()}
@@ -448,7 +562,7 @@ const OrganizerDashboardPage = () => {
               {hasNextPage && !eventsLoading && (
                 <button
                   type="button"
-                  onClick={() => fetchNextPage()}
+                  onClick={handleLoadMore}
                   disabled={isFetchingNextPage}
                   className="mt-6 w-full inline-flex items-center justify-center px-4 py-2.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-sm font-medium shadow-sm hover:text-indigo-700 disabled:opacity-60 transition-colors"
                 >
@@ -489,7 +603,7 @@ const OrganizerDashboardPage = () => {
               >
                 {isActivityFeedVisible ? 'Hide sales activity' : 'Show sales activity'}
               </button>
-              {isActivityFeedVisible && <SalesActivityFeed autoRefreshEnabled={Boolean(autoRefreshEnabled)} />}
+              {isActivityFeedVisible && <SalesActivityFeed autoRefreshEnabled={Boolean(autoRefreshEnabled) && isOnline} />}
             </div>
           </div>
         </div>

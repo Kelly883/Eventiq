@@ -1,4 +1,5 @@
 import { api } from '../../../lib/api';
+import { friendlyErrorMessage } from '../../../lib/friendlyError';
 
 /**
  * Attendee account API — canonical contract implemented by the backend.
@@ -215,8 +216,9 @@ export function extractFieldErrors(error: unknown): Record<string, string> {
 }
 
 export function extractErrorMessage(error: unknown, fallback: string): string {
-  const data = (error as { response?: { data?: { message?: unknown } } })?.response?.data;
-  if (data && typeof data.message === 'string' && data.message) return data.message;
-  if (error instanceof Error && error.message) return error.message;
-  return fallback;
+  // PRD 313: friendly mapping; validation (400/422) messages are kept,
+  // raw 5xx/provider/axios text never reaches the UI.
+  return friendlyErrorMessage(error as never, fallback, {
+    429: 'Too many requests, please wait a moment and try again.',
+  });
 }

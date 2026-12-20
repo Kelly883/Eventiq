@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
-import { api, showToast } from '../../../lib/api';
+import { Link, useNavigate } from 'react-router-dom';
+import { api, showToast, showToastWithAction } from '../../../lib/api';
+import { friendlyErrorMessage } from '../../../lib/friendlyError';
 import { fetchEmailTemplateDetail, templateBodyPayload, toEditorTemplate, useEmailTemplates } from '../hooks/useEmailTemplates';
 import TemplateEditor from '../components/TemplateEditor';
 import TemplateList from '../components/TemplateList';
@@ -11,6 +12,14 @@ import TestEmailModal from '../components/TestEmailModal';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { useUnsavedChangesBlocker } from '../../ticketing/hooks/useUnsavedChangesBlocker';
 import Skeleton from '../../../components/Skeleton';
+
+// PRD 303: friendly copy for every template failure — raw server/axios
+// text never reaches a toast or banner; 422 validation shows as-is.
+const templateErrorMessage = (err, fallback) => friendlyErrorMessage(err, fallback, {
+  403: 'Access Denied. Only admins can manage email templates.',
+  429: 'Too many requests. Please wait a moment and try again.',
+  500: 'Something went wrong. Please try again later.',
+});
 
 // Backend: /admin/email-templates (PATCH update, type not key,
 // mjml_body/html_body not content, send-test {template_id, recipient_email}).
@@ -150,11 +159,19 @@ const CreateTemplateModal = ({ isOpen, onClose, onSubmit, isLoading }) => {
     return Object.keys(newErrors).length === 0;
   };
 
+  // Fresh form each time the modal opens; a failed create keeps the
+  // entered values so the admin can fix and resubmit (PRD 303).
+  React.useEffect(() => {
+    if (isOpen) {
+      setFormData({ name: '', subject: '', key: '' });
+      setErrors({});
+    }
+  }, [isOpen]);
+
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!validate()) return;
     onSubmit(formData);
-    setFormData({ name: '', subject: '', key: '' });
   };
 
   const handleClose = () => {
@@ -435,6 +452,7 @@ const AdminEmailTemplateManagementPage = () => {
   const { user } = useAuthContext();
   const editorRef = React.useRef(null);
   const dirtyRef = React.useRef(false);
+  const lastSaveRef = React.useRef(null);
   const { data, isLoading, isError, error, isFetching, refetch } = useEmailTemplates({ page, search: searchQuery, type: typeFilter, isActive: statusFilter });
   const templates = React.useMemo(() => data?.templates ?? [], [data]);
   const meta = data?.meta ?? {};
@@ -504,7 +522,14 @@ const AdminEmailTemplateManagementPage = () => {
       dirtyRef.current = false;
     },
     onError: (err) => {
-      showToast('Save failed', err?.message || 'Failed to save template. Please try again.', 'error');
+      // PRD 303: friendly message with Retry; edits stay in the editor.
+      showToastWithAction(
+        'Save failed',
+        templateErrorMessage(err, 'Failed to save template. Please try again.'),
+        'error',
+        'Retry',
+        () => { if (lastSaveRef.current) saveMutation.mutate(lastSaveRef.current); },
+      );
     },
   });
 
@@ -529,7 +554,7 @@ const AdminEmailTemplateManagementPage = () => {
       setShowCreateModal(false);
     },
     onError: (err) => {
-      showToast('Creation failed', err?.message || 'Failed to create template. Please try again.', 'error');
+      showToast('Creation failed', templateErrorMessage(err, 'Failed to create template. Please try again.'), 'error');
     },
   });
 
@@ -543,8 +568,9 @@ const AdminEmailTemplateManagementPage = () => {
       setShowDeleteModal(false);
       setShowUndo(true);
     },
-    onError: (err) => {
-      showToast('Deletion failed', err?.message || 'Failed to delete template. Please try again.', 'error');
+    onError: () => {
+      setShowDeleteModal(false);
+      showToast('Deletion failed', 'Failed to delete template. Please try again.', 'error');
     },
   });
 
@@ -558,7 +584,7 @@ const AdminEmailTemplateManagementPage = () => {
       setHasChanges(false);
     },
     onError: (err) => {
-      showToast('Duplication failed', err?.message || 'Failed to duplicate template. Please try again.', 'error');
+      showToast('Duplication failed', templateErrorMessage(err, 'Failed to duplicate template. Please try again.'), 'error');
     },
   });
 
@@ -584,7 +610,7 @@ const AdminEmailTemplateManagementPage = () => {
       setSelectedTemplate((prev) => (prev && updated ? { ...prev, ...updated, content: prev.content } : prev));
       showToast('Template updated', updated?.isActive ? 'Template activated.' : 'Template deactivated.', 'success');
     },
-    onError: (err) => showToast('Update failed', err?.response?.data?.message || err?.message || 'Failed to update template.', 'error'),
+    onError: (err) => showToast('Update failed', templateErrorMessage(err, 'Failed to update template. Please try again.'), 'error'),
   });
 
   const sendTestInFlight = React.useRef(false);
@@ -603,7 +629,7 @@ const AdminEmailTemplateManagementPage = () => {
         ? 'Mail server is not configured. Contact your platform administrator.'
         : status === 422
           ? 'The email server rejected the request. Check your mail configuration.'
-          : (err?.message || 'Failed to send test email. Please try again.');
+          : templateErrorMessage(err, 'Failed to send test email. Please try again.');
       showToast(
         'Test email failed',
         detail,
@@ -623,7 +649,7 @@ const AdminEmailTemplateManagementPage = () => {
       }
     },
     onError: (err) => {
-      showToast('Creation failed', err?.message || 'Failed to create default templates.', 'error');
+      showToast('Creation failed', templateErrorMessage(err, 'Failed to create default templates. Please try again.'), 'error');
     },
   });
   React.useEffect(() => {
@@ -640,9 +666,11 @@ const AdminEmailTemplateManagementPage = () => {
       const confirmSwitch = window.confirm('You have unsaved changes. Switching templates will lose these changes. Continue?');
       if (!confirmSwitch) return;
     }
-    // Show the list row immediately, then replace with the authoritative
-    // GET /admin/email-templates/{id} detail (PRD 207). A failed detail
-    // fetch keeps the row data and says so — never a blank editor.
+    // Show the list row immediately (PRD 234), then replace with the
+    // authoritative detail. PRD 303: if the detail load fails, revert
+    // to the previous template and notify — never strand the admin on
+    // a template that did not load.
+    const previous = { template: selectedTemplate, content: mjmlContent, hasChanges };
     setSelectedTemplate(template);
     setMjmlContent(template.content || '');
     setHasChanges(false);
@@ -657,9 +685,12 @@ const AdminEmailTemplateManagementPage = () => {
         if (!dirtyRef.current) setMjmlContent(detail.content || '');
       })
       .catch(() => {
-        if (detailSeq.current === seq) {
-          showToast('Template detail unavailable', 'Showing the list version; saving still works.', 'warning');
-        }
+        if (detailSeq.current !== seq) return;
+        setSelectedTemplate(previous.template);
+        setMjmlContent(previous.content);
+        setHasChanges(previous.hasChanges);
+        dirtyRef.current = previous.hasChanges;
+        showToast('Template not loaded', 'Failed to load template. Please try again.', 'error');
       })
       .finally(() => { if (detailSeq.current === seq) setDetailLoading(false); });
   };
@@ -672,7 +703,8 @@ const AdminEmailTemplateManagementPage = () => {
 
   const handleSave = (fields) => {
     if (!selectedTemplate) return;
-    saveMutation.mutate({ id: selectedTemplate.id, content: mjmlContent, ...(fields || {}) });
+    lastSaveRef.current = { id: selectedTemplate.id, content: mjmlContent, ...(fields || {}) };
+    saveMutation.mutate(lastSaveRef.current);
   };
 
   const handleCreateTemplate = (formData) => {
@@ -728,12 +760,19 @@ const AdminEmailTemplateManagementPage = () => {
   }
 
   if (isError) {
+    const status = error?.response?.status ?? null;
     return (
       <div className="space-y-6">
-        <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg">
-          <h3 className="font-bold">Failed to load email templates</h3>
-          <p className="text-sm mt-1">{error?.message || 'An error occurred while fetching templates.'}</p>
-          <button type="button" onClick={() => refetch()} className="mt-2 font-semibold underline">Retry</button>
+        <div role="alert" className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg">
+          <h3 className="font-bold">{status === 403 ? 'Access Denied' : 'Failed to load email templates'}</h3>
+          <p className="text-sm mt-1">{status === 403
+            ? 'Only admins can manage email templates.'
+            : templateErrorMessage(error, 'Something went wrong. Please try again later.')}</p>
+          {status === 403 ? (
+            <Link to="/admin" className="mt-2 inline-block font-semibold underline">Back to admin dashboard</Link>
+          ) : (
+            <button type="button" onClick={() => refetch()} className="mt-2 font-semibold underline">Retry</button>
+          )}
         </div>
       </div>
     );

@@ -36,6 +36,53 @@ const errorMessage = (err: unknown, fallback: string): string => {
   return e?.response?.data?.message || fallback;
 };
 
+/* PRD 323: plain-language settings errors — status-specific copy, no
+ * raw server/network text in the UI. */
+type SettingsApiError = {
+  response?: { status?: number; data?: { errors?: Record<string, string[]> } };
+  code?: string;
+  message?: string;
+} | null;
+
+const statusOf = (err: unknown): number | null =>
+  (err as SettingsApiError)?.response?.status ?? null;
+
+const isTimeout = (err: unknown): boolean => {
+  const e = err as SettingsApiError;
+  return e?.code === 'ECONNABORTED' || /timeout/i.test(e?.message ?? '');
+};
+
+const validationErrors = (err: unknown): Record<string, string[]> | null => {
+  const errors = (err as SettingsApiError)?.response?.data?.errors;
+  return errors && typeof errors === 'object' ? errors : null;
+};
+
+const accessibilityLoadError = (err: unknown): string => {
+  if (isTimeout(err)) return 'Connection timeout. Check your internet and try again.';
+  switch (statusOf(err)) {
+    case 401: return 'Sign in to customize accessibility preferences.';
+    case 403: return 'Access Denied. You do not have permission to customize accessibility preferences.';
+    case 429: return 'Too many changes, please wait a moment and try again.';
+    default:
+      return (statusOf(err) ?? 0) >= 500
+        ? 'Service temporarily unavailable. Please try again later.'
+        : 'Unable to load accessibility preferences. Please refresh and try again.';
+  }
+};
+
+const languageLoadError = (err: unknown): string => {
+  if (isTimeout(err)) return 'Connection timeout. Check your internet and try again.';
+  switch (statusOf(err)) {
+    case 401: return 'Sign in to change language preferences.';
+    case 403: return 'Access Denied. You do not have permission to change language preferences.';
+    case 429: return 'Too many language changes, please wait a moment and try again.';
+    default:
+      return (statusOf(err) ?? 0) >= 500
+        ? 'Service temporarily unavailable. Please try again later.'
+        : 'Unable to load your saved language preferences.';
+  }
+};
+
 /* ------------------------------------------------------------------ */
 /* Accessibility preferences                                           */
 /* ------------------------------------------------------------------ */
@@ -100,7 +147,7 @@ export const useAccessibilityPreferencesStore = create<AccessibilityStore>()((se
         // presenting defaults as the user's saved values.
         set({
           loaded: false,
-          error: 'Unable to load accessibility preferences. Please refresh and try again.',
+          error: accessibilityLoadError(err),
         });
         throw err;
       } finally {
@@ -133,8 +180,23 @@ export const useAccessibilityPreferencesStore = create<AccessibilityStore>()((se
       set({ savedPreferences: preferences, isDirty: false, error: null });
       applyAccessibilityPreferences(preferences);
     } catch (err) {
-      // Preview stays visible but remains unsaved — say so honestly.
-      set({ error: errorMessage(err, 'Failed to save accessibility preferences') });
+      const errors = statusOf(err) === 422 ? validationErrors(err) : null;
+      if (errors) {
+        // PRD 323: a validation rejection reverts the preview to the
+        // saved values and explains the accepted range.
+        const saved = get().savedPreferences;
+        const message = errors.fontSize
+          ? 'Font size must be between 12px and 24px.'
+          : errors.lineHeight
+            ? 'Line height must be between 1.0 and 2.0.'
+            : (Object.values(errors).flat()[0] ?? 'That setting is not valid.');
+        applyAccessibilityPreferences(saved);
+        set({ preferences: saved, isDirty: false, error: message });
+      } else {
+        // Preview stays visible but remains unsaved (pending) — the
+        // page offers Retry; say so honestly.
+        set({ error: 'Failed to save setting. Your changes are pending and not saved yet.' });
+      }
       throw err;
     } finally {
       set({ isSaving: false });
@@ -264,7 +326,7 @@ export const useLocalizationPreferencesStore = create<LocalizationStore>()((set,
         });
       } catch (err) {
         // Do not present defaults as if they were the saved values.
-        set({ loaded: false, loadError: 'Unable to load your saved language preferences.' });
+        set({ loaded: false, loadError: languageLoadError(err) });
         throw err;
       } finally {
         set({ isLoading: false });
@@ -321,7 +383,38 @@ export const useLocalizationPreferencesStore = create<LocalizationStore>()((set,
       cacheDateTimeFormats(preferences.dateFormat, preferences.timeFormat);
       set({ saved: true, savedPreferences: preferences });
     } catch (err) {
-      set({ saveError: 'Failed to save language preferences. Your changes were not saved.' });
+      const errors = statusOf(err) === 422 ? validationErrors(err) : null;
+      if (errors) {
+        // PRD 323: validation rejections revert the offending field
+        // to its saved value and explain the valid options.
+        const saved = get().savedPreferences;
+        const current = get().preferences;
+        if (errors.language) {
+          set({
+            preferences: { ...current, language: saved.language, rtlEnabled: saved.rtlEnabled },
+            saveError: 'Language not supported. Please choose a supported language.',
+          });
+          void applyLanguagePreference(saved.language, saved.region, { cache: false });
+        } else if (errors.dateFormat) {
+          set({
+            preferences: { ...current, dateFormat: saved.dateFormat },
+            saveError: 'Invalid date format. Use MM/DD/YYYY, DD/MM/YYYY, or YYYY-MM-DD.',
+          });
+        } else if (errors.timeFormat) {
+          set({
+            preferences: { ...current, timeFormat: saved.timeFormat },
+            saveError: 'Invalid time format. Use 12-hour or 24-hour.',
+          });
+        } else {
+          set({
+            preferences: saved,
+            saveError: Object.values(errors).flat()[0] ?? 'That setting is not valid.',
+          });
+        }
+      } else {
+        // Keep the selection pending so Retry can save it as-is.
+        set({ saveError: 'Failed to save language preferences. Your changes are pending and were not saved.' });
+      }
       throw err;
     } finally {
       set({ isSaving: false });
@@ -388,9 +481,10 @@ const buildThisDevice = (snapshot: DeviceSyncSnapshot): DeviceInfo => {
     : /iPad|Tablet/.test(ua)
       ? 'tablet'
       : 'desktop';
+  const offline = typeof navigator !== 'undefined' && !navigator.onLine;
   const syncStatus: DeviceInfo['syncStatus'] = snapshot.syncError
     ? 'error'
-    : snapshot.isSyncing || snapshot.isStale || !snapshot.lastSyncedAt
+    : snapshot.isSyncing || snapshot.isStale || !snapshot.lastSyncedAt || offline
       ? 'pending'
       : 'synced';
   return {
@@ -403,7 +497,10 @@ const buildThisDevice = (snapshot: DeviceSyncSnapshot): DeviceInfo => {
     accessibility: cachedA11y ?? undefined,
     lastSyncTime: snapshot.lastSyncedAt,
     syncStatus,
-    syncMessage: snapshot.syncError || (snapshot.isStale ? 'Cached tickets are stale' : undefined),
+    syncMessage: snapshot.syncError
+      || (offline
+        ? 'Pending sync — will sync when you are back online.'
+        : snapshot.isStale ? 'Cached tickets are stale' : undefined),
   };
 };
 
@@ -454,10 +551,20 @@ export const useDeviceSyncStore = create<DeviceSyncStore>()((set, get) => ({
     set({ syncingDeviceId: deviceId, error: null });
     try {
       const ok = await syncHandler();
-      if (ok === false) set({ error: get().syncError ?? 'Sync failed' });
+      if (ok === false) {
+        const message = get().syncError ?? 'Sync failed. Please try again.';
+        set({
+          error: message,
+          devices: [buildThisDevice({ ...get(), syncError: message })],
+        });
+      }
       return ok !== false;
     } catch (err) {
-      set({ error: errorMessage(err, 'Sync failed') });
+      const message = errorMessage(err, 'Sync failed');
+      set({
+        error: message,
+        devices: [buildThisDevice({ ...get(), syncError: message })],
+      });
       return false;
     } finally {
       set({ syncingDeviceId: null });

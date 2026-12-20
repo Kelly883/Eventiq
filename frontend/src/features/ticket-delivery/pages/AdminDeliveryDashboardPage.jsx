@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../../../lib/api';
 import { MetricCard } from '../../delivery/components/MetricCard';
 import { DeliveryStatusBadge } from '../../delivery/components/DeliveryStatusBadge';
+import { deliveryLoadErrorMessage } from '../utils/deliveryErrors';
 
 /**
  * Admin ticket-delivery dashboard.
@@ -64,6 +65,7 @@ const normalizeRow = (row) => ({
 
 const AdminDeliveryDashboardPage = () => {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('all');
   const [searchInput, setSearchInput] = useState('');
@@ -108,6 +110,12 @@ const AdminDeliveryDashboardPage = () => {
     refetchInterval: realtime ? 30000 : false,
   });
 
+  useEffect(() => {
+    if (listQuery.error?.response?.status === 401 || statsQuery.error?.response?.status === 401) {
+      navigate('/login');
+    }
+  }, [listQuery.error, statsQuery.error, navigate]);
+
   const retryMutation = useMutation({
     mutationFn: async (id) => {
       try {
@@ -131,12 +139,18 @@ const AdminDeliveryDashboardPage = () => {
       // Failure stays visible; the row keeps its real status.
       setNotice({
         type: 'error',
-        text: err?.response?.data?.message || `Retry failed for delivery #${id}. It has not been re-sent.`,
+        text: 'Retry failed, please try again. It has not been re-sent.',
       });
     },
   });
 
-  const body = listQuery.data;
+  // PRD 313: placeholderData vanishes on error, so retain the last
+  // successful list body to keep previous results on filter failure.
+  const [lastBody, setLastBody] = useState(null);
+  useEffect(() => {
+    if (listQuery.data) setLastBody(listQuery.data);
+  }, [listQuery.data]);
+  const body = listQuery.data ?? (listQuery.isError ? lastBody : undefined);
   const rawRows = Array.isArray(body) ? body : body?.data || [];
   const rows = (Array.isArray(rawRows) ? rawRows : []).map(normalizeRow);
   const meta = body?.meta || {};
@@ -152,18 +166,22 @@ const AdminDeliveryDashboardPage = () => {
   const channelTotal = byChannel ? Object.values(byChannel).reduce((a, b) => a + (Number(b) || 0), 0) : 0;
 
   const exportCsv = () => {
-    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const csvRows = [
-      ['delivery_id', 'ticket', 'event', 'recipient', 'method', 'status', 'timestamp', 'retry_count'],
-      ...rows.map((r) => [r.id ?? '', r.ticketRef ?? '', r.eventTitle ?? '', r.recipient ?? '', r.channel ?? '', r.status ?? '', r.updatedAt ?? '', r.attempts ?? '']),
-    ];
-    const blob = new Blob([csvRows.map((r) => r.map(esc).join(',')).join('\n')], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'delivery-report.csv';
-    link.click();
-    URL.revokeObjectURL(url);
+    try {
+      const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const csvRows = [
+        ['delivery_id', 'ticket', 'event', 'recipient', 'method', 'status', 'timestamp', 'retry_count'],
+        ...rows.map((r) => [r.id ?? '', r.ticketRef ?? '', r.eventTitle ?? '', r.recipient ?? '', r.channel ?? '', r.status ?? '', r.updatedAt ?? '', r.attempts ?? '']),
+      ];
+      const blob = new Blob([csvRows.map((r) => r.map(esc).join(',')).join('\n')], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'delivery-report.csv';
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setNotice({ type: 'error', text: 'Export failed, please try again.' });
+    }
   };
 
   // Bulk retry runs the real per-event retry endpoint sequentially and
@@ -221,7 +239,7 @@ const AdminDeliveryDashboardPage = () => {
         </div>
       ) : statsQuery.isError ? (
         <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-sm text-amber-800" role="alert">
-          Delivery stats unavailable. {statsQuery.error?.response?.data?.message || ''}{' '}
+          Delivery stats unavailable.{' '}
           <button type="button" onClick={() => statsQuery.refetch()} className="font-semibold underline">
             Retry stats
           </button>
@@ -306,16 +324,22 @@ const AdminDeliveryDashboardPage = () => {
         </select>
       </div>
 
+      {listQuery.isError && rows.length > 0 && (
+        <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-sm text-amber-800" role="alert">
+          Could not update deliveries — something went wrong. Showing previous results.
+        </div>
+      )}
+
       {/* List */}
       {listQuery.isLoading ? (
         <div className="bg-white rounded-xl border border-slate-200 p-12 text-center" aria-busy="true">
           <p className="text-sm text-slate-500">Loading deliveries…</p>
         </div>
-      ) : listQuery.isError ? (
+      ) : listQuery.isError && rows.length === 0 ? (
         <div className="bg-white rounded-xl border border-slate-200 p-12 text-center" role="alert">
           <h2 className="text-lg font-bold text-slate-900 mb-2">Unable to load deliveries</h2>
           <p className="text-sm text-slate-500 mb-4">
-            {listQuery.error?.response?.data?.message || 'Something went wrong. Please try again.'}
+            {deliveryLoadErrorMessage(listQuery.error, 'admin')}
           </p>
           <button
             type="button"

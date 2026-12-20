@@ -115,10 +115,22 @@ const AdminDashboardPage = () => {
   };
 
   if (error && !metrics) {
+    // PRD 320: skeleton placeholders stay up behind the error banner —
+    // no stale metrics are presented as current.
     return (
-      <div className="spa-alert spa-alert--error" role="alert">
-        {error}{' '}
-        <button type="button" className="spa-btn" onClick={() => refetch()}>Retry</button>
+      <div className="spa-page">
+        <div className="spa-container">
+          <div className="spa-alert spa-alert--error" role="alert">
+            {error}{' '}
+            <button type="button" className="spa-btn" onClick={() => refetch()}>Retry</button>
+          </div>
+          <div role="status" aria-label="Loading dashboard" aria-busy="true"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3" style={{ marginTop: 12 }}>
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} aria-hidden="true" className="animate-pulse rounded-xl border border-gray-200 bg-gray-100" style={{ height: 96 }} />
+            ))}
+          </div>
+        </div>
       </div>
     );
   }

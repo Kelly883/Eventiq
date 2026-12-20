@@ -163,7 +163,7 @@ describe('EventPricingConfigPage + preview route', () => {
     renderPricing();
 
     expect(await screen.findByText('Could not load pricing windows')).toBeTruthy();
-    expect(screen.getByText('Pricing service unavailable')).toBeTruthy();
+    expect(screen.getByText(/something went wrong/i)).toBeTruthy();
     expect(screen.queryByText('No pricing windows yet')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));

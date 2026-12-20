@@ -1,11 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminApi } from '../services/apiClient';
 import type { AuditLog, DashboardAlert, DashboardMetrics } from '../types/admin.types';
-
-const errorMessage = (e: unknown, fallback: string): string => {
-  const err = e as { response?: { data?: { message?: string } }; message?: string };
-  return err?.response?.data?.message ?? err?.message ?? fallback;
-};
+import { adminErrorMessage } from '../utils/adminErrors';
 
 /**
  * Dashboard data with 30s polling that keeps previous data on screen:
@@ -48,7 +44,7 @@ export const useAdminDashboard = (period = '30d', range?: { start?: string; end?
       hasDataRef.current = true;
     } catch (e) {
       if (seq !== requestSeq.current) return;
-      const message = errorMessage(e, 'Failed to load dashboard');
+      const message = adminErrorMessage(e, 'Failed to load dashboard');
       if (hasDataRef.current) setRefreshError(message);
       else setError(message);
     } finally {

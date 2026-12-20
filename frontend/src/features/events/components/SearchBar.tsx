@@ -64,7 +64,7 @@ const SearchBar = ({ onSearch, value, onQueryChange, placeholder, label, id }: S
         if (focusedRef.current) setOpen(true);
       } catch {
         if (seq !== seqRef.current) return;
-        setSuggestions([]);
+        // PRD 311: keep previous suggestions visible on failure.
         setFailed(true);
         if (focusedRef.current) setOpen(true);
       } finally {
@@ -155,11 +155,11 @@ const SearchBar = ({ onSearch, value, onQueryChange, placeholder, label, id }: S
           )}
           {!loading && failed && (
             <li role="alert" className="px-3 py-2 text-sm text-red-600">
-              Search suggestions unavailable.
+              Search temporarily unavailable. Please try again.
             </li>
           )}
           {!loading && !failed && suggestions.length === 0 && (
-            <li className="px-3 py-2 text-sm text-slate-500">No matching events.</li>
+            <li className="px-3 py-2 text-sm text-slate-500">No events found.</li>
           )}
           {suggestions.map((s, i) => {
             const organizerName =

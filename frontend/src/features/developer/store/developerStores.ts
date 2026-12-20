@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { friendlyErrorMessage } from '../../../lib/friendlyError';
 import {
   fetchApiKeys,
   createApiKey,
@@ -29,10 +30,14 @@ import {
 
 type AnyRecord = Record<string, unknown> & { id?: number | string };
 
-const errorMessage = (err: unknown, fallback: string): string => {
-  const e = err as { response?: { data?: { message?: string } } };
-  return e?.response?.data?.message || fallback;
-};
+// PRD 304: banner errors are friendly — raw server 5xx/axios text never
+// reaches the UI; validation messages still show as-is.
+const errorMessage = (err: unknown, fallback: string): string =>
+  friendlyErrorMessage(err as never, fallback, {
+    403: 'Access Denied. You do not have permission to use the developer portal.',
+    429: 'Too many requests. Please wait a moment and try again.',
+    500: 'Something went wrong. Please try again later.',
+  });
 
 export interface RevealedSecret {
   name: string;
@@ -58,6 +63,7 @@ interface ApiKeysStore {
   ) => Promise<void>;
   revokeKey: (keyId: number | string) => Promise<void>;
   clearNewKey: () => void;
+  clearError: () => void;
   resetStore: () => void;
 }
 
@@ -126,6 +132,7 @@ export const useApiKeysStore = create<ApiKeysStore>()((set, get) => ({
   },
 
   clearNewKey: () => set({ newlyCreatedKey: null }),
+  clearError: () => set({ error: null }),
 
   resetStore: () => set({ ...apiKeysInitial }),
 }));
@@ -153,6 +160,7 @@ interface WebhooksStore {
   deleteWebhook: (webhookId: number | string) => Promise<void>;
   sendTestPayload: (webhookId: number | string) => Promise<AnyRecord>;
   clearNewSecret: () => void;
+  clearError: () => void;
   resetStore: () => void;
 }
 
@@ -241,6 +249,7 @@ export const useWebhooksStore = create<WebhooksStore>()((set, get) => ({
   },
 
   clearNewSecret: () => set({ newlyCreatedSecret: null }),
+  clearError: () => set({ error: null }),
 
   resetStore: () => set({ ...webhooksInitial }),
 }));
@@ -260,6 +269,7 @@ interface ApiLogsStore {
   total: number;
   fetchLogs: (page?: number) => Promise<void>;
   loadMore: () => Promise<void>;
+  clearError: () => void;
   resetStore: () => void;
 }
 
@@ -330,6 +340,8 @@ export const useApiLogsStore = create<ApiLogsStore>()((set, get) => ({
       set({ isLoadingMore: false });
     }
   },
+
+  clearError: () => set({ error: null }),
 
   resetStore: () => set({ ...apiLogsInitial }),
 }));

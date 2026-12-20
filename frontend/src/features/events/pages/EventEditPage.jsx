@@ -4,6 +4,7 @@ import { api, showToast, showToastWithAction } from '../../../lib/api';
 import { friendlyErrorMessage, errorStatus } from '../../../lib/friendlyError';
 import { mapEventFormErrors } from '../utils/eventFormErrors';
 import { validateEventTiers } from '../utils/tierValidation';
+import { eventScheduleError } from '../utils/eventScheduleValidation';
 import { editableEventStatus, rawEventStatus } from '../utils/eventStatus';
 import Skeleton from '../../../components/Skeleton';
 
@@ -54,7 +55,9 @@ const EventEditPage = () => {
   const handleInputChange = useCallback((e) => {
     const { name, value, type, checked } = e.target;
     setForm((prev) => ({ ...prev, [name]: type === 'checkbox' ? checked : value }));
-    if (errors[name]) setErrors((p) => ({ ...p, [name]: undefined }));
+    if (errors[name] || (errors.endDate && ['startDate', 'startTime', 'endDate', 'endTime'].includes(name))) {
+      setErrors((p) => ({ ...p, [name]: undefined, endDate: undefined }));
+    }
   }, [errors]);
 
   const addTier = useCallback(() => {
@@ -98,6 +101,9 @@ const EventEditPage = () => {
     if (!form.title.trim()) n.title = 'Event title is required';
     if (!form.startDate) n.startDate = 'Start date is required';
     if (form.capacity === '' || form.capacity == null || Number(form.capacity) < 0) n.capacity = 'Capacity is required (0 or more)';
+    // Step 326: explicit end must be after start (backend after:start_datetime).
+    const scheduleError = eventScheduleError(form);
+    if (scheduleError) n.endDate = scheduleError;
     // Price required > 0 (no free tiers); existing-tier quantity may be
     // blank (= keep current stock), new-tier quantity required > 0.
     Object.assign(n, validateEventTiers(tiers));
@@ -381,7 +387,8 @@ const EventEditPage = () => {
               </div>
               <div>
                 <label className="block text-sm font-medium text-[#333333] mb-1">End Date</label>
-                <input name="endDate" type="date" value={form.endDate} onChange={handleInputChange} disabled={saving} className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2.5 px-3 text-sm focus:outline-none focus:border-[#FF6B6B]" />
+                <input name="endDate" type="date" value={form.endDate} onChange={handleInputChange} disabled={saving} aria-invalid={Boolean(errors.endDate)} className={`w-full rounded-lg border bg-white py-2.5 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] ${errors.endDate ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`} />
+                {errors.endDate && <p className="mt-1 text-xs text-[#FF6B6B]" role="alert">{errors.endDate}</p>}
               </div>
               <div>
                 <label className="block text-sm font-medium text-[#333333] mb-1">End Time</label>

@@ -2,6 +2,7 @@ import React from 'react';
 import { useComplianceReports } from '../hooks/useComplianceReports';
 import { ReportGenerator, ComplianceChecklist, ExportButton } from '../components';
 import { showToast } from '../../../lib/api';
+import { complianceErrorMessage } from '../utils/complianceErrors';
 import { Link } from 'react-router-dom';
 import '../../../styles/shared-pages.css';
 
@@ -10,7 +11,7 @@ const READY_STATUSES = ['completed', 'complete', 'ready', 'done', 'succeeded'];
 const ComplianceReportsPage = () => {
   const {
     loading, isRefetching, generating, downloadingId, error,
-    definitions, generations, checklist, lastGeneration, generationProgress,
+    definitions, generations, checklist, checklistError, lastGeneration, generationProgress,
     generateReport, downloadReport, exportCsv,
     selectedReportCode, setSelectedReportCode, refetch, page, meta, goToPage,
   } = useComplianceReports();
@@ -26,7 +27,7 @@ const ComplianceReportsPage = () => {
         'success',
       );
     } catch (e) {
-      showToast('Generation failed', e?.response?.data?.message || e?.message || 'Could not generate report.', 'error');
+      showToast('Generation failed', complianceErrorMessage(e, 'Could not generate report.'), 'error');
     }
   };
 
@@ -39,7 +40,7 @@ const ComplianceReportsPage = () => {
         showToast('Report not ready', `Generation status is "${result.status}". Refresh and try again once it completes.`, 'warning');
       }
     } catch (e) {
-      showToast('Download failed', e?.response?.data?.message || e?.message || 'Could not download report.', 'error');
+      showToast('Download failed', complianceErrorMessage(e, 'Could not download report.'), 'error');
     }
   };
 
@@ -133,6 +134,12 @@ const ComplianceReportsPage = () => {
         )}
 
         <div style={{ marginTop: 16 }}>
+          {checklistError && (
+            <div className="spa-alert spa-alert--error" role="alert" style={{ marginBottom: 12 }}>
+              {checklistError}{' '}
+              <button type="button" className="spa-btn" onClick={() => refetch()}>Retry</button>
+            </div>
+          )}
           <ComplianceChecklist loading={loading} checklist={checklist} />
         </div>
       </div>

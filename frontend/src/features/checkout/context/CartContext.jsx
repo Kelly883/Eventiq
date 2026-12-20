@@ -11,6 +11,9 @@ const CartContext = createContext({
   removeFromCart: (id) => {},
   updateQuantity: (item, quantity) => {},
   clearCart: () => {},
+  cartCorrupted: false,
+  cartSyncError: null,
+  retryCartSync: () => {},
   syncCart: () => {},
   loadCartFromServer: () => {},
 });
@@ -21,6 +24,20 @@ const readCart = () => {
     return Array.isArray(storedCart) ? storedCart : [];
   } catch {
     return [];
+  }
+};
+
+/** PRD 312: distinguish a corrupted stored cart from an empty one. */
+const readCartWithStatus = () => {
+  try {
+    const raw = localStorage.getItem(CART_STORAGE_KEY);
+    if (raw == null) return { cart: [], corrupted: false };
+    const storedCart = JSON.parse(raw);
+    return Array.isArray(storedCart)
+      ? { cart: storedCart, corrupted: false }
+      : { cart: [], corrupted: true };
+  } catch {
+    return { cart: [], corrupted: true };
   }
 };
 
@@ -46,7 +63,10 @@ const mergeCartItem = (cart, item) => {
 
 export const CartProvider = ({ children }) => {
   const { user } = useAuthContext() || {};
-  const [cart, setCart] = useState(readCart);
+  const [initialCart] = useState(readCartWithStatus);
+  const [cart, setCart] = useState(initialCart.cart);
+  const [cartCorrupted, setCartCorrupted] = useState(initialCart.corrupted);
+  const [cartSyncError, setCartSyncError] = useState(null);
   const [loading, setLoading] = useState(false);
   const cartRef = useRef(cart);
   cartRef.current = cart;
@@ -66,13 +86,17 @@ export const CartProvider = ({ children }) => {
     if (!hasAuthToken()) return;
     try {
       await checkoutService.saveCart(nextCart);
+      setCartSyncError(null);
     } catch {
-      // Server sync failures are non-fatal; localStorage keeps the cart.
+      // Server sync failures are non-fatal; localStorage keeps the cart,
+      // but PRD 312 surfaces them with a retry instead of hiding them.
+      setCartSyncError('sync failed');
     }
   }, []);
 
   const applyCart = useCallback(
     (nextCart) => {
+      setCartCorrupted(false);
       cartRef.current = nextCart;
       setCart(nextCart);
       localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(nextCart));
@@ -146,6 +170,10 @@ export const CartProvider = ({ children }) => {
     }
   }, [persistToServer]);
 
+  const retryCartSync = useCallback(async () => {
+    await persistToServer(cartRef.current);
+  }, [persistToServer]);
+
   const addToCart = useCallback(
     async (item) => {
       applyCart(mergeCartItem(cartRef.current, item));
@@ -208,7 +236,7 @@ export const CartProvider = ({ children }) => {
 
   return (
     <CartContext.Provider
-      value={{ cart, loading, addToCart, removeFromCart, updateQuantity, clearCart, syncCart, loadCartFromServer }}
+      value={{ cart, loading, addToCart, removeFromCart, updateQuantity, clearCart, cartCorrupted, cartSyncError, retryCartSync, syncCart, loadCartFromServer }}
     >
       {children}
     </CartContext.Provider>

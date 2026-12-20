@@ -1,5 +1,6 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import jsQR from 'jsqr';
+import { cameraErrorMessage } from '../utils/checkInErrors';
 
 /*
  * Real camera QR scanner used by the check-in desk.
@@ -18,6 +19,7 @@ const CameraScanner = forwardRef(({ onScan, debounceMs = 1500 }, ref) => {
   // null = not yet requested, true = granted, false = denied/unavailable
   const [hasPermission, setHasPermission] = useState(null);
   const [initializing, setInitializing] = useState(false);
+  const [cameraError, setCameraError] = useState(null);
   const lastScanRef = useRef({ data: null, at: 0 });
 
   const videoRef = useRef(null);
@@ -81,6 +83,7 @@ const CameraScanner = forwardRef(({ onScan, debounceMs = 1500 }, ref) => {
     let cancelled = false;
 
     if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError(cameraErrorMessage({ name: 'NotFoundError' }));
       setHasPermission(false);
       return;
     }
@@ -102,9 +105,12 @@ const CameraScanner = forwardRef(({ onScan, debounceMs = 1500 }, ref) => {
           requestRef.current = requestAnimationFrame(scanFrame);
         }
       })
-      .catch(() => {
+      .catch((err) => {
         setInitializing(false);
-        if (!cancelled) setHasPermission(false);
+        if (!cancelled) {
+          setCameraError(cameraErrorMessage(err));
+          setHasPermission(false);
+        }
       });
 
     return () => {
@@ -169,7 +175,7 @@ const CameraScanner = forwardRef(({ onScan, debounceMs = 1500 }, ref) => {
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
             <span className="text-4xl opacity-70 select-none">🚫</span>
             <p className="text-xs text-amber-300 font-medium leading-relaxed">
-              Please enable camera access in your browser site settings, or use manual entry.
+              {cameraError || cameraErrorMessage(null)}
             </p>
             <p className="text-[10px] text-slate-400">
               Use manual ticket entry below — it works exactly the same.

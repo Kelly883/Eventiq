@@ -186,13 +186,13 @@ describe('OrganizerPaymentSettingsPage', () => {
     renderPage();
     // Payout section still renders despite gateway failure.
     expect(await screen.findByText(/GTBank · ••••••6789/)).toBeInTheDocument();
-    expect(screen.getByText('gateway boom')).toBeInTheDocument();
+    expect(screen.getByText(/check your connection/)).toBeInTheDocument();
   });
 
   it('payout section failing does not hide gateway status', async () => {
     mockGets({ methods: new Error('methods boom') });
     renderPage();
     expect(await screen.findByText('Ada Events')).toBeInTheDocument();
-    expect(screen.getByText('methods boom')).toBeInTheDocument();
+    expect(screen.getByText(/check your connection/)).toBeInTheDocument();
   });
 });

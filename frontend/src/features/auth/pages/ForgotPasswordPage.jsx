@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuthContext } from '../context/AuthContext';
 import BrandLogo from '../../common/components/BrandLogo';
 import { showToast } from '../../../lib/api';
+import { friendlyErrorMessage } from '../../../lib/friendlyError';
 import './AuthPage.css';
 
 const ForgotPasswordPage = () => {
@@ -41,7 +42,7 @@ const ForgotPasswordPage = () => {
       } else if (status === 422) {
         setEmailError(err.response?.data?.errors?.email?.[0] || 'Enter a valid email address.');
       } else {
-        setError(err.response?.data?.message || 'Failed to send reset email.');
+        setError(friendlyErrorMessage(err, 'Failed to send reset email. Please try again.'));
       }
     } finally {
       setLoading(false);

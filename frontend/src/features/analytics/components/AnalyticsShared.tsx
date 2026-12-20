@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatCurrency } from '../../../lib/currencyUtils';
 import { track } from '../../../lib/analytics';
+import { showToast } from '../../../lib/api';
 import {
   analyticsService,
   downloadCsvFile,
@@ -94,31 +95,37 @@ export function AnalyticsLoading() {
   );
 }
 
+/** PRD 309: friendly analytics errors; raw server/axios text never shows. */
 export function analyticsErrorMessage(error: unknown): string {
-  const err = error as {
-    response?: { status?: number; data?: { message?: string } };
-    message?: string;
-  };
-  const status = err?.response?.status;
-  if (status === 403) return err.response?.data?.message || 'You do not own this event.';
-  if (status === 404) return 'Event not found.';
-  return err?.response?.data?.message || err?.message || 'Failed to load analytics. Please try again.';
+  const status = (error as { response?: { status?: number } })?.response?.status;
+  if (status === 401) return 'Session expired. Please log in again.';
+  if (status === 403) return 'Access Denied — only event organizers can view analytics';
+  if (status === 404) return 'Event not found';
+  if (status === 429) return 'Too many requests, please wait a moment';
+  if (status !== undefined && status >= 500) return 'Something went wrong. Please try again.';
+  return 'Failed to load analytics. Please try again.';
 }
 
 export function AnalyticsError({
   error,
   onRetry,
+  message,
 }: {
   error: unknown;
   onRetry: () => void;
+  /** Override for contexts like comparison ("Failed to load comparison"). */
+  message?: string;
 }) {
   const status = (error as { response?: { status?: number } })?.response?.status;
+  const text = message ?? analyticsErrorMessage(error);
   return (
-    <div className="rounded-xl border border-rose-200 bg-rose-50 p-10 text-center shadow-sm">
-      <h2 className="text-xl font-bold text-slate-900">
-        {status === 403 ? 'Access denied' : 'Unable to load analytics'}
-      </h2>
-      <p className="mt-2 text-sm text-slate-600">{analyticsErrorMessage(error)}</p>
+    <div className="rounded-xl border border-rose-200 bg-rose-50 p-10 text-center shadow-sm" role="alert">
+      <h2 className="text-xl font-bold text-slate-900">{text}</h2>
+      {status === 403 && !message ? null : (
+        <p className="mt-2 text-sm text-slate-600">
+          {status === 403 ? analyticsErrorMessage(error) : 'Please try again, or go back to your events.'}
+        </p>
+      )}
       <div className="mt-6 flex justify-center gap-3">
         <Link to="/organizer/events" className={buttonClass}>
           Back to events
@@ -308,7 +315,12 @@ export function TiersSection({ tiers }: { tiers: TierTotals[] }) {
         </span>
       </div>
       {visible.length === 0 ? (
-        <AnalyticsEmpty message="No tiers match this filter." />
+        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center shadow-sm">
+          <p className="text-sm text-slate-500">Tier not found. No tiers match this filter.</p>
+          <button type="button" onClick={() => setTierFilter('')} className={`${buttonClass} mt-4`}>
+            Reset filter
+          </button>
+        </div>
       ) : (
       <div className="overflow-x-auto rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
         <table className="w-full text-left text-sm">
@@ -365,15 +377,19 @@ export function ExportCsvButton({
     setExporting(true);
     setError(null);
     try {
+      let filename: string | null = null;
       if (onExport) {
         await onExport();
       } else {
-        const { blob, filename } = await analyticsService.exportCsv(eventId, params);
-        downloadCsvFile(blob, filename);
+        const exported = await analyticsService.exportCsv(eventId, params);
+        filename = exported.filename;
+        downloadCsvFile(exported.blob, exported.filename);
       }
       track('Analytics Report Exported', { event_id: eventId, format: 'csv' });
+      showToast?.('Report exported successfully', filename ?? 'Your report has downloaded.', 'success');
     } catch (err) {
-      setError(analyticsErrorMessage(err));
+      setError('Failed to export report, please try again');
+      showToast?.('Failed to export report, please try again', analyticsErrorMessage(err), 'error');
     } finally {
       setExporting(false);
     }
@@ -386,7 +402,7 @@ export function ExportCsvButton({
       </button>
       {error && (
         <span role="alert" className="text-xs text-rose-600">
-          Export failed: {error}
+          {error}
         </span>
       )}
     </span>
@@ -411,8 +427,10 @@ export function ExportReportButton({
       const { blob, filename } = await analyticsService.exportReport(eventId, params, format);
       downloadCsvFile(blob, filename);
       track('Analytics Report Exported', { event_id: eventId, format });
+      showToast?.('Report exported successfully', filename, 'success');
     } catch (err) {
-      setError(analyticsErrorMessage(err));
+      setError('Failed to export report, please try again');
+      showToast?.('Failed to export report, please try again', analyticsErrorMessage(err), 'error');
     } finally {
       setExporting(null);
     }
@@ -431,7 +449,7 @@ export function ExportReportButton({
       </span>
       {error && (
         <span role="alert" className="text-xs text-rose-600">
-          Export failed: {error}
+          {error}
         </span>
       )}
     </span>

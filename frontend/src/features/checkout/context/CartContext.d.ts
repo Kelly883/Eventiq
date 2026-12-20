@@ -20,6 +20,9 @@ export interface CartContextValue {
   removeFromCart: (idOrItem: string | number | CartItem) => Promise<void>;
   updateQuantity: (idOrItem: string | number | CartItem, quantity: number) => Promise<void>;
   clearCart: () => Promise<void>;
+  cartCorrupted: boolean;
+  cartSyncError: string | null;
+  retryCartSync: () => Promise<void>;
   syncCart: () => Promise<void>;
   loadCartFromServer: () => Promise<void>;
 }

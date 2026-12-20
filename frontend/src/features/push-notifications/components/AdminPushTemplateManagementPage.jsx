@@ -2,6 +2,7 @@ import React from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, showToast } from '../../../lib/api';
+import { friendlyErrorMessage } from '../../../lib/friendlyError';
 import Skeleton from '../../../components/Skeleton';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import TemplateEditor from './TemplateEditor';
@@ -15,6 +16,26 @@ import TemplateEditor from './TemplateEditor';
 // Resource exposes isActive; writes accept is_active (isActive sent too,
 // defensively, for a parallel backend that may accept the camelCase name).
 const normalizeTemplate = (t) => (t ? { ...t, isActive: t.isActive ?? t.is_active ?? false } : t);
+
+/**
+ * PRD 317: plain-language push-template errors. Validation (400/422)
+ * field text is shown; 5xx bodies and raw network errors never reach
+ * the UI. Callers pass a specific 404 message where the missing thing
+ * is known (e.g. the test-send user).
+ */
+export function pushErrorMessage(err, fallback = 'Something went wrong. Please try again.', { notFound } = {}) {
+  if (!err?.response) {
+    if (err?.code === 'ECONNABORTED' || /timeout/i.test(err?.message ?? '')) {
+      return 'Connection timeout. Check your internet connection and try again.';
+    }
+    return 'Check your internet connection and try again.';
+  }
+  return friendlyErrorMessage(err, fallback, {
+    403: "You don't have permission to manage push notification templates.",
+    404: notFound || 'That push template could not be found.',
+    429: 'Too many requests. Please wait a moment and try again.',
+  });
+}
 
 const fetchTemplates = async ({ page = 1, search = '' } = {}) => {
   const params = { page };
@@ -153,6 +174,12 @@ const SendTestModal = ({ template, defaultUserId, isLoading, onClose, onSend, re
         {result && (
           <p role="alert" className={`mt-4 rounded-lg border p-3 text-sm ${result.ok ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-800'}`}>
             {result.message}{' '}
+            {!result.ok && (
+              <button type="button" className="font-semibold underline"
+                onClick={() => { if (String(userId).trim()) onSend(template, String(userId).trim()); }}>
+                Retry
+              </button>
+            )}{' '}
             <button type="button" className="font-semibold underline" onClick={onDismissResult}>Dismiss</button>
           </p>
         )}
@@ -229,7 +256,7 @@ const AdminPushTemplateManagementPage = () => {
       showToast('Template created', 'Push notification template created.', 'success');
       setShowCreate(false);
     },
-    onError: (err) => showToast('Creation failed', err?.response?.data?.message || 'Failed to create template.', 'error'),
+    onError: (err) => showToast('Creation failed', pushErrorMessage(err, 'Failed to create template.'), 'error'),
   });
 
   const updateMutation = useMutation({
@@ -239,7 +266,7 @@ const AdminPushTemplateManagementPage = () => {
       showToast('Template saved', 'Push notification template updated.', 'success');
       closeEditor();
     },
-    onError: (err) => showToast('Save failed', err?.response?.data?.message || 'Failed to update template.', 'error'),
+    onError: (err) => showToast('Save failed', pushErrorMessage(err, 'Failed to update template.'), 'error'),
   });
 
   const deleteMutation = useMutation({
@@ -252,7 +279,7 @@ const AdminPushTemplateManagementPage = () => {
       // the admin on an empty page.
       if (templates.length <= 1 && page > 1) setPage(page - 1);
     },
-    onError: (err) => showToast('Deletion failed', err?.response?.data?.message || 'Failed to delete template.', 'error'),
+    onError: (err) => showToast('Deletion failed', pushErrorMessage(err, 'Failed to delete template.'), 'error'),
   });
 
   const toggleActiveMutation = useMutation({
@@ -260,7 +287,7 @@ const AdminPushTemplateManagementPage = () => {
     onSuccess: () => {
       invalidate();
     },
-    onError: (err) => showToast('Update failed', err?.response?.data?.message || 'Failed to toggle template.', 'error'),
+    onError: (err) => showToast('Update failed', pushErrorMessage(err, 'Failed to toggle template.'), 'error'),
   });
 
   // Single test-send flow (one mutation, guarded against double-submit).
@@ -271,8 +298,11 @@ const AdminPushTemplateManagementPage = () => {
       showToast('Test push queued', result?.message || 'Test notification queued for your devices.', 'success');
     },
     onError: (err) => {
-      setTestResult({ ok: false, message: err?.response?.data?.message || 'Failed to send test push.' });
-      showToast('Test push failed', err?.response?.data?.message || 'Failed to send test push.', 'error');
+      const message = pushErrorMessage(err, 'Failed to send test push.', {
+        notFound: 'User not found. Check the User ID and try again.',
+      });
+      setTestResult({ ok: false, message });
+      showToast('Test push failed', message, 'error');
     },
   });
   const sendTestInFlight = React.useRef(false);
@@ -296,7 +326,7 @@ const AdminPushTemplateManagementPage = () => {
       invalidate();
       showToast('Templates seeded', 'Default push notification templates created.', 'success');
     },
-    onError: (err) => showToast('Seeding failed', err?.response?.data?.message || 'Failed to seed default templates.', 'error'),
+    onError: (err) => showToast('Seeding failed', pushErrorMessage(err, 'Failed to seed default templates.'), 'error'),
   });
 
   const filtered = templates; // server-side search + pagination
@@ -313,10 +343,19 @@ const AdminPushTemplateManagementPage = () => {
   }
 
   if (isError) {
+    const accessDenied = error?.response?.status === 403;
     return (
-      <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-        {error?.response?.data?.message || 'Failed to load push templates. Please try again.'}{' '}
-        <button type="button" onClick={() => refetch()} className="font-semibold underline">Retry</button>
+      <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-center" role="alert">
+        <h1 className="text-lg font-bold text-red-800">
+          {accessDenied ? 'Access Denied' : 'Failed to load templates'}
+        </h1>
+        <p className="mt-1 text-sm text-red-700">
+          {pushErrorMessage(error, 'Failed to load templates. Please try again.')}
+        </p>
+        <button type="button" onClick={() => refetch()}
+          className="mt-4 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700">
+          Retry
+        </button>
       </div>
     );
   }
@@ -443,7 +482,7 @@ const AdminPushTemplateManagementPage = () => {
         onClose={() => setShowCreate(false)}
         onSubmit={createMutation.mutate}
         isLoading={createMutation.isPending}
-        error={createMutation.isError ? (createMutation.error?.response?.data?.message || 'Failed to create template.') : null}
+        error={createMutation.isError ? pushErrorMessage(createMutation.error, 'Failed to create template.') : null}
       />
       <TemplateModal
         isOpen={!!editing}
@@ -451,7 +490,7 @@ const AdminPushTemplateManagementPage = () => {
         onClose={closeEditor}
         onSubmit={(payload) => updateMutation.mutate({ id: editing.id, ...payload })}
         isLoading={updateMutation.isPending}
-        error={updateMutation.isError ? (updateMutation.error?.response?.data?.message || 'Failed to update template.') : null}
+        error={updateMutation.isError ? pushErrorMessage(updateMutation.error, 'Failed to update template.') : null}
       />
       <SendTestModal
         template={testTemplate}

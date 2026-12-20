@@ -12,7 +12,7 @@ import { formatEventDate } from '../types';
  * mobile) it scrolls itself into view and moves focus to its heading —
  * otherwise tapping a day appears to do nothing.
  */
-const CalendarDayDetailModal = ({ selectedDate, events, onClose, onSelectEvent }) => {
+const CalendarDayDetailModal = ({ selectedDate, events, onClose, onSelectEvent, error, onRetry }) => {
   const sectionRef = useRef(null);
   const headingRef = useRef(null);
 
@@ -45,7 +45,16 @@ const CalendarDayDetailModal = ({ selectedDate, events, onClose, onSelectEvent }
           </button>
         )}
       </div>
-      {dateEvents.length > 0 ? (
+      {error ? (
+        <div role="alert" className="rounded border border-red-200 bg-red-50 p-4 text-red-800">
+          <p>Unable to load events for this date. Please try again.</p>
+          {onRetry && (
+            <button type="button" onClick={onRetry} className="mt-2 rounded border border-red-300 px-3 py-1 text-sm font-medium">
+              Retry
+            </button>
+          )}
+        </div>
+      ) : dateEvents.length > 0 ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {dateEvents.map((event) => (
             <EventCard

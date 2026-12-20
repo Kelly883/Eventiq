@@ -4,6 +4,7 @@ import { api, showToast, showToastWithAction } from '../../../lib/api';
 import { friendlyErrorMessage } from '../../../lib/friendlyError';
 import { mapEventFormErrors } from '../utils/eventFormErrors';
 import { validateEventTiers } from '../utils/tierValidation';
+import { eventScheduleError } from '../utils/eventScheduleValidation';
 
 /**
  * Event Create Page — comprehensive form for creating a new event.
@@ -43,7 +44,9 @@ const EventCreatePage = () => {
   const handleInputChange = useCallback((e) => {
     const { name, value, type, checked } = e.target;
     setForm((prev) => ({ ...prev, [name]: type === 'checkbox' ? checked : value }));
-    if (errors[name]) setErrors((prev) => ({ ...prev, [name]: undefined }));
+    if (errors[name] || (errors.endDate && ['startDate', 'startTime', 'endDate', 'endTime'].includes(name))) {
+      setErrors((prev) => ({ ...prev, [name]: undefined, endDate: undefined }));
+    }
   }, [errors]);
 
   const validateField = useCallback((name, value) => {
@@ -112,6 +115,9 @@ const EventCreatePage = () => {
     if (!form.startDate) newErrors.startDate = 'Start date is required';
     if (!form.startTime) newErrors.startTime = 'Start time is required';
     if (form.capacity === '' || form.capacity == null || Number(form.capacity) < 0) newErrors.capacity = 'Capacity is required (0 or more)';
+    // Step 326: explicit end must be after start (backend after:start_datetime).
+    const scheduleError = eventScheduleError(form);
+    if (scheduleError) newErrors.endDate = scheduleError;
     // Price/quantity are required and must be > 0: blank must not coerce
     // to a free (price 0) or zero-stock tier. See tierValidation.js.
     Object.assign(newErrors, validateEventTiers(tiers));
@@ -341,8 +347,10 @@ const EventCreatePage = () => {
                   value={form.endDate}
                   onChange={handleInputChange}
                   disabled={isSaving}
-                  className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2.5 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] focus:ring-2 focus:ring-[#FF6B6B]/20"
+                  aria-invalid={Boolean(errors.endDate)}
+                  className={`w-full rounded-lg border bg-white py-2.5 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] focus:ring-2 focus:ring-[#FF6B6B]/20 ${errors.endDate ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`}
                 />
+                {errors.endDate && <p className="mt-1 text-xs text-[#FF6B6B]" role="alert">{errors.endDate}</p>}
               </div>
 
               <div>

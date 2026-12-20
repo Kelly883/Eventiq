@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuthContext } from '../context/AuthContext';
-import { showToast, clearToasts } from '../../../lib/api';
+import { showToast, showToastWithAction, clearToasts } from '../../../lib/api';
+import { friendlyErrorMessage } from '../../../lib/friendlyError';
 import BrandLogo from '../../common/components/BrandLogo';
 import { safeRedirectPath, defaultRedirect, normalizeFromPath } from '../utils';
 import './LoginPage.css';
@@ -138,7 +139,14 @@ const LoginPage = () => {
     } catch (err) {
       if (!err.response) {
         setNetworkError(true);
-        showToast('Network error', 'Please check your connection and try again.', 'error');
+        // PRD 305: network toast carries a Retry that resubmits the form.
+        showToastWithAction(
+          'Network error',
+          'Please check your connection and try again.',
+          'error',
+          'Retry',
+          () => handleSubmit({ preventDefault: () => {} }),
+        );
       } else if (err.response?.status === 401) {
         setFieldErrors({ password: 'Invalid email or password' });
       } else if (err.response?.status === 429) {
@@ -147,7 +155,7 @@ const LoginPage = () => {
           ? Math.max(1, Math.ceil(retryAfter / 60)) : null;
         showToast('Too many attempts',
           minutes ? `Too many attempts, try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`
-            : (err.response?.data?.message || 'Too many attempts. Please wait and try again.'),
+            : 'Too many attempts. Please wait and try again.',
           'warning');
         if (err.response?.data?.captcha_required) setCaptchaRequired(true);
       } else if (err.response?.status === 422) {
@@ -168,11 +176,8 @@ const LoginPage = () => {
           try { window.turnstile.reset(); } catch { /* ignore */ }
         }
       } else {
-        setError(
-          err.response?.data?.message ||
-          err.message ||
-          'Invalid email or password.'
-        );
+        // PRD 305: 5xx/server text never reaches the UI.
+        setError(friendlyErrorMessage(err, 'Invalid email or password.'));
       }
     } finally {
       setLoading(false);

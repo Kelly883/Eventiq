@@ -1,9 +1,14 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { payoutService } from '../services';
+import { payoutErrorMessage, withTransientRetry } from '../utils/payoutErrors';
 
-const errorMessage = (err, fallback) => (
-  err?.response?.data?.message || err?.message || fallback
-);
+// Summary failures keep a meaningful non-HTTP message (e.g. a service
+// layer error) but HTTP bodies are mapped like everything else
+// (PRD 319: no raw server text in the UI).
+const summaryErrorMessage = (err, fallback) => {
+  if (err?.response) return payoutErrorMessage(err, fallback);
+  return err?.message && err.message !== 'Network Error' ? err.message : fallback;
+};
 
 /**
  * Organizer payouts + summary (PRD 237). Filters (incl. page/per_page)
@@ -38,7 +43,11 @@ export const usePayouts = (filters = {}) => {
       setError(null);
     }
     try {
-      const response = await payoutService.getOrganizerPayouts(JSON.parse(filtersKey));
+      // PRD 319: the silent background refresh self-heals transient
+      // failures with backoff; a foreground load surfaces immediately
+      // so the user gets the error banner + Retry instead of a spinner.
+      const load = () => payoutService.getOrganizerPayouts(JSON.parse(filtersKey));
+      const response = silent ? await withTransientRetry(load) : await load();
       if (seq !== requestSeq.current) return;
       setPayouts(response.data || []);
       setMeta(response.meta || null);
@@ -46,8 +55,9 @@ export const usePayouts = (filters = {}) => {
     } catch (err) {
       if (seq !== requestSeq.current) return;
       // Keep previous rows on a failed refresh; only a first-load
-      // failure leaves the (empty) list with the error banner.
-      setError(errorMessage(err, 'Failed to load payouts.'));
+      // failure leaves the (empty) list with the error banner. A
+      // failed background refresh is silent (PRD 319).
+      if (!silent) setError(payoutErrorMessage(err, 'Failed to load payouts.'));
     } finally {
       if (seq === requestSeq.current) {
         setLoading(false);
@@ -56,13 +66,14 @@ export const usePayouts = (filters = {}) => {
     }
   }, [filtersKey]);
 
-  const fetchSummary = useCallback(async () => {
+  const fetchSummary = useCallback(async (silent = false) => {
     try {
-      const data = await payoutService.getOrganizerPayoutSummary();
+      const load = () => payoutService.getOrganizerPayoutSummary();
+      const data = silent ? await withTransientRetry(load) : await load();
       setSummary(data);
       setSummaryError(null);
     } catch (err) {
-      setSummaryError(errorMessage(err, 'Failed to load payout summary.'));
+      if (!silent) setSummaryError(summaryErrorMessage(err, 'Failed to load payout summary.'));
     }
   }, []);
 
@@ -75,7 +86,7 @@ export const usePayouts = (filters = {}) => {
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       fetchPayouts(true);
-      fetchSummary();
+      fetchSummary(true);
     }, 60000);
     return () => clearInterval(timer);
   }, [fetchPayouts, fetchSummary]);

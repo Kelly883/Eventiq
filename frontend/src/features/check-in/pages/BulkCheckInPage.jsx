@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, showToast } from '../../../lib/api';
 import { CheckInNavigation, VenueDeskHeader, EventContextBanner, OfflineIndicator } from '../components';
 import { useVenueEvent } from '../hooks/useVenueEvent';
 import { useOfflineSyncStore } from '../../offline/services/offlineSyncStore';
 import EventSelector from '../../analytics/components/EventSelector';
+import { isValidScanPayload } from '../utils/scanCode';
+import { checkInVerdict } from '../utils/checkInErrors';
 
 /** Parse pasted ticket codes: one per line, comma- or space-separated, deduped in order. */
 export const parseTicketCodes = (text) => {
@@ -19,7 +21,7 @@ export const parseTicketCodes = (text) => {
   return codes;
 };
 
-const MAX_BULK = 200;
+const MAX_BULK = 100;
 
 /**
  * PRD 206 bulk check-in. Each code goes through the same enqueueScan
@@ -39,6 +41,14 @@ const BulkCheckInPage = () => {
   const [results, setResults] = useState(null); // [{code,status,message}]
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState('');
+  const [exportError, setExportError] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+  const cooldownActive = cooldown > 0;
+  useEffect(() => {
+    if (!cooldownActive) return undefined;
+    const timer = setInterval(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearInterval(timer);
+  }, [cooldownActive]);
   const enqueueScan = useOfflineSyncStore((s) => s.enqueueScan);
   const isOnline = useOfflineSyncStore((s) => s.isOnline);
   const queue = useOfflineSyncStore((s) => s.queue);
@@ -52,7 +62,11 @@ const BulkCheckInPage = () => {
   const handleBulk = async () => {
     if (processing || locked || codes.length === 0) return;
     if (codes.length > MAX_BULK) {
-      setError(`Too many codes (${codes.length}). Check in at most ${MAX_BULK} at a time.`);
+      setError(`Maximum ${MAX_BULK} tickets per batch. You entered ${codes.length}.`);
+      return;
+    }
+    if (codes.some((code) => !isValidScanPayload(code))) {
+      setError('Invalid ticket ID format. Use one per line or comma-separated.');
       return;
     }
     setError('');
@@ -65,8 +79,18 @@ const BulkCheckInPage = () => {
         try {
           const verdict = await enqueueScan(code, Number(eventId));
           out.push({ code, status: verdict.status, message: verdict.message });
+          // PRD 316: rate limiting stops the batch immediately.
+          if (verdict.kind === 'rate-limited') {
+            setCooldown(verdict.retryAfterSeconds || 60);
+            break;
+          }
         } catch (err) {
-          out.push({ code, status: 'failed', message: err?.response?.data?.message || err?.message || 'Check-in failed.' });
+          const verdict = checkInVerdict(err);
+          out.push({ code, status: 'failed', message: verdict.message });
+          if (verdict.kind === 'rate-limited') {
+            setCooldown(verdict.retryAfterSeconds || 60);
+            break;
+          }
         }
       }
       setProgress({ done: out.length, total: codes.length });
@@ -82,6 +106,7 @@ const BulkCheckInPage = () => {
     if (exporting || !eventId) return;
     setExporting(true);
     setError('');
+    setExportError(false);
     try {
       const response = await api.get('/venue/check-ins/export', {
         params: { event_id: eventId, format: 'json' },
@@ -96,7 +121,7 @@ const BulkCheckInPage = () => {
       link.remove();
       window.URL.revokeObjectURL(url);
     } catch (err) {
-      setError(err?.response?.data?.message || 'Report export failed. Please try again.');
+      setExportError(true);
     } finally {
       setExporting(false);
     }
@@ -137,6 +162,12 @@ const BulkCheckInPage = () => {
         <OfflineIndicator isOnline={isOnline} lastSyncAt={lastSyncAt} queueCount={queue.length} isSyncing={isSyncing} onSync={syncQueue} />
 
         {error && <div role="alert" className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">{error}</div>}
+        {exportError && (
+          <div role="alert" className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
+            Export failed. Try again.{' '}
+            <button type="button" onClick={downloadReport} className="font-semibold underline">Retry</button>
+          </div>
+        )}
 
         <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
           <label htmlFor="bulk-ticket-codes" className="block text-sm font-semibold text-slate-800">
@@ -147,9 +178,9 @@ const BulkCheckInPage = () => {
             placeholder={'TCK-1234\nTCK-5678, TCK-9012'}
             className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50" />
           <div className="flex flex-wrap gap-3">
-            <button type="button" onClick={handleBulk} disabled={processing || locked || codes.length === 0}
+            <button type="button" onClick={handleBulk} disabled={processing || locked || cooldown > 0 || codes.length === 0}
               className="min-h-[48px] rounded-lg bg-indigo-600 px-6 font-bold text-white hover:bg-indigo-700 disabled:opacity-50">
-              {processing ? 'Checking in…' : 'Check In All'}
+              {cooldown > 0 ? `Wait ${cooldown}s` : processing ? 'Checking in…' : 'Check In All'}
             </button>
             <button type="button" onClick={downloadReport} disabled={exporting || !eventId || venue.notFound}
               className="min-h-[48px] rounded-lg border border-slate-300 bg-white px-6 font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">

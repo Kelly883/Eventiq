@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuthContext } from '../context/AuthContext';
 import { showToast, clearToasts } from '../../../lib/api';
+import { friendlyErrorMessage } from '../../../lib/friendlyError';
 import BrandLogo from '../../common/components/BrandLogo';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter';
 import './RegisterPage.css';
@@ -67,7 +68,7 @@ const RegisterPage = () => {
         setError(msg);
         showToast('Session expired', msg, 'warning');
       } else if (status === 429) {
-        const msg = err.response?.data?.message || 'Too many attempts. Please wait a moment and try again.';
+        const msg = 'Too many registration attempts. Please try again later.';
         setError(msg);
         showToast('Too many attempts', msg, 'warning');
       } else if (status === 422) {
@@ -80,15 +81,10 @@ const RegisterPage = () => {
           password: errors.password?.[0],
         });
         if (!errors.name && !errors.email && !errors.password) {
-          setError(err.response?.data?.message || 'Please check your details and try again.');
+          setError(friendlyErrorMessage(err, 'Please check your details and try again.'));
         }
       } else {
-        setError(
-          err.response?.data?.message ||
-          err.response?.data?.errors?.email?.[0] ||
-          err.message ||
-          'Failed to create account.'
-        );
+        setError(friendlyErrorMessage(err, 'Failed to create account. Please try again.'));
       }
     } finally {
       setLoading(false);

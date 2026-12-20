@@ -58,7 +58,7 @@ export function validateTicketTiers(tiers = []) {
     if (!t.name?.trim()) errors[`name-${i}`] = 'Name is required';
     if (t.description && t.description.length > 2000) errors[`description-${i}`] = 'Max 2000 characters';
     if (t.price === '' || t.price == null || !(Number(t.price) >= 0.01)) {
-      errors[`price-${i}`] = 'Price ≥ 0.01 required (free tiers are not supported)';
+      errors[`price-${i}`] = 'Price must be greater than 0 (free tiers are not supported)';
     }
     if (!t.id && (t.quantity === '' || t.quantity == null || !(Number(t.quantity) >= 1))) {
       errors[`quantity-${i}`] = 'Quantity ≥ 1 required for a new tier';

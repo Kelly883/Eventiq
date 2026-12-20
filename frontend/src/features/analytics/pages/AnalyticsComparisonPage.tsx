@@ -73,20 +73,26 @@ const AnalyticsComparisonPage = () => {
             <p className="text-sm text-slate-500" role="status">Loading your events…</p>
           ) : options.isError ? (
             <p className="text-sm text-rose-600">
-              Could not load your events.{' '}
+              Failed to load events.{' '}
               <button type="button" onClick={() => options.refetch()} className="font-semibold underline">
                 Retry
               </button>
             </p>
           ) : (options.data ?? []).length === 0 ? (
             <p className="text-sm text-slate-500">
-              You have no events yet.{' '}
+              No events found. You have no events yet.{' '}
               <Link to="/organizer/events/create" className="font-semibold text-indigo-600 hover:text-indigo-800">
                 Create an event
               </Link>{' '}
               to start comparing sales.
             </p>
           ) : (
+            <>
+            {(options.data ?? []).length === 1 && (
+              <p className="mb-3 text-sm text-slate-500">
+                Create more events to compare performance.
+              </p>
+            )}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {(options.data ?? []).map((event) => (
                 <label
@@ -102,15 +108,16 @@ const AnalyticsComparisonPage = () => {
                 </label>
               ))}
             </div>
+            </>
           )}
         </section>
 
         {selectedIds.length === 0 ? (
           <AnalyticsEmpty message="Select events above to compare their sales." />
-        ) : comparison.isLoading ? (
+        ) : comparison.isLoading && !comparison.data ? (
           <AnalyticsLoading />
-        ) : comparison.isError ? (
-          <AnalyticsError error={comparison.error} onRetry={() => comparison.refetch()} />
+        ) : comparison.isError && !comparison.data ? (
+          <AnalyticsError error={comparison.error} onRetry={() => comparison.refetch()} message="Failed to load comparison" />
         ) : comparison.data ? (
           comparison.data.events.length === 0 ? (
             <AnalyticsEmpty message="No comparison data returned for the selected events." />

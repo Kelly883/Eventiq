@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { showToast } from '../../../lib/api';
+import { friendlyErrorMessage } from '../../../lib/friendlyError';
 import { useApiKeysStore, useWebhooksStore, useApiLogsStore } from '../store/developerStores';
 import TabContainer from '../components/TabContainer';
 import DataTable from '../components/DataTable';
@@ -52,6 +53,13 @@ const RESERVED_SCOPES = [
   'tickets:write',
 ];
 
+// PRD 304: toast copy is friendly; raw server text never leaks.
+const developerErrorMessage = (err, fallback) => friendlyErrorMessage(err, fallback, {
+  403: 'Access Denied. You do not have permission to do that.',
+  429: 'Too many requests. Please wait a moment and try again.',
+  500: 'Something went wrong. Please try again later.',
+});
+
 const formatDate = (value) => {
   if (!value) return '—';
   const d = new Date(value);
@@ -74,6 +82,7 @@ const DeveloperPortalPage = () => {
   const createKey = useApiKeysStore((state) => state.createKey);
   const revokeKeyAction = useApiKeysStore((state) => state.revokeKey);
   const clearNewKey = useApiKeysStore((state) => state.clearNewKey);
+  const clearKeysError = useApiKeysStore((state) => state.clearError);
 
   const webhooks = useWebhooksStore((state) => state.webhooks);
   const webhooksLoading = useWebhooksStore((state) => state.isLoading);
@@ -84,6 +93,7 @@ const DeveloperPortalPage = () => {
   const createWebhook = useWebhooksStore((state) => state.createWebhook);
   const deleteWebhookAction = useWebhooksStore((state) => state.deleteWebhook);
   const clearNewSecret = useWebhooksStore((state) => state.clearNewSecret);
+  const clearWebhooksError = useWebhooksStore((state) => state.clearError);
 
   const logs = useApiLogsStore((state) => state.logs);
   const logsLoading = useApiLogsStore((state) => state.isLoading);
@@ -92,6 +102,7 @@ const DeveloperPortalPage = () => {
   const logsHasMore = useApiLogsStore((state) => state.hasMore);
   const fetchLogs = useApiLogsStore((state) => state.fetchLogs);
   const loadMoreLogs = useApiLogsStore((state) => state.loadMore);
+  const clearLogsError = useApiLogsStore((state) => state.clearError);
 
   const revealedKey = newlyCreatedKey || newlyCreatedSecret;
   const loading =
@@ -104,6 +115,21 @@ const DeveloperPortalPage = () => {
     : activeTab === 'webhooks' ? webhooksError
     : activeTab === 'api-logs' ? logsError
     : null;
+
+  const dismissLoadError = () => {
+    if (activeTab === 'api-keys') clearKeysError();
+    if (activeTab === 'webhooks') clearWebhooksError();
+    if (activeTab === 'api-logs') clearLogsError();
+  };
+
+  const handleLoadMoreLogs = async () => {
+    try {
+      await loadMoreLogs();
+    } catch (err) {
+      // PRD 304: notify and keep the logs already on screen.
+      showToast('Could not load more logs', developerErrorMessage(err, 'Could not load more logs. Please try again.'), 'error');
+    }
+  };
 
   const loadActiveTab = () => {
     // Errors land in the store for the banner; swallow here so the
@@ -124,7 +150,7 @@ const DeveloperPortalPage = () => {
       setCreatingKeyOpen(false);
       showToast('API key created', 'Copy the key now — it will not be shown again.', 'success');
     } catch (err) {
-      showToast('Create failed', err?.response?.data?.message || 'Could not create the API key.', 'error');
+      showToast('Create failed', developerErrorMessage(err, 'Could not create the API key. Please try again.'), 'error');
     }
   };
 
@@ -134,7 +160,7 @@ const DeveloperPortalPage = () => {
       await revokeKeyAction(key.id);
       showToast('Key revoked', `"${key.name}" has been revoked.`, 'success');
     } catch (err) {
-      showToast('Revoke failed', err?.response?.data?.message || 'Could not revoke the key.', 'error');
+      showToast('Revoke failed', developerErrorMessage(err, 'Could not revoke the key. Please try again.'), 'error');
     }
   };
 
@@ -146,8 +172,7 @@ const DeveloperPortalPage = () => {
     } catch (err) {
       const msg =
         err?.response?.data?.errors?.subscribedEvents?.[0] ||
-        err?.response?.data?.message ||
-        'Could not create the webhook.';
+        developerErrorMessage(err, 'Could not create the webhook. Please try again.');
       showToast('Create failed', msg, 'error');
     }
   };
@@ -160,7 +185,7 @@ const DeveloperPortalPage = () => {
       await deleteWebhookAction(webhook.id);
       showToast('Webhook deleted', 'Your endpoint will stop receiving events.', 'success');
     } catch (err) {
-      showToast('Delete failed', err?.response?.data?.message || 'Could not delete the webhook.', 'error');
+      showToast('Delete failed', developerErrorMessage(err, 'Could not delete the webhook. Please try again.'), 'error');
     }
   };
 
@@ -195,7 +220,8 @@ const DeveloperPortalPage = () => {
             {loadError && activeTab !== 'documentation' && (
               <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert">
                 {loadError}{' '}
-                <button type="button" className="min-h-[44px] font-semibold underline" onClick={loadActiveTab}>Retry</button>
+                <button type="button" className="min-h-[44px] font-semibold underline" onClick={loadActiveTab}>Retry</button>{' '}
+                <button type="button" className="min-h-[44px] font-semibold underline" onClick={dismissLoadError}>Dismiss</button>
               </div>
             )}
             {activeTab === 'documentation' && (
@@ -387,7 +413,7 @@ const DeveloperPortalPage = () => {
                   <div className="border-t border-slate-100 p-4 text-center">
                     <button
                       type="button"
-                      onClick={() => loadMoreLogs().catch(() => undefined)}
+                      onClick={handleLoadMoreLogs}
                       disabled={logsLoadingMore}
                       className="min-h-[44px] px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
                     >

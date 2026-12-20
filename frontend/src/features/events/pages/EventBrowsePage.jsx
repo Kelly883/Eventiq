@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { api } from '../../../lib/api';
+import { api, showToast } from '../../../lib/api';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { getUserRoles } from '../../../lib/authRoles';
 import SearchBar from '../components/SearchBar';
@@ -15,6 +15,9 @@ import {
 } from '../utils/publicEvent';
 
 const PER_PAGE = 12;
+// Backend contract (Public EventController): filter in today|week|month|popular.
+const VALID_FILTERS = ['today', 'week', 'month', 'popular'];
+const RATE_LIMIT_COOLDOWN_MS = 30000;
 
 /**
  * Public browse. Canonical category addressing is /events?category=<slug>
@@ -48,11 +51,19 @@ const EventBrowsePage = () => {
   const [meta, setMeta] = useState({ currentPage: 1, lastPage: 1, total: 0, perPage: PER_PAGE });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [errorStatus, setErrorStatus] = useState(null);
+  const [retryDisabled, setRetryDisabled] = useState(false);
+  const [categoriesLoaded, setCategoriesLoaded] = useState(false);
   const [reloadCount, setReloadCount] = useState(0);
   const [favoriteIds, setFavoriteIds] = useState(null); // null = unknown / guest
   const [searchDraft, setSearchDraft] = useState(q);
   const searchTimer = useRef(null);
   const lastParamsRef = useRef(null);
+  // PRD 301: last view that loaded successfully, so a failed sort/filter
+  // change can keep its results on screen and revert to it.
+  const lastGoodSearchRef = useRef(null);
+  const invalidFilterNotifiedRef = useRef(null);
+  const cooldownTimerRef = useRef(null);
   const isOrganizer = getUserRoles(user).includes('organizer');
 
   // Keep the input in step when the URL changes elsewhere (clear filters,
@@ -89,18 +100,31 @@ const EventBrowsePage = () => {
   useEffect(
     () => () => {
       if (searchTimer.current) clearTimeout(searchTimer.current);
+      if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
     },
     [],
   );
+
+  // PRD 301: an invalid filter value never reaches the API; it is reset
+  // to the default (no filter) with a notification.
+  const validFilter = VALID_FILTERS.includes(filter) ? filter : '';
+  useEffect(() => {
+    if (filter && !validFilter && invalidFilterNotifiedRef.current !== filter) {
+      invalidFilterNotifiedRef.current = filter;
+      showToast('Invalid filter', 'That filter is not available, so it was reset. Please choose another filter.', 'error');
+      updateParams({ filter: null, page: null }, { replace: true });
+    }
+  }, [filter, validFilter, updateParams]);
 
   useEffect(() => {
     let isActive = true;
     setLoading(true);
     setError(false);
+    setErrorStatus(null);
 
     const params = { sort, page, per_page: PER_PAGE };
     if (category) params.category = category;
-    if (filter) params.filter = filter;
+    if (validFilter) params.filter = validFilter;
     // Custom range without dates would 422; only send it once bounded.
     if (dateRange && (dateRange !== 'custom' || startDate || endDate)) {
       params.date_range = dateRange;
@@ -123,11 +147,33 @@ const EventBrowsePage = () => {
         const rows = extractRows(eventsRes.data);
         setEvents(rows);
         setMeta(parsePaginationMeta(eventsRes.data, rows.length));
+        lastGoodSearchRef.current = searchParams.toString();
       })
-      .catch(() => {
+      .catch((err) => {
         if (!isActive) return;
+        const status = err?.response?.status ?? null;
+        // PRD 301: a failed sort/filter/page change keeps the previously
+        // loaded events, notifies, and reverts to the previous view.
+        if (lastGoodSearchRef.current !== null
+          && lastGoodSearchRef.current !== searchParams.toString()) {
+          showToast(
+            'Could not update events',
+            'Showing your previous results. Please try again in a moment.',
+            'error',
+          );
+          setSearchParams(new URLSearchParams(lastGoodSearchRef.current), { replace: true });
+          return;
+        }
         setError(true);
+        setErrorStatus(status);
         setEvents([]);
+        if (status === 429) {
+          // Cooldown: Retry stays disabled so users cannot hammer a
+          // rate-limited endpoint.
+          setRetryDisabled(true);
+          if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
+          cooldownTimerRef.current = setTimeout(() => setRetryDisabled(false), RATE_LIMIT_COOLDOWN_MS);
+        }
       })
       .finally(() => {
         if (isActive) setLoading(false);
@@ -136,7 +182,7 @@ const EventBrowsePage = () => {
     return () => {
       isActive = false;
     };
-  }, [q, category, filter, sort, page, reloadCount, dateRange, startDate, endDate, minPriceParam, maxPriceParam, location]);
+    }, [q, category, validFilter, sort, page, reloadCount, dateRange, startDate, endDate, minPriceParam, maxPriceParam, location, searchParams, setSearchParams]);
 
   // Categories are static filter data: fetch once, independently — a
   // categories failure must not blank the event list, and filter changes
@@ -146,7 +192,10 @@ const EventBrowsePage = () => {
     api.get('/categories')
       .then((res) => {
         // GET /categories returns {id, slug, name, events_count} objects.
-        if (isActive) setCategories(extractRows(res.data));
+        if (isActive) {
+          setCategories(extractRows(res.data));
+          setCategoriesLoaded(true);
+        }
       })
       .catch(() => { /* filter sidebar degrades to no category options */ });
     return () => { isActive = false; };
@@ -333,16 +382,41 @@ const EventBrowsePage = () => {
           </div>
         )}
 
-        <EventGrid
-          events={events}
-          isLoading={loading}
-          error={error ? 'We couldn’t load events right now. Please try again in a moment.' : null}
-          onRetry={() => setReloadCount((count) => count + 1)}
-          onEventClick={(e) => navigate(`/events/${e.id}`)}
-          favoriteIds={favoriteIds}
-          onFavoriteToggle={handleFavoriteToggle}
-        />
-        {!loading && !error && events.length === 0 && (
+        {categoriesLoaded && category && !activeCategory && !loading && (
+          <div role="alert" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+            <p className="font-medium">Category not found</p>
+            <p>That category does not exist or is no longer available.</p>
+            <Link to="/events" className="mt-1 inline-block font-medium text-indigo-600 underline hover:text-indigo-800">
+              Browse all events
+            </Link>
+          </div>
+        )}
+        {error && !loading ? (
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-8 text-center text-sm text-red-600">
+            <p>{errorStatus === 429
+              ? 'Too many requests, please wait a moment and try again.'
+              : 'We couldn’t load events right now. Please try again in a moment.'}</p>
+            <button
+              type="button"
+              disabled={retryDisabled}
+              onClick={() => setReloadCount((count) => count + 1)}
+              className="mt-3 rounded border border-red-300 px-3 py-1 font-medium disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Retry
+            </button>
+          </div>
+        ) : (
+          <EventGrid
+            events={events}
+            isLoading={loading && events.length === 0}
+            error={null}
+            onRetry={() => setReloadCount((count) => count + 1)}
+            onEventClick={(e) => navigate(`/events/${e.id}`)}
+            favoriteIds={favoriteIds}
+            onFavoriteToggle={handleFavoriteToggle}
+          />
+        )}
+        {!loading && !error && events.length === 0 && !(categoriesLoaded && category && !activeCategory) && (
           <p className="mt-4 text-center">
             <Link to="/events" className="font-medium text-indigo-600 hover:text-indigo-800">
               Browse all events

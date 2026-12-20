@@ -18,7 +18,8 @@ import '../../../styles/shared-pages.css';
 
 const CartPage = () => {
   const navigate = useNavigate();
-  const { cart, removeFromCart, updateQuantity } = useCartContext();
+  const { cart, removeFromCart, updateQuantity, clearCart, cartCorrupted, cartSyncError, retryCartSync } = useCartContext();
+  const [updateError, setUpdateError] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState(null);
   const [verify, setVerify] = useState(null);
@@ -84,6 +85,23 @@ const CartPage = () => {
         <div className="spa-page__header">
           <h1 className="spa-page__title">Your Cart</h1>
         </div>
+
+        {cartCorrupted && (
+          <div className="spa-alert spa-alert--warning" role="alert" style={{ marginBottom: 16 }}>
+            We had trouble loading your cart. Your saved cart could not be read — clear it to start again.
+            <button type="button" onClick={() => void clearCart?.()} className="spa-btn spa-btn--secondary" style={{ marginLeft: 12, padding: '4px 12px', fontSize: 12 }}>
+              Clear Cart
+            </button>
+          </div>
+        )}
+        {(cartSyncError || updateError) && (
+          <div className="spa-alert spa-alert--warning" role="alert" style={{ marginBottom: 16 }}>
+            We could not update your cart. Your cart is saved on this device — please retry.
+            <button type="button" onClick={() => { setUpdateError(false); void retryCartSync?.(); }} className="spa-btn spa-btn--secondary" style={{ marginLeft: 12, padding: '4px 12px', fontSize: 12 }}>
+              Retry
+            </button>
+          </div>
+        )}
 
         {cart.length === 0 ? (
           <div className="spa-card spa-card--padded spa-empty">
@@ -166,9 +184,9 @@ const CartPage = () => {
                           isLoading={String(updatingTierId) === String(cartItemTierId(item))}
                           onQuantityChange={async (q) => {
                             setUpdatingTierId(cartItemTierId(item));
-                            try { await updateQuantity(item, q); } finally { setUpdatingTierId(null); }
+                            try { await updateQuantity(item, q); } catch { setUpdateError(true); } finally { setUpdatingTierId(null); }
                           }}
-                          onRemove={() => void removeFromCart(item)}
+                          onRemove={async () => { try { await removeFromCart(item); } catch { setUpdateError(true); } }}
                         />
                       </li>
                     );

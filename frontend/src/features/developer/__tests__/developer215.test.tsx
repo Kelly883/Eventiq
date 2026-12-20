@@ -28,7 +28,7 @@ describe('step 215 developer portal', () => {
   it('load failure shows error banner with Retry, not a misleading empty state alone', async () => {
     mocked.mockRejectedValue({ response: { data: { message: 'Keys unavailable' } } });
     render(<DeveloperPortalPage />);
-    expect(await screen.findByRole('alert')).toHaveTextContent('Keys unavailable');
+    expect(await screen.findByRole('alert')).toHaveTextContent(/unable to load/i);
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
 });

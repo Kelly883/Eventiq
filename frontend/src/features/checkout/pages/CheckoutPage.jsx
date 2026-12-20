@@ -131,7 +131,7 @@ const CheckoutPage = () => {
       if (!result) {
         setVerifyError('We could not confirm prices with the server. Please retry before paying.');
       } else if (!result.valid) {
-        setVerifyError('Some items are unavailable. Review your cart before paying.');
+        setVerifyError('Your cart has changed. Some items are unavailable — review your cart before paying.');
       }
       return result;
     } catch (err) {
@@ -140,6 +140,8 @@ const CheckoutPage = () => {
         // and back to /checkout afterwards.
         setSessionExpired(true);
         setVerifyError('Your session expired. Your cart is saved — sign in to continue checkout.');
+      } else if (err?.code === 'ECONNABORTED' || /timeout/i.test(err?.message || '')) {
+        setVerifyError('Request timed out. Please retry before paying.');
       } else {
         setVerifyError('We could not confirm prices with the server. Please retry before paying.');
       }
@@ -289,7 +291,7 @@ const CheckoutPage = () => {
       const freshVerify = await runVerify();
       if (!freshVerify) return;
       if (!freshVerify.valid) {
-        setError('Some items are unavailable. Review your cart before paying.');
+        setError('Your cart has changed. Some items are unavailable — review your cart before paying.');
         return;
       }
       const freshChanges = detectPriceChanges(cart, freshVerify);
@@ -374,10 +376,16 @@ const CheckoutPage = () => {
       const charge = chargeResponseFromError(err);
       if (charge && handleChargeResult(charge)) return;
       const status = err?.response?.status;
-      if (status === 403 && (err?.response?.data?.reason === 'high_risk' ||
-          /suspicious|blocked/i.test(err?.response?.data?.message || ''))) {
+      if (status === 403) {
+        // PRD 302: a plain 403 from payment creation is the fraud/security
+        // block (reason/message may be absent); show the security copy
+        // with the support link, never the raw server message.
         setFraudBlocked(true);
         setError(null);
+      } else if (status === 400 || status === 422) {
+        setError('Invalid cart or prices have changed. Please review your cart and try again.');
+      } else if (status === 429) {
+        setError('Too many payment attempts. Please wait a moment and try again.');
       } else if (status === 401) {
         // Mid-checkout expiry: cart + idempotency key are preserved;
         // login returns to /checkout.
@@ -388,7 +396,11 @@ const CheckoutPage = () => {
         // Outcome unknown (network/5xx): the order may exist. Keep the
         // same idempotency key and offer a safe same-reference check.
         setUnknownOutcome(true);
-        setError('We lost contact while submitting payment, so we cannot tell yet whether it went through. Do not pay again with a new attempt — use the safe check below; it reuses the same reference and cannot double-charge.');
+        setError(
+          err?.code === 'ECONNABORTED' || /timeout/i.test(err?.message || '')
+            ? 'Request timed out while submitting payment, so we cannot tell yet whether it went through. Do not pay again with a new attempt — use the safe check below; it reuses the same reference and cannot double-charge.'
+            : 'Payment processing failed. We lost contact while submitting payment, so we cannot tell yet whether it went through. Do not pay again with a new attempt — use the safe check below; it reuses the same reference and cannot double-charge.',
+        );
       } else {
         setError(paymentApiError(err, 'Failed to process checkout. Please try again.'));
       }
@@ -566,6 +578,7 @@ const CheckoutPage = () => {
           {verifyError && step !== 3 && (
             <div className="spa-alert spa-alert--warning" role="alert" style={{ marginBottom: 16 }}>
               {verifyError}{' '}
+              {invalidItems.length > 0 && <><Link to="/cart">Review Cart</Link>{' '}</>}
               <button type="button" onClick={() => void runVerify()} className="spa-btn spa-btn--secondary" style={{ padding: '2px 10px', fontSize: 12 }}>
                 Retry verification
               </button>
@@ -683,6 +696,7 @@ const CheckoutPage = () => {
               {verifyError && (
                 <div className="spa-alert spa-alert--warning" role="alert" style={{ marginBottom: 12 }}>
                   {verifyError}{' '}
+                  {invalidItems.length > 0 && <><Link to="/cart">Review Cart</Link>{' '}</>}
                   <button type="button" onClick={() => void runVerify()} className="spa-btn spa-btn--secondary" style={{ padding: '2px 10px', fontSize: 12 }}>
                     Retry verification
                   </button>

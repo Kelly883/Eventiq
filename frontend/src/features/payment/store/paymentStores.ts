@@ -31,29 +31,68 @@ import { api } from '../../../lib/api';
 
 type AnyRecord = Record<string, unknown> & { id?: number | string };
 
-const messageOf = (err: unknown, fallback: string): string => {
-  const e = err as {
-    response?: { data?: { message?: string } };
-    message?: string;
+type PaymentApiError = {
+  response?: {
+    status?: number;
+    data?: { errors?: Record<string, string[]>; message?: string };
   };
-  return e?.response?.data?.message || e?.message || fallback;
+  code?: string;
+  message?: string;
+} | null;
+
+const firstValidationError = (err: unknown): string | null => {
+  const errors = (err as PaymentApiError)?.response?.data?.errors;
+  if (!errors || typeof errors !== 'object') return null;
+  return Object.values(errors).flat().filter(Boolean)[0] ?? null;
+};
+
+/**
+ * PRD 324: plain-language payment errors. Validation copy passes
+ * through; 5xx bodies and raw network errors never reach the UI. A
+ * status-less server message (legacy shape) is shown as-is.
+ */
+export const paymentErrorMessage = (err: unknown, fallback: string): string => {
+  const e = err as PaymentApiError;
+  const status = e?.response?.status;
+  const validation = firstValidationError(err);
+  if (validation && (status === 400 || status === 422)) return validation;
+  if (status === 401) return 'Session expired. Please log in again.';
+  if (status === 403) return 'Access Denied. You do not have permission to do that.';
+  if (status === 429) return 'Too many requests. Please wait a moment and try again.';
+  if (status !== undefined && status >= 500) {
+    return 'Something went wrong. Please try again, or contact support if this persists.';
+  }
+  if (!e?.response) {
+    if (e?.code === 'ECONNABORTED' || /timeout/i.test(e?.message ?? '')) {
+      return 'Connection timeout. Please check your connection and try again.';
+    }
+    return 'Could not connect. Please check your connection and try again.';
+  }
+  return e.response.data?.message || fallback;
 };
 
 /** Organizer endpoints: 403 + Laravel validation errors get specific copy. */
 export const organizerErrorMessage = (err: unknown, fallback: string): string => {
-  const e = err as {
-    response?: { status?: number; data?: { errors?: Record<string, string[]>; message?: string } };
-    message?: string;
-  };
-  if (e?.response?.status === 403) {
+  const e = err as PaymentApiError;
+  const status = e?.response?.status;
+  if (status === 403) {
     return 'Your organizer access could not be verified. If this persists, contact support.';
   }
-  const errors = e?.response?.data?.errors;
-  if (errors && typeof errors === 'object') {
-    const first = Object.values(errors).flat().filter(Boolean)[0];
-    if (first) return first;
+  const validation = firstValidationError(err);
+  if (validation) return validation;
+  // PRD 324: gateway-action 5xx is a service outage, not raw text.
+  if (status !== undefined && status >= 500) {
+    return 'Payment service temporarily unavailable. Please try again later.';
   }
-  return e?.response?.data?.message || e?.message || fallback;
+  if (status === 401) return 'Session expired. Please log in again.';
+  if (status === 429) return 'Too many requests. Please wait a moment and try again.';
+  if (!e?.response) {
+    if (e?.code === 'ECONNABORTED' || /timeout/i.test(e?.message ?? '')) {
+      return 'Connection timeout. Please check your connection and try again.';
+    }
+    return 'Could not connect. Please check your connection and try again.';
+  }
+  return e.response.data?.message || fallback;
 };
 
 /* ------------------------------------------------------------------ */
@@ -104,7 +143,7 @@ export const usePaymentMethodsStore = create<PaymentMethodsStore>()((set, get) =
     } catch (err) {
       if (seq !== fetchSeq) return;
       set({
-        error: messageOf(err, 'Something went wrong loading your payment methods.'),
+        error: paymentErrorMessage(err, 'Something went wrong loading your payment methods.'),
       });
       throw err;
     } finally {
@@ -201,9 +240,11 @@ interface OrganizerPayoutStore {
   settings: AnyRecord | null;
   settingsLoading: boolean;
   settingsError: string | null;
+  settingsErrorStatus: number | null;
   payoutMethods: AnyRecord[];
   methodsLoading: boolean;
   methodsError: string | null;
+  methodsErrorStatus: number | null;
   busyMethodId: number | string | null;
   fetchSettings: () => Promise<void>;
   fetchPayoutMethods: () => Promise<void>;
@@ -218,9 +259,11 @@ const organizerPayoutInitial = {
   settings: null as AnyRecord | null,
   settingsLoading: true,
   settingsError: null as string | null,
+  settingsErrorStatus: null as number | null,
   payoutMethods: [] as AnyRecord[],
   methodsLoading: true,
   methodsError: null as string | null,
+  methodsErrorStatus: null as number | null,
   busyMethodId: null as number | string | null,
 };
 
@@ -230,7 +273,7 @@ export const useOrganizerPayoutStore = create<OrganizerPayoutStore>()((set, get)
   // Gateway status and payout bank accounts load independently: one
   // failing must not hide the other section.
   fetchSettings: async () => {
-    set({ settingsLoading: true, settingsError: null });
+    set({ settingsLoading: true, settingsError: null, settingsErrorStatus: null });
     try {
       const response = await api.get('/organizer/payment-settings');
       set({ settings: response.data });
@@ -240,6 +283,7 @@ export const useOrganizerPayoutStore = create<OrganizerPayoutStore>()((set, get)
           err,
           'Something went wrong loading your gateway status.',
         ),
+        settingsErrorStatus: (err as PaymentApiError)?.response?.status ?? null,
       });
       throw err;
     } finally {
@@ -248,7 +292,7 @@ export const useOrganizerPayoutStore = create<OrganizerPayoutStore>()((set, get)
   },
 
   fetchPayoutMethods: async () => {
-    set({ methodsLoading: true, methodsError: null });
+    set({ methodsLoading: true, methodsError: null, methodsErrorStatus: null });
     try {
       const response = await api.get('/organizer/payout-methods');
       set({ payoutMethods: response.data?.data ?? [] });
@@ -258,6 +302,7 @@ export const useOrganizerPayoutStore = create<OrganizerPayoutStore>()((set, get)
           err,
           'Something went wrong loading your payout bank account.',
         ),
+        methodsErrorStatus: (err as PaymentApiError)?.response?.status ?? null,
       });
       throw err;
     } finally {

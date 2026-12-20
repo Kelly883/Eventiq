@@ -43,7 +43,8 @@ class AdminFraudController extends Controller
             'status' => ['nullable', 'string', 'in:' . implode(',', FraudEvent::STATUSES)],
             'risk_level' => ['nullable', 'string', 'in:low,medium,high,critical'],
             'start_date' => ['nullable', 'date_format:Y-m-d'],
-            'end_date' => ['nullable', 'date_format:Y-m-d'],
+            // Step 328: end before start is a 422, not a silently empty page.
+            'end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:start_date'],
             'gateway' => ['nullable', 'string', 'max:64'],
             // PRD 202 reason filter: fraud_type vocabulary (FraudEvent::getReadableEventType).
             'reason' => ['nullable', 'string', 'in:duplicate_ticket_attempt,velocity_check_failed,payment_pattern_suspicious,device_fingerprint_mismatch,geolocation_anomaly,card_testing,high_risk_payment_method,duplicate_checkin,invalid_qr,manual_override'],
@@ -336,6 +337,16 @@ class AdminFraudController extends Controller
         $validated['risk_level'] ??= $validated['riskLevel'] ?? null;
         $validated['start_date'] ??= $validated['startDate'] ?? null;
         $validated['end_date'] ??= $validated['endDate'] ?? null;
+
+        // Step 328: end before start is a 422, not a silently empty page.
+        // Checked after alias merge so snake/camel mixes are caught too
+        // (a rule on end_date alone would miss startDate+end_date).
+        if (! empty($validated['start_date']) && ! empty($validated['end_date'])
+            && $validated['end_date'] < $validated['start_date']) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'end_date' => ['End date must be on or after the start date.'],
+            ]);
+        }
 
         $perPage = $validated['limit'] ?? $validated['per_page'] ?? 50;
         $sortColumn = match ($validated['sort_by'] ?? $validated['sortBy'] ?? null) {

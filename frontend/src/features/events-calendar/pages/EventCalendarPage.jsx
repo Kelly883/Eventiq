@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { api } from '../../../lib/api';
 import { getUserRoles } from '../../../lib/authRoles';
+import { toast } from '../../../lib/toast';
 import CalendarGrid from '../components/calendar/CalendarGrid';
 import FilterSidebar from '../../events/components/FilterSidebar';
 import SearchBar from '../../events/components/SearchBar';
@@ -85,6 +86,10 @@ const EventCalendarPage = () => {
   const [retryCount, setRetryCount] = useState(0);
   const [categories, setCategories] = useState([]);
   const lastFetchRef = useRef(null);
+  const hasLoadedRef = useRef(false);
+  const eventsRef = useRef([]);
+  const pendingFilterRef = useRef(null);
+  const [modalError, setModalError] = useState(null);
 
   // Step 200: a selectedDate outside the visible month (pasted link
   // with mismatched ?month=, or clicking an adjacent-month day) must
@@ -187,11 +192,11 @@ const EventCalendarPage = () => {
     async function fetchEvents() {
       setIsLoading(true);
       setError(null);
+      const collected = [];
       try {
         // Real endpoint: GET /api/events/public/calendar
         // { success, data: { events: { data: [CalendarEventResource], last_page } } }
         // Page through the whole month (backend caps per_page at 200).
-        const collected = [];
         let page = 1;
         let lastPage = 1;
         do {
@@ -206,12 +211,43 @@ const EventCalendarPage = () => {
           // Stop on an empty page even if last_page disagrees (defensive).
           if (parsed.events.length === 0) break;
         } while (page <= lastPage);
-        if (!cancelled) setEvents(collected);
+        if (!cancelled) {
+          hasLoadedRef.current = true;
+          pendingFilterRef.current = null;
+          setModalError(null);
+          eventsRef.current = collected;
+          setEvents(collected);
+        }
       } catch (err) {
         if (!cancelled) {
-          console.error('Failed to fetch calendar events', err);
-          setEvents([]);
-          setError('Could not load events. Please try again.');
+          const status = err?.response?.status;
+          if (status === 401) {
+            navigate('/login');
+            return;
+          }
+          setModalError('load-failed');
+          if (collected.length > 0) {
+            // PRD 311: a later page failed; keep what already loaded.
+            hasLoadedRef.current = true;
+            eventsRef.current = collected;
+            setEvents(collected);
+            toast.error('Failed to load more events. Showing the events already loaded.');
+          } else if (pendingFilterRef.current) {
+            // PRD 311: filter change failed; keep events, revert filter.
+            const previous = pendingFilterRef.current;
+            pendingFilterRef.current = null;
+            toast.error('Failed to apply filter. Showing your previous events.');
+            updateParams(previous);
+          } else if (hasLoadedRef.current && eventsRef.current.length > 0) {
+            toast.error('Failed to load events. Showing your previous events.');
+          } else {
+            setEvents([]);
+            setError(
+              status === 403
+                ? 'Something went wrong. You do not have access to these events.'
+                : 'Something went wrong. Could not load events. Please try again.',
+            );
+          }
         }
       } finally {
         if (!cancelled) setIsLoading(false);
@@ -221,7 +257,7 @@ const EventCalendarPage = () => {
     return () => {
       cancelled = true;
     };
-  }, [visibleMonthKey, retryCount, category, locationFilter, minPrice, maxPrice, priceRangeInvalid]);
+  }, [visibleMonthKey, retryCount, category, locationFilter, minPrice, maxPrice, priceRangeInvalid, navigate, updateParams]);
 
   // Step 200: silent availability refresh every 30s; transient
   // failures keep the last good month instead of flashing empty/error.
@@ -276,17 +312,29 @@ const EventCalendarPage = () => {
 
   const hasFilters = Boolean(category || locationFilter || (!priceRangeInvalid && (minPrice != null || maxPrice != null)));
   const handleFiltersChange = useCallback(
-    (next) => updateParams({
+    (next) => {
+      if (!pendingFilterRef.current) {
+        pendingFilterRef.current = {
+          category: category || null,
+          location: locationFilter || null,
+          min_price: !priceRangeInvalid && minPrice != null ? minPrice : null,
+          max_price: !priceRangeInvalid && maxPrice != null ? maxPrice : null,
+          priceMin: null,
+          priceMax: null,
+        };
+      }
+      updateParams({
       category: next.category || null,
       location: next.location || null,
       min_price: next.minPrice != null && next.minPrice > 0 ? next.minPrice : null,
       max_price: next.maxPrice != null && next.maxPrice < 100000 ? next.maxPrice : null,
       // Drop PRD aliases so Clear filters / edits can't be undone by a
       // stale priceMin/priceMax left in a deep link.
-      priceMin: null,
-      priceMax: null,
-    }),
-    [updateParams],
+        priceMin: null,
+        priceMax: null,
+      });
+    },
+    [updateParams, category, locationFilter, minPrice, maxPrice, priceRangeInvalid],
   );
 
   const todayKey = localDateKey(new Date());
@@ -349,7 +397,10 @@ const EventCalendarPage = () => {
               onClick={() => setRetryCount((count) => count + 1)}
             >
               Retry
-            </button>
+            </button>{' '}
+            <Link to="/help" className="mt-2 inline-block text-sm font-medium underline">
+              Contact support
+            </Link>
           </div>
         ) : (
           <>
@@ -400,6 +451,8 @@ const EventCalendarPage = () => {
                 events={dayEvents}
                 onClose={() => setSelectedDate(null)}
                 onSelectEvent={handleSelectEvent}
+                error={modalError}
+                onRetry={() => setRetryCount((count) => count + 1)}
                 isToday={selectedDate === todayKey}
               />
             )}

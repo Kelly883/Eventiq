@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fraudApi, fraudErrorMessage } from '../services/fraudApi';
+import { showToast } from '../../../lib/api';
 import {
   fraudStatusLabel,
   isTerminalFraudStatus,
@@ -53,7 +54,17 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
       setAlert(fresh);
       setRefreshWarning('');
     } catch (err) {
-      if (initialAlert) {
+      const status = err?.response?.status ?? null;
+      if (status === 403) {
+        // PRD 302: no permission — close and say so, don't strand the
+        // user in a modal they cannot use.
+        showToast('Access Denied', 'Access Denied. Only admins can review fraud alerts.', 'error');
+        onClose();
+        return;
+      }
+      if (status === 404 && !initialAlert) {
+        setLoadError('Transaction not found. It may have been deleted.');
+      } else if (initialAlert) {
         setRefreshWarning(
           'Could not refresh this alert — showing the list data. A review may be rejected if it changed.',
         );
@@ -65,7 +76,7 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
     }
     // initialAlert is the row snapshot at open time; only refetch per id.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [alertId]);
+  }, [alertId, onClose]);
 
   useEffect(() => {
     loadAlert();
@@ -181,6 +192,13 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
               className="mt-3 rounded border border-red-300 bg-white px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-400"
             >
               Retry
+            </button>
+            <button
+              type="button"
+              onClick={requestClose}
+              className="ml-2 mt-3 rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              Close
             </button>
           </div>
         )}

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Link, useParams, useOutletContext } from 'react-router-dom';
-import { api, showToast } from '../../../lib/api';
+import { Link, useNavigate, useParams, useOutletContext } from 'react-router-dom';
+import { showToast, showToastWithAction } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
 import { ticketingService } from '../services/ticketingService';
 import { useUnsavedChangesBlocker } from '../hooks/useUnsavedChangesBlocker';
@@ -15,6 +15,7 @@ import { isoToLocalInput } from '../../pricing/utils';
  */
 const TicketTierManagementPage = () => {
   const { eventId, tierId } = useParams();
+  const navigate = useNavigate();
   // Present when rendered under OrganizerEventLayout; null standalone.
   const outletContext = useOutletContext();
 
@@ -69,17 +70,29 @@ const TicketTierManagementPage = () => {
         sales_start_date: isoToLocalInput(tier.sales_start_date),
         sales_end_date: isoToLocalInput(tier.sales_end_date),
       })) : [];
-      setTiers(normalized);
       setInitialTiers(JSON.parse(JSON.stringify(normalized)));
+      // PRD 307: edits preserved across a session-expiry login redirect
+      // are restored (still unsaved) when the organizer returns.
+      let restored = null;
+      try {
+        const draft = sessionStorage.getItem(`ticketing-draft-${eventId}`);
+        if (draft) {
+          restored = JSON.parse(draft);
+          sessionStorage.removeItem(`ticketing-draft-${eventId}`);
+        }
+      } catch { restored = null; }
+      setTiers(Array.isArray(restored) && restored.length ? restored : normalized);
     } catch (err) {
       const status = err?.response?.status;
-      if (status === 404) setError('Event not found');
-      else if (status === 403) setError('You do not have access to this event');
-      else setError(err?.response?.data?.message || 'Failed to load ticket tiers');
+      if (status === 401) navigate('/login');
+      else if (status === 404) setError('Event not found');
+      else if (status === 403) setError("Access Denied. You don't have permission to edit this event.");
+      else if (status === 429) setError('Too many requests, please wait a moment and try again.');
+      else setError('Something went wrong. Failed to load ticket tiers. Please try again later.');
     } finally {
       setLoading(false);
     }
-  }, [eventId]);
+  }, [eventId, navigate]);
 
   useEffect(() => {
     fetchData();
@@ -177,18 +190,48 @@ const TicketTierManagementPage = () => {
       outletContext?.refreshEvent?.();
       return true;
     } catch (err) {
-      if (err?.response?.status === 422) {
+      const status = err?.response?.status ?? null;
+      if (status === 422) {
         const { fieldErrors: mapped, message } = mapTicketingErrors(err);
         if (Object.keys(mapped).length) setFieldErrors(mapped);
         showToast('Validation error', message || 'Please fix the highlighted fields.', 'error');
+      } else if (!err?.response) {
+        // PRD 307: network failure — connection copy with a Retry action;
+        // the form stays editable with its data.
+        showToastWithAction(
+          'Failed to save tiers',
+          'Check your connection and try again.',
+          'error',
+          'Retry',
+          () => handleSaveRef.current?.(),
+        );
+      } else if (status === 401) {
+        // Session expired mid-save: preserve edits for after re-login.
+        try { sessionStorage.setItem(`ticketing-draft-${eventId}`, JSON.stringify(tiers)); } catch { /* ignore */ }
+        showToast('Session expired', 'Please log in again. Your tier edits are preserved.', 'warning');
+        navigate('/login');
+      } else if (status === 404) {
+        showToast('Event no longer exists', 'This event was deleted. Returning to your events.', 'error');
+        navigate('/organizer/events');
+      } else if (status === 409) {
+        showToast('Tiers changed', 'A tier was changed or deleted on the server. The latest tiers have been reloaded.', 'warning');
+        await fetchData();
+      } else if (status === 400) {
+        showToast('Save failed', 'Invalid tier data. Please review the tiers and try again.', 'error');
+      } else if (status === 403) {
+        showToast('Save failed', "You don't have permission to edit this event.", 'error');
+      } else if (status === 429) {
+        showToast('Save failed', 'Too many requests, please wait a moment and try again.', 'error');
       } else {
-        showToast('Save failed', err?.response?.data?.message || err.message || 'Failed to save tiers', 'error');
+        showToast('Save failed', 'Server error. Please try again later.', 'error');
       }
       return false;
     } finally {
       setSaving(false);
     }
-  }, [tiers, eventId, fetchData, deletedSoldTier, outletContext]);
+  }, [tiers, eventId, fetchData, deletedSoldTier, outletContext, navigate]);
+  const handleSaveRef = useRef(null);
+  handleSaveRef.current = handleSave;
 
   if (loading) {
     return (
@@ -300,8 +343,8 @@ const TicketTierManagementPage = () => {
           </div>
         )}
 
-        {/* Tiers list */}
-        <div className="bg-white rounded-xl border border-[#E3E4E6] shadow-sm p-6 md:p-8">
+        {/* Tiers list — PRD 307: whole form disabled while saving */}
+        <fieldset disabled={saving} className="bg-white rounded-xl border border-[#E3E4E6] shadow-sm p-6 md:p-8 m-0 min-w-0">
           {tiers.length === 0 ? (
             <div className="text-center py-10">
               <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#F7F8FA] border border-[#E3E4E6]">🎟️</div>
@@ -317,6 +360,8 @@ const TicketTierManagementPage = () => {
                   <div
                     key={tier.id || `new-${idx}`}
                     id={`tier-${tier.id || idx}`}
+                    data-tier-index={idx}
+                    data-has-errors={Object.keys(fieldErrors).some((k) => k.endsWith(`-${idx}`)) ? 'true' : 'false'}
                     className={`rounded-lg border p-4 ${isFocused ? 'border-[#FF6B6B] bg-[#FF6B6B]/5 shadow-sm' : 'border-[#E3E4E6] bg-[#F7F8FA]'} ${isFocused ? 'ring-1 ring-[#FF6B6B]/20' : ''}`}
                   >
                     <div className="flex items-center justify-between mb-3">
@@ -483,7 +528,7 @@ const TicketTierManagementPage = () => {
               </span>
             )}
           </div>
-        </div>
+        </fieldset>
 
 
         {blocker?.state === 'blocked' && (

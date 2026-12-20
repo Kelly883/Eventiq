@@ -1,4 +1,5 @@
 import { api } from '../../../lib/api';
+import { friendlyErrorMessage } from '../../../lib/friendlyError';
 
 /**
  * Organizer profile API (custom bearer token, handled by lib/api).
@@ -63,11 +64,15 @@ export const organizerService = {
   },
 };
 
-/** Human-readable message from an axios/Laravel error response. */
+/** Human-readable message from an axios/Laravel error response.
+ * PRD 306: raw server 5xx text never leaks; 403/429 map to friendly
+ * copy; validation (422) field messages show as-is. */
 export function organizerApiError(err, fallback) {
-  const data = err?.response?.data;
-  const firstFieldError = data?.errors ? Object.values(data.errors).flat()[0] : null;
-  return firstFieldError || data?.message || fallback;
+  return friendlyErrorMessage(err, fallback, {
+    403: 'Access Denied. You do not have permission to do that.',
+    429: 'Too many requests. Please wait a moment and try again.',
+    500: 'Something went wrong. Please try again later.',
+  });
 }
 
 export default organizerService;

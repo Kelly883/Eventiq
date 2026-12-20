@@ -99,8 +99,20 @@ export const roleService = {
    * applying immediately (202).
    */
   assignRole: async ({ userIds, roleId, reason }: { userIds: string[]; roleId: string | number; reason?: string }) => {
+    // Step 325: never send an empty assignment — the backend rejects
+    // userIds min:1 / missing roleId, so fail fast with friendly copy
+    // instead of a raw 400 (or a silent no-op in bulk UI state).
+    const ids = (Array.isArray(userIds) ? userIds : []).filter(
+      (id) => id !== '' && id != null,
+    );
+    if (ids.length === 0) {
+      throw new Error('Select at least one user to assign a role to.');
+    }
+    if (roleId === '' || roleId == null || Number(roleId) === 0) {
+      throw new Error('Select a role to assign.');
+    }
     const res = await api.post('/admin/roles/assign', {
-      userIds,
+      userIds: ids,
       roleId,
       reason: reason || undefined,
     });

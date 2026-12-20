@@ -202,7 +202,7 @@ describe('UserTicketsDashboardPage pagination/search/filter', () => {
       data: { data: [], meta: { current_page: 1, last_page: 1, total: 0 } },
     });
     wrap(<UserTicketsDashboardPage />);
-    expect(await screen.findByText('No tickets yet')).toBeInTheDocument();
+    expect(await screen.findByText('You have no tickets yet')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Past' }));
     expect(await screen.findByText('No matching tickets')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Clear search/i })).toBeInTheDocument();

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { showToast } from '../../../lib/api';
+import { showToast, showToastWithAction } from '../../../lib/api';
 import { usePaymentMethodsStore } from '../store/paymentStores';
 import PaymentPageHeader from '../components/PaymentPageHeader';
 import PaymentMethodCard from '../components/PaymentMethodCard';
@@ -52,8 +52,16 @@ export default function PaymentMethodsPage() {
     try {
       await setDefaultMethod(id);
       showToast('Default updated', 'This payment method is now your default.', 'success');
-    } catch (err) {
-      showToast('Failed to update default', err?.response?.data?.message || err?.message || 'Please try again.', 'error');
+    } catch {
+      // PRD 324: UI stays unchanged; offer Retry in the toast.
+      if (showToastWithAction) {
+        showToastWithAction(
+          'Could not set as default. Please try again.', '', 'error', 'Retry',
+          () => { void handleSetDefault(id); },
+        );
+      } else {
+        showToast('Could not set as default. Please try again.', '', 'error');
+      }
     }
   };
 
@@ -64,8 +72,15 @@ export default function PaymentMethodsPage() {
     try {
       await removeMethod(id);
       showToast('Payment method removed', 'It has been removed from your account.', 'success');
-    } catch (err) {
-      showToast('Failed to remove', err?.response?.data?.message || err?.message || 'Please try again.', 'error');
+    } catch {
+      if (showToastWithAction) {
+        showToastWithAction(
+          'Could not remove this payment method. Please try again.', '', 'error', 'Retry',
+          () => { void handleRemove(id); },
+        );
+      } else {
+        showToast('Could not remove this payment method. Please try again.', '', 'error');
+      }
     }
   };
 
@@ -111,7 +126,7 @@ export default function PaymentMethodsPage() {
             onClick={fetchMethods}
             className="mt-3 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 transition-colors"
           >
-            Try again
+            Retry
           </button>
         </div>
       ) : methods.length === 0 ? (

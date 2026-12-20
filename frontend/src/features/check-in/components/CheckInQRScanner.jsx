@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useOfflineSyncStore } from '../../offline/services/offlineSyncStore';
 import { isValidScanPayload, normalizeManualCode } from '../utils/scanCode';
 import CameraScanner from './CameraScanner';
@@ -11,15 +11,23 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
   const [scanning, setScanning] = useState(false);
   const [duplicate, setDuplicate] = useState(null);
   const messageTimerRef = useRef(null);
+  const cameraRef = useRef(null);
+  const [cooldown, setCooldown] = useState(0);
+  const cooldownActive = cooldown > 0;
+  useEffect(() => {
+    if (!cooldownActive) return undefined;
+    const timer = setInterval(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearInterval(timer);
+  }, [cooldownActive]);
   const inFlightRef = useRef(false);
   const lastScanRef = useRef({ code: null, at: 0 });
   const enqueueScan = useOfflineSyncStore((state) => state.enqueueScan);
   const isOnline = useOfflineSyncStore((state) => state.isOnline);
 
 
-  const flashMessage = (type, text) => {
+  const flashMessage = (type, text, kind = null) => {
     if (messageTimerRef.current) clearTimeout(messageTimerRef.current);
-    setScanMessage({ type, text });
+    setScanMessage({ type, text, kind });
     // Verdicts stay up longer than confirmations staff can glance at.
     messageTimerRef.current = setTimeout(() => setScanMessage(null), type === 'success' ? 4000 : 8000);
   };
@@ -39,7 +47,8 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
     if (inFlightRef.current) return false;
     if (lastScanRef.current.code === code && now - lastScanRef.current.at < 1500) return false;
     if (!isValidScanPayload(code)) {
-      flashMessage('error', `Rejected: “${code}” is not a valid ticket code or QR payload.`);
+      flashMessage('error', 'Invalid QR code. Try manual entry instead.', 'invalid');
+      cameraRef.current?.start?.();
       return false;
     }
 
@@ -57,9 +66,19 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
         // text-only in this app).
         showToast('Check-in confirmed', `${who} checked in at ${when}.`, 'success');
       } else if (result.status === 'queued') {
-        flashMessage('warning', `${code}: ${result.message}`);
+        flashMessage('warning', `${code}: ${result.message}`, 'queued');
       } else {
-        flashMessage('error', `Not admitted: ${code} — ${result.message}`);
+        const kind = result.kind
+          || (result.status === 'already-checked-in' || result.status === 'duplicate'
+            ? 'already-checked-in' : null);
+        if (kind === 'rate-limited') {
+          setCooldown(result.retryAfterSeconds || 10);
+        }
+        flashMessage(
+          kind === 'already-checked-in' || kind === 'expired' ? 'warning' : 'error',
+          `Not admitted: ${code} — ${result.message}`,
+          kind,
+        );
       }
       if (result.status === 'duplicate' || result.status === 'already-checked-in') {
         setDuplicate({ riskLevel: 'high', ticketCode: code, message: result.message });
@@ -87,7 +106,7 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
         <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 text-center">
           Live Camera Scanner
         </label>
-        <CameraScanner onScan={handleScan} />
+        <CameraScanner ref={cameraRef} onScan={handleScan} />
       </div>
 
       {/* Manual entry — same intake path as the camera */}
@@ -110,10 +129,10 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
             />
             <button
               type="submit"
-              disabled={disabled || scanning || !inputCode.trim()}
+              disabled={disabled || scanning || cooldown > 0 || !inputCode.trim()}
               className="min-h-[48px] bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-base px-5 rounded-lg shadow-sm transition-all flex items-center disabled:opacity-50"
             >
-              {scanning ? (isOnline ? 'Verifying…' : 'Queueing…') : 'Scan'}
+              {cooldown > 0 ? `Wait ${cooldown}s` : scanning ? (isOnline ? 'Verifying…' : 'Queueing…') : 'Scan'}
             </button>
           </form>
 
@@ -132,7 +151,22 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
               }`}
             >
               <span className="animate-ping h-1.5 w-1.5 bg-current rounded-full" />
+              {scanMessage.kind && (
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                  scanMessage.kind === 'expired'
+                    ? 'bg-gray-200 text-gray-700'
+                    : scanMessage.kind === 'already-checked-in' || scanMessage.kind === 'queued' || scanMessage.kind === 'rate-limited'
+                      ? 'bg-amber-200 text-amber-900'
+                      : scanMessage.kind === 'admitted'
+                        ? 'bg-emerald-200 text-emerald-900'
+                        : 'bg-rose-200 text-rose-900'
+                }`}>
+                  {scanMessage.kind === 'already-checked-in' ? 'Already checked in'
+                    : scanMessage.kind.replace(/-/g, ' ')}
+                </span>
+              )}
               {scanMessage.text}
+              {cooldown > 0 && <span>Wait {cooldown}s</span>}
               {scanMessage.type === 'success' && eventId && (
                 <a href={`/organizer/events/${eventId}/analytics`} className="ml-2 font-bold underline">
                   View Analytics

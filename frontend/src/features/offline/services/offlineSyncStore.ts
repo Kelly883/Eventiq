@@ -10,6 +10,7 @@ import {
   syncOfflineTickets,
 } from './offlineSyncClient';
 import { getDeviceToken } from './deviceToken';
+import { checkInVerdict } from '../../check-in/utils/checkInErrors';
 
 export interface QueuedCheckIn {
   id: string; // client-side generated UUID or timestamp
@@ -29,6 +30,9 @@ export interface EnqueueScanResult {
    */
   status: 'admitted' | 'failed' | 'queued' | 'duplicate' | 'already-checked-in';
   message: string;
+  /** PRD 315 verdict kind for colour-coding / rate-limit cooldown. */
+  kind?: string;
+  retryAfterSeconds?: number;
   /** PRD 261: attendee name from the synced ticket cache, when known. */
   attendeeName?: string | null;
   /** PRD 261: scan timestamp (ISO) for the confirmation toast. */
@@ -173,7 +177,8 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
           if (cached?.fraudHeld) {
             return {
               status: 'failed' as const,
-              message: 'Ticket blocked due to fraud investigation — not admitted.',
+              kind: 'fraud',
+              message: 'This ticket is blocked. Please contact support.',
             };
           }
           if (cached?.checkedInAt) {
@@ -212,7 +217,7 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
         if (!get().isOnline) {
           return {
             status: 'queued' as const,
-            message: 'Queued offline — not admitted yet. It will sync when connection returns.',
+            message: 'Cached - will sync when online — not admitted yet.',
           };
         }
 
@@ -227,9 +232,14 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
             return { status: 'admitted' as const, message: 'Admitted — check-in confirmed by server.', attendeeName, scannedAt: adjustedScannedAt };
           }
           if (outcome?.status === 'failed') {
+            const verdict = checkInVerdict({ response: { data: { message: outcome.error } } });
             return {
               status: 'failed' as const,
-              message: outcome.error || 'Check-in rejected by server — not admitted.',
+              kind: verdict.kind,
+              retryAfterSeconds: verdict.retryAfterSeconds,
+              message: verdict.kind === 'failed'
+                ? 'Check-in rejected by server — not admitted.'
+                : verdict.message,
             };
           }
           // Another sync may have settled it, or it is still queued
@@ -239,15 +249,20 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
             return { status: 'admitted' as const, message: 'Admitted — check-in confirmed by server.', attendeeName, scannedAt: adjustedScannedAt };
           }
           if (settled?.status === 'failed') {
+            const verdict = checkInVerdict({ response: { data: { message: settled.error } } });
             return {
               status: 'failed' as const,
-              message: settled.error || 'Check-in rejected by server — not admitted.',
+              kind: verdict.kind,
+              retryAfterSeconds: verdict.retryAfterSeconds,
+              message: verdict.kind === 'failed'
+                ? 'Check-in rejected by server — not admitted.'
+                : verdict.message,
             };
           }
           if (!get().isOnline || Date.now() >= deadline) {
             return {
               status: 'queued' as const,
-              message: 'Queued — no server verdict yet, not admitted. Verify before admitting.',
+              message: 'Cached - will sync when online — not admitted yet. Verify before admitting.',
             };
           }
           await new Promise((resolve) => setTimeout(resolve, 250));

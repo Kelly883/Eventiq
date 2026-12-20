@@ -32,6 +32,9 @@ const OfflineTicketsPage = () => {
   }, [tickets, events]);
   const tierById = useMemo(() => new Map(tiers.map((t) => [String(t.id), t])), [tiers]);
   const synced = relativeTime(lastSyncedAt);
+  // PRD 322: cached data older than 7 days is called out as outdated.
+  const isOutdated = Boolean(lastSyncedAt)
+    && Date.now() - new Date(lastSyncedAt).getTime() > 7 * 86400000;
   return (
     <div className="mx-auto w-full max-w-4xl space-y-4 p-4 sm:p-6">
       <header>
@@ -41,15 +44,26 @@ const OfflineTicketsPage = () => {
           This is cached data{synced ? `, last synced ${synced}` : ''}, and may be out of date.
           {isStale && lastSyncedAt ? ' It is over 24 hours old — sync again while online to refresh it.' : ''}
         </p>
-        {online && (
+        {online && !isOutdated && (
           <Link to="/settings/offline-sync?sync=1" className="mt-2 inline-flex min-h-[44px] items-center rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700">
             Refresh
           </Link>
         )}
       </header>
+      {isOutdated && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4" role="alert">
+          <p className="text-sm font-medium text-amber-900">
+            This data is outdated. Sync for the latest tickets.
+          </p>
+          <Link to="/settings/offline-sync?sync=1" className="inline-flex min-h-[44px] items-center rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700">
+            Sync Now
+          </Link>
+        </div>
+      )}
       {groups.length === 0 ? (
         <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
-          No tickets are cached on this device yet. While online, turn on offline
+          No offline tickets available. Please sync first. No tickets are cached
+          on this device yet. While online, turn on offline
           sync in <Link className="underline" to="/settings/offline-sync">offline sync settings</Link> and sync.
         </p>
       ) : groups.map(({ event, tickets: groupTickets }) => (

@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import toast from 'react-hot-toast';
+import { showToast, showToastWithAction } from '../../../lib/api';
 import { formatDistanceToNow } from 'date-fns';
 import { List } from 'react-window';
 import { useSalesActivity, useSalesActivitySSE, SalesActivityItem } from '../hooks/useDashboardMetrics';
@@ -38,7 +39,7 @@ const EmptyState = ({ hasFilters, onClearFilters }: { hasFilters: boolean; onCle
       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
     </svg>
     <span className="block text-base font-semibold text-slate-700 mb-1">
-      {hasFilters ? 'No matching activity' : 'No sales activity yet'}
+      {hasFilters ? 'No matching activity' : 'No sales yet'}
     </span>
     <p className="text-sm">
       {hasFilters
@@ -221,6 +222,14 @@ export const SalesActivityFeed = ({
   }, [navigate]);
 
   const { data, isLoading, isFetching, error, refetch, dataUpdatedAt } = useSalesActivity(filters, autoRefreshEnabled);
+  const toastedErrorRef = useRef<unknown>(null);
+  // PRD 310: previous activities stay on screen; notify once per failure.
+  // Auto-refresh failures are silent background noise.
+  useEffect(() => {
+    if (!error || autoRefreshEnabled || toastedErrorRef.current === error) return;
+    toastedErrorRef.current = error;
+    showToast?.('Failed to load activity feed', 'Showing the last loaded activity.', 'error');
+  }, [error, autoRefreshEnabled]);
   const [sseError, setSSEError] = useState<{message?: string; consecutiveFailures?: number; totalFailures?: number} | null>(null);
   const activities = useMemo(() => data ?? [], [data]);
 
@@ -333,7 +342,7 @@ export const SalesActivityFeed = ({
     return str;
   };
 
-  const exportToCSV = useCallback(async () => {
+  const exportToCSV = async () => {
     if (sortedActivities.length === 0) return;
     setIsExporting(true);
     try {
@@ -368,11 +377,17 @@ export const SalesActivityFeed = ({
       }, 1000);
       toast.success('Activity exported successfully');
     } catch {
-      toast.error('Could not export activity');
+      showToastWithAction?.(
+        'Failed to export activity',
+        'Your activity could not be exported. Please try again.',
+        'error',
+        'Retry',
+        () => { void exportToCSV(); },
+      );
     } finally {
       setIsExporting(false);
     }
-  }, [sortedActivities]);
+  };
 
   const hasActiveFilters = Boolean(filters.event || filters.tier || filters.dateFrom || filters.dateTo);
 
@@ -380,7 +395,7 @@ export const SalesActivityFeed = ({
     if (isLoading) {
       return Array.from({ length: 5 }).map((_, i) => <SkeletonRow key={`skeleton-${i}`} reducedMotion={reducedMotion} />);
     }
-    if (error) {
+    if (error && sortedActivities.length === 0) {
       return <ErrorState onRetry={() => refetch()} />;
     }
     if (sortedActivities.length === 0) {

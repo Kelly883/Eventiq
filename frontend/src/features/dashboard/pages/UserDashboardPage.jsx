@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { getUserRoles } from '../../../lib/authRoles';
 import { api } from '../../../lib/api';
+import { toast } from '../../../lib/toast';
+import { pageErrorMessage } from '../../../lib/pageError';
 import DashboardHeader from '../components/dashboard/DashboardHeader';
 import QuickActions from '../components/dashboard/QuickActions';
 import UpcomingEvents from '../components/dashboard/UpcomingEvents';
@@ -83,6 +85,8 @@ const UserDashboardPage = () => {
   const [showGettingStarted, setShowGettingStarted] = useState(true);
   const isOrganizer = getUserRoles(user).includes('organizer');
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const handled401Ref = useRef(null);
   const [prefsError, setPrefsError] = useState('');
 
   // PRD 204: dashboard preferences drive recommendations/activity
@@ -138,6 +142,25 @@ const UserDashboardPage = () => {
   });
 
   const overview = overviewQuery.data;
+  const overviewErrorStatus = overviewQuery.error?.response?.status;
+
+  // PRD 314: expired session toasts, then returns to login after a delay.
+  useEffect(() => {
+    if (!overviewQuery.isError || overviewErrorStatus !== 401) return;
+    if (handled401Ref.current === overviewQuery.error) return;
+    handled401Ref.current = overviewQuery.error;
+    toast.error('Session expired. Please log in again.');
+    const timer = setTimeout(() => navigate('/login'), 1500);
+    return () => clearTimeout(timer);
+  }, [overviewQuery.isError, overviewQuery.error, overviewErrorStatus, navigate]);
+
+  // PRD 314: refresh failure keeps metrics on screen and notifies.
+  const handleRefresh = async () => {
+    const result = await overviewQuery.refetch();
+    if (result.isError && result.error?.response?.status !== 401) {
+      toast.error(pageErrorMessage(result.error, 'Failed to refresh your dashboard. Showing your last loaded data.'));
+    }
+  };
   const hasTickets = (overview?.totalTickets ?? 0) > 0;
 
   const quickActions = [
@@ -219,16 +242,20 @@ const UserDashboardPage = () => {
         </div>
       )}
 
-      {overviewQuery.isError ? (
+      {overviewQuery.isError && !overview ? (
         <section className="dashboard-section" aria-label="Dashboard">
           <div className="empty-state" role="alert">
             <Icon name="ticket" size={48} className="empty-state-icon" />
             <h2 className="empty-state-title">
-              {t('dashboard.loadErrorTitle', { defaultValue: "Couldn't load your dashboard" })}
+              {overviewErrorStatus === 403
+                ? 'Access Denied'
+                : t('dashboard.loadErrorTitle', { defaultValue: "Couldn't load your dashboard" })}
             </h2>
             <p className="empty-state-text">
-              {overviewQuery.error?.response?.data?.message ||
-                'Something went wrong loading your tickets and upcoming events. Your tickets are safe — try again.'}
+              {overviewErrorStatus === 403 ? "You don't have permission to view this dashboard." : pageErrorMessage(overviewQuery.error, 'Something went wrong loading your tickets and upcoming events. Your tickets are safe — try again.')}
+            </p>
+            <p>
+              <Link to="/events" className="btn-ghost">Back to events</Link>
             </p>
             <button
               type="button"
@@ -277,7 +304,7 @@ const UserDashboardPage = () => {
           )}
 
           <div className="dashboard-controls" style={{ display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap' }}>
-            <button type="button" className="btn-ghost" onClick={() => overviewQuery.refetch()} disabled={overviewQuery.isFetching}>
+            <button type="button" className="btn-ghost" onClick={handleRefresh} disabled={overviewQuery.isFetching}>
               {overviewQuery.isFetching && !overviewQuery.isLoading ? 'Refreshing…' : 'Refresh'}
             </button>
             <label style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>

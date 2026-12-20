@@ -3,6 +3,38 @@ import type { OfflineEvent, OfflineSyncState, OfflineTicket, OfflineTier } from 
 import { syncOfflineTickets } from '../services/offlineSyncClient';
 import { offlineTicketStore } from '../services/offlineTicketStore';
 import { getDeviceSecret } from '../services/deviceToken';
+import { friendlyErrorMessage } from '../../../lib/friendlyError';
+
+/**
+ * PRD 322: plain-language offline-sync errors. Server bodies and raw
+ * network errors never reach the UI; quota/disabled get their own
+ * actionable copy.
+ */
+export function offlineSyncErrorMessage(err: unknown): string {
+  const e = err as {
+    name?: string; code?: string; message?: string;
+    response?: { status?: number; data?: { reason?: string } };
+  } | null;
+  if (e?.name === 'QuotaExceededError') {
+    return 'Not enough storage to cache tickets. Please clear some data. This device is out of storage. Clear cached tickets below, free up space, then sync again.';
+  }
+  if (e?.response?.data?.reason === 'offline_disabled') {
+    return 'Offline sync is disabled for this device.';
+  }
+  if (!e?.response) {
+    if (e?.code === 'ECONNABORTED' || /timeout/i.test(e?.message ?? '')) {
+      return 'Connection timeout. Check your connection and try again.';
+    }
+    return 'Check your connection and try again.';
+  }
+  return friendlyErrorMessage(err as never, 'Sync failed. Please try again.', {
+    401: 'Your session expired. Please log in again to sync.',
+    429: 'You are syncing too frequently. Please wait a few minutes and try again.',
+    500: 'Something went wrong. Please try again later.',
+    502: 'Something went wrong. Please try again later.',
+    503: 'Something went wrong. Please try again later.',
+  });
+}
 
 const initialState: OfflineSyncState = {
   tickets: [],
@@ -108,17 +140,10 @@ export function useOfflineSync() {
       });
       return true;
     } catch (error) {
-      const reason = (error as { response?: { data?: { reason?: string; message?: string } } })
-        ?.response?.data;
       setState((prev) => ({
         ...prev,
         isSyncing: false,
-        syncError:
-          reason?.reason === 'offline_disabled'
-            ? 'Offline sync is disabled for this device.'
-            : ((error as { name?: string })?.name === 'QuotaExceededError'
-              ? 'This device is out of storage for offline tickets. Clear cached tickets below, free up space, then sync again.'
-              : (reason?.message ?? (error instanceof Error ? error.message : 'Sync failed'))),
+        syncError: offlineSyncErrorMessage(error),
       }));
       return false;
     } finally {
@@ -162,5 +187,9 @@ export function useOfflineSync() {
     setState({ ...initialState });
   }, []);
 
-  return { ...state, sync, loadCached, clearCached };
+  const clearSyncError = useCallback(() => {
+    setState((prev) => ({ ...prev, syncError: null }));
+  }, []);
+
+  return { ...state, sync, loadCached, clearCached, clearSyncError };
 }

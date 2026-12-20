@@ -53,9 +53,11 @@ export default function OrganizerPaymentSettingsPage() {
   const settings = useOrganizerPayoutStore((state) => state.settings);
   const settingsLoading = useOrganizerPayoutStore((state) => state.settingsLoading);
   const settingsError = useOrganizerPayoutStore((state) => state.settingsError);
+  const settingsErrorStatus = useOrganizerPayoutStore((state) => state.settingsErrorStatus);
   const payoutMethods = useOrganizerPayoutStore((state) => state.payoutMethods);
   const methodsLoading = useOrganizerPayoutStore((state) => state.methodsLoading);
   const methodsError = useOrganizerPayoutStore((state) => state.methodsError);
+  const methodsErrorStatus = useOrganizerPayoutStore((state) => state.methodsErrorStatus);
   const busyMethodId = useOrganizerPayoutStore((state) => state.busyMethodId);
   const fetchSettings = useOrganizerPayoutStore((state) => state.fetchSettings);
   const fetchPayoutMethods = useOrganizerPayoutStore((state) => state.fetchPayoutMethods);
@@ -155,16 +157,27 @@ export default function OrganizerPaymentSettingsPage() {
     }
   };
 
-  const sectionError = (message, retry) => (
+  const sectionError = (message, retry, status = null) => (
     <div className="rounded-xl border border-rose-200 bg-rose-50 p-5" role="alert">
-      <p className="text-sm font-medium text-rose-900">{message}</p>
-      <button
-        type="button"
-        onClick={retry}
-        className="mt-3 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 transition-colors"
-      >
-        Try again
-      </button>
+      <p className="text-sm font-medium text-rose-900">
+        {status === 403
+          ? 'Access Denied - Only organizers can configure payments.'
+          : message}
+      </p>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={retry}
+          className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 transition-colors"
+        >
+          Retry
+        </button>
+        {status === 403 && (
+          <a href="/organizer/settings" className="text-xs font-semibold text-rose-900 underline">
+            Go back
+          </a>
+        )}
+      </div>
     </div>
   );
 
@@ -189,7 +202,7 @@ export default function OrganizerPaymentSettingsPage() {
               Loading your gateway status…
             </div>
           ) : settingsError ? (
-            sectionError(settingsError, loadSettings)
+            sectionError(settingsError, loadSettings, settingsErrorStatus)
           ) : (
             <div className="grid gap-4 sm:grid-cols-2">
               {Object.entries(GATEWAY_DEFS).map(([gateway, def]) => {
@@ -229,7 +242,7 @@ export default function OrganizerPaymentSettingsPage() {
               Loading your payout bank account…
             </div>
           ) : methodsError ? (
-            sectionError(methodsError, loadMethods)
+            sectionError(methodsError, loadMethods, methodsErrorStatus)
           ) : (
             <>
               {payoutMethods.length > 0 ? (

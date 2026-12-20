@@ -1,8 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { ticketKeys } from '../../../lib/queryKeys';
 import { api } from '../../../lib/api';
+import { toast } from '../../../lib/toast';
+import { pageErrorMessage } from '../../../lib/pageError';
 import { normalizeTicket } from '../../checkout/utils/checkoutFlow';
 import TicketCard from '../../checkout/components/TicketCard';
 import EventSection from '../components/EventSection';
@@ -34,6 +36,8 @@ const UserTicketsDashboardPage = () => {
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [dateRange, setDateRange] = useState('all');
+  const pendingFilterRef = useRef(null);
+  const handled401Ref = useRef(null);
 
   // PRD 204: initial filter/date-range come from dashboard preferences
   // (once; user changes after that win). Prefs failure keeps defaults.
@@ -83,6 +87,7 @@ const UserTicketsDashboardPage = () => {
       const last = meta.last_page ?? lastPageData?.last_page ?? current;
       return current < last ? current + 1 : undefined;
     },
+    placeholderData: (previousData) => previousData, // PRD 314: keep tickets while filtering
     staleTime: 60 * 1000, // PRD 231: tickets list 1 minute
     gcTime: 10 * 60 * 1000,
   });
@@ -103,6 +108,50 @@ const UserTicketsDashboardPage = () => {
     }
     return [...map.values()];
   }, [tickets]);
+  // PRD 314: expired session -> toast + login.
+  useEffect(() => {
+    if (!isError || error?.response?.status !== 401 || handled401Ref.current === error) return;
+    handled401Ref.current = error;
+    toast.error('Please sign in to view your tickets.');
+    navigate('/login');
+  }, [isError, error, navigate]);
+
+  // PRD 314: a failed filter change reverts and keeps previous tickets.
+  useEffect(() => {
+    if (!isError || !pendingFilterRef.current) return;
+    const previous = pendingFilterRef.current;
+    pendingFilterRef.current = null;
+    if (error?.response?.status === 401) return;
+    toast.error(pageErrorMessage(error, 'Failed to apply filter. Showing your previous tickets.'));
+    setFilter(previous.filter);
+    setDateRange(previous.dateRange);
+  }, [isError, error]);
+
+  const applyFilter = (value) => {
+    if (!pendingFilterRef.current) pendingFilterRef.current = { filter, dateRange };
+    setFilter(value);
+  };
+  const applyDateRange = (value) => {
+    if (!pendingFilterRef.current) pendingFilterRef.current = { filter, dateRange };
+    setDateRange(value);
+  };
+  const handleLoadMore = async () => {
+    try {
+      const result = await fetchNextPage();
+      if (result?.isError) throw result.error;
+    } catch (err) {
+      if (err?.response?.status !== 401) {
+        toast.error(pageErrorMessage(err, 'Failed to load more tickets. Your loaded tickets are still shown.'));
+      }
+    }
+  };
+  const handleRefresh = async () => {
+    const result = await refetch();
+    if (result.isError && result.error?.response?.status !== 401) {
+      toast.error(pageErrorMessage(result.error, 'Failed to refresh tickets. Showing your last loaded tickets.'));
+    }
+  };
+
   const resendTicket = async (ticket) => {
     const ref = ticket.code ?? ticket.id;
     const response = await api.post(`/tickets/${encodeURIComponent(ref)}/resend-delivery`, {});
@@ -125,7 +174,7 @@ const UserTicketsDashboardPage = () => {
         <Link to="/my-tickets/status" className="text-sm text-indigo-600 hover:text-indigo-800 font-medium whitespace-nowrap">
           🔍 Look up by code
         </Link>
-        <button type="button" onClick={() => refetch()} disabled={isFetching}
+        <button type="button" onClick={handleRefresh} disabled={isFetching}
           className="text-sm text-indigo-600 hover:text-indigo-800 font-medium whitespace-nowrap disabled:opacity-50">
           {isFetching && !isFetchingNextPage ? 'Refreshing…' : 'Refresh'}
         </button>
@@ -135,7 +184,7 @@ const UserTicketsDashboardPage = () => {
         <select
           id="my-tickets-date-range"
           value={dateRange}
-          onChange={(e) => setDateRange(e.target.value)}
+          onChange={(e) => applyDateRange(e.target.value)}
           className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         >
           {DATE_RANGES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
@@ -148,7 +197,7 @@ const UserTicketsDashboardPage = () => {
             type="button"
             role="tab"
             aria-selected={filter === f.value}
-            onClick={() => setFilter(f.value)}
+            onClick={() => applyFilter(f.value)}
             className={`px-3 py-1.5 rounded-full text-sm font-medium border transition-colors ${
               filter === f.value
                 ? 'bg-indigo-600 text-white border-indigo-600'
@@ -184,7 +233,7 @@ const UserTicketsDashboardPage = () => {
     );
   }
 
-  if (isError) {
+  if (isError && tickets.length === 0) {
     return (
       <div>
         {controls}
@@ -192,7 +241,7 @@ const UserTicketsDashboardPage = () => {
           <div className="text-5xl mb-4">⚠️</div>
           <h2 className="text-xl font-bold text-slate-900 mb-2">Unable to Load Tickets</h2>
           <p className="text-slate-500 mb-6 max-w-sm mx-auto">
-            {error?.response?.data?.message || 'Something went wrong while loading your tickets. Please try again.'}
+            {pageErrorMessage(error, 'Something went wrong while loading your tickets. Please try again.')}
           </p>
           <button
             onClick={() => refetch()}
@@ -213,7 +262,7 @@ const UserTicketsDashboardPage = () => {
           <div className="mx-auto max-w-md">
             <div className="text-6xl mb-4">🎫</div>
             <h2 className="text-xl font-bold text-slate-900 mb-2">
-              {isFiltered ? 'No matching tickets' : 'No tickets yet'}
+              {isFiltered ? 'No matching tickets' : 'You have no tickets yet'}
             </h2>
             <p className="text-slate-500 mb-4">
               {isFiltered
@@ -292,7 +341,7 @@ const UserTicketsDashboardPage = () => {
             <button
               type="button"
               disabled={isFetchingNextPage}
-              onClick={() => fetchNextPage()}
+              onClick={handleLoadMore}
               className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
               {isFetchingNextPage ? 'Loading more…' : 'Load more tickets'}

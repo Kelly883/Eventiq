@@ -17,7 +17,8 @@ const UserRefundRequestPage = () => {
   const { loading } = useAuthContext();
   const navigate = useNavigate();
   const {
-    form, updateForm, errors, isSubmitting, error, prefetch, eligibility, submit,
+    form, updateForm, errors, isSubmitting, error, duplicateExisting,
+    retryPrefetch, prefetch, eligibility, submit,
   } = useRefundRequest(ticketId);
 
   const handleSubmit = async (e) => {
@@ -70,6 +71,14 @@ const UserRefundRequestPage = () => {
           {prefetch.info?.reference && (
             <p className="mt-2 text-sm text-slate-500">Ticket reference: {prefetch.info.reference}</p>
           )}
+          {prefetch.state === 'error' && (
+            <p className="mt-3">
+              <button type="button" onClick={retryPrefetch}
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
+                Retry
+              </button>
+            </p>
+          )}
           {prefetch.info?.latestRefundRequestId && (
             <p className="mt-3">
               <Link
@@ -113,6 +122,14 @@ const UserRefundRequestPage = () => {
       {error && (
         <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-4" role="alert">
           <p className="text-sm text-red-600">{error}</p>
+          {duplicateExisting && (
+            <p className="mt-2">
+              <Link to={`/my-tickets/${ticketId}/refund-status`}
+                className="text-sm font-semibold text-indigo-600 underline">
+                View Existing Request
+              </Link>
+            </p>
+          )}
         </div>
       )}
 

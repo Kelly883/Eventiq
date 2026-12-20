@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { showToast } from '../../../lib/api';
+import { showToast, showToastWithAction } from '../../../lib/api';
 import { useLocalizationPreferencesStore } from '../../accessibility-localization/store/preferencesStores';
 import LanguageSelector from '../../accessibility-localization/components/LanguageSelector';
 import LocaleFormatPreview from '../../accessibility-localization/components/LocaleFormatPreview';
@@ -66,7 +66,18 @@ const LanguagePreferencePage = () => {
       await saveLocalizationPreferences();
       showToast('Language preferences saved', '', 'success');
     } catch {
-      showToast('Failed to save language preferences', '', 'warning');
+      const storeError = useLocalizationPreferencesStore.getState().saveError;
+      if (storeError && /pending/i.test(storeError) && showToastWithAction) {
+        showToastWithAction(
+          'Failed to save language preferences',
+          'Your changes are pending and were not saved.',
+          'warning',
+          'Retry',
+          () => { void save(); },
+        );
+      } else {
+        showToast('Failed to save language preferences', storeError || '', 'warning');
+      }
     }
   };
 
@@ -88,7 +99,7 @@ const LanguagePreferencePage = () => {
           onClick={load}
           className="mt-4 px-4 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50"
         >
-          Try again
+          Retry
         </button>
       </div>
     );
@@ -101,7 +112,17 @@ const LanguagePreferencePage = () => {
           <h2 className="text-2xl font-bold text-slate-900">Language &amp; Region</h2>
           <p className="text-sm text-slate-500">Choose your preferred language and regional formats. Translation coverage is partial: only core navigation, dashboard, and settings headings are translated for the languages listed — most other screens remain in English for now. Your date and time formats apply to dashboard and ticket dates.</p>
           {saved && <p role="status" className="mt-1 text-sm text-emerald-700">Preferences saved.</p>}
-          {saveError && <p role="alert" className="mt-1 text-sm text-red-700">{saveError}</p>}
+          {saveError && (
+            <p role="alert" className="mt-1 text-sm text-red-700">
+              {saveError}{' '}
+              {/pending/i.test(saveError) && (
+                <button type="button" onClick={save} disabled={saving}
+                  className="font-semibold underline disabled:opacity-50">
+                  Retry
+                </button>
+              )}
+            </p>
+          )}
         </div>
         <button
           type="button"

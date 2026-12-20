@@ -4,6 +4,7 @@ import { useAuthContext } from '../context/AuthContext';
 import BrandLogo from '../../common/components/BrandLogo';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter';
 import { showToast } from '../../../lib/api';
+import { friendlyErrorMessage } from '../../../lib/friendlyError';
 import './AuthPage.css';
 
 const ResetPasswordPage = () => {
@@ -58,10 +59,10 @@ const ResetPasswordPage = () => {
         const errors2 = err.response?.data?.errors ?? {};
         setFieldErrors({ password: errors2.newPassword?.[0] || errors2.password?.[0] });
         if (!errors2.newPassword && !errors2.password) {
-          setError(err.response?.data?.message || 'Please check your details and try again.');
+          setError(friendlyErrorMessage(err, 'Please check your details and try again.'));
         }
       } else {
-        setError(err.response?.data?.message || 'Failed to reset password.');
+        setError(friendlyErrorMessage(err, 'Failed to reset password. Please try again.'));
       }
     } finally {
       setLoading(false);

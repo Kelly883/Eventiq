@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { complianceService } from '../services/complianceService';
 import { downloadCsv, downloadBlobResponse, datedFilename } from '../../admin/utils/csv';
+import { complianceErrorMessage } from '../utils/complianceErrors';
 
-const errText = (e, fallback) => {
-  const errors = e?.response?.data?.errors;
-  if (errors) return Object.values(errors).flat().join(' ');
-  return e?.response?.data?.message ?? e?.message ?? fallback;
-};
+const errText = complianceErrorMessage;
 
 /**
  * Compliance reports state. Definitions (what can be generated, keyed by
@@ -23,6 +20,7 @@ export const useComplianceReports = () => {
   const [generations, setGenerations] = useState([]);
   const [selectedReportCode, setSelectedReportCode] = useState(null);
   const [checklist, setChecklist] = useState([]);
+  const [checklistError, setChecklistError] = useState(null);
   const [lastGeneration, setLastGeneration] = useState(null);
   const [page, setPage] = useState(1);
   const [meta, setMeta] = useState(null);
@@ -31,22 +29,33 @@ export const useComplianceReports = () => {
   const fetchReports = useCallback(async (targetPage = page, { silent = false } = {}) => {
     if (!silent && hasDataRef.current) setIsRefetching(true);
     if (!silent) setError(null);
+    // PRD 321: reports and checklist load independently — a checklist
+    // failure must not blank the reports (and vice versa); each
+    // surfaces its own plain-language error.
+    const [reportsResult, checklistResult] = await Promise.allSettled([
+      complianceService.getComplianceReports(targetPage),
+      complianceService.getComplianceChecklist(),
+    ]);
     try {
-      const [{ definitions: defs, generations: gens, meta: pageMeta }, checklistData] = await Promise.all([
-        complianceService.getComplianceReports(targetPage),
-        complianceService.getComplianceChecklist(),
-      ]);
-      setDefinitions(defs);
-      setGenerations(gens);
-      setMeta(pageMeta);
-      if (pageMeta) setPage(pageMeta.currentPage);
-      setChecklist(checklistData);
-      setSelectedReportCode((prev) =>
-        prev && defs.some((d) => d.code === prev) ? prev : (defs[0]?.code ?? null),
-      );
-      hasDataRef.current = true;
-    } catch (e) {
-      if (!silent) setError(errText(e, 'Failed to load reports'));
+      if (reportsResult.status === 'fulfilled') {
+        const { definitions: defs, generations: gens, meta: pageMeta } = reportsResult.value;
+        setDefinitions(defs);
+        setGenerations(gens);
+        setMeta(pageMeta);
+        if (pageMeta) setPage(pageMeta.currentPage);
+        setSelectedReportCode((prev) =>
+          prev && defs.some((d) => d.code === prev) ? prev : (defs[0]?.code ?? null),
+        );
+        hasDataRef.current = true;
+      } else if (!silent) {
+        setError(errText(reportsResult.reason, 'Failed to load reports'));
+      }
+      if (checklistResult.status === 'fulfilled') {
+        setChecklist(checklistResult.value);
+        setChecklistError(null);
+      } else if (!silent) {
+        setChecklistError(errText(checklistResult.reason, 'Failed to load compliance checklist'));
+      }
     } finally {
       setLoading(false);
       setIsRefetching(false);
@@ -156,6 +165,7 @@ export const useComplianceReports = () => {
     // Back-compat aliases for older callers/tests.
     reports: definitions,
     checklist,
+    checklistError,
     lastGeneration,
     generationProgress,
     generateReport,

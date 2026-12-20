@@ -197,7 +197,10 @@ const EventDetailPage = () => {
         if (!cancelled) setRelatedEvents(extractRows(res.data));
       })
       .catch(() => {
-        if (!cancelled) setRelatedEvents([]);
+        if (cancelled) return;
+        setRelatedEvents([]);
+        // PRD 301: secondary failure notifies but keeps the event visible.
+        toast.error('Could not load related events. Please try again later.');
       })
       .finally(() => {
         if (!cancelled) setIsLoadingRelated(false);
@@ -243,7 +246,9 @@ const EventDetailPage = () => {
           });
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) toast.error('Could not load pricing information. Please try again later.');
+      });
     return () => {
       cancelled = true;
     };
@@ -347,7 +352,7 @@ const EventDetailPage = () => {
         {status === 'not-found' && (
           <div className="text-center py-12">
             <h1 className="text-xl font-bold text-slate-900">Event Not Found</h1>
-            <p className="text-slate-500">The event you requested does not exist.</p>
+            <p className="text-slate-500">Event no longer available.</p>
             <Link
               to="/events"
               className="mt-4 inline-block px-4 py-2 bg-indigo-600 text-white text-sm rounded hover:bg-indigo-700"

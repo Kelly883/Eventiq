@@ -1,4 +1,5 @@
 import { api } from '../../../lib/api';
+import { friendlyErrorMessage } from '../../../lib/friendlyError';
 import type {
   FraudAlert,
   FraudAlertFilters,
@@ -79,14 +80,15 @@ export const fraudApi = {
   },
 };
 
-/** Human-readable message from an API failure, for error states. */
+/**
+ * Human-readable message from an API failure, for error states.
+ * PRD 302: server 5xx text is never leaked; 403/404/429 map to friendly
+ * copy; validation (422) field messages are shown as-is.
+ */
 export function fraudErrorMessage(error: unknown, fallback: string): string {
-  const err = error as {
-    response?: { data?: { message?: string; errors?: Record<string, string[]> } };
-    message?: string;
-  } | null;
-  const fieldError = err?.response?.data?.errors
-    ? Object.values(err.response.data.errors).flat()[0]
-    : undefined;
-  return fieldError || err?.response?.data?.message || fallback;
+  return friendlyErrorMessage(error as never, fallback, {
+    403: 'Access Denied. Only admins can view the fraud dashboard.',
+    404: 'Transaction not found.',
+    429: 'Too many requests. Please wait a moment and try again.',
+  });
 }

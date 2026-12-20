@@ -1,6 +1,6 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import { Link, Outlet, useOutletContext, useParams } from 'react-router-dom';
-import { showToast } from '../../../lib/api';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, Outlet, useNavigate, useOutletContext, useParams } from 'react-router-dom';
+import { showToast, showToastWithAction } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
 import { usePricingWindows } from '../hooks/usePricingWindows';
 import { useUnsavedChangesBlocker } from '../../ticketing/hooks/useUnsavedChangesBlocker';
@@ -14,6 +14,18 @@ import {
   validateWindowForm,
   windowToForm,
 } from '../utils';
+
+// PRD 308: spec copy per failure kind; raw server text never leaks.
+const pricingErrorMessage = (err, fallback = 'Something went wrong, please try again later.') => {
+  const status = err?.response?.status ?? null;
+  if (!err?.response) return 'Unable to connect. Please check your internet and try again.';
+  if (status === 403) return "You don't have permission to modify this event.";
+  if (status === 404) return 'Event or pricing window not found.';
+  if (status === 409) return 'This window overlaps with an existing window for this tier.';
+  if (status === 429) return 'Too many requests, please wait a moment and try again.';
+  if (status >= 500) return 'Something went wrong, please try again later.';
+  return fallback;
+};
 
 const EMPTY_FORM = {
   window_name: '',
@@ -36,6 +48,7 @@ const EMPTY_FORM = {
  */
 const EventPricingConfigPage = () => {
   const { eventId } = useParams();
+  const navigate = useNavigate();
   const outletContext = useOutletContext() || {};
   const event = outletContext.event || null;
   const tiers = useMemo(() => {
@@ -55,6 +68,11 @@ const EventPricingConfigPage = () => {
     restoreWindow,
   } = usePricingWindows(eventId);
 
+  useEffect(() => {
+    if (windowsError?.response?.status === 401) navigate('/login');
+  }, [windowsError, navigate]);
+
+  const lastSubmitRef = useRef(null);
   // formState: null | { mode: 'create' } | { mode: 'edit', window }
   const [formState, setFormState] = useState(null);
   const [fieldErrors, setFieldErrors] = useState({});
@@ -92,6 +110,7 @@ const EventPricingConfigPage = () => {
   }, []);
 
   const handleSubmit = async (form) => {
+    lastSubmitRef.current = form;
     const errors = validateWindowForm(form, {
       existingWindows: windows,
       editingId: formState.mode === 'edit' ? formState.window.id : null,
@@ -118,10 +137,19 @@ const EventPricingConfigPage = () => {
         const { fieldErrors: mapped, message } = mapPricingErrors(err);
         if (Object.keys(mapped).length > 0) setFieldErrors(mapped);
         showToast('Validation error', message || 'Please fix the highlighted fields.', 'error');
+      } else if (!err?.response) {
+        // PRD 308: network failure notifies with Retry; form stays open.
+        showToastWithAction(
+          formState.mode === 'edit' ? 'Update failed' : 'Create failed',
+          pricingErrorMessage(err),
+          'error',
+          'Retry',
+          () => { if (lastSubmitRef.current) handleSubmit(lastSubmitRef.current); },
+        );
       } else {
         showToast(
           formState.mode === 'edit' ? 'Update failed' : 'Create failed',
-          err?.response?.data?.message || 'Could not save the pricing window.',
+          pricingErrorMessage(err, 'Could not save the pricing window. Please try again.'),
           'error',
         );
       }
@@ -144,8 +172,8 @@ const EventPricingConfigPage = () => {
         'success',
       );
     } catch (err) {
-      const { message } = mapPricingErrors(err);
-      showToast('Update failed', message || 'Could not update the pricing window.', 'error');
+      const { message } = err?.response?.status === 422 ? mapPricingErrors(err) : { message: null };
+      showToast('Update failed', message || pricingErrorMessage(err, 'Could not update the pricing window.'), 'error');
     } finally {
       setBusyWindowId(null);
     }
@@ -158,7 +186,7 @@ const EventPricingConfigPage = () => {
       await deleteWindow(win.id);
       showToast('Deleted', 'Pricing window deleted', 'success');
     } catch (err) {
-      showToast('Delete failed', err?.response?.data?.message || 'Could not delete', 'error');
+      showToast('Delete failed', pricingErrorMessage(err, 'Could not delete the pricing window.'), 'error');
     } finally {
       setBusyWindowId(null);
     }
@@ -170,7 +198,7 @@ const EventPricingConfigPage = () => {
       await restoreWindow(win.id);
       showToast('Restored', 'Pricing window restored', 'success');
     } catch (err) {
-      showToast('Restore failed', err?.response?.data?.message || 'Could not restore', 'error');
+      showToast('Restore failed', pricingErrorMessage(err, 'Could not restore the pricing window.'), 'error');
     } finally {
       setBusyWindowId(null);
     }
@@ -226,15 +254,18 @@ const EventPricingConfigPage = () => {
                   ? 'Access Denied'
                   : windowsError?.response?.status === 404
                     ? 'Event not found'
-                    : 'Could not load pricing windows'}
+                    : windowsError?.response?.status === 429
+                      ? 'Too many requests, please wait a moment and try again.'
+                      : 'Could not load pricing windows'}
               </h4>
               <p className="mt-1 text-xs text-[#999999] max-w-md mx-auto">
                 {windowsError?.response?.status === 403
                   ? 'You do not own this event, so you cannot manage its pricing.'
                   : windowsError?.response?.status === 404
                     ? 'This event may have been deleted or the link is invalid.'
-                    : windowsError?.response?.data?.message ||
-                      'Something went wrong while loading pricing windows. Your existing windows are not affected.'}
+                    : windowsError?.response?.status === 429
+                      ? 'Please wait a moment before retrying.'
+                      : 'Something went wrong. Please try again later. Your existing windows are not affected.'}
               </p>
               <div className="mt-4 flex justify-center gap-2">
                 <Link

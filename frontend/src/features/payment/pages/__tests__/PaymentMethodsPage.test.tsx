@@ -86,7 +86,7 @@ describe('PaymentMethodsPage', () => {
     expect(await screen.findByText('Methods unavailable')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('Methods unavailable');
     apiGet.mockResolvedValue({ data: { data: METHODS } });
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText(/Visa •••• 4242/)).toBeInTheDocument();
   });
 });

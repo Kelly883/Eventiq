@@ -45,7 +45,7 @@ export default class GlobalErrorBoundary extends React.Component {
             borderRadius: '4px',
             cursor: 'pointer',
           }}>
-            Reload
+            Reload Page
           </button>
         </div>
       );

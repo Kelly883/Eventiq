@@ -56,8 +56,8 @@ const Card = ({
         </p>
         {error ? (
           <>
-            <p className="text-2xl font-bold text-rose-600">Error</p>
-            <p className="text-xs text-rose-500">Failed to load metrics</p>
+            <p className="text-2xl font-bold text-slate-500">N/A</p>
+            <p className="text-xs text-slate-500">Metric unavailable right now</p>
           </>
         ) : (
           <>
@@ -89,12 +89,12 @@ export function MetricCardRow({
     <div
       className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
       aria-label="Dashboard metrics"
-      {...(error ? { role: 'alert' } : {})}
+      {...(error && !metrics ? { role: 'alert' } : {})}
     >
       <Card
         label="Total Revenue"
         loading={isLoading}
-        error={Boolean(error)}
+        error={Boolean(error && !metrics)}
         trend={showRevenueTrend ? metrics?.revenueTrend : undefined}
       >
         {revenue.length === 0 ? (
@@ -109,7 +109,7 @@ export function MetricCardRow({
           </span>
         )}
       </Card>
-      <Card label="Active Events" loading={isLoading} error={Boolean(error)}>
+      <Card label="Active Events" loading={isLoading} error={Boolean(error && !metrics)}>
         {formatNumber(metrics?.eventsPublished ?? 0)}
         {metrics && metrics.totalEvents !== metrics.eventsPublished && (
           <span className="block text-xs font-medium text-slate-400">
@@ -120,7 +120,7 @@ export function MetricCardRow({
       <Card
         label="Tickets Sold"
         loading={isLoading}
-        error={Boolean(error)}
+        error={Boolean(error && !metrics)}
         trend={metrics?.ticketsTrend}
       >
         {formatNumber(metrics?.totalTicketsSold ?? 0)}
@@ -133,7 +133,7 @@ export function MetricCardRow({
       <Card
         label="Page Views"
         loading={isLoading}
-        error={Boolean(error)}
+        error={Boolean(error && !metrics)}
         trend={metrics?.pageViewsAvailable ? metrics?.pageViewsTrend : undefined}
       >
         {metrics?.pageViewsAvailable && metrics.totalPageViews != null ? (

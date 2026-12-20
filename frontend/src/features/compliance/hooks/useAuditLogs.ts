@@ -3,6 +3,7 @@ import { complianceService } from '../services/complianceService';
 import type { AuditLog, AuditLogMetrics } from '../types/audit';
 import { normalizePagination, type AdminPagination } from '../../admin/utils/pagination';
 import { downloadCsv, downloadBlobResponse, datedFilename } from '../../admin/utils/csv';
+import { complianceErrorMessage } from '../utils/complianceErrors';
 
 export interface AuditLogUiFilters {
   query: string;
@@ -92,7 +93,7 @@ export const useAuditLogs = (filters: AuditLogUiFilters) => {
   const effectiveFilters = { ...filters, query: debouncedQuery };
   const filtersKey = JSON.stringify(effectiveFilters);
 
-  const fetchLogs = useCallback(async () => {
+  const fetchLogs = useCallback(async (silent = false) => {
     const seq = ++requestSeq.current;
     if (hasDataRef.current) setIsRefetching(true);
     try {
@@ -111,7 +112,9 @@ export const useAuditLogs = (filters: AuditLogUiFilters) => {
       hasDataRef.current = true;
     } catch (e: any) {
       if (seq !== requestSeq.current) return;
-      setError(e?.response?.data?.message ?? e?.message ?? 'Failed to load audit logs');
+      // PRD 321: a failed background poll is silent — current rows
+      // stay and no banner interrupts an investigation.
+      if (!silent) setError(complianceErrorMessage(e, 'Failed to load audit logs'));
     } finally {
       if (seq === requestSeq.current) {
         setLoading(false);
@@ -131,7 +134,7 @@ export const useAuditLogs = (filters: AuditLogUiFilters) => {
     if (filters.page !== 1) return undefined;
     const id = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
-      void fetchLogs();
+      void fetchLogs(true);
     }, 30000);
     return () => clearInterval(id);
   }, [fetchLogs, filters.page]);
@@ -153,7 +156,7 @@ export const useAuditLogs = (filters: AuditLogUiFilters) => {
       .catch((e: any) => {
         if (!cancelled) {
           setSelectedLog(null);
-          setDetailError(e?.response?.data?.message ?? e?.message ?? 'Failed to load log details');
+          setDetailError(complianceErrorMessage(e, 'Failed to load log details'));
         }
       })
       .finally(() => { if (!cancelled) setDetailLoading(false); });
@@ -219,7 +222,7 @@ export const useAuditLogs = (filters: AuditLogUiFilters) => {
         downloadCsv(datedFilename('audit-logs-selected'), CSV_COLUMNS, selected);
       }
     } catch (e: any) {
-      setError(e?.response?.data?.message ?? e?.message ?? 'Bulk action failed');
+      setError(complianceErrorMessage(e, 'Bulk action failed'));
     }
   };
 

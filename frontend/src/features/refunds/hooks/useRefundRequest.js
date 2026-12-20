@@ -27,7 +27,7 @@ export function refundSubmitErrorMessage(err) {
   if (status === 401) return 'Your session has expired. Please sign in again to request a refund.';
   if (status === 403) return 'You can only request refunds for tickets you own. Please select your ticket from My Tickets.';
   if (status === 404) return 'Ticket not found. Please verify the ticket ID.';
-  if (status === 409) return refundApiError(err, 'A refund request already exists for this ticket, or it is no longer refundable.');
+  if (status === 409) return 'You have already requested a refund for this ticket — a refund request already exists.';
   if (status === 429) return 'Too many refund requests. Please wait a moment and try again.';
   return refundApiError(err, 'Failed to submit refund request. Please try again.');
 }
@@ -45,6 +45,8 @@ export function useRefundRequest(ticketId) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const [submissionResult, setSubmissionResult] = useState(null);
+  const [duplicateExisting, setDuplicateExisting] = useState(false);
+  const [prefetchNonce, setPrefetchNonce] = useState(0);
   const [prefetch, setPrefetch] = useState({ state: ticketId ? 'loading' : 'missing', info: null, message: null });
   const [eligibility, setEligibility] = useState(null);
   const idempotencyKey = useRef(
@@ -74,7 +76,7 @@ export function useRefundRequest(ticketId) {
         });
       });
     return () => { cancelled = true; };
-  }, [ticketId]);
+  }, [ticketId, prefetchNonce]);
 
   useEffect(() => {
     if (prefetch.state !== 'ready' || !ticketId) return undefined;
@@ -112,6 +114,7 @@ export function useRefundRequest(ticketId) {
     if (Object.keys(newErrors).length) return null;
     setIsSubmitting(true);
     setError(null);
+    setDuplicateExisting(false);
     try {
       const refund = await requestRefund({
         ticketId,
@@ -132,14 +135,18 @@ export function useRefundRequest(ticketId) {
       return result;
     } catch (err) {
       setError(refundSubmitErrorMessage(err));
+      if (err?.response?.status === 409) setDuplicateExisting(true);
       return null;
     } finally {
       setIsSubmitting(false);
     }
   }, [form, eligibility, ticketId, refundAmount]);
 
+  const retryPrefetch = useCallback(() => setPrefetchNonce((n) => n + 1), []);
+
   return {
     form, updateForm, errors, isSubmitting, error, submissionResult,
+    duplicateExisting, retryPrefetch,
     prefetch, eligibility, refundAmount, submit,
   };
 }

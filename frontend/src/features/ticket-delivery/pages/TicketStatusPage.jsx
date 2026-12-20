@@ -2,10 +2,11 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { QRCodeDisplay } from '../../delivery/components/QRCodeDisplay';
 import { DeliveryMethodCard } from '../../delivery/components/DeliveryMethodCard';
 import { DeliveryTimeline } from '../../delivery/components/DeliveryTimeline';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
 import { downloadTicketPdf } from '../../checkout/services/ticketDeliveryService';
 import { api } from '../../../lib/api';
 import { normalizeTicket, formatEventDate } from '../../checkout/utils/checkoutFlow';
+import { resendErrorMessage, deliveryLoadErrorMessage } from '../utils/deliveryErrors';
 
 const CHANNELS = [
   { key: 'email', label: 'Email Delivery', icon: '✉️', endpoint: 'resend-email', action: 'Resend Code', busy: 'Sending...' },
@@ -27,6 +28,7 @@ const channelState = (raw, key) => {
 
 const TicketStatusPage = () => {
   const { ticketId } = useParams();
+  const navigate = useNavigate();
   const [searchCode, setSearchCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -65,29 +67,23 @@ const TicketStatusPage = () => {
       if (!silent) {
         setRawTicket(null);
         setError(`No ticket found for code "${lookup}". Please check the reference and try again.`);
-        showToast('Ticket not found.', 'error');
       }
       return false;
     } catch (err) {
+      if (err?.response?.status === 401) {
+        navigate('/login');
+        return false;
+      }
       if (!silent) {
         setRawTicket(null);
-        const status = err?.response?.status;
-        const message =
-          status === 404
-            ? 'Ticket not found'
-            : status === 403
-              ? "Access Denied — you don't own this ticket"
-              : status === 401
-                ? 'Session expired. Sign in to view this ticket.'
-                : 'Could not retrieve ticket. Please try again.';
-        setError(message);
-        showToast(message, 'error');
+        // Banner only — not duplicated as a toast (PRD 313).
+        setError(deliveryLoadErrorMessage(err, 'ticket'));
       }
       return false;
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [showToast]);
+  }, [showToast, navigate]);
 
   useEffect(() => {
     if (ticketId) {
@@ -116,10 +112,7 @@ const TicketStatusPage = () => {
       showToast(`Ticket resend initiated via ${channel.toUpperCase()}.`);
       await fetchTicket(ticketRef, { silent: true });
     } catch (err) {
-      showToast(
-        err?.response?.data?.message || `Failed to re-deliver via ${channel.toUpperCase()}. Please try again.`,
-        'error',
-      );
+      showToast(resendErrorMessage(err), 'error');
     } finally {
       setResendingChannel(null);
     }
@@ -153,7 +146,7 @@ const TicketStatusPage = () => {
         qrDataUrl: undefined,
       });
     } catch (err) {
-      showToast(err?.message || 'Failed to generate ticket PDF.', 'error');
+      showToast('Failed to generate ticket PDF. Please try again.', 'error');
     } finally {
       setPdfBusy(false);
     }
@@ -174,7 +167,7 @@ const TicketStatusPage = () => {
       setNewRecipient('');
       await fetchTicket(ticketRef, { silent: true });
     } catch (err) {
-      showToast(err?.response?.data?.message || 'Could not re-send to that recipient.', 'error');
+      showToast(resendErrorMessage(err), 'error');
     } finally {
       setResendingChannel(null);
     }

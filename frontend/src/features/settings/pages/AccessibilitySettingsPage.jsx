@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { showToast } from '../../../lib/api';
+import { showToast, showToastWithAction } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
 import { useAccessibilityPreferencesStore } from '../../accessibility-localization/store/preferencesStores';
 import AccessibilityPreview from '../../accessibility-localization/components/AccessibilityPreview';
@@ -139,8 +139,24 @@ const AccessibilitySettingsPage = () => {
       await saveAccessibilityPreferences();
       showToast('Accessibility preferences saved', '', 'success');
     } catch {
-      // Preview stays visible but remains unsaved — say so honestly.
-      showToast('Failed to save accessibility preferences', 'Your preview is not saved.', 'warning');
+      // PRD 323: a pending (unsaved) change gets a Retry action; a
+      // validation revert just explains itself via the store error.
+      const storeError = useAccessibilityPreferencesStore.getState().error;
+      if (storeError && /pending/i.test(storeError)) {
+        if (showToastWithAction) {
+          showToastWithAction(
+            'Failed to save setting',
+            'Your changes are pending and not saved yet.',
+            'warning',
+            'Retry',
+            () => { void save(); },
+          );
+        } else {
+          showToast('Failed to save setting', 'Your changes are pending and not saved yet.', 'warning');
+        }
+      } else {
+        showToast('Failed to save accessibility preferences', storeError || 'Your preview is not saved.', 'warning');
+      }
     }
   };
 
@@ -157,7 +173,7 @@ const AccessibilitySettingsPage = () => {
           onClick={load}
           className="mt-4 px-4 py-2 rounded-lg border border-[#E3E4E6] bg-white text-sm font-semibold text-[#333333] hover:bg-[#F7F8FA]"
         >
-          Try again
+          Retry
         </button>
       </div>
     );
@@ -220,8 +236,14 @@ const AccessibilitySettingsPage = () => {
       </div>
 
       {error && (
-        <div className="p-4 bg-[#fef2f2] border border-[#fecaca] rounded-lg text-sm text-[#dc2626]">
-          {error}
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-[#fef2f2] border border-[#fecaca] rounded-lg text-sm text-[#dc2626]" role="alert">
+          <span>{error}</span>
+          {/pending/i.test(error) && (
+            <button type="button" onClick={save} disabled={saving}
+              className="rounded-lg bg-[#dc2626] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#b91c1c] disabled:opacity-50">
+              Retry
+            </button>
+          )}
         </div>
       )}
 

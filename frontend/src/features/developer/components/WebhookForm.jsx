@@ -14,7 +14,7 @@ export default function WebhookForm({ events = [], initial = {}, mode = 'create'
     const next = {};
     let parsed = null;
     try { parsed = new URL(url.trim()); } catch { /* invalid */ }
-    if (!parsed || !['http:', 'https:'].includes(parsed.protocol)) next.url = 'Enter a valid http(s) URL.';
+    if (!parsed || parsed.protocol !== 'https:') next.url = 'Enter a valid https URL — webhook endpoints must use https://.';
     if (!selected.length) next.events = 'Select at least one event.';
     setErrors(next);
     if (Object.keys(next).length) return;

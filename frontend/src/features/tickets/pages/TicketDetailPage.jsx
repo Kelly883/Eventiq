@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, Navigate, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ticketKeys } from '../../../lib/queryKeys';
 import { api } from '../../../lib/api';
+import { toast } from '../../../lib/toast';
 import TicketCard from '../../checkout/components/TicketCard';
 import { DeliveryTimeline } from '../../delivery/components/DeliveryTimeline';
 import { DeliveryStatusBadge } from '../../delivery/components/DeliveryStatusBadge';
@@ -27,6 +28,14 @@ const TicketDetailPage = () => {
     gcTime: 30 * 60 * 1000,
     retry: false,
   });
+
+  const handled401Ref = useRef(null);
+  useEffect(() => {
+    if (!isError || error?.response?.status !== 401 || handled401Ref.current === error) return;
+    handled401Ref.current = error;
+    toast.error('Session expired. Please log in again.');
+    navigate('/login');
+  }, [isError, error, navigate]);
 
   const deliveryQuery = useQuery({
     queryKey: ['tickets', ticketId, 'delivery-status'],
@@ -74,12 +83,21 @@ const TicketDetailPage = () => {
               : 'We were unable to load the ticket details. Please try again later.'}
         </p>
         <div className="flex flex-col sm:flex-row gap-3 justify-center">
-          <button
-            onClick={() => navigate('/my-tickets', { replace: true })}
+          <Link
+            to="/my-tickets"
             className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition-colors"
           >
             ← Back to My Tickets
-          </button>
+          </Link>
+          {!isNotFound && !isForbidden && (
+            <button
+              type="button"
+              onClick={() => refetch()}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-white border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+            >
+              Retry
+            </button>
+          )}
           <Link
             to="/my-tickets/status"
             className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-white border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
@@ -132,7 +150,7 @@ const TicketDetailPage = () => {
       setResendNotice('Ticket resend queued.');
       deliveryQuery.refetch();
     } catch (err) {
-      setResendNotice(err?.response?.data?.message || 'Could not resend this ticket.');
+      setResendNotice('Failed to resend. Try again.');
     } finally {
       setResendBusy(false);
     }

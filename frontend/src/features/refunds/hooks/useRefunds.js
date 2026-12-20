@@ -19,20 +19,21 @@ export function useRefunds({ status = '', eventId = '', search = '', reason = ''
   const [actingId, setActingId] = useState(null);
   const requestSeq = useRef(0);
 
-  const refetch = useCallback(async () => {
+  const refetch = useCallback(async (silent = false) => {
     if (!enabled) return;
     const seq = ++requestSeq.current;
     // Keep previous rows on screen while refetching (no skeleton flash,
     // filter focus preserved); loading is only the first load.
     if (hasDataRef.current) setIsRefetching(true);
     else setLoading(true);
-    setError(null);
+    if (!silent) setError(null);
     try {
       const result = await listAdminRefunds({ status, eventId, search, reason, dateFrom, dateTo, amountMin, amountMax, page, perPage });
       if (seq !== requestSeq.current) return;
       setRefunds(result.refunds);
       setMeta(result.meta);
       setSummary(result.summary ?? null);
+      setError(null);
       hasDataRef.current = true;
     } catch (err) {
       if (seq !== requestSeq.current) return;
@@ -40,7 +41,9 @@ export function useRefunds({ status = '', eventId = '', search = '', reason = ''
         setRefunds([]);
         setMeta(null);
       }
-      setError(refundApiError(err, 'Failed to load refund requests.'));
+      // PRD 318: a failed background poll is silent — rows stay put and
+      // no error banner replaces a list the admin is working from.
+      if (!silent) setError(refundApiError(err, 'Failed to load refund requests.'));
     } finally {
       if (seq === requestSeq.current) {
         setLoading(false);
@@ -53,7 +56,7 @@ export function useRefunds({ status = '', eventId = '', search = '', reason = ''
   // PRD 209: metrics/list refresh every 30s (silent — rows stay put).
   useEffect(() => {
     if (!enabled) return undefined;
-    const timer = setInterval(() => { refetch(); }, 30000);
+    const timer = setInterval(() => { refetch(true); }, 30000);
     return () => clearInterval(timer);
   }, [enabled, refetch]);
 

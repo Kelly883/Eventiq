@@ -21,7 +21,8 @@ const OrderConfirmationPage = () => {
   const pollStartedRef = useRef(null);
   const clearedForRef = useRef(null);
 
-  const fetchOrder = useCallback(async () => {
+  const retryTimerRef = useRef(null);
+  const fetchOrder = useCallback(async (attempt = 0) => {
     if (!orderId) {
       setError('Order ID not specified');
       setLoading(false);
@@ -44,25 +45,38 @@ const OrderConfirmationPage = () => {
       return normalized;
     } catch (err) {
       const status = err?.response?.status;
+      if (status === 401) {
+        navigate('/login');
+        return null;
+      }
+      // PRD 312: a network failure auto-retries once after a delay.
+      if (!err?.response && attempt === 0) {
+        retryTimerRef.current = setTimeout(() => { void fetchOrder(1); }, 2000);
+        return null;
+      }
       setError(
         status === 404
           ? 'Order not found'
           : status === 403
             ? 'You do not have permission to view this order'
-            : status === 401
-              ? 'Your session expired. Sign in to view this order.'
-              : 'Failed to load order',
+            : 'Something went wrong loading your order. Please try again.',
       );
       return null;
     } finally {
-      setLoading(false);
+      // Keep the skeleton up while the one auto-retry is pending.
+      setLoading((prev) => (retryTimerRef.current && attempt === 0 ? prev : false));
+      if (attempt > 0) retryTimerRef.current = null;
     }
-  }, [orderId, clearCart]);
+  }, [orderId, clearCart, navigate]);
 
   useEffect(() => {
     pollStartedRef.current = Date.now();
     void fetchOrder();
   }, [fetchOrder]);
+
+  useEffect(() => () => {
+    if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+  }, []);
 
   // Poll while pending until a terminal status or the timeout, after
   // which a manual "Check payment status" remains available.
@@ -123,6 +137,12 @@ const OrderConfirmationPage = () => {
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
             >
               View my tickets
+            </Link>
+            <Link
+              to="/help"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+            >
+              Contact support
             </Link>
             <button
               onClick={() => navigate('/events')}

@@ -160,6 +160,9 @@ export function mapPricingErrors(err) {
 export function validateWindowForm(form, { existingWindows = [], editingId = null, eventEnd = null } = {}) {
   const errors = {};
   if (!form.window_name?.trim()) errors.window_name = 'Window name is required';
+  else if (form.window_name.trim().length > 100) {
+    errors.window_name = 'Window name must be 100 characters or less';
+  }
   if (!form.ticket_category_id) errors.ticket_category_id = 'Select a ticket tier';
   if (!form.start_date_time) errors.start_date_time = 'Start date and time are required';
   if (!form.end_date_time) errors.end_date_time = 'End date and time are required';
@@ -168,7 +171,7 @@ export function validateWindowForm(form, { existingWindows = [], editingId = nul
     form.end_date_time &&
     !(new Date(form.start_date_time) < new Date(form.end_date_time))
   ) {
-    errors.end_date_time = 'End must be after start';
+    errors.end_date_time = 'Start date must be before end date';
   }
   const price = Number(form.price);
   if (form.price === '' || form.price == null || Number.isNaN(price)) {
@@ -178,8 +181,10 @@ export function validateWindowForm(form, { existingWindows = [], editingId = nul
   }
   if (form.quantity_limit !== '' && form.quantity_limit != null) {
     const limit = Number(form.quantity_limit);
-    if (!Number.isInteger(limit) || limit < 1) {
-      errors.quantity_limit = 'Quantity limit must be a whole number of at least 1';
+    if (limit < 1) {
+      errors.quantity_limit = 'Quantity limit must be greater than 0';
+    } else if (!Number.isInteger(limit)) {
+      errors.quantity_limit = 'Quantity limit must be a whole number';
     }
   }
   if (form.priority !== '' && form.priority != null) {
@@ -203,7 +208,7 @@ export function validateWindowForm(form, { existingWindows = [], editingId = nul
       && start < new Date(win.end_date_time));
     if (clash) {
       errors.start_date_time =
-        `Overlaps active window "${clash.window_name || clash.id}" for this tier`;
+        `This window overlaps with an existing window ("${clash.window_name || clash.id}") for this tier`;
     }
   }
   if (eventEnd && end && end > new Date(eventEnd)) {
@@ -291,7 +296,7 @@ export const PRICE_SOURCE_LABELS = {
  * at a guessed position.
  */
 export function buildTimelineData(windows = [], eventDate = null, now = new Date()) {
-  const valid = (windows || []).filter((w) => !w.deleted_at
+  const valid = (Array.isArray(windows) ? windows : []).filter((w) => w && typeof w === 'object' && !w.deleted_at
     && !Number.isNaN(new Date(w.start_date_time).getTime())
     && !Number.isNaN(new Date(w.end_date_time).getTime()))
     .sort((a, b) => new Date(a.start_date_time) - new Date(b.start_date_time));

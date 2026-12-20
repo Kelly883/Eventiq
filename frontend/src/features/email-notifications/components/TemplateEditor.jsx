@@ -28,8 +28,25 @@ const TemplateEditor = forwardRef(({ content = '', onChange, template = null, on
   const [fields, setFields] = useState(() => ({ name: template?.name || '', type: template?.type || template?.key || '', subject: template?.subject || '' }));
   const [mode, setMode] = useState(() => (isMjml(content) ? 'mjml' : 'html'));
   const mjmlRef = useRef(null);
-  const setField = (k, v) => { const next = { ...fields, [k]: v }; setFields(next); onFieldsChange?.(next); };
+  const setField = (k, v) => {
+    const next = { ...fields, [k]: v };
+    setFields(next);
+    setFieldErrors((prev) => ({ ...prev, [k]: '' }));
+    onFieldsChange?.(next);
+  };
+  // PRD 303: inline validation — empty name/subject/body block the save
+  // with a specific message under each field.
+  const handleSaveClick = () => {
+    const errors = {};
+    if (!fields.name.trim()) errors.name = 'Template name is required.';
+    if (!fields.subject.trim()) errors.subject = 'Subject is required.';
+    if (!String(content || '').trim()) errors.body = 'Email body cannot be empty.';
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) return;
+    onSave?.({ ...fields, content });
+  };
   const [mjmlTooltipOpen, setMjmlTooltipOpen] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
   // Latched per mount (page keys this component by template id) so
   // deleting the <mjml> tag mid-edit does not flip editors.
   const mjml = mode === 'mjml';
@@ -83,21 +100,24 @@ const TemplateEditor = forwardRef(({ content = '', onChange, template = null, on
     <div className="space-y-3 border-b border-slate-200 bg-white p-4">
       <div className="grid gap-3 sm:grid-cols-2">
         <div><label className="mb-1 block text-sm font-medium text-slate-700" htmlFor="template-name">Template name</label>
-          <input id="template-name" value={fields.name} disabled={saving} onChange={(e) => setField('name', e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm disabled:opacity-50" /></div>
+          <input id="template-name" value={fields.name} disabled={saving} aria-invalid={fieldErrors.name ? 'true' : undefined} onChange={(e) => setField('name', e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm disabled:opacity-50" />
+          {fieldErrors.name && <p role="alert" className="mt-1 text-xs text-red-600">{fieldErrors.name}</p>}</div>
         <div><label className="mb-1 block text-sm font-medium text-slate-700" htmlFor="template-type">Type</label>
           <select id="template-type" value={fields.type} disabled={saving} onChange={(e) => setField('type', e.target.value)} className="min-h-[40px] w-full rounded-lg border border-slate-200 px-2 text-sm disabled:opacity-50">
             {[...new Set([fields.type, ...EMAIL_TEMPLATE_TYPES].filter(Boolean))].map((t) => <option key={t} value={t}>{t.replace(/_/g, ' ')}</option>)}
           </select></div>
       </div>
       <div><label className="mb-1 block text-sm font-medium text-slate-700" htmlFor="template-subject">Subject</label>
-        <input id="template-subject" value={fields.subject} disabled={saving} onChange={(e) => setField('subject', e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm disabled:opacity-50" /></div>
+        <input id="template-subject" value={fields.subject} disabled={saving} aria-invalid={fieldErrors.subject ? 'true' : undefined} onChange={(e) => setField('subject', e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm disabled:opacity-50" />
+        {fieldErrors.subject && <p role="alert" className="mt-1 text-xs text-red-600">{fieldErrors.subject}</p>}
+        {fieldErrors.body && <p role="alert" className="mt-1 text-xs text-red-600">{fieldErrors.body}</p>}</div>
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Editor mode">
         {['html', 'mjml'].map((m) => (
           <button key={m} type="button" aria-pressed={mode === m} onClick={() => switchMode(m)} className={`min-h-[40px] rounded-lg px-3 text-sm font-medium ${mode === m ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}`}>{m.toUpperCase()} mode</button>
         ))}
         <span className="ml-auto flex gap-2">
           {onSendTest && <button type="button" onClick={onSendTest} disabled={saving} className="min-h-[44px] rounded-lg border border-slate-300 px-4 text-sm font-medium disabled:opacity-50">Send Test Email</button>}
-          {onSave && <button type="button" onClick={() => onSave({ ...fields, content })} disabled={saving || saveDisabled} aria-busy={saving} className="min-h-[44px] rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white disabled:bg-slate-300">{saving ? 'Saving…' : 'Save Changes'}</button>}
+          {onSave && <button type="button" onClick={handleSaveClick} disabled={saving || saveDisabled} aria-busy={saving} className="min-h-[44px] rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white disabled:bg-slate-300">{saving ? 'Saving…' : 'Save Changes'}</button>}
         </span>
       </div>
     </div>

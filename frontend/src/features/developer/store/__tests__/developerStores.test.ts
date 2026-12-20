@@ -66,7 +66,7 @@ describe('step 242 developer stores', () => {
     svc.fetchApiKeys.mockRejectedValue({ response: { data: { message: 'Keys unavailable' } } });
     await expect(useApiKeysStore.getState().fetchKeys()).rejects.toBeTruthy();
     const state = useApiKeysStore.getState();
-    expect(state.error).toBe('Keys unavailable');
+    expect(state.error).toMatch(/unable to load/i);
     expect(state.keys).toEqual([]);
     expect(state.isLoading).toBe(false);
   });
@@ -158,7 +158,7 @@ describe('step 242 developer stores', () => {
     await expect(useApiLogsStore.getState().loadMore()).rejects.toBeTruthy();
     const state = useApiLogsStore.getState();
     expect(state.logs.map((l) => l.id)).toEqual([9]);
-    expect(state.error).toBe('Logs down');
+    expect(state.error).toMatch(/unable to load/i);
     expect(state.isLoadingMore).toBe(false);
   });
 });

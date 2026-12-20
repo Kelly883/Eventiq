@@ -7,6 +7,7 @@ import CheckInTicketCard from './CheckInTicketCard';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { getUserRoles } from '../../../lib/authRoles';
 import DuplicateWarning from './DuplicateWarning';
+import { voidErrorMessage } from '../utils/checkInErrors';
 
 /**
  * Attendee lookup wired to the real search endpoint
@@ -73,9 +74,9 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
         }
       } catch (err) {
         if (requestSeq.current === seq) {
-          setResults([]);
+          // PRD 316: previous results stay on screen on failure.
           setSearched(true);
-          setError(err?.response?.data?.message || 'Search failed. Please try again.');
+          setError('Search failed. Please try again.');
         }
       } finally {
         if (requestSeq.current === seq) setLoading(false);
@@ -97,17 +98,22 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
   const handleVoid = async (e) => {
     e.preventDefault();
     if (!voidTarget || voidBusy || !voidReason.trim()) return;
+    if (voidReason.trim().length > 500) {
+      setError('Please provide a reason (max 500 characters)');
+      return;
+    }
+    setError('');
     setVoidBusy(true);
     try {
       const ref = voidTarget.id ?? voidTarget.ticketId;
       const res = await api.post(`/tickets/${encodeURIComponent(ref)}/void`, { reason: voidReason.trim() });
       setResults((prev) => prev.map((r) => (r.id === voidTarget.id ? { ...r, status: 'void' } : r)));
-      setNotice(res.data?.message || `Ticket ${voidTarget.ticketId || ref} voided.`);
+      setNotice('Ticket voided successfully.');
       setVoidTarget(null);
       setVoidReason('');
       onScanSettled?.({ status: 'void' });
     } catch (err) {
-      setError(err?.response?.data?.message || 'Could not void this ticket.');
+      setError(voidErrorMessage(err));
     } finally {
       setVoidBusy(false);
     }
@@ -166,6 +172,11 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
         <span className="absolute left-3.5 top-3.5 text-slate-400 text-sm">🔍</span>
       </div>
 
+      {query.trim().length > 0 && query.trim().length < minChars && (
+        <p role="status" className="mb-4 text-xs text-slate-500">
+          Search requires at least {minChars} characters.
+        </p>
+      )}
       {notice && (
         <div role="status" className="mb-4 p-3 text-xs font-bold rounded-lg bg-indigo-50 border border-indigo-100 text-indigo-700">
           {notice}
@@ -222,8 +233,8 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
       {!loading && searched && results.length === 0 && !error && (
         <EmptyState
           icon="🎫"
-          title="No attendees found"
-          description={`We couldn't find any registrations matching "${query}". Verify spelling or enter a fresh ticket code.`}
+          title="No tickets found. Try a different search."
+          description="Verify spelling or enter a fresh ticket code."
           actionLabel="Clear Search"
           onAction={() => setQuery('')}
         />

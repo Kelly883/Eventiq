@@ -1,7 +1,7 @@
 import React, { Component, ReactNode } from 'react';
 
 interface ErrorBoundaryProps {
-  fallback: ReactNode;
+  fallback?: ReactNode;
   onError?: (error: Error) => void;
   children?: ReactNode;
 }
@@ -36,7 +36,19 @@ class ErrorBoundaryClass extends Component<ErrorBoundaryProps, ErrorBoundaryStat
     const { hasError } = this.state;
 
     if (hasError) {
-      return <div className="p-6 bg-red-50 rounded-lg text-red-800">{fallback}</div>;
+      return (
+        <div className="p-6 bg-red-50 rounded-lg text-red-800">
+          {fallback ?? (
+            <>
+              <h2>Something went wrong</h2>
+              <p>Please reload the page to try again.</p>
+              <button type="button" onClick={() => window.location.reload()}>
+                Reload Page
+              </button>
+            </>
+          )}
+        </div>
+      );
     }
 
     return this.props.children;

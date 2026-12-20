@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { showToast } from '../../../lib/api';
+import { Link, useSearchParams } from 'react-router-dom';
+import { showToast, showToastWithAction } from '../../../lib/api';
 import { fraudApi, fraudErrorMessage } from '../services/fraudApi';
 import {
   FRAUD_ACTION_LABELS,
@@ -58,6 +58,9 @@ const FraudDetectionDashboardPage = () => {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkError, setBulkError] = useState('');
   const [realtime, setRealtime] = useState(false);
+  const [accessDenied, setAccessDenied] = useState(false);
+  // PRD 302: last filter/page view that loaded, for revert-on-failure.
+  const lastGoodListRef = useRef(null);
   const headingRef = useRef(null);
   const listRequestRef = useRef(0);
   const statsRequestRef = useRef(0);
@@ -74,7 +77,22 @@ const FraudDetectionDashboardPage = () => {
     setPage(1);
   }, []);
 
-  const fetchAlerts = useCallback(async () => {
+  const fetchAlerts = useCallback(async (options = {}) => {
+    const snapshot = {
+      filters: {
+        search: debouncedSearch,
+        status: filters.status,
+        risk_level: filters.risk_level,
+        start_date: filters.start_date,
+        end_date: filters.end_date,
+        gateway: filters.gateway,
+        reason: filters.reason,
+        sort_by: filters.sort_by,
+        sort_order: filters.sort_order,
+      },
+      page,
+      search: debouncedSearch,
+    };
     const requestId = ++listRequestRef.current;
     setListLoading(true);
     try {
@@ -95,14 +113,37 @@ const FraudDetectionDashboardPage = () => {
       setAlerts(result.data);
       setMeta(result.meta);
       setListError('');
+      setAccessDenied(false);
+      lastGoodListRef.current = snapshot;
     } catch (err) {
       if (requestId !== listRequestRef.current) return;
+      const status = err?.response?.status ?? null;
+      const lastGood = lastGoodListRef.current;
+      if (options.realtime) {
+        // PRD 302: real-time failure warns, stops polling, keeps data.
+        setRealtime(false);
+        showToast('Real-time updates paused', 'Real-time updates paused due to a connection problem. Showing the last loaded transactions.', 'warning');
+        return;
+      }
+      if (lastGood && JSON.stringify(lastGood) !== JSON.stringify(snapshot)) {
+        // PRD 302: failed filter/page change keeps loaded transactions,
+        // notifies, and reverts to the previous view.
+        showToast('Could not update transactions', 'Showing your previous results. Please try again in a moment.', 'error');
+        setFilters(lastGood.filters);
+        setPage(lastGood.page);
+        setDebouncedSearch(lastGood.search);
+        return;
+      }
+      if (status === 403 && !lastGood) {
+        setAccessDenied(true);
+        return;
+      }
       // A failed load is an error state, never an empty "no alerts" list.
       setListError(fraudErrorMessage(err, 'Failed to load fraud alerts. Please try again.'));
     } finally {
       if (requestId === listRequestRef.current) setListLoading(false);
     }
-  }, [debouncedSearch, filters.status, filters.risk_level, filters.start_date, filters.end_date, filters.gateway, filters.reason, filters.sort_by, filters.sort_order, page]);
+    }, [debouncedSearch, filters.status, filters.risk_level, filters.start_date, filters.end_date, filters.gateway, filters.reason, filters.sort_by, filters.sort_order, page]);
 
   const fetchStats = useCallback(async () => {
     const requestId = ++statsRequestRef.current;
@@ -131,7 +172,7 @@ const FraudDetectionDashboardPage = () => {
   // PRD 202 real-time updates: opt-in 30s refresh of list + stats.
   useEffect(() => {
     if (!realtime) return undefined;
-    const timer = setInterval(() => { fetchAlerts(); fetchStats(); }, 30000);
+    const timer = setInterval(() => { fetchAlerts({ realtime: true }); fetchStats(); }, 30000);
     return () => clearInterval(timer);
   }, [realtime, fetchAlerts, fetchStats]);
 
@@ -168,6 +209,7 @@ const FraudDetectionDashboardPage = () => {
   }, [bulkAction, bulkIds, fetchAlerts, fetchStats]);
 
   const exportCsv = useCallback(() => {
+    try {
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const rows = [
       ['alert_id', 'order_id', 'amount', 'currency', 'buyer_email', 'timestamp', 'risk_score', 'risk_level', 'status', 'reason', 'gateway'],
@@ -180,6 +222,10 @@ const FraudDetectionDashboardPage = () => {
     link.download = 'flagged-transactions.csv';
     link.click();
     URL.revokeObjectURL(url);
+    } catch {
+      // PRD 302: export failure toasts with a retry option.
+      showToastWithAction('Export failed', 'Unable to export transactions. Please try again.', 'error', 'Retry', () => exportCsv());
+    }
   }, [alerts]);
 
   const restoreFocusToRow = useCallback((alertId, rowElement) => {
@@ -267,6 +313,20 @@ const FraudDetectionDashboardPage = () => {
     },
     [selected, fetchAlerts, fetchStats, restoreFocusToRow, clearDeepLink],
   );
+
+  if (accessDenied) {
+    return (
+      <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+        <div role="alert" className="mx-auto max-w-2xl rounded-xl border border-red-200 bg-red-50 p-8 text-center">
+          <h1 className="text-xl font-bold text-slate-900">Access Denied — only admins can view fraud dashboard</h1>
+          <p className="mt-2 text-sm text-red-600">You do not have permission to view flagged transactions.</p>
+          <Link to="/admin" className="mt-4 inline-block rounded border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-100">
+            Back to admin dashboard
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   const hasActiveFilters = Boolean(filters.search || filters.status || filters.risk_level || filters.start_date || filters.end_date || filters.gateway || filters.reason);
   const showListSkeleton = listLoading && alerts.length === 0 && !listError;
@@ -396,6 +456,11 @@ const FraudDetectionDashboardPage = () => {
           )}
           {bulkError && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{bulkError}</p>}
 
+          {listError && alerts.length > 0 && (
+            <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+              {listError} Showing the last loaded transactions.
+            </p>
+          )}
           {showListSkeleton ? (
             <div role="status" aria-label="Loading fraud alerts" className="space-y-3">
               <p className="text-sm text-slate-500">Loading fraud alerts…</p>
@@ -403,7 +468,7 @@ const FraudDetectionDashboardPage = () => {
                 <div key={i} className="h-12 animate-pulse rounded bg-slate-100" />
               ))}
             </div>
-          ) : listError ? (
+          ) : listError && alerts.length === 0 ? (
             <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-6 text-center">
               <p className="font-medium text-red-700">Couldn’t load fraud alerts</p>
               <p className="mt-1 text-sm text-red-600">{listError}</p>

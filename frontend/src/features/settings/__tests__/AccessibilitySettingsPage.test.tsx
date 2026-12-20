@@ -32,7 +32,7 @@ describe('AccessibilitySettingsPage load failure', () => {
 
     // Retry reloads and then shows the real form.
     apiGet.mockResolvedValue({ data: { fontSize: 18, highContrast: true } });
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('button', { name: 'Save preferences' })).toBeInTheDocument();
     expect(screen.getByLabelText('Font size')).toHaveValue('18');
     await waitFor(() => expect(apiGet).toHaveBeenCalledTimes(2));

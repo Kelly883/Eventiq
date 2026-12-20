@@ -51,29 +51,30 @@ export interface DashboardPreferencesPayload {
 }
 
 export async function fetchDashboardMetrics(params: DashboardMetricsParams) {
-  const res = await api.get('/organizer/dashboard/metrics', { params });
+  const res = await api.get('/organizer/dashboard/metrics', { params, timeout: 10_000 });
   return res.data;
 }
 
 export async function fetchDashboardEvents(params: DashboardEventsParams) {
-  const res = await api.get('/organizer/dashboard/events', { params });
+  const res = await api.get('/organizer/dashboard/events', { params, timeout: 10_000 });
   return res.data;
 }
 
 export async function fetchDashboardEventDetail(eventId: string | number) {
   const res = await api.get(
     `/organizer/dashboard/events/${encodeURIComponent(String(eventId))}`,
+    { timeout: 10_000 },
   );
   return res.data;
 }
 
 export async function fetchDashboardActivityFeed(params: DashboardActivityParams) {
-  const res = await api.get('/organizer/dashboard/activity-feed', { params });
+  const res = await api.get('/organizer/dashboard/activity-feed', { params, timeout: 10_000 });
   return res.data;
 }
 
 export async function fetchDashboardPreferences() {
-  const res = await api.get('/organizer/dashboard/preferences');
+  const res = await api.get('/organizer/dashboard/preferences', { timeout: 10_000 });
   return res.data;
 }
 

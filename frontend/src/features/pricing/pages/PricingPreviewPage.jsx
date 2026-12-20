@@ -116,13 +116,21 @@ const PricingPreviewPage = () => {
             </div>
           ) : error ? (
             <div className="text-center py-8" role="alert">
-              <p className="text-sm font-semibold text-[#333333]">Could not load pricing preview</p>
+              <p className="text-sm font-semibold text-[#333333]">
+                {error?.response?.status === 403
+                  ? 'Access Denied'
+                  : error?.response
+                    ? 'Could not load pricing preview'
+                    : 'Unable to load preview'}
+              </p>
               <p className="mt-1 text-sm text-[#999999]">
                 {error?.response?.status === 403
-                  ? 'Access denied — you do not own this event.'
+                  ? 'You do not own this event.'
                   : error?.response?.status === 404
                     ? 'Event not found.'
-                    : error?.response?.data?.message || 'Something went wrong while loading the preview.'}
+                    : !error?.response
+                      ? 'Unable to connect. Please check your internet and try again.'
+                      : 'Something went wrong while loading the preview. Please try again later.'}
               </p>
               <div className="mt-4 flex justify-center gap-3">
                 <button
@@ -137,7 +145,7 @@ const PricingPreviewPage = () => {
                   onClick={close}
                   className="px-4 py-2 rounded-lg border border-[#D1D2D4] bg-white text-sm"
                 >
-                  Back to Pricing
+                  Close
                 </button>
               </div>
             </div>

@@ -1,4 +1,5 @@
 import { api } from '../../../lib/api';
+import { friendlyErrorMessage } from '../../../lib/friendlyError';
 
 // Real backend contract (api baseURL already ends in /api — never prefix
 // paths with /api again, that produced /api/api/... 404s):
@@ -26,10 +27,21 @@ import { api } from '../../../lib/api';
 
 const unwrap = (res) => res?.data?.data ?? res?.data ?? null;
 
+/**
+ * PRD 318: plain-language refund errors. Validation (400/422) field
+ * text is shown; 5xx bodies and raw network errors never reach the UI.
+ * Local filter-validation errors carry their message directly.
+ */
 export function refundApiError(err, fallback = 'Something went wrong. Please try again.') {
-  const data = err?.response?.data;
-  const firstFieldError = data?.errors ? Object.values(data.errors).flat()[0] : null;
-  return firstFieldError || data?.message || fallback;
+  if (err?.validationErrors) return err.message || fallback;
+  const fieldErrors = err?.response?.data?.errors;
+  if (fieldErrors && typeof fieldErrors === 'object') {
+    const first = Object.values(fieldErrors).flat()[0];
+    if (typeof first === 'string' && first) return first;
+  }
+  return friendlyErrorMessage(err, fallback, {
+    429: 'Too many requests. Please wait a moment and try again.',
+  });
 }
 
 export async function requestRefund({ ticketId, reason, refundMethod, explanation, guestEmail, idempotencyKey } = {}) {

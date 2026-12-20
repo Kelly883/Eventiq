@@ -42,7 +42,6 @@ const getStatusBadgeClasses = (status?: string) => {
 
 /** Improved error boundary fallback with retry and dismiss actions */
 const ErrorFallback = ({
-  error,
   reset,
   onDismiss,
 }: {
@@ -65,8 +64,8 @@ const ErrorFallback = ({
         />
       </svg>
       <div>
-        <h3 className="text-base font-semibold text-rose-800">Failed to load event details</h3>
-        <p className="text-sm text-rose-600 mt-1">{error.message}</p>
+        <h3 className="text-base font-semibold text-rose-800">Unable to load event details</h3>
+        <p className="text-sm text-rose-600 mt-1">Please try again in a moment.</p>
         <div className="mt-3 flex gap-2">
           <button
             onClick={reset}
@@ -78,9 +77,9 @@ const ErrorFallback = ({
           <button
             onClick={onDismiss}
             className="flex-1 py-1.5 rounded-md text-sm font-medium text-slate-600 bg-slate-50 border border-slate-200 hover:bg-slate-100 transition-colors"
-            aria-label="Dismiss error message"
+            aria-label="Close"
           >
-            dismiss
+            Close
           </button>
         </div>
       </div>
@@ -173,7 +172,8 @@ const EventDetailWidgetContent = ({
   onManageInventory?: () => void;
   onEditEvent?: () => void;
 }) => {
-  const { data: event, isLoading, isError } = useEventDetail(eventId, true);
+  const { data: event, isLoading, isError, refetch } = useEventDetail(eventId, true) as ReturnType<typeof useEventDetail> & { refetch?: () => void };
+  const [dismissed, setDismissed] = useState(false);
   const reducedMotion = useReducedMotion();
 
   useEffect(() => {
@@ -197,7 +197,26 @@ const EventDetailWidgetContent = ({
     );
   }
 
-  if (isError || !event) {
+  if (isError) {
+    if (dismissed) return null;
+    return (
+      <div role="alert" className="bg-white rounded-lg border border-rose-200 p-4">
+        <h3 className="text-base font-semibold text-rose-800">Unable to load event details</h3>
+        <p className="text-sm text-rose-600 mt-1">Please try again in a moment.</p>
+        <div className="mt-3 flex gap-2">
+          {refetch && (
+            <button type="button" onClick={() => refetch()} className="px-3 py-1.5 rounded-md text-sm font-medium text-rose-700 bg-rose-100 border border-rose-200">
+              Retry
+            </button>
+          )}
+          <button type="button" onClick={() => setDismissed(true)} className="px-3 py-1.5 rounded-md text-sm font-medium text-slate-600 bg-slate-50 border border-slate-200">
+            Close
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (!event) {
     return <EmptyEventState />;
   }
 
@@ -279,7 +298,11 @@ const EventDetailWidgetContent = ({
         <div className="bg-slate-50 rounded-lg p-4 border border-slate-100">
           <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Tier Breakdown</h4>
           {tierData.length === 0 ? (
-            <EmptyBlock>No ticket tiers have been created for this event yet.</EmptyBlock>
+            event.tiers === undefined ? (
+              <EmptyBlock>Tier data unavailable</EmptyBlock>
+            ) : (
+              <EmptyBlock>No ticket tiers have been created for this event yet.</EmptyBlock>
+            )
           ) : (
             <ul className="space-y-3 text-sm text-slate-700">
               {tierData.map((tier, i) => {
@@ -323,7 +346,11 @@ const EventDetailWidgetContent = ({
         <div className="bg-slate-50 rounded-lg p-4 border border-slate-100 sm:col-span-2 lg:col-span-1">
           <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Pricing Timeline</h4>
           {pricingTimeline.length === 0 ? (
-            <EmptyBlock>No scheduled price changes for this event.</EmptyBlock>
+            event.pricing_timeline === undefined ? (
+              <EmptyBlock>No pricing windows configured</EmptyBlock>
+            ) : (
+              <EmptyBlock>No scheduled price changes for this event.</EmptyBlock>
+            )
           ) : (
             <ul className="space-y-2 text-xs text-slate-600">
               {pricingTimeline.map((point, i) => {

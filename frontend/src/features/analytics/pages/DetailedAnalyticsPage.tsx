@@ -42,7 +42,7 @@ function BreakdownSection({
     <section className="mt-8">
       <h2 className="mb-3 text-lg font-bold text-slate-800">{title}</h2>
       {rows.length === 0 ? (
-        <AnalyticsEmpty message="No orders in this date range." />
+        <AnalyticsEmpty message="No transaction data available for this breakdown." />
       ) : (
         <div className="overflow-x-auto rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
           <table className="w-full text-left text-sm">
@@ -162,9 +162,9 @@ const DetailedAnalyticsPage = () => {
 
         {!eventId ? (
           <AnalyticsEmpty message="Choose an event from your events list to view its analytics." />
-        ) : isLoading ? (
+        ) : isLoading && !data ? (
           <AnalyticsLoading />
-        ) : isError ? (
+        ) : isError && !data ? (
           <AnalyticsError error={error} onRetry={() => refetch()} />
         ) : data ? (
           <>
