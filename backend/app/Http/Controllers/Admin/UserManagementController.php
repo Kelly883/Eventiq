@@ -15,7 +15,6 @@ use App\Models\AdminApprovalRequest;
 use App\Support\LikeSearch;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -30,16 +29,9 @@ class UserManagementController extends Controller
      */
     public function listUsers(Request $request)
     {
-        // Enforce admin via Policy + middleware (IsAdmin also checks) — defense in depth
+        // Middleware (isAdmin) + in-controller re-check — defense in depth
         if (!$request->user() || !$request->user()->isAdmin()) {
             return response()->json(['message' => 'Forbidden — admin access required'], 403);
-        }
-        // Explicit Policy check (AdminPolicy::before returns hasRole('admin'))
-        // Gate will throw 403 if unauthorized, but we already checked isAdmin for clear JSON
-        try {
-            Gate::forUser($request->user())->authorize('before', User::class);
-        } catch (\Throwable $e) {
-            // Already handled by isAdmin check, but keep for audit
         }
 
         // Audit search enumeration for forensics (admin searching users) — dual trail:
@@ -125,6 +117,11 @@ class UserManagementController extends Controller
                     'name' => $user->name,
                     'role' => $role,
                     'permissionCount' => $perms->count(),
+                    'permissions' => $perms->map(fn ($perm) => [
+                        'id' => $perm->id,
+                        'name' => $perm->name,
+                        'riskLevel' => $perm->riskLevel ?? null,
+                    ])->values(),
                     'createdAt' => $user->created_at?->toIso8601String(),
                 ];
             });
@@ -199,10 +196,6 @@ class UserManagementController extends Controller
         if (!$request->user() || !$request->user()->isAdmin()) {
             return response()->json(['message' => 'Forbidden — admin access required'], 403);
         }
-        try {
-            Gate::forUser($request->user())->authorize('before', User::class);
-        } catch (\Throwable $e) {
-        }
 
         $validator = Validator::make($request->all(), [
             'userIds' => ['required', 'array', 'min:1', 'max:100'],
@@ -222,7 +215,7 @@ class UserManagementController extends Controller
         }
 
         $admin = $request->user();
-        $userIds = $validated['userIds'];
+        $userIds = array_values(array_unique($validated['userIds']));
         $reason = $validated['reason'] ?? null;
 
         // Check all users exist first (404 if any missing)
@@ -303,8 +296,32 @@ class UserManagementController extends Controller
         try {
             $updated = 0;
             DB::transaction(function () use ($userIds, $role, $admin, $reason, &$updated) {
-                // Row-level locking to prevent concurrent role changes (two admins, same user)
+                // Row-level locking to prevent concurrent role changes (two admins, same user).
+                // Re-assert privilege/self rules on the LOCKED rows: the
+                // pre-transaction checks race with a concurrent promotion
+                // (target becomes admin, or actor loses admin, in between).
+                $freshAdmin = User::whereKey($admin->id)->lockForUpdate()->first();
+                if (! $freshAdmin || ! $freshAdmin->isAdmin()) {
+                    throw new \RuntimeException('Forbidden — admin access required', 403);
+                }
+                if (in_array($admin->id, $userIds, true)) {
+                    throw new \RuntimeException('Cannot modify own role — requires second admin', 403);
+                }
                 $users = User::whereIn('id', $userIds)->lockForUpdate()->with(['roles', 'permissions', 'roleRelation'])->get();
+                if ($users->count() !== count($userIds)) {
+                    throw new \RuntimeException('Some users not found', 404);
+                }
+                $freshRole = Role::whereKey($role->id)->lockForUpdate()->first();
+                if (! $freshRole) {
+                    throw new \RuntimeException('Role not found', 404);
+                }
+                if ($freshRole->isPrivileged()
+                    || $users->contains(fn (User $u) => $u->isAdmin())) {
+                    // Privileged grant/demotion must go through maker-checker;
+                    // never apply it on this direct path, even if the
+                    // pre-checks saw a non-privileged state.
+                    throw new \RuntimeException('Privileged role changes require second admin approval', 403);
+                }
                 foreach ($users as $user) {
                     // Use relation to avoid attribute shadowing
                     $permsRelation = $user->relationLoaded('permissions') ? $user->getRelation('permissions') : $user->permissions()->get();
@@ -354,6 +371,9 @@ class UserManagementController extends Controller
                 'updated' => $updated,
                 'message' => "Role assigned to {$updated} users",
             ]);
+        } catch (\RuntimeException $e) {
+            $code = $e->getCode();
+            return response()->json(['message' => $e->getMessage()], $code >= 400 && $code < 600 ? $code : 422);
         } catch (\Throwable $e) {
             \Log::error('admin role assign failed', ['error' => $e->getMessage()]);
             return response()->json(['message' => 'Database error'], 500);
@@ -368,10 +388,6 @@ class UserManagementController extends Controller
     {
         if (!$request->user() || !$request->user()->isAdmin()) {
             return response()->json(['message' => 'Forbidden — admin access required'], 403);
-        }
-        try {
-            Gate::forUser($request->user())->authorize('before', User::class);
-        } catch (\Throwable $e) {
         }
 
         $validator = Validator::make($request->all(), [
@@ -393,7 +409,7 @@ class UserManagementController extends Controller
             return response()->json(['message' => 'User not found'], 404);
         }
 
-        $permissionIds = $validated['permissionIds'];
+        $permissionIds = array_values(array_unique(array_map('intval', $validated['permissionIds'])));
         $action = $validated['action'];
         $reason = $validated['reason'] ?? null;
         $confirmHighRisk = (bool) ($validated['confirmHighRisk'] ?? false);
@@ -416,14 +432,25 @@ class UserManagementController extends Controller
             ], 403);
         }
 
-        // High-risk check: if any permission is high-risk, require confirmation
+        // High-risk policy: granting is superadmin-only; any high-risk
+        // change needs explicit confirmation AND a recorded reason
+        // (a self-attested boolean alone is not a control).
         $highRiskPerms = $permissions->filter(fn($p) => $p->isHighRisk());
-        if ($highRiskPerms->isNotEmpty() && !$confirmHighRisk) {
-            return response()->json([
-                'message' => 'High-risk permissions require explicit confirmation',
-                'highRiskPermissions' => $highRiskPerms->pluck('name'),
-                'confirmHighRiskRequired' => true,
-            ], 400);
+        if ($highRiskPerms->isNotEmpty()) {
+            if ($action === 'grant' && ! $admin->isSuperAdmin()) {
+                return response()->json([
+                    'message' => 'Only a superadmin can grant high-risk permissions',
+                    'highRiskPermissions' => $highRiskPerms->pluck('name'),
+                ], 403);
+            }
+            if (! $confirmHighRisk || ! $reason || trim($reason) === '') {
+                return response()->json([
+                    'message' => 'High-risk permissions require explicit confirmation and a reason',
+                    'highRiskPermissions' => $highRiskPerms->pluck('name'),
+                    'confirmHighRiskRequired' => true,
+                    'reasonRequired' => true,
+                ], 400);
+            }
         }
 
         // Strict: never allow self-modification of ANY permissions, even low/medium with confirmation.
@@ -435,9 +462,36 @@ class UserManagementController extends Controller
 
         try {
             $updated = 0;
-            DB::transaction(function () use ($user, $permissions, $action, $admin, $reason, &$updated) {
-                // Lock the target user row to prevent concurrent permission changes (two admins same user)
-                User::where('id', $user->id)->lockForUpdate()->first();
+            DB::transaction(function () use ($user, $permissions, $action, $admin, $reason, $confirmHighRisk, &$updated) {
+                // Lock actor + target, then re-assert every privilege rule
+                // on locked/fresh state (pre-checks race concurrent changes).
+                $freshAdmin = User::whereKey($admin->id)->lockForUpdate()->first();
+                $freshTarget = User::whereKey($user->id)->lockForUpdate()->first();
+                if (! $freshTarget) {
+                    throw new \RuntimeException('User not found', 404);
+                }
+                if (! $freshAdmin || ! $freshAdmin->isAdmin()) {
+                    throw new \RuntimeException('Forbidden — admin access required', 403);
+                }
+                if ($freshTarget->id === $freshAdmin->id) {
+                    throw new \RuntimeException('Cannot modify own permissions — requires second admin', 403);
+                }
+                $freshPerms = Permission::whereIn('id', $permissions->pluck('id'))->lockForUpdate()->get();
+                if ($freshPerms->count() !== $permissions->count()) {
+                    throw new \RuntimeException('Some permissions not found', 404);
+                }
+                if ($freshPerms->contains('name', 'audit.view_restricted') && ! $freshAdmin->isSuperAdmin()) {
+                    throw new \RuntimeException('Only a superadmin can grant or revoke audit.view_restricted', 403);
+                }
+                $freshHighRisk = $freshPerms->filter(fn ($perm) => $perm->isHighRisk());
+                if ($freshHighRisk->isNotEmpty()) {
+                    if ($action === 'grant' && ! $freshAdmin->isSuperAdmin()) {
+                        throw new \RuntimeException('Only a superadmin can grant high-risk permissions', 403);
+                    }
+                    if (! $confirmHighRisk || ! $reason || trim($reason) === '') {
+                        throw new \RuntimeException('High-risk permissions require explicit confirmation and a reason', 400);
+                    }
+                }
                 $user->load(['permissions', 'roles']);
                 $permsRelation = $user->getRelation('permissions');
                 $oldPerms = $permsRelation->pluck('id')->map(fn($v) => (string) $v)->toArray();
@@ -492,6 +546,9 @@ class UserManagementController extends Controller
                 'updated' => $updated,
                 'message' => 'Permissions updated',
             ]);
+        } catch (\RuntimeException $e) {
+            $code = $e->getCode();
+            return response()->json(['message' => $e->getMessage()], $code >= 400 && $code < 600 ? $code : 422);
         } catch (\Throwable $e) {
             \Log::error('admin permissions update failed', ['error' => $e->getMessage()]);
             return response()->json(['message' => 'Database error'], 500);
@@ -506,10 +563,6 @@ class UserManagementController extends Controller
     {
         if (!$request->user() || !$request->user()->isAdmin()) {
             return response()->json(['message' => 'Forbidden — admin access required'], 403);
-        }
-        try {
-            Gate::forUser($request->user())->authorize('before', User::class);
-        } catch (\Throwable $e) {
         }
 
         $validator = Validator::make($request->all(), [
@@ -647,6 +700,9 @@ class UserManagementController extends Controller
         // Privilege grants/demotions: checker must be a superadmin.
         $role = Role::find($req->role_id);
         $target = User::find($req->target_user_id);
+        if (! $role || ! $target) {
+            return response()->json(['message' => 'Role request target no longer exists'], 404);
+        }
         if ($role && $target && ($role->isPrivileged() || $target->isAdmin())
             && ! $request->user()->isSuperAdmin()) {
             return response()->json(['message' => 'Only a superadmin can approve admin/superadmin role changes'], 403);
@@ -654,13 +710,32 @@ class UserManagementController extends Controller
 
         try {
             DB::transaction(function () use ($req, $request) {
-                $locked = AdminRoleRequest::whereKey($req->id)->lockForUpdate()->firstOrFail();
+                $locked = AdminRoleRequest::whereKey($req->id)->lockForUpdate()->first();
+                if (! $locked) {
+                    throw new \RuntimeException('Request not found', 404);
+                }
                 if (!$locked->isPending()) {
                     throw new \RuntimeException('Already resolved', 409);
                 }
+                // Re-assert maker-checker rules on locked state.
+                $freshApprover = User::whereKey($request->user()->id)->lockForUpdate()->first();
+                if (! $freshApprover || ! $freshApprover->isAdmin()) {
+                    throw new \RuntimeException('Forbidden — admin access required', 403);
+                }
+                if ((string) $locked->requester_id === (string) $freshApprover->id
+                    || (string) $locked->target_user_id === (string) $freshApprover->id) {
+                    throw new \RuntimeException('Cannot approve own request or own role change', 403);
+                }
 
-                $target = User::where('id', $locked->target_user_id)->lockForUpdate()->firstOrFail();
-                $role = Role::findOrFail($locked->role_id);
+                $target = User::where('id', $locked->target_user_id)->lockForUpdate()->first();
+                $role = Role::whereKey($locked->role_id)->lockForUpdate()->first();
+                if (! $target || ! $role) {
+                    throw new \RuntimeException('Role request target no longer exists', 404);
+                }
+                if (($role->isPrivileged() || $target->isAdmin())
+                    && ! $freshApprover->isSuperAdmin()) {
+                    throw new \RuntimeException('Only a superadmin can approve admin/superadmin role changes', 403);
+                }
 
                 if (! $role->isPrivileged() && $target->isAdmin()
                     && ($error = AdminGuard::lockoutError($target))) {
@@ -718,16 +793,36 @@ class UserManagementController extends Controller
             return response()->json(['message' => 'Cannot reject own request — requires second admin'], 403);
         }
 
-        $req->update([
-            'status' => AdminRoleRequest::STATUS_REJECTED,
-            'approved_by' => $request->user()->id,
-            'resolved_at' => now(),
-        ]);
-
-        $this->auditLogService->log('admin_role_rejected', 'user', $req->target_user_id, [
-            'role_id' => $req->role_id,
-            'request_id' => $req->id,
-        ], $request->user()->id);
+        try {
+            DB::transaction(function () use ($req, $request) {
+                $locked = AdminRoleRequest::whereKey($req->id)->lockForUpdate()->first();
+                if (! $locked) {
+                    throw new \RuntimeException('Request not found', 404);
+                }
+                if (! $locked->isPending()) {
+                    throw new \RuntimeException('Already resolved', 409);
+                }
+                $freshAdmin = User::whereKey($request->user()->id)->lockForUpdate()->first();
+                if (! $freshAdmin || ! $freshAdmin->isAdmin()) {
+                    throw new \RuntimeException('Forbidden — admin access required', 403);
+                }
+                if ((string) $locked->requester_id === (string) $freshAdmin->id) {
+                    throw new \RuntimeException('Cannot reject own request — requires second admin', 403);
+                }
+                $locked->update([
+                    'status' => AdminRoleRequest::STATUS_REJECTED,
+                    'approved_by' => $freshAdmin->id,
+                    'resolved_at' => now(),
+                ]);
+                $this->auditLogService->log('admin_role_rejected', 'user', $locked->target_user_id, [
+                    'role_id' => $locked->role_id,
+                    'request_id' => $locked->id,
+                ], $freshAdmin->id);
+            });
+        } catch (\RuntimeException $e) {
+            $code = $e->getCode();
+            return response()->json(['message' => $e->getMessage()], $code >= 400 && $code < 600 ? $code : 422);
+        }
 
         return response()->json(['message' => 'Request rejected']);
     }

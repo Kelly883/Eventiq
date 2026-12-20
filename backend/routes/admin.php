@@ -73,7 +73,7 @@ Route::middleware(['throttle:api', 'bearer'])->prefix('admin')->group(function (
     });
 
     // GET /api/admin/audit-log/list — audit logs sorted desc, filtered (general api limit: 60/min)
-    Route::middleware(['throttle:api', 'isAdmin'])->group(function () {
+    Route::middleware(['throttle:admin-audit-log', 'isAdmin'])->group(function () {
         Route::get('/audit-log/list', [\App\Http\Controllers\Admin\UserManagementController::class, 'auditLogList']);
     });
 

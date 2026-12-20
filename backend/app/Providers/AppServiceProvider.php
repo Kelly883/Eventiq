@@ -139,7 +139,11 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
         });
         RateLimiter::for('admin-audit-log', function ($request) {
-            return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
+            // General limit (60/min per admin); the outer throttle:api
+            // already caps unauthenticated floods by IP. Previously the
+            // route stacked throttle:api twice (~30/min effective) and
+            // this limiter was never used.
+            return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });
 
         // Organizer profile — public 20/min per IP (scraping) but per-user if authed to avoid campus NAT throttling legit users
