@@ -6,6 +6,8 @@
 
 /* Page wrapper */
 .spa-page {
+  max-width: 100%;
+  overflow-x: clip;
   min-height: 100vh;
   background: #F7F8FA;
   padding: 24px 16px;
@@ -307,7 +309,54 @@
 /* Container */
 .spa-container {
   max-width: 1280px;
+  min-width: 0;
   margin: 0 auto;
+}
+
+/* Cart page: nothing may widen the phone viewport. */
+.cart-page .spa-card,
+.cart-page section,
+.cart-page li {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cart-page .spa-alert {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .cart-page {
+    padding: 16px 12px;
+  }
+
+  .cart-page .spa-card--padded {
+    padding: 16px 12px;
+  }
+
+  .cart-page .spa-empty {
+    padding: 32px 16px;
+  }
+
+  /* Stack every cart action full-width instead of side-by-side. */
+  .cart-page .spa-btn {
+    width: 100%;
+    max-width: 100%;
+    margin-left: 0 !important;
+    margin-top: 8px;
+    white-space: normal;
+    text-align: center;
+  }
+
+  .cart-page .spa-alert .spa-btn {
+    width: auto;
+    margin-top: 8px;
+  }
+
+  .cart-summary {
+    max-width: 100% !important;
+    width: 100%;
+  }
 }
 
 /* Grid */

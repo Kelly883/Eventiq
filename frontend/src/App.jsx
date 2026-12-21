@@ -345,6 +345,8 @@ function App() {
 
   // Track if recovery banner has been dismissed in this session
   const [recoveryBannerDismissed, setRecoveryBannerDismissed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  useEffect(() => { setMobileMenuOpen(false); }, [location.pathname]);
   // PRD 268: subtle global offline indicator (logged-in only, so guests
   // who never use offline tickets are unaffected).
   const [isOffline, setIsOffline] = useState(() => typeof navigator !== 'undefined' && !navigator.onLine);
@@ -476,6 +478,18 @@ function App() {
               <BrandLogo />
             </NavLink>
 
+            <CartNavLink className={({ isActive }) => `app-header-link app-header-cart-mobile ${isActive ? 'active' : ''}`} />
+            <button
+              type="button"
+              className="app-header-menu-toggle"
+              aria-expanded={mobileMenuOpen}
+              aria-controls="app-header-menu"
+              aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+              onClick={() => setMobileMenuOpen((open) => !open)}
+            >
+              <span aria-hidden="true">{mobileMenuOpen ? '✕' : '☰'}</span>
+            </button>
+            <div id="app-header-menu" className={`app-header-menu${mobileMenuOpen ? ' is-open' : ''}`}>
             {/* Navigation Links — filtered by auth state and role so users
                 never see destinations they cannot access */}
             <nav className="app-header-nav" aria-label={t('nav.mainNavigation', { defaultValue: 'Main' })}>
@@ -486,8 +500,9 @@ function App() {
                     <CartNavLink
                       key={item.to}
                       className={({ isActive }) =>
-                        `app-header-link ${isActive ? 'active' : ''}`
+                        `app-header-link app-header-link--cart ${isActive ? 'active' : ''}`
                       }
+                      onClick={() => setMobileMenuOpen(false)}
                     />
                   );
                 }
@@ -495,6 +510,7 @@ function App() {
                   <NavLink
                     key={item.to}
                     to={item.to}
+                    onClick={() => setMobileMenuOpen(false)}
                     className={({ isActive }) =>
                       `app-header-link ${isActive ? 'active' : ''}`
                     }
@@ -506,6 +522,7 @@ function App() {
             </nav>
 
             {/* Auth buttons */}
+            <div className="app-header-actions">
             {user ? (
               <>
                 <NotificationBell />
@@ -538,6 +555,8 @@ function App() {
                 {t('nav.signIn', { defaultValue: 'Sign In' })}
               </NavLink>
             )}
+            </div>
+            </div>
           </div>
         </header>
       )}

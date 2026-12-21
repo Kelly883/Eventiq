@@ -96,9 +96,14 @@
   box-sizing: border-box;
 }
 
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
 body {
   margin: 0;
-  min-width: 320px;
   min-height: 100vh;
 }
 
@@ -109,6 +114,7 @@ a {
 
 img {
   vertical-align: middle;
+  max-width: 100%;
 }
 
 button,

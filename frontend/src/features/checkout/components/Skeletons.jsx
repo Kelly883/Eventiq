@@ -20,7 +20,7 @@ export const CheckoutSkeleton = () => (
 );
 
 export const CartSkeleton = () => (
-  <div className="spa-page">
+  <div className="spa-page cart-page">
     <div className="spa-container">
       <div className="spa-page__header">
         <div className={`${skeletonBase} h-8 w-32`} />
@@ -28,16 +28,16 @@ export const CartSkeleton = () => (
       <div className="spa-card spa-card--padded" style={{ marginTop: 16 }}>
         <div className={`${skeletonBase} h-6 w-32`} style={{ marginBottom: 16 }} />
         {[1, 2, 3].map((i) => (
-          <div key={i} className="flex items-center gap-4 p-4 bg-white border border-slate-100 rounded-xl shadow-sm" style={{ marginBottom: 12 }}>
+          <div key={i} className="flex min-w-0 items-center gap-3 p-3 sm:gap-4 sm:p-4 bg-white border border-slate-100 rounded-xl shadow-sm" style={{ marginBottom: 12 }}>
             <div className={`${skeletonBase} h-10 w-10 rounded-lg`} />
-            <div className="flex-1 space-y-2">
+            <div className="min-w-0 flex-1 space-y-2">
               <div className={`${skeletonBase} h-4 w-1/3`} />
               <div className={`${skeletonBase} h-3 w-1/4`} />
             </div>
             <div className={`${skeletonBase} h-6 w-20`} />
           </div>
         ))}
-        <div className="flex justify-between items-center" style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid #E3E4E6' }}>
+        <div className="flex flex-wrap justify-between items-center gap-3" style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid #E3E4E6' }}>
           <div className={`${skeletonBase} h-5 w-32`} />
           <div className={`${skeletonBase} h-10 w-40`} />
         </div>

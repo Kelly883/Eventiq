@@ -80,7 +80,7 @@ const CartPage = () => {
     verify?.items.find((i) => String(i.ticketTierId) === String(cartItemTierId(item)));
 
   return (
-    <div className="spa-page">
+    <div className="spa-page cart-page">
       <div className="spa-container">
         <div className="spa-page__header">
           <h1 className="spa-page__title">Your Cart</h1>
@@ -160,7 +160,7 @@ const CartPage = () => {
 
             {groups.map((group) => (
               <section key={String(group.eventId ?? group.title)} aria-label={group.title} style={{ marginBottom: 20 }}>
-                <h3 style={{ margin: '0 0 4px', fontSize: '1rem', fontWeight: 700 }}>{group.title}</h3>
+                <h3 style={{ margin: '0 0 4px', fontSize: '1rem', fontWeight: 700, overflowWrap: 'anywhere' }}>{group.title}</h3>
                 <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
                   {group.items.map((item, index) => {
                     const line = serverLine(item);
@@ -206,17 +206,17 @@ const CartPage = () => {
             ))}
 
             <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid #E3E4E6' }}>
-              <div aria-label="Order summary" style={{ fontSize: 14, color: '#444', marginBottom: 16, maxWidth: 360 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <div aria-label="Order summary" className="cart-summary" style={{ fontSize: 14, color: '#444', marginBottom: 16, maxWidth: 360 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
                   <span>Subtotal ({itemCount} ticket{itemCount === 1 ? '' : 's'})</span>
                   <span>{formatMoney(displayTotal, displayCurrency)}</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
                   <span>Fees</span>
                   {/* Backend price_breakdown has no fee/tax line (subtotal == total); never invent one. */}
                   <span>{formatMoney(0, displayCurrency)}</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, borderTop: '1px solid #E3E4E6', paddingTop: 8, marginTop: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', fontWeight: 700, borderTop: '1px solid #E3E4E6', paddingTop: 8, marginTop: 8 }}>
                   <span>Total</span>
                   <span>{formatMoney(displayTotal, displayCurrency)}{!verify && ' (estimated — confirmed at checkout)'}</span>
                 </div>
