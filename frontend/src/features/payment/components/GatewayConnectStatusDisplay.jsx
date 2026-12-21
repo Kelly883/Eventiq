@@ -37,17 +37,17 @@ export default function GatewayConnectStatusDisplay({ gatewayName, badgeClass, s
       </div>
       <dl className="mt-4 space-y-2 text-sm">
         <div className="flex items-center justify-between gap-3">
-          <dt className="text-slate-500">Business name</dt>
-          <dd className="font-semibold text-slate-900">{businessName || '—'}</dd>
+          <dt className="shrink-0 text-slate-500">Business name</dt>
+          <dd className="min-w-0 break-words text-right font-semibold text-slate-900">{businessName || '—'}</dd>
         </div>
         <div className="flex items-center justify-between gap-3">
           <dt className="text-slate-500">Subaccount</dt>
-          <dd className="font-mono text-xs text-slate-700">{masked}</dd>
+          <dd className="min-w-0 break-all text-right font-mono text-xs text-slate-700">{masked}</dd>
         </div>
         {recipientCode && (
           <div className="flex items-center justify-between gap-3">
             <dt className="text-slate-500">{recipientLabel}</dt>
-            <dd className="font-mono text-xs text-slate-700">{recipientCode}</dd>
+            <dd className="min-w-0 break-all text-right font-mono text-xs text-slate-700">{recipientCode}</dd>
           </div>
         )}
         {connectedAt && (

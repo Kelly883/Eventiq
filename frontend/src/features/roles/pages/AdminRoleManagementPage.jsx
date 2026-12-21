@@ -239,7 +239,7 @@ const AdminRoleManagementPage = () => {
             <h1 className="spa-page__title" style={{ fontSize: '1.875rem' }}>Role Management</h1>
             <p className="spa-page__subtitle">Manage user roles and permissions across the platform.</p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Link to="/admin/approvals" className="spa-btn spa-btn--secondary">Pending approvals</Link>
             <Link to="/settings/permissions" className="spa-btn spa-btn--secondary">← Back to Permissions</Link>
           </div>
@@ -264,7 +264,8 @@ const AdminRoleManagementPage = () => {
           </div>
         ) : (
           <div className="spa-card" style={{ overflow: 'hidden', padding: 0, marginBottom: '24px' }}>
-            <table className="spa-table">
+            <div className="overflow-x-auto">
+            <table className="spa-table min-w-[640px]">
               <thead>
                 <tr>
                   <th>Role</th>
@@ -289,7 +290,7 @@ const AdminRoleManagementPage = () => {
                     <td style={{ color: '#666', fontSize: '14px' }}>{role.usersCount}</td>
                     {isSuperAdmin && (
                       <td>
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                           <button
                             type="button"
                             className="px-2.5 py-1 rounded bg-white border text-sm text-gray-900 hover:bg-gray-50 disabled:opacity-50"
@@ -315,6 +316,7 @@ const AdminRoleManagementPage = () => {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         )}
 
@@ -433,7 +435,7 @@ const AdminRoleManagementPage = () => {
               <h2 id="assign-role-heading" className="text-lg font-semibold text-gray-900">Assign role to user</h2>
               <div className="mt-3 flex gap-2">
                 <input
-                  className="flex-1 border rounded px-3 py-2 text-sm"
+                  className="min-w-0 flex-1 border rounded px-3 py-2 text-sm"
                   placeholder="Search user by name or email"
                   aria-label="Search user by name or email"
                   value={assign.search}
@@ -453,7 +455,7 @@ const AdminRoleManagementPage = () => {
                 <ul className="mt-2 divide-y divide-gray-100 border border-gray-200 rounded">
                   {userResults.map((candidate) => (
                     <li key={candidate.id}>
-                      <label className="flex items-center gap-2 px-3 py-2 text-sm cursor-pointer hover:bg-gray-50">
+                      <label className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm cursor-pointer hover:bg-gray-50">
                         <input
                           type="radio"
                           name="assign-user"
@@ -461,7 +463,7 @@ const AdminRoleManagementPage = () => {
                           onChange={() => setAssign({ ...assign, user: candidate })}
                         />
                         <span className="font-medium text-gray-900">{candidate.name}</span>
-                        <span className="text-gray-500">{candidate.email} · current role: {candidate.role ?? '—'}</span>
+                        <span className="min-w-0 text-gray-500 [overflow-wrap:anywhere]">{candidate.email} · current role: {candidate.role ?? '—'}</span>
                         {candidate.id === user?.id && <span className="text-xs text-amber-700">(you — cannot assign to yourself)</span>}
                       </label>
                     </li>

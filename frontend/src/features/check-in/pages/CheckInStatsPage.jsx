@@ -32,7 +32,7 @@ const CheckInStatsPage = () => {
    * fetch reads as a bug to staff standing at a gate.
    */
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-4xl space-y-6">
         <VenueDeskHeader eventId={eventId} />
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 mb-6">
@@ -42,7 +42,7 @@ const CheckInStatsPage = () => {
           >
             ← Back to Check-In
           </Link>
-          <div className="flex-1 max-w-xs">
+          <div className="w-full min-w-0 max-w-xs flex-1">
             <EventSelector
               compact
               onSelect={handleEventChange}

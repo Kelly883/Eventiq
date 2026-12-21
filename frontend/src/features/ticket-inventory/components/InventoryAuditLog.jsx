@@ -96,7 +96,7 @@ const InventoryAuditLog = ({ eventId, tiers = [], filters: filtersProp, onFilter
       ) : adjustments.length === 0 ? (
         <p className="p-4 text-sm text-slate-500">No inventory adjustments recorded yet.</p>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="max-w-full overflow-x-auto">
           <table className="w-full text-left text-sm">
             <caption className="sr-only">Inventory adjustments, most recent first</caption>
             <thead><tr className="border-b border-slate-100 text-xs uppercase tracking-wide text-slate-500">
@@ -127,7 +127,7 @@ const InventoryAuditLog = ({ eventId, tiers = [], filters: filtersProp, onFilter
         </div>
       )}
       {totalPages > 1 && (
-        <nav aria-label="Audit log pagination" className="flex items-center justify-between px-4 py-3 text-sm">
+        <nav aria-label="Audit log pagination" className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
           <button type="button" disabled={page <= 1} onClick={() => goPage(page - 1)}
             className="rounded-lg border border-slate-200 px-3 py-1.5 font-semibold disabled:opacity-40">Previous</button>
           <span aria-live="polite">Page {page} of {totalPages}</span>

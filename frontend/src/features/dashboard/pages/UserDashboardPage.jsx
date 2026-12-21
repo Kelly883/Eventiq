@@ -227,7 +227,7 @@ const UserDashboardPage = () => {
   ];
 
   return (
-    <>
+    <div className="mx-auto w-full min-w-0 max-w-7xl p-4 sm:p-6 md:p-10">
       <DashboardHeader user={user} variant="attendee" />
 
       {isOrganizer && (
@@ -371,7 +371,7 @@ const UserDashboardPage = () => {
           )}
         </>
       )}
-    </>
+    </div>
   );
 };
 

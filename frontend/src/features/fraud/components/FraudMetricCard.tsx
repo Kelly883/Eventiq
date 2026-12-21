@@ -24,12 +24,12 @@ export function FraudMetricCard({ title, value, trend, trendPercent, icon, color
     ? `${trend === 'up' ? '▲' : '▼'}${trendPercent != null ? ` ${Math.abs(trendPercent)}%` : ''}`
     : trend === 'neutral' ? '—' : null;
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+    <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
       <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-slate-500">
         {icon}
         {title}
       </p>
-      <p className={`mt-1 text-2xl font-bold ${color || 'text-slate-900'}`}>{value}</p>
+      <p className={`mt-1 break-words text-2xl font-bold ${color || 'text-slate-900'}`}>{value}</p>
       {trendLabel && (
         <p className={`mt-1 text-xs font-medium ${trend === 'up' ? 'text-red-600' : trend === 'down' ? 'text-green-600' : 'text-slate-500'}`}
           aria-label={`Trend ${trend}${trendPercent != null ? ` ${Math.abs(trendPercent)} percent` : ''}`}>

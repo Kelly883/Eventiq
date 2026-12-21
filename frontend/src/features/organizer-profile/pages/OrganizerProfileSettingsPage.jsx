@@ -272,7 +272,7 @@ const OrganizerProfileSettingsPage = () => {
               ) : auditLogs.length === 0 ? (
                 <p style={{ fontSize: '14px', color: '#64748b' }}>No changes yet.</p>
               ) : (
-                <ul style={{ fontSize: '14px', color: '#334155', paddingLeft: '18px' }}>
+                <ul style={{ fontSize: '14px', color: '#334155', paddingLeft: '18px', overflowWrap: 'anywhere' }}>
                   {auditLogs.map((log) => (
                     <li key={log.id}>
                       {log.action}
@@ -312,7 +312,7 @@ const OrganizerProfileSettingsPage = () => {
                     value={deleteConfirm}
                     onChange={(e) => setDeleteConfirm(e.target.value)}
                     autoComplete="off"
-                    style={{ marginTop: '6px', padding: '8px 12px', borderRadius: '8px', border: '1px solid #fca5a5', fontSize: '14px' }}
+                    style={{ marginTop: '6px', padding: '8px 12px', borderRadius: '8px', border: '1px solid #fca5a5', fontSize: '14px', maxWidth: '100%', boxSizing: 'border-box' }}
                   />
                   {deleteError && (
                     <p role="alert" style={{ fontSize: '14px', color: '#b91c1c', marginTop: '8px' }}>{deleteError}</p>
@@ -339,7 +339,7 @@ const OrganizerProfileSettingsPage = () => {
               </p>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '8px', marginTop: '16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '8px', marginTop: '16px', flexWrap: 'wrap' }}>
               {dirty && <span style={{ fontSize: '13px', color: '#b45309', marginRight: 'auto' }}>Unsaved changes</span>}
               <button type="button" disabled={!dirty || saving} onClick={() => setSettings(saved)} className="spa-btn spa-btn--secondary">
                 Discard changes

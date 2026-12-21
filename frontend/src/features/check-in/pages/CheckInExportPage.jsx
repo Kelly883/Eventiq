@@ -53,7 +53,7 @@ const CheckInExportPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-4xl space-y-6">
         <VenueDeskHeader eventId={eventId} />
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 mb-6">
@@ -63,7 +63,7 @@ const CheckInExportPage = () => {
           >
             ← Back to Check-In
           </Link>
-          <div className="flex-1 max-w-xs">
+          <div className="w-full min-w-0 max-w-xs flex-1">
             <EventSelector
               compact
               selectedEventId={eventId}
@@ -103,7 +103,7 @@ const CheckInExportPage = () => {
               check-in records across every event you can access. Select an event above if
               you only want one event.
             </p>
-            <div className="mt-3 flex gap-3">
+            <div className="mt-3 flex flex-wrap gap-3">
               <button
                 type="button"
                 onClick={() => handleExport(pendingFormat)}
@@ -127,7 +127,7 @@ const CheckInExportPage = () => {
           <button
             onClick={() => requestExport('csv')}
             disabled={loading || venue.notFound}
-            className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm hover:border-indigo-300 hover:shadow-md transition-all text-left disabled:opacity-50"
+            className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm hover:border-indigo-300 sm:p-6 hover:shadow-md transition-all text-left disabled:opacity-50"
           >
             <span className="text-3xl block mb-3">📄</span>
             <h3 className="font-bold text-slate-900">Export as CSV</h3>
@@ -139,7 +139,7 @@ const CheckInExportPage = () => {
           <button
             onClick={() => requestExport('json')}
             disabled={loading || venue.notFound}
-            className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm hover:border-indigo-300 hover:shadow-md transition-all text-left disabled:opacity-50"
+            className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm hover:border-indigo-300 sm:p-6 hover:shadow-md transition-all text-left disabled:opacity-50"
           >
             <span className="text-3xl block mb-3">📋</span>
             <h3 className="font-bold text-slate-900">Export as JSON</h3>

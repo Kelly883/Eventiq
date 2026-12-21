@@ -236,7 +236,7 @@ const TicketTierManagementPage = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10">
+      <div className="min-h-screen bg-[#F7F8FA] px-0 py-2 sm:p-6 md:p-10">
         <div className="mx-auto max-w-4xl space-y-6">
           <Skeleton variant="card" count={1} />
           <Skeleton variant="table" count={4} />
@@ -248,14 +248,14 @@ const TicketTierManagementPage = () => {
   if (error) {
     const is404 = error.toLowerCase().includes('not found');
     return (
-      <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10">
-        <div className="mx-auto max-w-2xl text-center bg-white rounded-xl border border-[#E3E4E6] p-10 shadow-sm">
+      <div className="min-h-screen bg-[#F7F8FA] px-0 py-2 sm:p-6 md:p-10">
+        <div className="mx-auto max-w-2xl text-center bg-white rounded-xl border border-[#E3E4E6] p-6 sm:p-10 shadow-sm">
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#F7F8FA] border border-[#E3E4E6] text-2xl">
             {is404 ? '🔍' : '⚠️'}
           </div>
           <h2 className="text-2xl font-bold text-[#333333]">{is404 ? 'Event Not Found' : 'Unable to load tiers'}</h2>
           <p className="mt-2 text-sm text-[#999999]">{error}</p>
-          <p className="mt-1 text-xs text-[#B3B3B3]">Event ID: {eventId}</p>
+          <p className="mt-1 text-xs text-[#B3B3B3] break-all">Event ID: {eventId}</p>
           <div className="mt-6 flex justify-center gap-3">
             <Link to="/organizer/events" className="inline-flex px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]">← Back to Events</Link>
             <button type="button" onClick={fetchData} className="px-4 py-2 rounded-lg border border-[#D1D2D4] bg-white text-sm font-medium text-[#333333] hover:bg-[#F7F8FA]">Retry</button>
@@ -268,7 +268,7 @@ const TicketTierManagementPage = () => {
   const focusedTierId = tierId ? String(tierId) : null;
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10 pb-24">
+    <div className="min-h-screen bg-[#F7F8FA] px-0 py-2 sm:p-6 md:p-10 pb-24">
       <div className="mx-auto max-w-4xl">
         {/* Header */}
         <div className="mb-6">
@@ -328,9 +328,9 @@ const TicketTierManagementPage = () => {
 
         {/* Event summary card */}
         {event && (
-          <div className="bg-white rounded-xl border border-[#E3E4E6] p-4 mb-6 shadow-sm flex items-center justify-between">
-            <div className="text-sm">
-              <p className="font-semibold text-[#333333]">{event.title}</p>
+          <div className="bg-white rounded-xl border border-[#E3E4E6] p-4 mb-6 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div className="text-sm min-w-0">
+              <p className="font-semibold text-[#333333] break-words">{event.title}</p>
               <p className="text-xs text-[#999999]">{event.venue_name || event.venueName || 'No venue'} • {event.start_date || event.startDate || ''}</p>
               {(event.updated_at || event.updatedAt) && (
                 <p className="mt-1 text-xs text-[#B3B3B3]">
@@ -345,7 +345,7 @@ const TicketTierManagementPage = () => {
         )}
 
         {/* Tiers list — PRD 307: whole form disabled while saving */}
-        <fieldset disabled={saving} className="bg-white rounded-xl border border-[#E3E4E6] shadow-sm p-6 md:p-8 m-0 min-w-0">
+        <fieldset disabled={saving} className="bg-white rounded-xl border border-[#E3E4E6] shadow-sm p-4 sm:p-6 md:p-8 m-0 min-w-0">
           {tiers.length === 0 ? (
             <div className="text-center py-10">
               <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#F7F8FA] border border-[#E3E4E6]">🎟️</div>
@@ -365,7 +365,7 @@ const TicketTierManagementPage = () => {
                     data-has-errors={Object.keys(fieldErrors).some((k) => k.endsWith(`-${idx}`)) ? 'true' : 'false'}
                     className={`rounded-lg border p-4 ${isFocused ? 'border-[#FF6B6B] bg-[#FF6B6B]/5 shadow-sm' : 'border-[#E3E4E6] bg-[#F7F8FA]'} ${isFocused ? 'ring-1 ring-[#FF6B6B]/20' : ''}`}
                   >
-                    <div className="flex items-center justify-between mb-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                       <h3 className="text-sm font-semibold text-[#333333] flex items-center gap-2">
                         <span className="flex items-center gap-1">
                           <button
@@ -395,7 +395,7 @@ const TicketTierManagementPage = () => {
                       </div>
                     </div>
 
-                    <div className="grid md:grid-cols-2 gap-3">
+                    <div className="grid md:grid-cols-2 gap-3 [&>*]:min-w-0">
                       <div>
                         <label className="block text-xs font-medium text-[#333333] mb-1">Name *</label>
                         <input

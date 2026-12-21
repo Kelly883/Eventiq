@@ -191,37 +191,37 @@ export function CurrencyTotalsCards({
         <section
           key={total.currency}
           aria-label={`Totals in ${total.currency}`}
-          className="rounded-xl border border-slate-100 bg-white p-6 shadow-sm"
+          className="min-w-0 rounded-xl border border-slate-100 bg-white p-4 sm:p-6 shadow-sm"
         >
           <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
             {total.currency}
           </h3>
           <dl className="mt-4 space-y-2 text-sm">
-            <div className="flex justify-between">
+            <div className="flex justify-between gap-3">
               <dt className="text-slate-500">Gross</dt>
               <dd className="font-semibold text-slate-800">{money(total.gross, total.currency)}</dd>
             </div>
-            <div className="flex justify-between">
+            <div className="flex justify-between gap-3">
               <dt className="text-slate-500">Refunds</dt>
               <dd className="font-semibold text-slate-800">{money(total.refunds, total.currency)}</dd>
             </div>
-            <div className="flex justify-between border-t border-slate-100 pt-2">
+            <div className="flex justify-between gap-3 border-t border-slate-100 pt-2">
               <dt className="text-slate-500">Net</dt>
               <dd className="font-bold text-slate-900">{money(total.net, total.currency)}</dd>
             </div>
-            <div className="flex justify-between">
+            <div className="flex justify-between gap-3">
               <dt className="text-slate-500">Orders</dt>
               <dd className="font-semibold text-slate-800">{total.orders}</dd>
             </div>
-            <div className="flex justify-between">
+            <div className="flex justify-between gap-3">
               <dt className="text-slate-500">Tickets sold</dt>
               <dd className="font-semibold text-slate-800">{total.tickets_sold}</dd>
             </div>
-            <div className="flex justify-between">
+            <div className="flex justify-between gap-3">
               <dt className="text-slate-500">Tickets refunded</dt>
               <dd className="font-semibold text-slate-800">{total.tickets_refunded}</dd>
             </div>
-            <div className="flex justify-between">
+            <div className="flex justify-between gap-3">
               <dt className="text-slate-500">Net tickets</dt>
               <dd className="font-semibold text-slate-800">{total.net_tickets}</dd>
             </div>
@@ -277,7 +277,7 @@ export function TimelineSection({ timeline }: { timeline: TimelineBucket[] }) {
       {groupByCurrency(timeline).map(([currency, rows]) => {
         const maxNet = Math.max(...rows.map((row) => Math.abs(row.net)), 0);
         return (
-          <div key={currency} className="mb-6 overflow-x-auto rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
+          <div key={currency} className="mb-6 max-w-full overflow-x-auto rounded-xl border border-slate-100 bg-white p-4 sm:p-5 shadow-sm">
             <h3 className="mb-4 text-xs font-semibold uppercase tracking-wider text-slate-400">
               Net revenue ({currency})
             </h3>
@@ -333,7 +333,7 @@ export function TiersSection({ tiers }: { tiers: TierTotals[] }) {
         <h2 className="text-lg font-bold text-slate-800">Ticket tiers</h2>
         <input type="search" aria-label="Filter tiers by name" placeholder="Filter tiers…"
           value={tierFilter} onChange={(e) => setTierFilter(e.target.value)}
-          className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm" />
+          className="max-w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm" />
         <span className="text-xs text-slate-400">
           Filters this table only; headline totals cover all tiers.
         </span>
@@ -346,7 +346,7 @@ export function TiersSection({ tiers }: { tiers: TierTotals[] }) {
           </button>
         </div>
       ) : (
-      <div className="overflow-x-auto rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
+      <div className="max-w-full overflow-x-auto rounded-xl border border-slate-100 bg-white p-4 sm:p-5 shadow-sm">
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-slate-100 text-xs uppercase tracking-wider text-slate-400">

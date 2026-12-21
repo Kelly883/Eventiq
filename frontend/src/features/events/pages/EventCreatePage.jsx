@@ -234,7 +234,7 @@ const EventCreatePage = () => {
   const isSaving = savingDraft || publishing;
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10 pb-28">
+    <div className="min-h-screen bg-[#F7F8FA] p-4 sm:p-6 md:p-10 pb-28">
       <div className="mx-auto max-w-3xl">
         {/* Header */}
         <div className="mb-8 text-center md:text-left">
@@ -248,7 +248,7 @@ const EventCreatePage = () => {
         </div>
 
         {/* Progress indicator */}
-        <div className="bg-white rounded-xl p-4 shadow-sm mb-6 border border-[#E3E4E6] flex items-center gap-2 text-xs font-semibold">
+        <div className="bg-white rounded-xl p-4 shadow-sm mb-6 border border-[#E3E4E6] flex flex-wrap items-center gap-2 text-xs font-semibold">
           <span className="px-3 py-1 rounded-full bg-[#FF6B6B] text-white">Basic Info</span>
           <span className="text-[#D1D2D4]">—</span>
           <span className="px-3 py-1 rounded-full bg-[#F7F8FA] text-[#999999] border border-[#E3E4E6]">Venue</span>
@@ -260,11 +260,11 @@ const EventCreatePage = () => {
 
         <form onSubmit={handlePublish} noValidate>
           {/* Card: Basic Information */}
-          <div className="bg-white rounded-xl border border-[#E3E4E6] p-6 md:p-8 shadow-sm mb-6">
+          <div className="bg-white rounded-xl border border-[#E3E4E6] p-4 sm:p-6 md:p-8 shadow-sm mb-6">
             <h2 className="text-xl font-semibold text-[#333333] mb-1" style={{ fontWeight: 600, fontSize: '1.5rem', lineHeight: '1.3' }}>Basic Information</h2>
             <p className="text-sm text-[#999999] mb-6">Core event details</p>
 
-            <div className="grid md:grid-cols-2 gap-4">
+            <div className="grid md:grid-cols-2 gap-4 [&>*]:min-w-0">
               <div className="md:col-span-2">
                 <label className="block text-sm font-medium text-[#333333] mb-1">Event Title *</label>
                 <input
@@ -382,10 +382,10 @@ const EventCreatePage = () => {
           </div>
 
           {/* Card: Venue */}
-          <div className="bg-white rounded-xl border border-[#E3E4E6] p-6 md:p-8 shadow-sm mb-6">
+          <div className="bg-white rounded-xl border border-[#E3E4E6] p-4 sm:p-6 md:p-8 shadow-sm mb-6">
             <h2 className="text-xl font-semibold text-[#333333] mb-1">Venue</h2>
             <p className="text-sm text-[#999999] mb-6">Where will the event take place?</p>
-            <div className="grid md:grid-cols-2 gap-4">
+            <div className="grid md:grid-cols-2 gap-4 [&>*]:min-w-0">
               <div>
                 <label className="block text-sm font-medium text-[#333333] mb-1">Venue Name</label>
                 <input
@@ -431,8 +431,8 @@ const EventCreatePage = () => {
           </div>
 
           {/* Card: Tickets */}
-          <div className="bg-white rounded-xl border border-[#E3E4E6] p-6 md:p-8 shadow-sm mb-6">
-            <div className="flex items-center justify-between mb-4">
+          <div className="bg-white rounded-xl border border-[#E3E4E6] p-4 sm:p-6 md:p-8 shadow-sm mb-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div>
                 <h2 className="text-xl font-semibold text-[#333333]">Tickets</h2>
                 <p className="text-sm text-[#999999] mt-1">Add ticket tiers with different prices and quantities.</p>
@@ -511,7 +511,7 @@ const EventCreatePage = () => {
           </div>
 
           {/* Card: Media */}
-          <div className="bg-white rounded-xl border border-[#E3E4E6] p-6 md:p-8 shadow-sm mb-6">
+          <div className="bg-white rounded-xl border border-[#E3E4E6] p-4 sm:p-6 md:p-8 shadow-sm mb-6">
             <h2 className="text-xl font-semibold text-[#333333] mb-1">Media</h2>
             <p className="text-sm text-[#999999] mb-4">Event banner — 1200×628 JPG/PNG/GIF/WEBP, max 5MB</p>
 
@@ -560,12 +560,12 @@ const EventCreatePage = () => {
 
           {/* Sticky footer */}
           <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-[#E3E4E6] shadow-[0_-4px_12px_rgba(0,0,0,0.05)]">
-            <div className="mx-auto max-w-3xl px-6 py-4 flex gap-3">
+            <div className="mx-auto max-w-3xl px-4 sm:px-6 py-4 flex gap-3">
               <button
                 type="button"
                 onClick={handleSaveDraft}
                 disabled={isSaving}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg text-sm font-semibold bg-white text-[#333333] border border-[#D1D2D4] hover:bg-[#F7F8FA] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                className="flex-1 min-w-0 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg text-sm font-semibold bg-white text-[#333333] border border-[#D1D2D4] hover:bg-[#F7F8FA] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {savingDraft ? (
                   <>
@@ -577,7 +577,7 @@ const EventCreatePage = () => {
               <button
                 type="submit"
                 disabled={isSaving}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg text-sm font-semibold bg-[#FF6B6B] text-white hover:bg-[#D94545] shadow-sm disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                className="flex-1 min-w-0 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg text-sm font-semibold bg-[#FF6B6B] text-white hover:bg-[#D94545] shadow-sm disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {publishing ? (
                   <>

@@ -55,7 +55,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({ template, onSave
   const inputClass = (field: string) => `w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50 ${errors[field] ? 'border-red-300' : 'border-slate-200'}`;
   return (
     <form onSubmit={submit} aria-busy={loading} className="grid gap-4 sm:grid-cols-[1fr_180px]">
-      <div className="space-y-4">
+      <div className="min-w-0 space-y-4">
         {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-500" htmlFor="push-template-name">Template Name</label>
@@ -85,7 +85,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({ template, onSave
           <span className="mb-1 block text-xs font-semibold text-slate-500">Variables (read-only)</span>
           <pre aria-label="Template variables" className="max-h-28 overflow-auto rounded-lg bg-slate-50 p-3 text-xs text-slate-600">{JSON.stringify(template?.variables ?? {}, null, 2)}</pre>
         </div>
-        <div className="flex justify-end gap-3">
+        <div className="flex flex-wrap justify-end gap-3">
           <button type="button" onClick={onCancel} disabled={loading} className="min-h-[44px] rounded-lg border border-slate-200 px-4 text-sm font-medium text-slate-600 disabled:opacity-50">Cancel</button>
           <button type="submit" disabled={loading} aria-busy={loading} className="min-h-[44px] rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white disabled:opacity-50">
             {loading ? 'Saving…' : template ? 'Save Changes' : 'Create Template'}

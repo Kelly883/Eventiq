@@ -61,14 +61,14 @@ const UserRefundRequestPage = () => {
           ? 'You can only request refunds for tickets you own. Please select your ticket from My Tickets.'
           : prefetch.message || 'This ticket is not eligible for a refund.';
     return (
-      <div className="mx-auto max-w-2xl p-6">
+      <div className="mx-auto max-w-2xl p-4 sm:p-6">
         {breadcrumbs}
         {backLink}
         <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-5" role="alert">
           <h1 className="text-lg font-bold text-slate-900">{heading}</h1>
           <p className="mt-1 text-sm text-slate-600">{detail}</p>
           {prefetch.info?.reference && (
-            <p className="mt-2 text-sm text-slate-500">Ticket reference: {prefetch.info.reference}</p>
+            <p className="mt-2 break-all text-sm text-slate-500">Ticket reference: {prefetch.info.reference}</p>
           )}
           {prefetch.state === 'error' && (
             <p className="mt-3">
@@ -96,29 +96,29 @@ const UserRefundRequestPage = () => {
   if (confirmation) {
     const id = confirmation.refundRequestId;
     return (
-      <div className="mx-auto max-w-2xl p-6">
+      <div className="mx-auto max-w-2xl p-4 sm:p-6">
         {breadcrumbs}
         <section aria-label="Refund request confirmation"
           className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-6">
           <h1 className="text-2xl font-bold text-slate-900">Refund request submitted</h1>
           <dl className="mt-4 space-y-2 text-sm text-slate-700">
-            <div className="flex justify-between gap-4">
+            <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
               <dt className="font-medium">Reference number</dt>
-              <dd className="font-mono font-semibold">{confirmation.referenceNumber || id || 'Pending'}</dd>
+              <dd className="min-w-0 break-all text-right font-mono font-semibold">{confirmation.referenceNumber || id || 'Pending'}</dd>
             </div>
             {confirmation.status && (
-              <div className="flex justify-between gap-4">
+              <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
                 <dt className="font-medium">Status</dt>
                 <dd className="capitalize">{String(confirmation.status).replace(/_/g, ' ')}</dd>
               </div>
             )}
             {confirmation.refundAmount != null && (
-              <div className="flex justify-between gap-4">
+              <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
                 <dt className="font-medium">Refund amount</dt>
                 <dd>{eligibility?.currency ?? 'NGN'} {confirmation.refundAmount}</dd>
               </div>
             )}
-            <div className="flex justify-between gap-4">
+            <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
               <dt className="font-medium">Expected processing time</dt>
               <dd>{confirmation.expectedProcessingDays
                 ? `${confirmation.expectedProcessingDays} business day(s) after approval`
@@ -149,7 +149,7 @@ const UserRefundRequestPage = () => {
   }
 
   return (
-    <div className="mx-auto max-w-2xl p-6">
+    <div className="mx-auto max-w-2xl p-4 sm:p-6">
       <div className="mb-6 border-b border-slate-200 pb-4">
         {breadcrumbs}
         {backLink}
@@ -162,7 +162,7 @@ const UserRefundRequestPage = () => {
 
       <section aria-label="Ticket summary" className="mb-4 rounded-lg border border-slate-200 bg-white p-4 text-sm">
         <h2 className="font-semibold text-slate-900">{prefetch.info?.eventTitle || eligibility?.ticket?.event?.title || 'Your ticket'}</h2>
-        <dl className="mt-2 grid grid-cols-2 gap-2 text-slate-600">
+        <dl className="mt-2 grid grid-cols-1 gap-2 text-slate-600 min-[420px]:grid-cols-2 [&_dd]:min-w-0 [&_dd]:break-words">
           <div><dt className="font-medium">Ticket</dt><dd>{prefetch.info?.reference ?? `#${ticketId}`}</dd></div>
           {(eligibility?.ticket?.event?.startDatetime) && (
             <div><dt className="font-medium">Event date</dt><dd>{new Date(eligibility.ticket.event.startDatetime).toLocaleDateString()}</dd></div>)}

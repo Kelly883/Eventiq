@@ -359,10 +359,10 @@ const EventBrowsePage = () => {
   const activeCategory = categories.find((cat) => cat.slug === category);
   const hasFilters = Boolean(q || category || filter || dateRange || location || minPriceParam || maxPriceParam || sort !== DEFAULT_SORT);
   return (
-    <div className="p-6 md:p-10">
+    <div className="p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">
+          <h1 className="min-w-0 break-words text-3xl font-extrabold tracking-tight text-slate-900">
             {activeCategory ? `${activeCategory.name} events` : 'Discover events'}
           </h1>
           {isOrganizer && (
@@ -384,7 +384,7 @@ const EventBrowsePage = () => {
             {category && (
               <>
                 <li className="text-slate-400">/</li>
-                <li className="flex items-center gap-1.5 text-sm text-slate-900">
+                <li className="flex min-w-0 items-center gap-1.5 break-words text-sm text-slate-900">
                   {activeCategory?.name || category}
                 </li>
               </>
@@ -394,7 +394,7 @@ const EventBrowsePage = () => {
 
         {/* Search + sort */}
         <div className="mb-6 flex flex-wrap items-end gap-3">
-          <div className="min-w-[220px] flex-1">
+          <div className="min-w-0 flex-1 basis-full sm:basis-auto sm:min-w-[220px]">
             <SearchBar
               id="event-search"
               label="Search events"
@@ -411,7 +411,7 @@ const EventBrowsePage = () => {
               id="event-sort"
               value={sort}
               onChange={(e) => updateParams({ sort: e.target.value, page: null })}
-              className="rounded-md border border-slate-300 px-3 py-2 text-sm"
+              className="max-w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
             >
               {SORT_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -423,7 +423,7 @@ const EventBrowsePage = () => {
         </div>
 
         <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-          <div className="shrink-0 lg:w-72">
+          <div className="w-full shrink-0 lg:w-72">
             <FilterSidebar
               availableCategories={categories}
               currentFilters={{

@@ -55,9 +55,9 @@ const TicketInventoryDashboardPage = ({ initialAdjustOpen = false }) => {
       : status === 401 ? 'Please log in again to continue.'
       : error;
     return (
-      <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+      <div className="min-h-screen bg-slate-50 px-0 py-2 sm:p-6 md:p-10">
         <div className="mx-auto max-w-7xl">
-          <div role="alert" className="bg-white p-8 rounded-xl border border-red-100 shadow-sm text-center">
+          <div role="alert" className="bg-white p-6 sm:p-8 rounded-xl border border-red-100 shadow-sm text-center">
             <h1 className="text-2xl font-bold text-red-600 mb-4">{heading}</h1>
             <p className="text-slate-600 mb-6">{body}</p>
             <div className="flex flex-wrap justify-center gap-3">
@@ -91,10 +91,10 @@ const TicketInventoryDashboardPage = ({ initialAdjustOpen = false }) => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10">
+    <div className="min-h-screen bg-[#F7F8FA] px-0 py-2 sm:p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-          <div>
+          <div className="min-w-0">
             <nav aria-label="Breadcrumb" className="mb-2 flex flex-wrap items-center gap-1.5 text-sm font-medium text-[#999999]">
               <Link to="/organizer/events" className="hover:text-[#333333]">Events</Link>
               <span aria-hidden="true">›</span>
@@ -102,10 +102,10 @@ const TicketInventoryDashboardPage = ({ initialAdjustOpen = false }) => {
               <span aria-hidden="true">›</span>
               <span aria-current="page" className="text-[#333333]">Inventory</span>
             </nav>
-            <h1 className="text-3xl font-bold text-[#333333] tracking-tight" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>Ticket Inventory</h1>
+            <h1 className="text-3xl font-bold text-[#333333] tracking-tight break-words" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>Ticket Inventory</h1>
             <p className="mt-1 text-sm text-[#999999]">Event ID: {eventId} • Adjust allocated stock per tier or pricing window</p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => refetch()} disabled={loading} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-sm font-semibold shadow-sm hover:bg-slate-50 disabled:opacity-50">
               {loading ? 'Refreshing…' : 'Refresh'}
             </button>

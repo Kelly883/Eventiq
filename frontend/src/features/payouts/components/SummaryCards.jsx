@@ -40,10 +40,10 @@ const SummaryCards = ({ cards, summary, variant }) => {
       {list.map((card) => {
         const t = card.trend ? TREND[card.trend] ?? TREND.neutral : null;
         return (
-          <div key={card.label} className="rounded-lg border border-slate-200 bg-white p-5">
+          <div key={card.label} className="min-w-0 rounded-lg border border-slate-200 bg-white p-5">
             <div className="text-sm font-medium text-gray-500">{card.label}</div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-gray-900">{card.value}</span>
+            <div className="mt-1 flex flex-wrap items-baseline gap-2">
+              <span className="min-w-0 break-words text-2xl font-bold text-gray-900">{card.value}</span>
               {t && <span className={`text-xs font-medium ${t.cls}`} role="img"
                 aria-label={`${t.label}${card.trendPercentage != null ? ` ${card.trendPercentage}%` : ''}`}>
                 <span aria-hidden>{t.arrow}</span>{card.trendPercentage != null ? ` ${card.trendPercentage}%` : ''}</span>}

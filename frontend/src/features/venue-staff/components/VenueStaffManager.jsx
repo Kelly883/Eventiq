@@ -86,7 +86,7 @@ const VenueStaffManager = ({ eventId }) => {
       </p>
 
       <form onSubmit={assign} className="mt-3 flex flex-wrap items-start gap-2">
-        <div className="min-w-[220px] flex-1">
+        <div className="min-w-[min(220px,100%)] flex-1">
           <label htmlFor={`venue-staff-email-${eventId}`} className="sr-only">
             Staff email
           </label>
@@ -149,7 +149,7 @@ const VenueStaffManager = ({ eventId }) => {
                     onClick={() => remove(member)}
                     disabled={removingId === userId}
                     aria-label={`Remove ${name || memberEmail || 'staff member'} from door staff`}
-                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    className="shrink-0 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                   >
                     {removingId === userId ? 'Removing…' : 'Remove'}
                   </button>

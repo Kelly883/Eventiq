@@ -152,8 +152,8 @@ const DeviceLocalizationSyncPage = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+        <div className="min-w-0">
           <h2 className="text-2xl font-bold text-slate-900">Device Sync</h2>
           <p className="text-sm text-slate-500">Keep your tickets available offline on this device.</p>
         </div>
@@ -236,7 +236,7 @@ const DeviceLocalizationSyncPage = () => {
       </section>
 
       <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4 space-y-2 text-sm text-slate-700">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <span className="font-semibold">Device token</span>
           {/* Never render the full token: it is a credential. The last
               4 characters are enough to tell devices apart. */}
@@ -244,15 +244,15 @@ const DeviceLocalizationSyncPage = () => {
             {deviceToken ? `••••••••${String(deviceToken).slice(-4)}` : '—'}
           </span>
         </div>
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <span className="font-semibold">Last synced</span>
           <span>{storeLastSyncedAt ? new Date(storeLastSyncedAt).toLocaleString() : 'Never'}</span>
         </div>
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <span className="font-semibold">Sync version</span>
           <span>{storeSyncVersion}</span>
         </div>
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <span className="font-semibold">Cached tickets</span>
           <span>{ticketsCount}</span>
         </div>

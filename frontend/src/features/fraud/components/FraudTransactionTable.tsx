@@ -83,7 +83,7 @@ const FraudTransactionTable: React.FC<FraudAlertTableProps> = ({
   return (
   <div>
     <div className="overflow-x-auto" aria-label="Fraud alerts table">
-      <table className="w-full rounded border border-slate-200">
+      <table className="w-full min-w-[760px] rounded border border-slate-200">
         <thead>
           <tr className="border-b border-slate-300 bg-slate-50">
             {onToggleSelect && <th scope="col" className="p-3"><span className="sr-only">Select for bulk review</span></th>}
@@ -191,7 +191,7 @@ const FraudTransactionTable: React.FC<FraudAlertTableProps> = ({
       </table>
     </div>
 
-    <div className="mt-4 flex items-center justify-between" aria-label="Pagination">
+    <div className="mt-4 flex flex-wrap items-center justify-between gap-2" aria-label="Pagination">
       <p className="text-sm text-slate-500">
         {total} {total === 1 ? 'alert' : 'alerts'} · Page {page} of {Math.max(lastPage, 1)}
       </p>

@@ -393,7 +393,7 @@ const EventCalendarPage = () => {
   const todayKey = localDateKey(new Date());
 
   return (
-    <div className="p-6 md:p-10">
+    <div className="p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">
@@ -426,12 +426,12 @@ const EventCalendarPage = () => {
         )}
 
         <div className="mb-6 flex max-w-3xl flex-wrap items-end gap-3">
-          <div className="min-w-56 flex-1">
+          <div className="min-w-0 flex-1 basis-full sm:basis-auto sm:min-w-56">
             <SearchBar label="Search events" placeholder="Search by title or keyword" />
           </div>
           <div>
             <label htmlFor="calendar-sort" className="mb-1 block text-sm font-medium text-slate-700">{t('calendar.sortBy', { defaultValue: 'Sort events by' })}</label>
-            <select id="calendar-sort" className="min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            <select id="calendar-sort" className="min-h-[44px] max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               value={sortBy ? `${sortBy}:${sortOrder || (sortBy === 'popularity' ? 'desc' : 'asc')}` : ''}
               onChange={(e) => {
                 const [nextSortBy, nextSort] = e.target.value.split(':');
@@ -479,7 +479,7 @@ const EventCalendarPage = () => {
             )}
 
             <div className="mb-6 flex flex-col gap-6 lg:flex-row lg:items-start">
-              <div className="shrink-0 lg:w-72">
+              <div className="w-full shrink-0 lg:w-72">
                 <FilterSidebar
                   showDateRange={false}
                   availableCategories={categories}

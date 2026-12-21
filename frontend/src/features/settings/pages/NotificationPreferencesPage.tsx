@@ -202,12 +202,12 @@ const NotificationPreferencesPage: React.FC = () => {
           <li className="flex flex-wrap items-center justify-between gap-2 py-3">
             <span>
               <span className="font-medium text-slate-800">Email</span>
-              <span className="block text-slate-500">{profile?.email || 'Loading…'}</span>
+              <span className="block break-all text-slate-500">{profile?.email || 'Loading…'}</span>
             </span>
             {profile && (
               profile.email_verified_at
                 ? <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-medium text-green-800">Verified</span>
-                : <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">Unverified — check your email for a verification link</span>
+                : <span className="max-w-full rounded-2xl bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800 sm:rounded-full">Unverified — check your email for a verification link</span>
             )}
           </li>
           <li className="flex flex-wrap items-center justify-between gap-2 py-3">

@@ -251,7 +251,7 @@ const AdminUserManagementPage = () => {
           </div>
 
           <div className="spa-grid spa-grid--3" style={{ padding: '16px' }}>
-            <div style={{ gridColumn: 'span 2' }}>
+            <div className="min-w-0 md:col-span-2">
               <UserTable
                 loading={loading}
                 users={users}
@@ -260,7 +260,7 @@ const AdminUserManagementPage = () => {
                 onToggleSelect={toggleSelect}
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <UserDetailsPanel
                 user={selectedUser}
                 auditLogs={auditLogs}

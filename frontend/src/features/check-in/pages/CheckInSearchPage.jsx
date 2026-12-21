@@ -104,7 +104,7 @@ const CheckInSearchPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-4xl space-y-6">
         <VenueDeskHeader eventId={eventId} />
         <div className="flex flex-col sm:flex-row sm:items-center gap-4">
@@ -114,7 +114,7 @@ const CheckInSearchPage = () => {
           >
             ← Back to Check-In
           </Link>
-          <div className="flex-1 max-w-xs">
+          <div className="w-full min-w-0 max-w-xs flex-1">
             <EventSelector
               compact
               selectedEventId={eventId}
@@ -141,14 +141,14 @@ const CheckInSearchPage = () => {
         </div>
         <CheckInNavigation eventId={eventId} />
 
-        <form onSubmit={handleSearch} className="flex gap-3">
+        <form onSubmit={handleSearch} className="flex flex-wrap gap-3">
           <input
             type="text"
             disabled={venue.notFound}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Enter ticket code, email, or name..."
-            className="flex-1 px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+            className="min-w-0 flex-1 rounded-lg border border-slate-300 px-4 py-2 focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
           />
           <button
             type="submit"
@@ -191,10 +191,10 @@ const CheckInSearchPage = () => {
             </h2>
             {results.map((item) => (
               <div key={item.id} className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="font-semibold text-slate-900">{item.attendeeName || item.name || item.email || 'Unknown attendee'}</p>
-                    <p className="text-sm text-slate-500">Ticket: {item.qrCodeData ?? item.ticket_code ?? item.ticketId}</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="break-words font-semibold text-slate-900 [overflow-wrap:anywhere]">{item.attendeeName || item.name || item.email || 'Unknown attendee'}</p>
+                    <p className="break-all text-sm text-slate-500">Ticket: {item.qrCodeData ?? item.ticket_code ?? item.ticketId}</p>
                   </div>
                   <span className={`px-3 py-1 rounded-full text-xs font-medium ${
                     (item.checkedInAt || item.checked_in) ? 'bg-green-100 text-green-800' : 'bg-slate-100 text-slate-800'

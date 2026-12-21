@@ -70,7 +70,7 @@ const AdminAnalyticsPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
         <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -85,7 +85,7 @@ const AdminAnalyticsPage = () => {
               aria-label="Period"
               value={period}
               onChange={(e) => setPeriod(e.target.value as Period)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2"
+              className="max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
             >
               <option value="24h">Last 24 hours</option>
               <option value="7d">Last 7 days</option>
@@ -115,16 +115,16 @@ const AdminAnalyticsPage = () => {
                   ['Failed payouts', query.data.failedPayouts],
                 ] as [string, number][]
               ).map(([label, value]) => (
-                <div key={label} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div key={label} className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
                   <p className="text-sm text-slate-500">{label}</p>
-                  <p className="mt-1 text-2xl font-bold text-slate-900">{value}</p>
+                  <p className="mt-1 break-words text-2xl font-bold text-slate-900">{value}</p>
                 </div>
               ))}
             </div>
           </>
         ) : null}
 
-        <div className="mt-8 flex gap-3">
+        <div className="mt-8 flex flex-wrap gap-3">
           <Link
             to="/admin/events"
             className="inline-flex rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"

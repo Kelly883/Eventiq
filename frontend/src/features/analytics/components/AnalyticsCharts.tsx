@@ -39,7 +39,7 @@ function ChartShell({ title, isLoading, error, empty, children }: {
   title: string; isLoading?: boolean; error?: string | null; empty?: boolean; children: React.ReactNode;
 }) {
   return (
-    <section aria-label={title} className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
+    <section aria-label={title} className="min-w-0 rounded-xl border border-slate-100 bg-white p-4 sm:p-5 shadow-sm">
       <h3 className="mb-3 text-sm font-bold text-slate-800">{title}</h3>
       {isLoading ? <ChartSkeleton />
         : error ? <p role="alert" className="text-sm text-rose-600">{error}</p>
@@ -233,7 +233,7 @@ export function TransactionTable({ transactions = [], isLoading, error, onSort, 
     ['buyerEmail', 'Buyer email'], ['source', 'Source'],
   ];
   return (
-    <section aria-label="Transactions" className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
+    <section aria-label="Transactions" className="min-w-0 rounded-xl border border-slate-100 bg-white p-4 sm:p-5 shadow-sm">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-sm font-bold text-slate-800">Transactions ({rows.length})</h3>
         <label className="text-xs text-slate-500">
@@ -248,7 +248,7 @@ export function TransactionTable({ transactions = [], isLoading, error, onSort, 
         : rows.length === 0 ? <p className="text-sm text-slate-500">No transactions match.</p>
         : (
           <>
-            <div className="overflow-x-auto">
+            <div className="max-w-full overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b border-slate-100 text-xs uppercase tracking-wider text-slate-400">

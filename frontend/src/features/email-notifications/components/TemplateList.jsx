@@ -33,13 +33,13 @@ const TemplateList = ({
         <div className="flex gap-2">
           <label className="sr-only" htmlFor="template-type-filter">Filter by type</label>
           <select id="template-type-filter" value={typeFilter} onChange={(e) => onTypeFilterChange?.(e.target.value)}
-            className="min-h-[40px] flex-1 rounded-lg border border-slate-200 px-2 text-sm">
+            className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-slate-200 px-2 text-sm">
             <option value="">All types</option>
             {types.map((t) => <option key={t} value={t}>{typeLabel(t)}</option>)}
           </select>
           <label className="sr-only" htmlFor="template-status-filter">Filter by status</label>
           <select id="template-status-filter" value={statusFilter} onChange={(e) => onStatusFilterChange?.(e.target.value)}
-            className="min-h-[40px] flex-1 rounded-lg border border-slate-200 px-2 text-sm">
+            className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-slate-200 px-2 text-sm">
             <option value="">All statuses</option>
             <option value="true">Active</option>
             <option value="false">Inactive</option>
@@ -56,7 +56,7 @@ const TemplateList = ({
           <button key={template.id} type="button" onClick={() => onSelect(template)}
             aria-current={selectedTemplate?.id === template.id || undefined}
             className={`w-full text-left p-4 hover:bg-slate-50 transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-indigo-500 ${selectedTemplate?.id === template.id ? 'bg-indigo-50 border-l-4 border-indigo-600' : ''}`}>
-            <div className="font-medium text-slate-800">{template.name}</div>
+            <div className="break-words font-medium text-slate-800">{template.name}</div>
             <div className="text-xs text-slate-500 mt-0.5 truncate">{template.subject}</div>
             <div className="flex items-center gap-2 mt-2 flex-wrap">
               <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-medium text-indigo-800">{typeLabel(template.type || template.key)}</span>

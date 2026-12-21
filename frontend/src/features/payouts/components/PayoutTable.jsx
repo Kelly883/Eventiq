@@ -114,13 +114,13 @@ const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowE
       <ul className="divide-y divide-gray-100" aria-label="Payouts">
         {rows.map((payout) => (
           <li key={payout.id} className="space-y-2 p-4">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-medium">#{payout.id} · {cell(payout, 'amount')}</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium min-w-0 break-words">#{payout.id} · {cell(payout, 'amount')}</span>
               <StatusBadge status={payout.status} size="small" />
             </div>
-            <p className="text-sm text-gray-500">{cell(payout, 'organizer')} · {cell(payout, 'event')} · {cell(payout, 'date')}</p>
+            <p className="text-sm text-gray-500 break-words">{cell(payout, 'organizer')} · {cell(payout, 'event')} · {cell(payout, 'date')}</p>
             {coolingOffMessage(payout) && <p className="text-xs text-amber-700">{coolingOffMessage(payout)}</p>}
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {onToggleSelect && (
                 <input type="checkbox" aria-label={`Select payout ${payout.id} for bulk action`}
                   disabled={!['calculated', 'pending'].includes(payout.status)}
@@ -132,7 +132,7 @@ const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowE
           </li>))}
       </ul>);
   return (
-      <div className="overflow-x-auto">
+      <div className="max-w-full overflow-x-auto">
         <table className="min-w-full divide-y divide-gray-200">
           <thead className="bg-gray-50"><tr>
             {onToggleSelect && <th className="px-4 py-3"><span className="sr-only">Select for bulk action</span></th>}

@@ -27,7 +27,7 @@ export const PaginationControls = ({
       <span aria-live="polite">
         Showing {from}–{to} of {total}
       </span>
-      <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
           className={btn}

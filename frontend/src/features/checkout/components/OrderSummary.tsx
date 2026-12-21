@@ -58,7 +58,7 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
   if (isLoading) {
     return (
       <div
-        className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm"
+        className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm sm:p-6"
         aria-busy="true"
       >
         <h2 className="text-xl font-bold text-slate-900 mb-6">
@@ -88,7 +88,7 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
   if (error) {
     return (
       <div
-        className="bg-white rounded-xl border border-red-200 p-6 shadow-sm"
+        className="bg-white rounded-xl border border-red-200 p-4 shadow-sm sm:p-6"
         role="alert"
         aria-live="polite"
       >
@@ -108,7 +108,7 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
   }
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
+    <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm sm:p-6">
       <h2 className="text-xl font-bold text-slate-900 mb-6">
         Order Summary
       </h2>
@@ -118,7 +118,7 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
           {items.map((item) => (
             <div
               key={item.id}
-              className="flex justify-between items-baseline group"
+              className="flex justify-between gap-3 items-baseline group"
             >
               <div className="flex-1 min-w-0">
                 <span className="block text-slate-700">
@@ -131,7 +131,7 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
                   {item.note ? <span className="block text-red-600">{item.note}</span> : null}
                 </span>
               </div>
-              <span className="text-slate-900 font-medium tabular-nums">
+              <span className="shrink-0 text-slate-900 font-medium tabular-nums">
                 {formatCurrency(
                   item.quantity * item.unitPrice,
                   currency,
@@ -146,19 +146,19 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
       )}
 
       <div className="space-y-2 mb-6">
-        <div className="flex justify-between text-sm">
+        <div className="flex justify-between gap-3 text-sm">
           <span className="text-slate-600">Subtotal</span>
-          <span className="text-slate-900 font-medium tabular-nums">
+          <span className="shrink-0 text-slate-900 font-medium tabular-nums">
             {formattedSubtotal}
           </span>
         </div>
         {breakdown.map((fee) => (
           <div
             key={fee.label}
-            className="flex justify-between text-sm text-slate-600"
+            className="flex justify-between gap-3 text-sm text-slate-600"
           >
             <span>{fee.label}</span>
-            <span className="tabular-nums">{formatCurrency(fee.amount, currency, locale)}</span>
+            <span className="shrink-0 tabular-nums">{formatCurrency(fee.amount, currency, locale)}</span>
           </div>
         ))}
       </div>

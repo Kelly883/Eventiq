@@ -37,9 +37,9 @@ const PricingWindowCard = ({
     'text-xs font-medium border border-[#E3E4E6] bg-white px-2 py-1 rounded hover:bg-[#F7F8FA] disabled:opacity-50';
 
   return (
-    <div className="border border-[#E3E4E6] rounded-lg p-4 bg-[#F7F8FA] flex justify-between items-start gap-4">
-      <div>
-        <p className="text-sm font-semibold text-[#333333]">
+    <div className="border border-[#E3E4E6] rounded-lg p-4 bg-[#F7F8FA] flex flex-col sm:flex-row sm:justify-between sm:items-start gap-4">
+      <div className="min-w-0">
+        <p className="text-sm font-semibold text-[#333333] break-words">
           {win.window_name || `Window #${win.id}`}
         </p>
         <p className="text-xs text-[#999999] mt-1">
@@ -58,7 +58,7 @@ const PricingWindowCard = ({
           {status.label}
         </span>
       </div>
-      <div className="flex flex-wrap justify-end gap-2">
+      <div className="flex flex-wrap sm:justify-end gap-2">
         {deleted ? (
           <button type="button" disabled={busy} onClick={() => onRestore?.(win)} className={actionClass}>
             Restore

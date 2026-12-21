@@ -109,7 +109,7 @@ const VenueDeskHeader = ({ eventId = null }) => {
         </NavLink>
         <NavLink to="/venue/dashboard" className={linkClass}>Venue Dashboard</NavLink>
       </nav>
-      <div className="ml-auto flex items-center gap-3">
+      <div className="ml-auto flex flex-wrap items-center gap-3">
         <SyncStatusPill />
         <button
           type="button"

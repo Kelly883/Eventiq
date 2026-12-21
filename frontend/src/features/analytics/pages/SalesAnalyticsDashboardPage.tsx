@@ -82,7 +82,7 @@ const SalesAnalyticsDashboardPage = () => {
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div className="min-h-screen bg-slate-50 px-0 py-2 sm:p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
         <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div>
@@ -125,7 +125,7 @@ const SalesAnalyticsDashboardPage = () => {
               id="analytics-tier-filter"
               value={tierId}
               onChange={(e) => setTierId(e.target.value)}
-              className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+              className="max-w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
             >
               <option value="">All tiers</option>
               {data!.available_tiers.map((tier) => (

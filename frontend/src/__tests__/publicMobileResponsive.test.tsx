@@ -1,0 +1,114 @@
+import React from 'react';
+import { render, screen } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import SavedPaymentMethodCard from '../features/payment/components/SavedPaymentMethodCard';
+import QRCodeDisplay from '../features/checkout/components/QRCodeDisplay';
+
+const src = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8');
+
+/**
+ * Mobile horizontal-overflow regressions for public/attendee pages.
+ * jsdom has no layout engine, so (like cartMobileResponsive) these pin
+ * the class/CSS invariants that keep a 320-360px viewport from being
+ * widened: shrinkable flex children, wrapping rows, capped fixed
+ * widths, and no forced body min-width.
+ */
+describe('public/attendee mobile responsiveness', () => {
+  it('attendee header nav can shrink and scroll instead of pushing actions off-screen', () => {
+    const layout = src('src/features/dashboard/components/AttendeeLayout.jsx');
+    expect(layout).toContain('flex min-w-0 flex-1 items-center gap-1 overflow-x-auto');
+    expect(layout).toContain('flex shrink-0 items-center gap-1');
+    expect(layout).not.toContain('overflow-y-auto');
+  });
+
+  it('dashboard.css does not re-impose a 320px body min-width', () => {
+    const css = src('src/features/dashboard/dashboard.css');
+    expect(css).not.toMatch(/body\s*\{[^}]*min-width:\s*320px/);
+    expect(css).toContain('max-width: calc(100vw - 32px)');
+  });
+
+  it('user dashboard has page padding and a max width', () => {
+    const page = src('src/features/dashboard/pages/UserDashboardPage.jsx');
+    expect(page).toContain('mx-auto w-full min-w-0 max-w-7xl p-4 sm:p-6 md:p-10');
+  });
+
+  it('homepage categories stack on phones instead of squeezing names', () => {
+    const css = src('src/features/homepage/homepage.css');
+    expect(css).toMatch(/@media \(max-width: 640px\) \{[^}]*\.homepage \.categories-grid \{\s*grid-template-columns: 1fr;/);
+    expect(css).toContain('.homepage .category-name {\n  display: block;\n  flex: 1;\n  min-width: 0;');
+  });
+
+  it('browse/calendar search fields can shrink below their desktop min-width', () => {
+    expect(src('src/features/events/pages/EventBrowsePage.jsx')).not.toContain('"min-w-[220px] flex-1"');
+    expect(src('src/features/events-calendar/pages/EventCalendarPage.jsx')).not.toContain('"min-w-56 flex-1"');
+    expect(src('src/features/events/components/FilterSidebar.tsx')).toContain('grid-cols-1 gap-2 min-[480px]:grid-cols-2');
+  });
+
+  it('event detail tier cards and rich text cannot widen the page', () => {
+    const page = src('src/features/events/pages/EventDetailPage.jsx');
+    expect(page).toContain('[&_.ticket-tier-card]:min-w-0');
+    expect(page).toContain('[&_table]:overflow-x-auto');
+    expect(page).toContain('[&_img]:max-w-full');
+  });
+
+  it('checkout gets the same phone guarantees as cart', () => {
+    expect(src('src/features/checkout/pages/CheckoutPage.jsx')).toContain('spa-page checkout-page');
+    const shared = src('src/styles/shared-pages.css');
+    expect(shared).toMatch(/@media \(max-width: 640px\) \{[^}]*\.checkout-page \{/);
+    expect(shared).toContain('.checkout-page .spa-alert {\n  overflow-wrap: anywhere;');
+  });
+
+  it('no uncapped w-80/w-96 skeletons remain on attendee pages', () => {
+    const files = [
+      'src/features/tickets/pages/TicketDetailPage.jsx',
+      'src/features/settings/pages/AccessibilitySettingsPage.jsx',
+      'src/features/tickets/pages/UserTicketsDashboardPage.jsx',
+    ];
+    for (const f of files) {
+      for (const line of src(f).split('\n')) {
+        if (/\bw-(80|96)\b/.test(line)) expect(line, `${f}: ${line}`).toContain('max-w-');
+      }
+    }
+  });
+
+  it('my-tickets breadcrumb/header/tabs wrap with long ticket ids', () => {
+    expect(src('src/features/tickets/components/MyTicketsLayout.jsx')).toContain('flex flex-wrap items-center gap-2');
+    expect(src('src/features/tickets/pages/UserTicketsDashboardPage.jsx')).toContain('flex max-w-full flex-wrap gap-2');
+  });
+
+  it('auth brand rows size the logo and wrap; turnstile is scaled to fit', () => {
+    expect(src('src/features/auth/pages/AuthPage.css')).toContain('.auth-page__brand .brand-logo');
+    for (const f of ['LoginPage', 'RegisterPage', 'AdminRegisterPage']) {
+      expect(src(`src/features/auth/pages/${f}.css`)).toContain('width: min(180px, 52vw)');
+    }
+    expect(src('src/features/auth/pages/LoginPage.css')).toContain('.login-page__captcha .cf-turnstile');
+  });
+
+  it('refund and developer rows wrap instead of overflowing', () => {
+    expect(src('src/features/refunds/pages/UserRefundStatusPage.jsx')).toContain('grid-cols-1 gap-3 text-sm min-[420px]:grid-cols-2');
+    expect(src('src/features/developer/pages/DeveloperPortalPage.jsx')).toContain('flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5');
+    expect(src('src/features/developer/components/DataTable.jsx')).toContain('max-w-full overflow-x-auto');
+  });
+
+  it('saved payment method row wraps its actions on phones', () => {
+    const { container } = render(
+      <SavedPaymentMethodCard
+        method={{ id: 1, brand: 'Visa', lastFour: '4242', gateway: 'paystack', chargeable: true, isDefault: true }}
+      >
+        <button type="button">Set default</button>
+        <button type="button">Remove</button>
+      </SavedPaymentMethodCard>,
+    );
+    const row = container.firstElementChild as HTMLElement;
+    expect(row.style.flexWrap).toBe('wrap');
+    expect(screen.getByText(/Visa/).closest('div')?.parentElement?.style.minWidth).toBe('0');
+  });
+
+  it('QR code shrinks below its nominal size on narrow cards', () => {
+    const { container } = render(<QRCodeDisplay data="ticket-code" size={256} />);
+    const box = container.querySelector('div.relative') as HTMLElement;
+    expect(box.style.maxWidth).toBe('100%');
+    expect(container.querySelector('svg')?.getAttribute('class')).toContain('max-w-full');
+  });
+});

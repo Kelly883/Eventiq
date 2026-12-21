@@ -113,7 +113,7 @@ const ComplianceReportsPage = () => {
         <div className="spa-page__header" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
           <h1 className="spa-page__title">Compliance Reports</h1>
           <Link className="underline text-sm" to="/admin/compliance/audit-logs">Audit Logs</Link>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button type="button" className="px-3 py-2 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50" onClick={() => refetch()} disabled={isRefetching}>
               {isRefetching ? 'Refreshing…' : 'Refresh'}
             </button>
@@ -200,11 +200,11 @@ const ComplianceReportsPage = () => {
               <label className="sr-only" htmlFor="report-search">Search generated reports</label>
               <input id="report-search" type="search" value={search} placeholder="Search by report or ID"
                 onChange={(e) => applySearch(e.target.value, statusFilter)}
-                className="min-h-[44px] rounded border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:min-h-0" />
+                className="min-h-[44px] min-w-0 max-w-full rounded border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:min-h-0" />
               <label className="sr-only" htmlFor="report-status-filter">Filter by status</label>
               <select id="report-status-filter" value={statusFilter}
                 onChange={(e) => applySearch(search, e.target.value)}
-                className="min-h-[44px] rounded border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:min-h-0">
+                className="min-h-[44px] max-w-full rounded border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:min-h-0">
                 <option value="">All statuses</option>
                 {['queued', 'processing', 'ready', 'failed'].map((st) => (
                   <option key={st} value={st}>{st}</option>
@@ -303,7 +303,7 @@ const ComplianceReportsPage = () => {
         </div>
 
         {meta && meta.lastPage > 1 && (
-          <div className="flex items-center gap-2" style={{ marginTop: 12 }}>
+          <div className="flex flex-wrap items-center gap-2" style={{ marginTop: 12 }}>
             <button type="button" className="px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm disabled:opacity-50" disabled={page <= 1 || isRefetching} onClick={() => goToPage(page - 1)}>Previous</button>
             <span className="text-sm text-gray-600">Page {meta.currentPage} of {meta.lastPage} ({meta.total} generations)</span>
             <button type="button" className="px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm disabled:opacity-50" disabled={page >= meta.lastPage || isRefetching} onClick={() => goToPage(page + 1)}>Next</button>
@@ -334,7 +334,7 @@ const ComplianceReportsPage = () => {
                   {scheduleError}
                 </p>
               )}
-              <div className="mt-6 flex justify-end gap-3">
+              <div className="mt-6 flex flex-wrap justify-end gap-3">
                 <button type="button" onClick={() => setScheduleFor(null)}
                   className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50">
                   Cancel

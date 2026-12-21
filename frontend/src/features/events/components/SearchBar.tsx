@@ -145,7 +145,7 @@ const SearchBar = ({ onSearch, value, onQueryChange, placeholder, label, id }: S
                 onClick={() => handleSelect(s)}
                 className={`cursor-pointer px-3 py-2 text-sm ${i === active ? 'bg-indigo-50' : ''}`}
               >
-                <span className="block font-medium text-slate-800">{s.title || 'Untitled Event'}</span>
+                <span className="block break-words font-medium text-slate-800">{s.title || 'Untitled Event'}</span>
                 {(organizerName || date) && (
                   <span className="block text-xs text-slate-500">
                     {[organizerName, date].filter(Boolean).join(' · ')}

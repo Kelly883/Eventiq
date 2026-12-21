@@ -44,7 +44,7 @@ const CheckInHistoryPage = () => {
    * check-in navigation never blinks out mid-session.
    */
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-4xl space-y-6">
         <VenueDeskHeader eventId={eventId} />
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 mb-6">
@@ -54,7 +54,7 @@ const CheckInHistoryPage = () => {
           >
             ← Back to Check-In
           </Link>
-          <div className="flex-1 max-w-xs">
+          <div className="w-full min-w-0 max-w-xs flex-1">
             <EventSelector
               compact
               selectedEventId={eventId}
@@ -106,8 +106,8 @@ const CheckInHistoryPage = () => {
           <div className="space-y-3">
             {history.map((item) => (
               <div key={item.id} className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                <div className="flex items-center justify-between">
-                  <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 break-words">
                     <p className="font-semibold text-slate-900">
                       {item.ticket_code || item.attendee_name || 'Unknown'}
                     </p>

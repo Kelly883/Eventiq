@@ -27,7 +27,7 @@ export const ActivityFeed = ({ loading, isLoading, data, activities, error, onRe
 
   return (
     <div className="p-4" aria-label="Activity feed">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold text-gray-900">Recent admin activity</h2>
         <span className="flex gap-2">
           {onRefresh && <button type="button" onClick={onRefresh} className="min-h-[44px] rounded border px-3 py-1 text-xs hover:bg-gray-100 sm:min-h-0">Refresh</button>}
@@ -41,7 +41,7 @@ export const ActivityFeed = ({ loading, isLoading, data, activities, error, onRe
           type="text"
           value={filter}
           placeholder="Filter activities..."
-          className="flex-1 rounded border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+          className="min-w-0 flex-1 rounded border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
           aria-label="Filter activities"
           onChange={onFilterChange}
         />
@@ -66,7 +66,7 @@ export const ActivityFeed = ({ loading, isLoading, data, activities, error, onRe
       ) : (
         <>
           <div className="mt-4 overflow-x-auto">
-            <table className="w-full min-w-table rounded border border-gray-200">
+            <table className="w-full min-w-[560px] rounded border border-gray-200">
               <thead>
                 <tr className="bg-gray-50">
                   <th className="p-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider" scope="col">Action</th>

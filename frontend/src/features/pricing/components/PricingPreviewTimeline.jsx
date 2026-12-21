@@ -47,8 +47,8 @@ const PricingPreviewTimeline = ({ tier, category, windows = [], loading = false,
     .sort((a, b) => a - b)[0];
   return (
     <section className="pricing-preview-timeline" aria-label={`Pricing schedule for ${cat.name || 'category'}`}>
-      <div className="flex items-baseline justify-between gap-3">
-        <h4 className="text-sm font-semibold text-[#333333]">{cat.name || `Tier #${cat.id}`}</h4>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h4 className="min-w-0 text-sm font-semibold text-[#333333] break-words">{cat.name || `Tier #${cat.id}`}</h4>
         <p className="text-base font-bold text-[#333333]">
           Current price: {formatPrice(current.price, cat.currency || 'NGN')}
         </p>

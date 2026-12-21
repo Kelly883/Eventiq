@@ -196,7 +196,7 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
 
   if (failed) {
     return (
-      <div role="alert" className="bg-white rounded-xl border border-red-200 p-12 text-center shadow-sm">
+      <div role="alert" className="bg-white rounded-xl border border-red-200 p-6 sm:p-12 text-center shadow-sm">
         <h1 className="text-xl font-bold text-slate-900 mb-2">Could not load this profile</h1>
         <p className="text-sm text-slate-500">
           Something went wrong while loading this organizer. Please check your connection and try again.
@@ -214,7 +214,7 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
 
   if (notFound || !organizer) {
     return (
-      <div className="bg-white rounded-xl border border-slate-200 p-12 text-center shadow-sm">
+      <div className="bg-white rounded-xl border border-slate-200 p-6 sm:p-12 text-center shadow-sm">
         <div className="text-4xl mb-4">🔍</div>
         <h1 className="text-xl font-bold text-slate-900 mb-2">Organizer not found</h1>
         <p className="text-sm text-slate-500">
@@ -232,7 +232,7 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
 
   if (!hasAnyProfileContent(organizer)) {
     return (
-      <div className="bg-white rounded-xl border border-slate-200 p-12 text-center shadow-sm">
+      <div className="bg-white rounded-xl border border-slate-200 p-6 sm:p-12 text-center shadow-sm">
         <div className="text-4xl mb-4">🌱</div>
         <h1 className="text-xl font-bold text-slate-900 mb-2">Profile Not Set Up Yet</h1>
         <p className="text-sm text-slate-500 max-w-md mx-auto">
@@ -248,31 +248,31 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
   return (
     <div>
       {actions && <div className="mb-6">{actions}</div>}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 md:p-8"
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 sm:p-6 md:p-8"
         style={safeColor(organizer.brandingColors?.primaryColor)
           ? { borderTop: `6px solid ${safeColor(organizer.brandingColors.primaryColor)}` }
           : undefined}>
-        <div className="flex items-start gap-5">
+        <div className="flex items-start gap-4 sm:gap-5">
           {organizer.avatarUrl ? (
             <img
               src={organizer.avatarUrl}
               alt={`${organizer.displayName || 'Organizer'} avatar`}
-              className="w-20 h-20 rounded-full object-cover border border-slate-200"
+              className="w-20 h-20 shrink-0 rounded-full object-cover border border-slate-200"
             />
           ) : (
             <div
               aria-hidden="true"
-              className="w-20 h-20 rounded-full bg-indigo-50 border border-indigo-100 flex items-center justify-center text-2xl"
+              className="w-20 h-20 shrink-0 rounded-full bg-indigo-50 border border-indigo-100 flex items-center justify-center text-2xl"
             >
               {(organizer.displayName || 'O').charAt(0).toUpperCase()}
             </div>
           )}
-          <div>
-            <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">
+          <div className="min-w-0">
+            <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight break-words">
               {organizer.displayName || 'Organizer'}
             </h1>
             {organizer.bio && (
-              <p className="mt-2 text-sm text-slate-600 leading-relaxed">{organizer.bio}</p>
+              <p className="mt-2 text-sm text-slate-600 leading-relaxed break-words">{organizer.bio}</p>
             )}
           </div>
         </div>
@@ -299,12 +299,12 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
         {(organizer.email || organizer.phone || safeHttpUrl(organizer.website)) && (
           <div className="mt-6 text-sm text-slate-600 space-y-1">
             {organizer.email && (
-              <p>Email: <a className="font-medium text-indigo-600 hover:underline"
+              <p>Email: <a className="font-medium text-indigo-600 hover:underline break-all"
                 href={`mailto:${organizer.email}`}>{organizer.email}</a></p>
             )}
             {organizer.phone && <p>Phone: {organizer.phone}</p>}
             {safeHttpUrl(organizer.website) && (
-              <p>Website: <a className="font-medium text-indigo-600 hover:underline"
+              <p>Website: <a className="font-medium text-indigo-600 hover:underline break-all"
                 href={safeHttpUrl(organizer.website)} target="_blank" rel="noreferrer">
                 {organizer.website}</a></p>
             )}
@@ -410,7 +410,7 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
             <label className="text-sm text-slate-600">
               Category
               <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}
-                className="ml-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm">
+                className="ml-2 max-w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm">
                 <option value="">All categories</option>
                 {categories.map((cat) => {
                   const name = typeof cat === 'string' ? cat : (cat.name ?? cat.slug);
@@ -421,13 +421,13 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
             <label className="text-sm text-slate-600">
               From
               <input type="date" value={fromFilter} onChange={(e) => setFromFilter(e.target.value)}
-                className="ml-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm" />
+                className="ml-2 max-w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm" />
             </label>
             <label className="text-sm text-slate-600">
               To
               <input type="date" value={toFilter} min={fromFilter || undefined}
                 onChange={(e) => setToFilter(e.target.value)}
-                className="ml-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm" />
+                className="ml-2 max-w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm" />
             </label>
             {(categoryFilter || fromFilter || toFilter) && (
               <button type="button"
@@ -460,7 +460,7 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
                     <img src={event.thumbnailUrl} alt="" className="h-32 w-full object-cover" />
                   )}
                   <div className="p-4">
-                    <h3 className="font-semibold text-slate-900">{event.title}</h3>
+                    <h3 className="font-semibold text-slate-900 break-words">{event.title}</h3>
                     <p className="mt-1 text-sm text-slate-500">
                       {event.date ? new Date(event.date).toLocaleString(undefined,
                         { dateStyle: 'medium', timeStyle: 'short' }) : ''}

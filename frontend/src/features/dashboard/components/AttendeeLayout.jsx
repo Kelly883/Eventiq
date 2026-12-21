@@ -53,10 +53,10 @@ const AttendeeLayout = ({ children }) => {
   ];
 
   return (
-    <div className="attendee-layout min-h-screen flex flex-col bg-[#F7F8FA]">
+    <div className="attendee-layout min-h-screen max-w-full overflow-x-clip flex flex-col bg-[#F7F8FA]">
       <header className="bg-white border-b border-slate-200">
         <div className="mx-auto max-w-7xl flex items-center justify-between gap-4 px-4 sm:px-6 py-3">
-          <nav aria-label={t('nav.dashboard', { defaultValue: 'Dashboard' })} className="flex items-center gap-1 overflow-x-auto">
+          <nav aria-label={t('nav.dashboard', { defaultValue: 'Dashboard' })} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
             {links.map((link) => link.to === '/cart' ? (
               <CartNavLink
                 key={link.to}
@@ -82,21 +82,21 @@ const AttendeeLayout = ({ children }) => {
             ))}
           </nav>
           {user ? (
-            <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1">
               <NotificationBell />
               <AccountDropdown />
             </div>
           ) : (
             <Link
               to="/login"
-              className="whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold text-indigo-600 hover:bg-indigo-50"
+              className="shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold text-indigo-600 hover:bg-indigo-50"
             >
               {t('common.login', { defaultValue: 'Sign in' })}
             </Link>
           )}
         </div>
       </header>
-      <main className="flex-1 pb-24 overflow-y-auto">{children}</main>
+      <main className="min-w-0 max-w-full flex-1 overflow-x-clip pb-24">{children}</main>
       <AttendeeBottomNav />
     </div>
   );

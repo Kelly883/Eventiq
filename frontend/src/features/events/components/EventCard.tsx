@@ -325,7 +325,7 @@ const EventCard = ({
         )}
       </div>
       <div className="p-4 flex flex-col gap-2 min-h-[160px]">
-        <span className="text-sm text-gray-700">{venueName}</span>
+        <span className="break-words text-sm text-gray-700">{venueName}</span>
         <p className="text-xs text-gray-500">{dateLabel}</p>
         {organizerName && (
           <p className="flex items-center gap-2 text-xs text-gray-600">
@@ -348,7 +348,7 @@ const EventCard = ({
                 {tiers.reduce((sum, t) => sum + (t.quantity ?? 0), 0)} tickets sold
               </p>
             )}
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {onEdit && (
                 <button type="button" onClick={(e) => { e.stopPropagation(); onEdit(event); }}
                   className="px-3 py-1.5 rounded-md border border-gray-300 text-sm font-medium"

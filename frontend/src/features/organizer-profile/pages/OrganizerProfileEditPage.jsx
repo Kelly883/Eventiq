@@ -261,7 +261,7 @@ const OrganizerProfileEditPage = () => {
             </div>
           )}
           <form onSubmit={handleSubmit} noValidate>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '16px' }}>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 [&>*]:min-w-0">
               {field('displayName', 'Display Name', { required: true, maxLength: 255 })}
               <div className="spa-field">
                 <label htmlFor="bio">Bio</label>
@@ -300,10 +300,10 @@ const OrganizerProfileEditPage = () => {
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                   <input id="primaryColor" name="primaryColor" type="color"
                     value={/^#[0-9a-f]{6}$/i.test(form.primaryColor) ? form.primaryColor : '#4f46e5'}
-                    onChange={handleInputChange} style={{ width: '48px', height: '36px' }} />
+                    onChange={handleInputChange} style={{ width: '48px', height: '36px', flexShrink: 0 }} />
                   <input aria-label="Brand primary color hex" name="primaryColor"
                     value={form.primaryColor} onChange={handleInputChange}
-                    placeholder="#4F46E5" className="spa-input" />
+                    placeholder="#4F46E5" className="spa-input" style={{ minWidth: 0, flex: 1 }} />
                 </div>
               </div>
               <div className="spa-field">
@@ -311,10 +311,10 @@ const OrganizerProfileEditPage = () => {
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                   <input id="accentColor" name="accentColor" type="color"
                     value={/^#[0-9a-f]{6}$/i.test(form.accentColor) ? form.accentColor : '#f59e0b'}
-                    onChange={handleInputChange} style={{ width: '48px', height: '36px' }} />
+                    onChange={handleInputChange} style={{ width: '48px', height: '36px', flexShrink: 0 }} />
                   <input aria-label="Brand accent color hex" name="accentColor"
                     value={form.accentColor} onChange={handleInputChange}
-                    placeholder="#F59E0B" className="spa-input" />
+                    placeholder="#F59E0B" className="spa-input" style={{ minWidth: 0, flex: 1 }} />
                 </div>
               </div>
               <div aria-label="Branding preview" style={{
@@ -322,7 +322,7 @@ const OrganizerProfileEditPage = () => {
                 borderTop: `6px solid ${/^#[0-9a-f]{6}$/i.test(form.primaryColor) ? form.primaryColor : '#e2e8f0'}`,
                 background: '#f8fafc',
               }}>
-                <strong>{form.displayName || 'Your organizer name'}</strong>
+                <strong style={{ overflowWrap: 'anywhere' }}>{form.displayName || 'Your organizer name'}</strong>
                 <span style={{
                   marginLeft: '12px', padding: '4px 10px', borderRadius: '6px', color: '#fff',
                   background: /^#[0-9a-f]{6}$/i.test(form.accentColor) ? form.accentColor : '#4f46e5',
@@ -338,7 +338,7 @@ const OrganizerProfileEditPage = () => {
               <Link to="/organizer/profile/settings" style={{ color: '#4f46e5', fontWeight: 600 }}>Profile Settings</Link>.
               Verification status and commission rate are managed by Eventiq and cannot be edited here.
             </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '8px', marginTop: '16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '8px', marginTop: '16px', flexWrap: 'wrap' }}>
               {dirty && <span style={{ fontSize: '13px', color: '#b45309', marginRight: 'auto' }}>Unsaved changes</span>}
               <button type="button" disabled={!dirty || saving} onClick={() => setForm(savedForm)} className="spa-btn spa-btn--secondary">
                 Discard changes

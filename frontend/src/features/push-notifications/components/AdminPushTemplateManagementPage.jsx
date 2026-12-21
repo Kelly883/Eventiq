@@ -151,11 +151,11 @@ const DeleteConfirmModal = ({ isOpen, onClose, onConfirm, templateName, isLoadin
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
       <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6">
         <h2 className="text-lg font-bold text-slate-900">Delete Push Template</h2>
-        <p className="mt-2 text-sm text-slate-500">
+        <p className="mt-2 break-words text-sm text-slate-500">
           Are you sure you want to delete <span className="font-semibold text-slate-700">“{templateName}”</span>?
           This cannot be undone.
         </p>
-        <div className="mt-6 flex justify-end gap-3">
+        <div className="mt-6 flex flex-wrap justify-end gap-3">
           <button onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-600">Cancel</button>
           <button
             onClick={onConfirm}
@@ -199,7 +199,7 @@ const SendTestModal = ({ template, defaultUserId, isLoading, onClose, onSend, re
             <button type="button" className="font-semibold underline" onClick={onDismissResult}>Dismiss</button>
           </p>
         )}
-        <div className="mt-6 flex justify-end gap-3">
+        <div className="mt-6 flex flex-wrap justify-end gap-3">
           <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-600">Cancel</button>
           <button type="submit" disabled={isLoading || !String(userId).trim()}
             className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50">
@@ -483,10 +483,10 @@ const AdminPushTemplateManagementPage = () => {
       ) : (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm divide-y divide-slate-100 overflow-hidden">
           {filtered.map((template) => (
-            <div key={template.id} className="flex items-center justify-between gap-4 p-4">
+            <div key={template.id} className="flex flex-wrap items-center justify-between gap-4 p-4">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-semibold text-slate-800">{template.name}</span>
+                  <span className="min-w-0 break-words font-semibold text-slate-800">{template.name}</span>
                   <span className="px-2 py-0.5 bg-slate-100 text-slate-500 text-[10px] font-bold rounded-full uppercase tracking-wide">
                     {typeLabels[template.type] || template.type}
                   </span>
@@ -506,7 +506,7 @@ const AdminPushTemplateManagementPage = () => {
                 <p className="text-sm text-slate-600 mt-1 truncate">{template.title}</p>
                 <p className="text-xs text-slate-400 mt-0.5 truncate">{template.body}</p>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={() => setTestTemplate(template)}
                   disabled={sendTestMutation.isPending}

@@ -162,7 +162,7 @@ const AdminLayout = () => {
     <div className="min-h-screen bg-slate-50">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
         {/* Breadcrumb */}
-        <nav className="mb-4 flex items-center gap-2 text-sm" aria-label="Breadcrumb">
+        <nav className="mb-4 flex flex-wrap items-center gap-2 text-sm" aria-label="Breadcrumb">
           <Link
             to="/admin"
             className="text-slate-500 hover:text-slate-700 font-medium"
@@ -205,7 +205,7 @@ const AdminLayout = () => {
             }}
           />
         </div>
-        <div className="mb-8 flex items-start justify-between gap-4">
+        <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
           <div>
           <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">
             Admin Panel
@@ -217,7 +217,7 @@ const AdminLayout = () => {
           <NotificationBell />
         </div>
 
-        <div className="flex flex-col md:flex-row gap-8">
+        <div className="flex min-w-0 flex-col md:flex-row gap-8">
           {/* Sidebar Navigation */}
           <nav className="w-full md:w-64 flex-shrink-0">
             <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
@@ -243,7 +243,7 @@ const AdminLayout = () => {
                         }
                       >
                         <span className="text-lg">{item.icon}</span>
-                        <div className="flex-1">
+                        <div className="min-w-0 flex-1">
                           <div className="font-semibold">{item.label}</div>
                           <div className="text-xs text-slate-400 font-normal">{item.description}</div>
                         </div>

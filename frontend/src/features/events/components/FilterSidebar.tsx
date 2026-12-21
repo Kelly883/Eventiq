@@ -122,7 +122,7 @@ export const FilterSidebar = ({
   };
 
   const chipClass = (selected: boolean) =>
-    `inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
+    `inline-flex max-w-full items-center gap-1.5 break-words rounded-md border px-3 py-1.5 text-left text-xs font-medium transition-colors ${
       selected
         ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
         : 'border-slate-200 text-slate-600 hover:border-slate-400'
@@ -196,7 +196,7 @@ export const FilterSidebar = ({
           })}
         </div>
         {currentFilters.dateRange === 'custom' && (
-          <div className="mt-3 grid grid-cols-2 gap-2">
+          <div className="mt-3 grid grid-cols-1 gap-2 min-[480px]:grid-cols-2">
             <div>
               <label htmlFor="filter-start-date" className="mb-1 block text-xs text-slate-600">
                 Start date
@@ -327,7 +327,7 @@ export const FilterSidebar = ({
               role="dialog"
               aria-modal="true"
               aria-label="Filters"
-              className="absolute inset-y-0 left-0 w-80 max-w-[85vw] overflow-y-auto bg-white p-5 shadow-xl"
+              className="absolute inset-y-0 left-0 w-80 max-w-[85vw] overflow-y-auto bg-white p-4 shadow-xl sm:p-5"
             >
               <div className="mb-4 flex items-center justify-between">
                 <h3 className="text-base font-bold text-slate-900">Filters</h3>

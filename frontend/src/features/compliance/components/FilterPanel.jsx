@@ -15,7 +15,7 @@ const FilterPanel = ({ filters = {}, onFiltersChange, onFilterChange }) => {
   const multi = (pluralKey, singularKey, options, legend) => {
     const selected = toArray(filters[pluralKey] ?? filters[singularKey]);
     return (
-      <fieldset className="min-w-[200px]">
+      <fieldset className="min-w-[min(200px,100%)]">
         <legend className="mb-1 text-sm font-medium text-gray-700">{legend}</legend>
         <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
           {options.map((opt) => (
@@ -35,7 +35,7 @@ const FilterPanel = ({ filters = {}, onFiltersChange, onFilterChange }) => {
     + toArray(filters.targetTypes ?? filters.targetType).length
     + toArray(filters.statuses ?? filters.status).length
     + toArray(filters.classifications ?? filters.classification).length;
-  const input = 'min-h-[44px] rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
+  const input = 'min-h-[44px] max-w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
   return (
     <div className="rounded-lg bg-white p-4 shadow">
       <div className="flex flex-wrap items-center justify-between gap-2">

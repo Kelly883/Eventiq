@@ -90,7 +90,7 @@ const NotificationsInboxPage = () => {
   };
 
   return (
-    <div className="mx-auto max-w-3xl p-6 md:p-10">
+    <div className="mx-auto max-w-3xl p-4 sm:p-6 md:p-10">
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">Notifications</h1>
@@ -147,7 +147,7 @@ const NotificationsInboxPage = () => {
           </button>
         </div>
       ) : items.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center shadow-sm">
+        <div className="rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm sm:p-10">
           <p className="font-semibold text-slate-800">
             {unreadOnly ? 'No unread notifications' : 'No notifications yet'}
           </p>
@@ -185,7 +185,7 @@ const NotificationsInboxPage = () => {
                         {unread && <span className="sr-only"> (unread)</span>}
                       </span>
                       {item.body && (
-                        <span className="mt-0.5 block text-sm text-slate-600">{item.body}</span>
+                        <span className="mt-0.5 block break-words text-sm text-slate-600">{item.body}</span>
                       )}
                       <span className="mt-1 block text-xs text-slate-400">
                         {formatWhen(item.created_at)}
@@ -198,7 +198,7 @@ const NotificationsInboxPage = () => {
           </ul>
 
           {lastPage > 1 && (
-            <nav className="mt-4 flex items-center justify-between" aria-label="Notifications pages">
+            <nav className="mt-4 flex flex-wrap items-center justify-between gap-2" aria-label="Notifications pages">
               <button
                 type="button"
                 disabled={page <= 1}

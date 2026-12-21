@@ -321,15 +321,15 @@ const OrganizerDashboardPage = () => {
         ? 'Request timed out'
         : 'Unable to load dashboard';
     return (
-      <div className="min-h-screen bg-slate-50 p-6 md:p-10">
-        <div className="mx-auto max-w-xl rounded-xl border border-rose-200 bg-rose-50 p-10 text-center shadow-sm" role="alert">
+      <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
+        <div className="mx-auto max-w-xl rounded-xl border border-rose-200 bg-rose-50 p-6 sm:p-10 text-center shadow-sm" role="alert">
           <h1 className="text-2xl font-bold text-slate-900">{heading}</h1>
           <p className="mt-2 text-sm text-slate-600">
             {eventsErrorStatus !== undefined && eventsErrorStatus >= 500
               ? 'Something went wrong. Please try again.'
               : 'Please check your connection and try again.'}
           </p>
-          <div className="mt-6 flex justify-center gap-3">
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
             <Link to="/" className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700">
               Back to home
             </Link>
@@ -347,7 +347,7 @@ const OrganizerDashboardPage = () => {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
         <DashboardHeader
           user={user}
@@ -404,9 +404,9 @@ const OrganizerDashboardPage = () => {
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 mt-8">
-          <div className="lg:col-span-2 space-y-6">
-            <div className="bg-white p-6 rounded-xl border border-slate-100 shadow-sm">
-              <div className="flex items-center justify-between mb-4">
+          <div className="lg:col-span-2 min-w-0 space-y-6">
+            <div className="bg-white p-4 sm:p-6 rounded-xl border border-slate-100 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                 <h2 className="text-lg font-bold text-slate-800">Your Events</h2>
                 {pagination && (
                   <span className="text-xs text-slate-400">
@@ -529,7 +529,7 @@ const OrganizerDashboardPage = () => {
               )}
 
               {showEmptyState && (
-                <div className="bg-white p-6 rounded-xl border border-slate-200 mt-6">
+                <div className="bg-white p-4 sm:p-6 rounded-xl border border-slate-200 mt-6">
                   <h2 className="text-center text-sm text-slate-500 mb-4">No Events</h2>
                   {hasActiveFilters ? (
                     <p className="text-center text-slate-400">
@@ -574,8 +574,8 @@ const OrganizerDashboardPage = () => {
             </div>
           </div>
 
-          <div className="space-y-6">
-            <div className="bg-white p-6 rounded-xl border border-slate-100 shadow-sm">
+          <div className="min-w-0 space-y-6">
+            <div className="bg-white p-4 sm:p-6 rounded-xl border border-slate-100 shadow-sm">
               <h2 className="text-lg font-bold text-slate-800 mb-2">Ticket Inventory</h2>
               <p className="text-xs text-slate-500 mb-4">
                 {selectedEvent

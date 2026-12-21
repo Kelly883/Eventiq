@@ -9,7 +9,7 @@ export const CheckInTicketCard:React.FC<CheckInTicketCardProps> = ({ticket,statu
   return (<article aria-label={`Ticket ${ticket.ticketId||ticket.id}`} className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-4">
     <div className="min-w-0 flex-1">
       <p className="truncate text-base font-bold text-slate-900">{ticket.attendeeName||'Unknown attendee'}</p>
-      <p className="text-sm text-slate-600">{[ticket.tierName||ticket.tier,ticket.eventTitle,ticket.ticketId||`#${ticket.id}`,ticket.attendeeEmail].filter(Boolean).join(' · ')}</p>
+      <p className="text-sm text-slate-600 [overflow-wrap:anywhere]">{[ticket.tierName||ticket.tier,ticket.eventTitle,ticket.ticketId||`#${ticket.id}`,ticket.attendeeEmail].filter(Boolean).join(' · ')}</p>
       {ticket.checkedInAt&&<p className="text-sm text-slate-600">Checked in: {new Date(ticket.checkedInAt).toLocaleString()}</p>}
       {ticket.fraudHeld&&<p className="text-sm font-semibold text-red-700">Held for review — do not admit. Refer to a supervisor.</p>}
     </div>

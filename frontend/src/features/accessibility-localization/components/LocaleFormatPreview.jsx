@@ -43,7 +43,7 @@ export default function LocaleFormatPreview({
         {rows.map(([label, value]) => (
           <div key={label} className="flex items-baseline justify-between gap-4">
             <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</dt>
-            <dd className="text-sm text-slate-900">{value}</dd>
+            <dd className="min-w-0 break-words text-right text-sm text-slate-900">{value}</dd>
           </div>
         ))}
       </dl>

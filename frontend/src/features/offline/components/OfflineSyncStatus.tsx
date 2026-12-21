@@ -36,9 +36,9 @@ export const OfflineSyncStatus: React.FC<OfflineSyncStatusProps> = ({
     <div className={`inline-flex max-w-full flex-wrap items-center gap-2 rounded-full border px-3 py-1.5 text-sm md:rounded-lg md:px-4 md:py-3 ${tone}`}
       role="status" aria-live="polite" aria-busy={isSyncing}>
       <span aria-hidden className={`h-2.5 w-2.5 shrink-0 rounded-full ${isSyncing ? 'animate-pulse bg-blue-500' : syncError ? 'bg-red-500' : synced ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-      <span className="min-w-0">{message}</span>
+      <span className="min-w-0 break-words">{message}</span>
       {cacheError && !isSyncing && (
-        <span role="alert" className="w-full text-xs">{cacheError}</span>
+        <span role="alert" className="w-full break-words text-xs">{cacheError}</span>
       )}
       {syncError && !isSyncing && synced && (
         <span className="text-xs opacity-80">Last synced {synced}</span>

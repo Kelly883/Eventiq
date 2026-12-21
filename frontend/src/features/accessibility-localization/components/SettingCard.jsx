@@ -17,7 +17,7 @@ export default function SettingCard({ label, description, htmlFor, children }) {
           <p id={descId} className="mt-0.5 text-xs text-slate-500">{description}</p>
         )}
       </div>
-      <div className="shrink-0" aria-describedby={description ? descId : undefined}>{children}</div>
+      <div className="max-w-full shrink-0" aria-describedby={description ? descId : undefined}>{children}</div>
     </div>
   );
 }

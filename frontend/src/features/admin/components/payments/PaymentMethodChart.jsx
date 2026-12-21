@@ -15,14 +15,14 @@ export const PaymentMethodChart = ({ loading, report, chart }) => {
         <div className="mt-2 space-y-2">
           {byMethod.map((row) => (
             <div key={row.paymentMethod ?? 'unknown'} className="flex items-center gap-3 text-sm">
-              <span className="w-32 text-gray-600">{row.paymentMethod ?? 'unknown'} ({row.count})</span>
-              <div className="flex-1 h-4 bg-gray-100 rounded">
+              <span className="w-24 min-w-0 shrink truncate text-gray-600 sm:w-32">{row.paymentMethod ?? 'unknown'} ({row.count})</span>
+              <div className="min-w-0 flex-1 h-4 bg-gray-100 rounded">
                 <div
                   className="h-4 bg-gray-900 rounded"
                   style={{ width: maxGross > 0 ? `${((Number(row.gross) || 0) / maxGross) * 100}%` : '0%' }}
                 />
               </div>
-              <span className="w-28 text-right text-gray-900">{row.gross}</span>
+              <span className="shrink-0 text-right text-gray-900 sm:w-28">{row.gross}</span>
             </div>
           ))}
         </div>

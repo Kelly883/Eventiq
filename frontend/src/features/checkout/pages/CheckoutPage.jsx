@@ -459,7 +459,7 @@ const CheckoutPage = () => {
 
   if (error && cart.length === 0 && !pendingCharge) {
     return (
-      <div className="spa-page">
+      <div className="spa-page checkout-page">
         <div className="spa-container" style={{ maxWidth: 600 }}>
           <div className="spa-card spa-card--padded spa-empty">
             <h2 className="spa-empty__title">Cart Empty</h2>
@@ -540,7 +540,7 @@ const CheckoutPage = () => {
   );
 
   return (
-    <div className="spa-page">
+    <div className="spa-page checkout-page">
       <div className="spa-container" style={{ maxWidth: 640 }}>
         <div className="spa-page__header">
           <h1 className="spa-page__title">Checkout</h1>
@@ -614,7 +614,7 @@ const CheckoutPage = () => {
                   onChange={(e) => setBillingDetails((d) => ({ ...d, email: e.target.value }))}
                   className="spa-input" placeholder="name@example.com" required />
               </div>
-              <div style={{ display: 'flex', gap: 12, marginTop: 8 }}>
+              <div style={{ display: 'flex', gap: 12, marginTop: 8, flexWrap: 'wrap' }}>
                 <button type="button" onClick={() => setStep(1)} className="spa-btn spa-btn--secondary">
                   ← Back to Cart
                 </button>
@@ -786,7 +786,7 @@ const CheckoutPage = () => {
                 </div>
               )}
 
-              <div style={{ display: 'flex', gap: 12 }}>
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                 <button type="button" onClick={() => setStep(2)} disabled={loading} className="spa-btn spa-btn--secondary">
                   ← Back
                 </button>

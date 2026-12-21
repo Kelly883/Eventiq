@@ -94,7 +94,7 @@ const OrganizerPayoutDashboardPage = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto w-full max-w-7xl space-y-6 px-4 py-6 sm:px-6 md:py-10">
       <PayoutFailureDialog
         failure={failure}
         busy={Boolean(retryingId)}
@@ -144,7 +144,7 @@ const OrganizerPayoutDashboardPage = () => {
       <FilterBar filters={filters} onFiltersChange={handleFiltersChange} />
       <div className="flex flex-wrap items-center gap-3">
         <label htmlFor="payout-sort" className="text-sm font-medium text-slate-700">Sort payouts by</label>
-        <select id="payout-sort" className="min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm"
+        <select id="payout-sort" className="min-h-[44px] max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
           value={filters.sort_by ? `${filters.sort_by}:${filters.sort_dir || 'desc'}` : ''}
           onChange={(e) => {
             const [sort_by, sort_dir] = e.target.value.split(':');

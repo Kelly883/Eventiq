@@ -119,11 +119,11 @@ const OrganizerEventLayout = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10">
+      <div className="min-h-screen bg-[#F7F8FA] p-4 sm:p-6 md:p-10">
         <div className="mx-auto max-w-4xl">
           <div className="animate-pulse">
             <div className="h-8 bg-slate-200 rounded w-48 mb-4"></div>
-            <div className="h-4 bg-slate-200 rounded w-64 mb-8"></div>
+            <div className="h-4 bg-slate-200 rounded w-64 max-w-full mb-8"></div>
             <div className="h-64 bg-slate-200 rounded-xl"></div>
           </div>
         </div>
@@ -138,8 +138,8 @@ const OrganizerEventLayout = () => {
     const is403 = errorStatus === 403;
     const is404 = errorStatus === 404;
     return (
-      <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10">
-        <div className="mx-auto max-w-xl text-center bg-white rounded-xl border border-[#E3E4E6] p-10 shadow-sm">
+      <div className="min-h-screen bg-[#F7F8FA] p-4 sm:p-6 md:p-10">
+        <div className="mx-auto max-w-xl text-center bg-white rounded-xl border border-[#E3E4E6] p-6 sm:p-10 shadow-sm">
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#F7F8FA] border border-[#E3E4E6] text-2xl">
             {is403 ? '🚫' : is404 ? '🔍' : '⚠️'}
           </div>
@@ -151,8 +151,8 @@ const OrganizerEventLayout = () => {
               ? error || 'You do not own this event, so you cannot manage it.'
               : error}
           </p>
-          <p className="mt-1 text-xs text-[#B3B3B3]">Event ID: {eventId}</p>
-          <div className="mt-6 flex justify-center gap-3">
+          <p className="mt-1 text-xs text-[#B3B3B3] break-all">Event ID: {eventId}</p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
             <Link
               to="/organizer/events"
               className="inline-flex px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold"
@@ -174,7 +174,7 @@ const OrganizerEventLayout = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10">
+    <div className="min-h-screen bg-[#F7F8FA] p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-4xl">
         <Link
           to="/organizer/events"
@@ -184,15 +184,15 @@ const OrganizerEventLayout = () => {
         </Link>
 
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-2">
-          <div>
-            <h1 className="text-3xl font-bold text-[#333333] tracking-tight" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
+          <div className="min-w-0">
+            <h1 className="text-3xl font-bold text-[#333333] tracking-tight break-words" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
               {event?.title || 'Event'}
             </h1>
-            <p className="mt-1 text-sm text-[#999999]">
+            <p className="mt-1 text-sm text-[#999999] break-all">
               ID: {eventId} • {rawEventStatus(event) || 'published'}
             </p>
           </div>
-          <div className="flex items-center gap-2 self-start">
+          <div className="flex flex-wrap items-center gap-2 self-start">
             <span
               className={`px-2 py-1 rounded text-xs font-medium border ${
                 rawEventStatus(event) === 'draft'

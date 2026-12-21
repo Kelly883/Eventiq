@@ -37,7 +37,7 @@ const MyOrganizerProfilePage = () => {
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-3xl">
         <OrganizerProfileView organizerId={organizerId} actions={actions} />
       </div>

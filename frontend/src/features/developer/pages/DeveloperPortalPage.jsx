@@ -195,7 +195,7 @@ const DeveloperPortalPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-5xl">
         <div className="mb-8">
           <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Developer Portal</h1>
@@ -244,7 +244,7 @@ const DeveloperPortalPage = () => {
             )}
             {activeTab === 'api-keys' && (
               <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
-                <div className="flex items-center justify-between border-b border-slate-100 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4 sm:p-5">
                   <div>
                     <h2 className="text-lg font-bold text-slate-900">API Keys</h2>
                     <p className="text-sm text-slate-500">Personal access tokens for the public API.</p>
@@ -271,10 +271,10 @@ const DeveloperPortalPage = () => {
                 ) : (
                   <div className="divide-y divide-slate-100">
                     {keys.map((key) => (
-                      <div key={key.id} className="flex items-center justify-between gap-4 p-5">
-                        <div>
-                          <div className="flex items-center gap-3">
-                            <span className="font-semibold text-slate-900">{key.name}</span>
+                      <div key={key.id} className="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-3">
+                            <span className="min-w-0 break-words font-semibold text-slate-900">{key.name}</span>
                             <span className="font-mono text-xs text-slate-400">{key.key_prefix}••••••</span>
                             {key.revoked_at && (
                               <span className="px-2 py-0.5 bg-red-100 text-red-700 text-xs font-semibold rounded-full">
@@ -322,7 +322,7 @@ const DeveloperPortalPage = () => {
 
             {activeTab === 'webhooks' && (
               <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
-                <div className="flex items-center justify-between border-b border-slate-100 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4 sm:p-5">
                   <div>
                     <h2 className="text-lg font-bold text-slate-900">Webhooks</h2>
                     <p className="text-sm text-slate-500">Receive real-time event notifications at your endpoints.</p>
@@ -345,10 +345,10 @@ const DeveloperPortalPage = () => {
                 ) : (
                   <div className="divide-y divide-slate-100">
                     {webhooks.map((webhook) => (
-                      <div key={webhook.id} className="flex items-center justify-between gap-4 p-5">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-3">
-                            <span className="font-mono text-sm text-slate-700 truncate">{webhook.url}</span>
+                      <div key={webhook.id} className="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-3">
+                            <span className="min-w-0 truncate font-mono text-sm text-slate-700">{webhook.url}</span>
                             <span
                               className={`px-2 py-0.5 text-xs font-semibold rounded-full ${
                                 webhook.status === 'active'

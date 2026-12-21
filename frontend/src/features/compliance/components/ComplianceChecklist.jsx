@@ -12,7 +12,7 @@ const ComplianceChecklist = ({ loading, checklist, items: itemsProp }) => {
   const met = items.filter((it) => ['compliant', 'completed', 'done'].includes(statusOf(it))).length;
   return (
     <div className="rounded-lg bg-white p-4 shadow">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm font-semibold text-gray-900">Compliance checklist</div>
         <div className="text-sm text-gray-600" aria-live="polite">{met}/{items.length} requirements met</div>
       </div>

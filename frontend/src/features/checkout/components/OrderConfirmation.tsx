@@ -59,9 +59,9 @@ export default function OrderConfirmation({
   const succeeded = status === 'success';
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-2xl">
-        <div className="bg-white rounded-2xl border border-slate-200 p-8 md:p-12 shadow-sm text-center">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm text-center sm:p-8 md:p-12">
           {succeeded ? (
             <>
               <div className="mx-auto flex items-center justify-center h-16 w-16 rounded-full bg-green-100 mb-6">
@@ -140,8 +140,8 @@ export default function OrderConfirmation({
               {tickets && tickets.length > 0 ? (
                 <ul className="space-y-3">
                   {tickets.map((ticket, idx) => (
-                    <li key={ticket.id ?? idx} className="flex items-center justify-between gap-4 text-sm">
-                      <span className="text-slate-700">
+                    <li key={ticket.id ?? idx} className="flex flex-wrap items-center justify-between gap-4 text-sm">
+                      <span className="min-w-0 break-words text-slate-700">
                         {ticket.tierName || 'Ticket'}
                         {ticket.eventTitle ? ` — ${ticket.eventTitle}` : ''}
                         {ticket.code ? ` · ${ticket.code}` : ''}
@@ -168,19 +168,19 @@ export default function OrderConfirmation({
           )}
 
           <div className="bg-slate-50 rounded-xl border border-slate-100 p-4 mb-8">
-            <div className="flex justify-between mb-2">
+            <div className="flex flex-wrap justify-between gap-x-3 mb-2">
               <span className="text-slate-600 text-sm">Order total</span>
               <span className="text-slate-900 font-semibold tabular-nums">{formattedTotal}</span>
             </div>
             {paymentMethod && (
-              <div className="flex justify-between mb-2">
+              <div className="flex flex-wrap justify-between gap-x-3 mb-2">
                 <span className="text-slate-600 text-sm">Payment method</span>
                 <span className="text-slate-900 font-semibold text-sm capitalize">{paymentMethod}</span>
               </div>
             )}
-            <div className="flex justify-between">
+            <div className="flex flex-wrap justify-between gap-x-3">
               <span className="text-slate-600 text-sm">Order reference</span>
-              <span className="text-slate-900 font-mono text-sm truncate max-w-[180px]">{orderId}</span>
+              <span className="min-w-0 max-w-full truncate font-mono text-sm text-slate-900 sm:max-w-[180px]">{orderId}</span>
             </div>
           </div>
 

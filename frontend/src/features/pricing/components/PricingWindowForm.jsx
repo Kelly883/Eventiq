@@ -53,12 +53,12 @@ const PricingWindowForm = ({
     <form
       onSubmit={handleSubmit}
       noValidate
-      className="border border-[#E3E4E6] rounded-xl p-6 bg-white shadow-sm space-y-4"
+      className="border border-[#E3E4E6] rounded-xl p-4 sm:p-6 bg-white shadow-sm space-y-4"
     >
       <h3 className="text-sm font-semibold text-[#333333]">
         {submitLabel === 'Create Window' ? 'New Pricing Window' : 'Edit Pricing Window'}
       </h3>
-      <div className="grid md:grid-cols-2 gap-4">
+      <div className="grid md:grid-cols-2 gap-4 [&>*]:min-w-0">
         <div className="md:col-span-2">
           <label htmlFor={fid('name')} className="block text-xs font-medium text-[#333333] mb-1">
             Window Name *
@@ -201,7 +201,7 @@ const PricingWindowForm = ({
           type="submit"
           disabled={saving}
           aria-busy={saving || undefined}
-          className="flex-1 inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545] disabled:opacity-50"
+          className="flex-1 min-w-0 inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545] disabled:opacity-50"
         >
           {saving ? 'Saving...' : submitLabel}
         </button>

@@ -298,6 +298,7 @@
 
 .homepage .mobile-nav-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   margin-top: 16px;
   padding-bottom: 16px;
@@ -911,14 +912,22 @@
   height: 22px;
 }
 
+/* Name/count are direct flex children of the card (no wrapper), so
+   the name must be allowed to shrink/wrap instead of pushing the
+   count out of the card. */
 .homepage .category-name {
   display: block;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 14px;
   font-weight: 700;
 }
 
 .homepage .category-count {
   display: block;
+  flex-shrink: 0;
+  white-space: nowrap;
   margin-top: 2px;
   font-size: 12px;
   color: var(--color-text-secondary);
@@ -1537,6 +1546,10 @@
 }
 
 @media (max-width: 840px) {
+  .homepage .discovery-group {
+    max-width: 100%;
+  }
+
   .homepage .discovery-filters {
     flex-direction: column;
     align-items: flex-start;
@@ -1701,6 +1714,10 @@
 }
 
 @media (max-width: 640px) {
+  .homepage .categories-grid {
+    grid-template-columns: 1fr;
+  }
+
   .homepage .header-container,
   .homepage .hero-inner,
   .homepage .discovery-container,

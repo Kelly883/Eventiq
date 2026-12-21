@@ -172,7 +172,7 @@ export const ApprovalsInbox = ({ currentUserId }) => {
               const canDecide = approval.canApprove !== false && !ownRequest;
               return (
                 <li key={approval.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
-                  <div className="text-sm">
+                  <div className="min-w-0 text-sm [overflow-wrap:anywhere]">
                     <span className="font-medium text-gray-900">
                       {APPROVAL_TYPE_LABELS[approval.type] ?? approval.type}
                     </span>
@@ -241,7 +241,7 @@ export const ApprovalsInbox = ({ currentUserId }) => {
               const ownRequest = currentUserId && req.requesterId === currentUserId;
               return (
                 <li key={req.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
-                  <div className="text-sm">
+                  <div className="min-w-0 text-sm [overflow-wrap:anywhere]">
                     <span className="font-medium text-gray-900">{personLabel(req.targetUser)}</span>
                     {req.targetUser?.email && <span className="text-gray-500"> ({req.targetUser.email})</span>}
                     <span className="text-gray-600"> → {req.role?.name ?? 'admin'} role</span>
@@ -297,7 +297,7 @@ export const ApprovalsInbox = ({ currentUserId }) => {
           <ul className="mt-3 divide-y divide-gray-100">
             {permissionRequests.map((req) => (
               <li key={req.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="text-sm">
+                <div className="min-w-0 text-sm [overflow-wrap:anywhere]">
                   <span className="font-medium text-gray-900">{personLabel(req.user)}</span>
                   {req.user?.email && <span className="text-gray-500"> ({req.user.email})</span>}
                   <span className="text-gray-600"> → {req.permission?.name ?? 'requested access'}</span>

@@ -187,7 +187,7 @@ const AdminRefundDashboardPage = () => {
 
 
   return (
-    <div className="mx-auto max-w-7xl p-6">
+    <div className="mx-auto max-w-7xl p-4 sm:p-6">
       <header className="mb-6">
         <h1 className="text-3xl font-bold text-slate-900">Admin Refund Dashboard</h1>
         <p className="mt-1 text-sm text-slate-500">
@@ -284,8 +284,8 @@ const AdminRefundDashboardPage = () => {
           />
           {selected && (
             <section aria-label="Refund detail" className="mt-4 rounded-lg border border-slate-200 p-5">
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-lg font-semibold text-slate-900">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="min-w-0 break-words text-lg font-semibold text-slate-900">
                   Refund {selected.referenceNumber || selected.refundRequestId}
                 </h2>
                 <button type="button" onClick={() => setSelected(null)}
@@ -294,7 +294,7 @@ const AdminRefundDashboardPage = () => {
                 </button>
               </div>
               <div className="mb-3"><RefundStatusBadge status={selected.status} label={selected.statusLabel} /></div>
-              <dl className="grid grid-cols-2 gap-3 text-sm md:grid-cols-3">
+              <dl className="grid grid-cols-2 gap-3 break-words text-sm md:grid-cols-3">
                 <div><dt className="font-medium text-slate-600">User</dt>
                   <dd>{selected.user?.name ?? selected.userName ?? '—'}{(selected.user?.email ?? selected.guestEmail) ? ` (${selected.user?.email ?? selected.guestEmail})` : ''}</dd></div>
                 <div><dt className="font-medium text-slate-600">Ticket</dt><dd>{selected.ticketId ?? selected.ticket?.id ?? '—'}</dd></div>
@@ -319,7 +319,7 @@ const AdminRefundDashboardPage = () => {
               </dl>
             </section>
           )}
-          <div className="mt-4 flex items-center gap-3">
+          <div className="mt-4 flex flex-wrap items-center gap-3">
             <span className="text-xs text-slate-500">
               Showing {refunds.length} of {meta?.total ?? refunds.length} refund requests
             </span>

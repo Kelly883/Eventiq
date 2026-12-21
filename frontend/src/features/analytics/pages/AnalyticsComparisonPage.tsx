@@ -58,7 +58,7 @@ const AnalyticsComparisonPage = () => {
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
         <Link to="/dashboard/organizer" className="text-sm font-semibold text-indigo-600 hover:text-indigo-800">
           ← Back to dashboard
@@ -150,7 +150,7 @@ const AnalyticsComparisonPage = () => {
                   });
                   return (
                     <section key={currency} aria-label={`Comparison chart ${currency}`}
-                      className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
+                      className="min-w-0 rounded-xl border border-slate-100 bg-white p-4 sm:p-5 shadow-sm">
                       <h2 className="mb-3 text-lg font-bold text-slate-800">
                         Net revenue comparison ({currency})
                       </h2>

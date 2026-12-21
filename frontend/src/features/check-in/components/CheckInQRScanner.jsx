@@ -100,9 +100,9 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
   };
 
   return (
-    <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm flex flex-col md:flex-row gap-6">
+    <div className="flex min-w-0 flex-col gap-6 rounded-2xl border border-slate-100 bg-white p-4 shadow-sm sm:p-6 md:flex-row">
       {/* Live camera viewfinder (real jsQR scanning) */}
-      <div className="flex-1 max-w-sm mx-auto">
+      <div className="mx-auto w-full min-w-0 max-w-sm flex-1">
         <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 text-center">
           Live Camera Scanner
         </label>
@@ -110,14 +110,14 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
       </div>
 
       {/* Manual entry — same intake path as the camera */}
-      <div className="flex-1 flex flex-col justify-between">
+      <div className="flex min-w-0 flex-1 flex-col justify-between">
         <div>
           <h3 className="text-base font-bold text-slate-800 mb-1">Manual ticket entry</h3>
           <p className="text-xs text-slate-500 leading-relaxed mb-4">
             Type a ticket code (e.g. TCK-1234, case doesn&rsquo;t matter) when a QR code won&rsquo;t scan — it follows the exact same validation and offline queue as the camera.
           </p>
 
-          <form onSubmit={onSubmitForm} className="flex gap-2 mb-5">
+          <form onSubmit={onSubmitForm} className="mb-5 flex flex-wrap gap-2">
             <input
               type="text"
               aria-label="Ticket code"
@@ -125,7 +125,7 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
               value={inputCode}
               disabled={disabled}
               onChange={(e) => setInputCode(e.target.value)}
-              className="min-h-[48px] flex-1 bg-slate-50 border border-slate-200 text-slate-700 text-base font-medium p-3 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder-slate-400"
+              className="min-h-[48px] min-w-0 flex-1 bg-slate-50 border border-slate-200 text-slate-700 text-base font-medium p-3 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder-slate-400"
             />
             <button
               type="submit"
@@ -176,7 +176,7 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
           )}
         </div>
 
-        <div className="mt-5 border-t border-slate-100 pt-4 text-[10px] text-slate-400 flex items-center justify-between">
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4 text-[10px] text-slate-400">
           <span>Idempotency Protected</span>
           <span className="font-mono">v1.3.0-offline</span>
         </div>

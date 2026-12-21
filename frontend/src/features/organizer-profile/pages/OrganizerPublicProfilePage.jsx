@@ -13,7 +13,7 @@ const OrganizerPublicProfilePage = () => {
     ownOrganizerId != null && String(ownOrganizerId) === String(organizerId);
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-3xl">
         <Link to="/events" className="inline-block mb-4 text-sm font-semibold text-indigo-600 hover:text-indigo-800 transition-colors">
           ← Browse events

@@ -91,7 +91,10 @@ html {
 
 body {
   margin: 0;
-  min-width: 320px;
+  /* No min-width: phones narrower than 320px must not get a forced
+     horizontal scroll (matches the cart fix in index.css). */
+  max-width: 100%;
+  overflow-x: clip;
   min-height: 100vh;
 }
 
@@ -280,7 +283,8 @@ body {
   position: absolute;
   top: calc(100% + 4px);
   right: 0;
-  min-width: 220px;
+  min-width: min(220px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -305,6 +309,18 @@ body {
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
   margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-account-menu-name {
+  overflow-wrap: anywhere;
+}
+
+/* Phones: avatar-only account button so the attendee nav keeps room. */
+@media (max-width: 639px) {
+  .dashboard-account-name {
+    display: none;
+  }
 }
 
 .dashboard-account-menu-item {
@@ -1830,7 +1846,12 @@ body {
 
 .attendee-layout main {
   flex: 1;
-  overflow-y: auto;
+  min-width: 0;
+  max-width: 100%;
+  /* overflow-x: clip (not a scroll container) so sticky children
+     still stick to the viewport; overflow-y:auto here would also
+     compute overflow-x to auto and allow sideways scrolling. */
+  overflow-x: clip;
   /* pb-24 = 96px for bottom nav space on mobile */
   padding-bottom: 6rem;
 }

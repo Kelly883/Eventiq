@@ -225,8 +225,8 @@ const EventPricingConfigPage = () => {
         </Link>
       </div>
 
-      <div className="bg-white rounded-xl border border-[#E3E4E6] p-8 shadow-sm">
-        <div className="flex items-start justify-between gap-4">
+      <div className="bg-white rounded-xl border border-[#E3E4E6] p-4 sm:p-8 shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
           <div>
             <h3 className="text-lg font-semibold text-[#333333]">Pricing windows</h3>
             <p className="mt-1 text-sm text-[#999999]">
@@ -354,8 +354,8 @@ const EventPricingConfigPage = () => {
           )}
         </div>
 
-        <div className="mt-6 flex justify-between items-center pt-6 border-t border-[#E3E4E6]">
-          <p className="text-xs text-[#B3B3B3]">Deep link: /organizer/events/{eventId}/pricing</p>
+        <div className="mt-6 flex flex-wrap justify-between items-center gap-2 pt-6 border-t border-[#E3E4E6]">
+          <p className="text-xs text-[#B3B3B3] min-w-0 break-all">Deep link: /organizer/events/{eventId}/pricing</p>
           <Link to={previewPath} className="text-sm font-medium text-[#FF6B6B] hover:text-[#D94545]">
             Preview →
           </Link>

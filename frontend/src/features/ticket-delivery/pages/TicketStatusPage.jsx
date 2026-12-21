@@ -179,7 +179,7 @@ const TicketStatusPage = () => {
         <div
           id="status-toast"
           role="status"
-          className={`fixed top-5 right-5 z-50 flex items-center p-4 rounded-lg shadow-lg border transition-all duration-300 ${
+          className={`fixed left-5 right-5 top-5 z-50 flex max-w-[calc(100vw-2.5rem)] items-center break-words p-4 rounded-lg shadow-lg border transition-all duration-300 sm:left-auto ${
             toast.type === 'error'
               ? 'bg-red-50 border-red-200 text-red-800'
               : 'bg-emerald-50 border-emerald-200 text-emerald-800'
@@ -254,7 +254,7 @@ const TicketStatusPage = () => {
         )}
 
         {!ticket && !loading && !error && (
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-12 text-center" id="empty-state">
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 text-center sm:p-12" id="empty-state">
             <div className="text-4xl mb-4">🎟️</div>
             <h3 className="text-lg font-bold text-slate-900 mb-2">No ticket loaded</h3>
             <p className="text-sm text-slate-500 max-w-md mx-auto">
@@ -290,8 +290,8 @@ const TicketStatusPage = () => {
           <div className="grid grid-cols-1 md:grid-cols-12 gap-8">
             <div className="md:col-span-7 flex flex-col" id="ticket-visual-section">
               <div className="bg-gradient-to-br from-indigo-900 to-slate-900 rounded-3xl text-white shadow-xl overflow-hidden relative flex-grow flex flex-col justify-between">
-                <div className="p-8">
-                  <div className="flex justify-between items-start mb-6">
+                <div className="p-5 sm:p-8">
+                  <div className="mb-6 flex flex-wrap justify-between gap-3 items-start">
                     <div>
                       <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border ${
                         ticket.fraudHeld
@@ -305,20 +305,20 @@ const TicketStatusPage = () => {
                       )}
                     </div>
                     {ticket.code && (
-                      <div className="text-right">
+                      <div className="min-w-0 text-right">
                         <span className="text-xs text-indigo-300 block font-mono">Reference Code</span>
-                        <span className="font-mono text-sm font-bold bg-white bg-opacity-10 px-2 py-1 rounded block mt-0.5">{ticket.code}</span>
+                        <span className="mt-0.5 block break-all rounded bg-white bg-opacity-10 px-2 py-1 font-mono text-sm font-bold">{ticket.code}</span>
                       </div>
                     )}
                   </div>
 
-                  <h3 className="text-2xl font-bold leading-tight tracking-tight mb-4">{ticket.eventTitle || 'Event ticket'}</h3>
+                  <h3 className="mb-4 break-words text-2xl font-bold leading-tight tracking-tight">{ticket.eventTitle || 'Event ticket'}</h3>
 
                   <div className="space-y-3 text-sm text-indigo-100">
                     {ticket.attendeeName && (
                       <div className="flex items-center">
                         <span className="text-indigo-300 w-5 mr-1 font-semibold">👤</span>
-                        <span>{ticket.attendeeName}</span>
+                        <span className="min-w-0 break-words">{ticket.attendeeName}</span>
                       </div>
                     )}
                     {ticket.eventStart && (
@@ -330,7 +330,7 @@ const TicketStatusPage = () => {
                     {ticket.eventVenue && (
                       <div className="flex items-start">
                         <span className="text-indigo-300 w-5 mr-1 mt-0.5">📍</span>
-                        <span className="flex-1">{ticket.eventVenue}</span>
+                        <span className="min-w-0 flex-1 break-words">{ticket.eventVenue}</span>
                       </div>
                     )}
                     <div className="flex items-center">
@@ -349,7 +349,7 @@ const TicketStatusPage = () => {
                   <div className="absolute right-0 -mr-4 w-8 h-8 rounded-full bg-slate-50 border-l border-indigo-950 z-10"></div>
                 </div>
 
-                <div className="p-8 bg-white bg-opacity-5 flex flex-col sm:flex-row items-center justify-between gap-6">
+                <div className="flex flex-col items-center justify-between gap-6 bg-white bg-opacity-5 p-5 sm:flex-row sm:p-8">
                   {price != null && (
                     <div>
                       <span className="text-xs text-indigo-300 block">Total Paid Value</span>
@@ -373,7 +373,7 @@ const TicketStatusPage = () => {
                   ) : (
                     <div className="text-sm text-indigo-100">
                       <p>QR code not yet available.</p>
-                      {ticket.code && <p className="mt-1">Show code <strong>{ticket.code}</strong> at the door.</p>}
+                      {ticket.code && <p className="mt-1 break-all">Show code <strong>{ticket.code}</strong> at the door.</p>}
                     </div>
                   )}
                 </div>
@@ -381,7 +381,7 @@ const TicketStatusPage = () => {
             </div>
 
             <div className="md:col-span-5 space-y-6" id="delivery-status-section">
-              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6">
                 <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
                   <span>⚡</span> Multi-Channel Delivery Audit
                 </h3>

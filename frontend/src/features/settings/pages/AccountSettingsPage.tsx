@@ -421,22 +421,22 @@ const AccountSettingsPage: React.FC = () => {
       )}
 
       <Section title="Profile" description="How your name and photo appear on Eventiq.">
-        <div className="flex items-center gap-4 mb-6">
+        <div className="mb-6 flex flex-wrap items-center gap-4">
           {avatarSrc ? (
             <img
               src={avatarSrc}
               alt="Your profile photo"
-              className="h-16 w-16 rounded-full object-cover border border-slate-200"
+              className="h-16 w-16 shrink-0 rounded-full object-cover border border-slate-200"
             />
           ) : (
             <span
               aria-hidden="true"
-              className="flex h-16 w-16 items-center justify-center rounded-full bg-indigo-100 text-xl font-bold text-indigo-700"
+              className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-xl font-bold text-indigo-700"
             >
               {initials}
             </span>
           )}
-          <div>
+          <div className="min-w-0 flex-1">
             <input
               ref={avatarInputRef}
               type="file"
@@ -684,7 +684,7 @@ const AccountSettingsPage: React.FC = () => {
             <ul className="divide-y divide-slate-100">
               {orders.map((order) => (
                 <li key={String(order.id)} className="flex flex-wrap items-center justify-between gap-2 py-3">
-                  <div>
+                  <div className="min-w-0 break-words">
                     <p className="text-sm font-medium text-slate-900">
                       {order.event?.title || order.event_title || `Order ${order.reference ?? order.id}`}
                     </p>
@@ -703,12 +703,12 @@ const AccountSettingsPage: React.FC = () => {
                 </li>
               ))}
             </ul>
-            <div className="mt-4 flex items-center justify-between">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
               <Link to="/my-tickets" className="text-sm font-semibold text-indigo-600 hover:underline">
                 View my tickets
               </Link>
               {ordersLastPage > 1 && (
-                <span className="flex items-center gap-2 text-sm text-slate-600">
+                <span className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
                   <button
                     type="button"
                     className={secondaryBtn}

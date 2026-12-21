@@ -58,7 +58,7 @@ const ReportGenerator = ({ loading, definitions = [], reports, selectedReportCod
       onError?.(message);
     }
   };
-  const input = 'mt-1 block min-h-[44px] rounded border px-3 py-2 text-sm';
+  const input = 'mt-1 block min-h-[44px] max-w-full rounded border px-3 py-2 text-sm';
   return (
     <div className="rounded-lg bg-white p-4 shadow">
       <div className="text-sm font-semibold text-gray-900">Generate a report</div>
@@ -69,7 +69,7 @@ const ReportGenerator = ({ loading, definitions = [], reports, selectedReportCod
             <article key={d.code} className={`rounded-lg border p-3 ${selected === d.code && mode === 'definition' ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200'}`}>
               <h4 className="text-sm font-semibold text-gray-900">{d.name}</h4>
               <p className="mt-1 text-xs text-gray-500">{d.description}</p>
-              <div className="mt-2 flex gap-2">
+              <div className="mt-2 flex flex-wrap gap-2">
                 <button type="button" disabled={loading}
                   onClick={() => { setMode('definition'); onSelect?.(d.code); void handleGenerate(d.code); }}
                   className="min-h-[44px] rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50 sm:min-h-0">

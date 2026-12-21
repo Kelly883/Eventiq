@@ -61,7 +61,7 @@ export const ConfirmDialog = ({
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
         aria-describedby="confirm-dialog-desc"
-        className="w-full max-w-md rounded-lg bg-white p-5 shadow-xl"
+        className="w-full min-w-0 max-w-md rounded-lg bg-white p-5 shadow-xl"
       >
         <h2 id="confirm-dialog-title" className="text-lg font-semibold text-gray-900">
           {title}
@@ -95,7 +95,7 @@ export const ConfirmDialog = ({
             {error}
           </p>
         )}
-        <div className="mt-5 flex justify-end gap-2">
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
           <button
             type="button"
             className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 hover:bg-gray-50 disabled:opacity-50"

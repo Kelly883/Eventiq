@@ -73,7 +73,7 @@ const SettingRow = ({ setting, allSettings, onSaved }) => {
   return (
     <div className="py-4 border-b border-slate-100">
       <div className="flex flex-wrap items-baseline gap-2">
-        <code className="font-semibold text-slate-900">{setting.settingKey}</code>
+        <code className="min-w-0 font-semibold text-slate-900 [overflow-wrap:anywhere]">{setting.settingKey}</code>
         <span className="text-xs text-slate-500">
           {setting.category} · {setting.valueType}
           {!setting.isEditable && ' · read-only'}
@@ -89,7 +89,7 @@ const SettingRow = ({ setting, allSettings, onSaved }) => {
         {setting.valueType === 'boolean' ? (
           <select
             id={fieldId}
-            className="border rounded px-3 py-2 text-sm"
+            className="min-w-0 max-w-full border rounded px-3 py-2 text-sm"
             value={draft}
             disabled={!setting.isEditable || saving}
             onChange={(e) => { setDraft(e.target.value); setSaved(false); }}
@@ -102,7 +102,7 @@ const SettingRow = ({ setting, allSettings, onSaved }) => {
         ) : setting.valueType === 'json' ? (
           <textarea
             id={fieldId}
-            className="flex-1 border rounded px-3 py-2 text-sm font-mono"
+            className="min-w-0 flex-1 border rounded px-3 py-2 text-sm font-mono"
             rows={3}
             value={draft}
             disabled={!setting.isEditable || saving}
@@ -114,7 +114,7 @@ const SettingRow = ({ setting, allSettings, onSaved }) => {
         ) : (
           <input
             id={fieldId}
-            className="flex-1 border rounded px-3 py-2 text-sm"
+            className="min-w-0 flex-1 border rounded px-3 py-2 text-sm"
             type={setting.valueType === 'number' ? 'number' : 'text'}
             value={draft}
             disabled={!setting.isEditable || saving}

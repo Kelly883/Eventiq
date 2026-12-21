@@ -195,7 +195,7 @@ const AccessibilitySettingsPage = () => {
     return (
       <div className="space-y-6" role="status" aria-label="Loading accessibility preferences">
         <Skeleton variant="text" className="h-8 w-48" />
-        <Skeleton variant="text" className="h-4 w-96" />
+        <Skeleton variant="text" className="h-4 w-96 max-w-full" />
         <Skeleton variant="card" className="h-64" />
         <Skeleton variant="card" className="h-48" />
       </div>
@@ -221,7 +221,7 @@ const AccessibilitySettingsPage = () => {
             ) : null}
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             onClick={resetToDefaults}

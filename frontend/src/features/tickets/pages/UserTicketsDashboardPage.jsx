@@ -169,7 +169,7 @@ const UserTicketsDashboardPage = () => {
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
           placeholder="Search by event, code or attendee…"
-          className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
         <Link to="/my-tickets/status" className="text-sm text-indigo-600 hover:text-indigo-800 font-medium whitespace-nowrap">
           🔍 Look up by code
@@ -190,7 +190,7 @@ const UserTicketsDashboardPage = () => {
           {DATE_RANGES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
         </select>
       </div>
-      <div className="flex gap-2" role="tablist" aria-label="Ticket filter">
+      <div className="flex max-w-full flex-wrap gap-2" role="tablist" aria-label="Ticket filter">
         {FILTERS.map((f) => (
           <button
             key={f.value}
@@ -219,10 +219,10 @@ const UserTicketsDashboardPage = () => {
           {[1, 2, 3].map((i) => (
             <div key={i} className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
               <div className="flex items-start gap-4">
-                <div className="h-12 w-12 rounded-lg bg-slate-200 animate-pulse" />
-                <div className="flex-1 space-y-2">
+                <div className="h-12 w-12 shrink-0 rounded-lg bg-slate-200 animate-pulse" />
+                <div className="min-w-0 flex-1 space-y-2">
                   <div className="h-5 w-32 bg-slate-200 rounded animate-pulse" />
-                  <div className="h-4 w-48 bg-slate-200 rounded animate-pulse" />
+                  <div className="h-4 w-48 max-w-full bg-slate-200 rounded animate-pulse" />
                   <div className="h-4 w-24 bg-slate-200 rounded animate-pulse" />
                 </div>
               </div>

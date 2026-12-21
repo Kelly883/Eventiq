@@ -108,7 +108,7 @@ const TicketCard: React.FC<TicketCardProps> = ({
   }, [onResend]);
 
   return (
-    <div className="rounded-lg border border-slate-200 p-6 bg-white shadow-sm hover:shadow-md transition-shadow">
+    <div className="rounded-lg border border-slate-200 p-4 bg-white shadow-sm hover:shadow-md transition-shadow sm:p-6">
       {error && (
         <div
           className="mb-4 rounded bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700"
@@ -130,12 +130,12 @@ const TicketCard: React.FC<TicketCardProps> = ({
       {notice && <div className="mb-4 rounded bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-800" role="status">{notice}</div>}
       <div className="flex flex-col sm:flex-row gap-4 items-start md:items-center">
         <div className="flex-1 min-w-0">
-          <h3 className="text-lg font-bold text-slate-900 mb-1">
+          <h3 className="mb-1 break-words text-lg font-bold text-slate-900">
             {event?.title || ticket.eventTitle}
           </h3>
           <p className="text-sm text-slate-500 mb-2">{formattedDate}</p>
           <p className="text-sm text-slate-500">{formattedVenue}</p>
-          {ticket.code && <p className="text-sm text-slate-500">Code: {ticket.code}</p>}
+          {ticket.code && <p className="break-all text-sm text-slate-500">Code: {ticket.code}</p>}
           {ticket.status && <p className="text-sm text-slate-500 capitalize">Status: {ticket.fraudHeld ? 'Held for review' : ticket.status}</p>}
           {ticketTier.price > 0 && (
             <p className="text-sm text-slate-500 mt-1">

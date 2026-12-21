@@ -69,7 +69,7 @@ const DeliveryStatusPage = () => {
     <div className="py-10 px-4 sm:px-6 lg:px-8 font-sans">
       {toast && (
         <div
-          className={`fixed top-5 right-5 z-50 flex items-center p-4 rounded-lg shadow-lg border transition-all duration-300 ${
+          className={`fixed left-5 right-5 top-5 z-50 flex max-w-[calc(100vw-2.5rem)] items-center break-words p-4 rounded-lg shadow-lg border transition-all duration-300 sm:left-auto ${
             toast.type === 'error'
               ? 'bg-red-50 border-red-200 text-red-800'
               : 'bg-emerald-50 border-emerald-200 text-emerald-800'
@@ -92,12 +92,12 @@ const DeliveryStatusPage = () => {
             Delivery Status
           </h1>
           <p className="text-lg text-slate-600">
-            Track delivery for ticket: <span className="font-mono font-semibold">{ticketId}</span>
+            Track delivery for ticket: <span className="break-all font-mono font-semibold">{ticketId}</span>
           </p>
         </div>
 
         {loading && (
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-12 text-center">
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 text-center sm:p-12">
             <div className="text-4xl mb-4">⏳</div>
             <p className="text-slate-600">Loading ticket details...</p>
           </div>
@@ -113,7 +113,7 @@ const DeliveryStatusPage = () => {
         )}
 
         {ticket && !loading && (
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6">
             <h2 className="text-lg font-bold text-slate-900 mb-4">Delivery Channels</h2>
             <div className="space-y-4">
               {['email', 'sms', 'dashboard'].map((channel) => {

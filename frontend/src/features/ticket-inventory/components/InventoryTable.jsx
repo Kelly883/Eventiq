@@ -80,7 +80,7 @@ const InventoryTable = ({ tiers = [], onAdjust, loading = false, error = null, o
         <input type="search" aria-label="Filter tiers by name"
           placeholder="Filter tiers…"
           value={tierFilter} onChange={(e) => setTierFilter(e.target.value)}
-          className="rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+          className="max-w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
         <label className="flex items-center gap-2 text-sm text-slate-700">
           <input type="checkbox" checked={lowStockOnly}
             onChange={(e) => setLowStockOnly(e.target.checked)} />
@@ -92,7 +92,7 @@ const InventoryTable = ({ tiers = [], onAdjust, loading = false, error = null, o
           No tiers match this filter.
         </div>
       ) : (
-    <div className="overflow-x-auto rounded-xl border border-slate-100 bg-white shadow-sm">
+    <div className="max-w-full overflow-x-auto rounded-xl border border-slate-100 bg-white shadow-sm">
       <table className="w-full text-left">
         <caption className="sr-only">Ticket inventory by tier</caption>
         <thead>

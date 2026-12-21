@@ -10,7 +10,7 @@ export default function DataTable({ columns = [], data = [], loading = false, em
   if (!data.length) return <EmptyState title={emptyTitle} description={emptyDescription} actionLabel={emptyActionLabel} onAction={onEmptyAction} />;
   return (
     <div>
-      <div className="overflow-x-auto">
+      <div className="max-w-full overflow-x-auto">
         <table className="w-full text-left text-sm">
           {caption && <caption className="sr-only">{caption}</caption>}
           <thead><tr className="border-b border-slate-100 text-xs uppercase tracking-wide text-slate-500">
@@ -37,7 +37,7 @@ export default function DataTable({ columns = [], data = [], loading = false, em
         </table>
       </div>
       {pagination && pagination.totalPages > 1 && (
-        <nav aria-label="Pagination" className="flex items-center justify-between px-4 py-3 text-sm">
+        <nav aria-label="Pagination" className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
           <button type="button" disabled={pagination.page <= 1} onClick={() => pagination.onPageChange(pagination.page - 1)}
             className="rounded-lg border border-slate-200 px-3 py-1.5 font-semibold disabled:opacity-40">Previous</button>
           <span aria-live="polite">Page {pagination.page} of {pagination.totalPages}</span>

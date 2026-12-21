@@ -45,12 +45,12 @@ export default function DeviceCard({ device, onEdit, onRemove, onRename }) {
             )}
             <dl className="mt-1 space-y-0.5 text-xs text-slate-600">
               {device.language && (
-                <div className="flex gap-1"><dt className="font-semibold">Language:</dt><dd>{device.language}</dd></div>
+                <div className="flex flex-wrap gap-1 [&_dd]:min-w-0 [&_dd]:break-words"><dt className="font-semibold">Language:</dt><dd>{device.language}</dd></div>
               )}
               {summary && (
-                <div className="flex gap-1"><dt className="font-semibold">Accessibility:</dt><dd>{summary}</dd></div>
+                <div className="flex flex-wrap gap-1 [&_dd]:min-w-0 [&_dd]:break-words"><dt className="font-semibold">Accessibility:</dt><dd>{summary}</dd></div>
               )}
-              <div className="flex gap-1">
+              <div className="flex flex-wrap gap-1 [&_dd]:min-w-0 [&_dd]:break-words">
                 <dt className="font-semibold">Last sync:</dt>
                 <dd>{device.lastSyncTime ? new Date(device.lastSyncTime).toLocaleString() : 'Never'}</dd>
               </div>

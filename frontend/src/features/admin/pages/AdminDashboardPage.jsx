@@ -83,7 +83,7 @@ const AdminDashboardPage = () => {
     if (notificationStatus === 'granted') return null;
     if (notificationStatus === 'denied') {
       return (
-        <div className="spa-alert spa-alert--warning" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div className="spa-alert spa-alert--warning" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
           <div>
             <h3 style={{ fontSize: '14px', fontWeight: 600, margin: 0 }}>Push notifications are blocked</h3>
             <p style={{ fontSize: '12px', margin: '4px 0 0' }}>
@@ -105,7 +105,7 @@ const AdminDashboardPage = () => {
       );
     }
     return (
-      <div className="spa-alert spa-alert--info" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <div className="spa-alert spa-alert--info" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
         <div>
           <h3 style={{ fontSize: '14px', fontWeight: 600, margin: 0 }}>Enable push notifications</h3>
           <p style={{ fontSize: '12px', margin: '4px 0 0' }}>Stay alerted on new events, refunds, and security events.</p>
@@ -265,7 +265,7 @@ const AdminDashboardPage = () => {
         </div>
 
         <div className="spa-grid spa-grid--3">
-          <div style={{ gridColumn: 'span 2' }}>
+          <div className="min-w-0 md:col-span-2">
             <ActivityFeed
               loading={loading}
               data={activity}
@@ -274,7 +274,7 @@ const AdminDashboardPage = () => {
               onClearFilter={() => setFilter('')}
             />
           </div>
-          <div>
+          <div className="min-w-0">
             <AlertsSection loading={loading} data={alerts} />
           </div>
         </div>

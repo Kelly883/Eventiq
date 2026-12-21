@@ -16,7 +16,7 @@ const VenueStaffDashboardPage = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+      <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
         <div className="mx-auto max-w-7xl">
         <VenueDeskHeader />
           <Skeleton lines={6} />
@@ -34,11 +34,11 @@ const VenueStaffDashboardPage = () => {
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
         <VenueDeskHeader />
         <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">
               Venue Staff Dashboard
             </h1>
@@ -67,10 +67,10 @@ const VenueStaffDashboardPage = () => {
               {cards.map((card) => (
                 <div
                   key={card.label}
-                  className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm"
+                  className="min-w-0 rounded-lg border border-slate-200 bg-white p-5 shadow-sm"
                 >
                   <p className="text-sm font-medium text-slate-600">{card.label}</p>
-                  <p className="mt-2 text-3xl font-bold text-slate-900">{card.value}</p>
+                  <p className="mt-2 break-words text-3xl font-bold text-slate-900">{card.value}</p>
                 </div>
               ))}
             </div>

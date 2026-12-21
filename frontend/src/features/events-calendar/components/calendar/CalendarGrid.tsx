@@ -184,7 +184,7 @@ const CalendarGrid = ({
   }, []);
 
   return (
-    <div>
+    <div className="min-w-0 max-w-full overflow-x-clip">
       {isLoading && (
         <div
           className="skeleton-grid h-24 animate-pulse rounded bg-slate-100"

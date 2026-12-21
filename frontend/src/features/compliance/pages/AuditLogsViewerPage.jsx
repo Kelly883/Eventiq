@@ -68,7 +68,7 @@ const AuditLogsViewerPage = () => {
         <div className="spa-page__header" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
           <h1 className="spa-page__title">Audit Logs</h1>
           <Link className="underline text-sm" to="/admin/compliance/reports">Compliance Reports</Link>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               className="px-3 py-2 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"

@@ -37,7 +37,7 @@ const AccessDeniedPage = ({ title = 'Access Denied', message = 'You do not have 
 
   return (
     <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-      <div className="max-w-md w-full bg-white p-8 rounded-xl border border-red-100 shadow-sm text-center">
+      <div className="max-w-md w-full min-w-0 bg-white p-6 rounded-xl border border-red-100 shadow-sm text-center sm:p-8">
         <div className="flex justify-center mb-4">
           <div className="flex h-16 w-16 items-center justify-center rounded-full bg-red-100 text-red-600">
             <svg className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -52,7 +52,7 @@ const AccessDeniedPage = ({ title = 'Access Denied', message = 'You do not have 
           {title.includes('403') ? title : `403: ${title}`}
         </h1>
         <p className="text-slate-600 mb-6">{message}</p>
-        <div className="flex gap-3 justify-center">
+        <div className="flex flex-wrap gap-3 justify-center">
           <button
             onClick={handleGoBack}
             className="px-4 py-2 rounded-lg border border-slate-200 text-slate-700 font-semibold hover:bg-slate-50 transition-colors"

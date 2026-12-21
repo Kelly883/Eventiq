@@ -157,7 +157,7 @@ const AdminSettlementDashboardPage = () => {
           <h1 className="text-2xl font-bold text-gray-900">Platform Settlements</h1>
           <p className="text-sm text-gray-500 mt-1">Organizer payouts across events. Approve, reject, cancel, process, or retry settlements.</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => setShowManualTrigger(true)}
@@ -188,7 +188,7 @@ const AdminSettlementDashboardPage = () => {
       />
       <div className="flex flex-wrap items-center gap-3">
         <label htmlFor="settlement-sort" className="text-sm font-medium text-slate-700">Sort settlements by</label>
-        <select id="settlement-sort" className="min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm"
+        <select id="settlement-sort" className="min-h-[44px] max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
           value={filters.sort_by ? `${filters.sort_by}:${filters.sort_order || 'desc'}` : ''}
           onChange={(e) => {
             const [sort_by, sort_order] = e.target.value.split(':');
@@ -279,7 +279,7 @@ const AdminSettlementDashboardPage = () => {
               placeholder="All organizers"
               className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
-            <div className="mt-4 grid grid-cols-2 gap-3">
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="block text-sm font-medium text-gray-700" htmlFor="manual-period-start">Period start</label>
                 <input
@@ -298,7 +298,7 @@ const AdminSettlementDashboardPage = () => {
               </div>
             </div>
             {manualError && <p role="alert" className="mt-3 text-sm text-red-600">{manualError}</p>}
-            <div className="mt-6 flex justify-end gap-3">
+            <div className="mt-6 flex flex-wrap justify-end gap-3">
               <button type="button" onClick={() => setShowManualTrigger(false)}
                 className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50">
                 Cancel
@@ -320,7 +320,7 @@ const AdminSettlementDashboardPage = () => {
       />
 
       {lastPage > 1 && (
-        <div className="flex items-center justify-between text-sm text-gray-600">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-gray-600">
           <span>Page {meta?.current_page ?? page} of {lastPage}{meta?.total != null ? ` · ${meta.total} payouts` : ''}</span>
           <div className="flex gap-2">
             <button type="button" disabled={page <= 1 || loading} onClick={() => setPage((p) => Math.max(1, p - 1))}

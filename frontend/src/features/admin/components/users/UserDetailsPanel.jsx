@@ -23,9 +23,9 @@ export const UserDetailsPanel = ({ user, auditLogs, loading, onSuspend, onUnsusp
   };
 
   return (
-    <div className="p-4 border rounded">
+    <div className="min-w-0 break-words p-4 border rounded">
       <div className="font-semibold text-gray-900">{user.name ?? 'User'}</div>
-      <div className="text-sm text-gray-600 mt-1">{user.email}</div>
+      <div className="text-sm text-gray-600 mt-1 [overflow-wrap:anywhere]">{user.email}</div>
       <div className="text-sm text-gray-600 mt-1">Role: {user.role ?? '—'} · Status: {user.status ?? '—'}</div>
       <div className="text-sm text-gray-600 mt-1">
         Email verified: {user.emailVerified ? 'yes' : 'no'} · 2FA: {user.twoFactorEnabled ? 'enabled' : 'off'}

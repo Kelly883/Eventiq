@@ -66,7 +66,7 @@ const UserRefundStatusPage = () => {
 
   if (!refundRequestId && !ticketId) {
     return (
-      <div className="mx-auto max-w-2xl p-6">
+      <div className="mx-auto max-w-2xl p-4 sm:p-6">
         {breadcrumbs}
         {backLink}
         <h1 className="mt-2 text-2xl font-bold text-slate-900">Refund Status</h1>
@@ -79,7 +79,7 @@ const UserRefundStatusPage = () => {
 
   if (noRefund) {
     return (
-      <div className="mx-auto max-w-2xl p-6">
+      <div className="mx-auto max-w-2xl p-4 sm:p-6">
         {breadcrumbs}
         {backLink}
         <h1 className="mt-2 text-2xl font-bold text-slate-900">Refund Status</h1>
@@ -105,7 +105,7 @@ const UserRefundStatusPage = () => {
 
   if (error) {
     return (
-      <div className="mx-auto max-w-2xl p-6">
+      <div className="mx-auto max-w-2xl p-4 sm:p-6">
         {breadcrumbs}
         {backLink}
         <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-5" role="alert">
@@ -122,13 +122,13 @@ const UserRefundStatusPage = () => {
   if (!refund) return <div className="p-6 text-sm text-slate-500">No refund request found.</div>;
 
   return (
-    <div className="mx-auto max-w-2xl p-6">
+    <div className="mx-auto max-w-2xl p-4 sm:p-6">
       <div className="mb-6 border-b border-slate-200 pb-4">
         {breadcrumbs}
         {backLink}
         <h1 className="mt-2 text-2xl font-bold text-slate-900">Refund Status</h1>
         {ticketReference && (
-          <p className="text-sm text-slate-500">Ticket reference: {ticketReference}</p>
+          <p className="break-all text-sm text-slate-500">Ticket reference: {ticketReference}</p>
         )}
       </div>
 
@@ -152,7 +152,7 @@ const UserRefundStatusPage = () => {
         <p className="mb-4 text-xs text-slate-500">Appeals close on {fmtDate(refund.appealDeadline)}.</p>
       )}
 
-      <dl className="mb-6 grid grid-cols-2 gap-3 text-sm">
+      <dl className="mb-6 grid grid-cols-1 gap-3 text-sm min-[420px]:grid-cols-2 [&_dd]:min-w-0 [&_dd]:break-words [&_dt]:min-w-0">
         <dt className="font-medium text-slate-600">Event</dt>
         <dd>{refund.ticket?.event?.title ?? '—'}</dd>
         <dt className="font-medium text-slate-600">Refund amount</dt>

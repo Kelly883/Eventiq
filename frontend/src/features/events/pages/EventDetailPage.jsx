@@ -416,13 +416,13 @@ const EventDetailPage = () => {
               )}
             </div>
 
-            <h1 className="text-3xl font-bold text-slate-900 mb-4">{eventTitle(event)}</h1>
+            <h1 className="text-3xl font-bold text-slate-900 mb-4 break-words">{eventTitle(event)}</h1>
 
             <dl className="mb-6 space-y-2 text-sm text-slate-600">
               {startLabel && (
                 <div className="flex gap-2">
-                  <dt className="font-semibold text-slate-800">When</dt>
-                  <dd>
+                  <dt className="shrink-0 font-semibold text-slate-800">When</dt>
+                  <dd className="min-w-0 break-words">
                     {startLabel}
                     {endLabel && endLabel !== startLabel ? ` – ${endLabel}` : ''}
                     {event.timezone ? ` (${event.timezone})` : ''}
@@ -431,8 +431,8 @@ const EventDetailPage = () => {
               )}
               {venue && (
                 <div className="flex gap-2">
-                  <dt className="font-semibold text-slate-800">Where</dt>
-                  <dd>
+                  <dt className="shrink-0 font-semibold text-slate-800">Where</dt>
+                  <dd className="min-w-0 break-words">
                     {venue}
                     {venueAddress && venueAddress !== venue ? `, ${venueAddress}` : ''}
                   </dd>
@@ -440,8 +440,8 @@ const EventDetailPage = () => {
               )}
               {(capacity !== null || ticketsRemaining !== null) && (
                 <div className="flex gap-2">
-                  <dt className="font-semibold text-slate-800">Capacity</dt>
-                  <dd>
+                  <dt className="shrink-0 font-semibold text-slate-800">Capacity</dt>
+                  <dd className="min-w-0 break-words">
                     {capacity !== null ? `${capacity.toLocaleString()} attendees` : ''}
                     {capacity !== null && ticketsRemaining !== null ? ' · ' : ''}
                     {ticketsRemaining !== null
@@ -455,11 +455,11 @@ const EventDetailPage = () => {
             </dl>
 
             {venue && (
-              <section aria-label="Venue" className="mb-6 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+              <section aria-label="Venue" className="mb-6 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
                 <h2 className="mb-2 text-lg font-bold text-slate-800">Venue</h2>
-                <p className="text-sm font-medium text-slate-800">{venue}</p>
+                <p className="break-words text-sm font-medium text-slate-800">{venue}</p>
                 {venueAddress && venueAddress !== venue && (
-                  <p className="mt-1 text-sm text-slate-600">{venueAddress}</p>
+                  <p className="mt-1 break-words text-sm text-slate-600">{venueAddress}</p>
                 )}
                 {directionsUrl && (
                   <a href={directionsUrl} target="_blank" rel="noreferrer"
@@ -495,13 +495,13 @@ const EventDetailPage = () => {
 
             {event.description && (descriptionHtml ? (
               <div
-                className="text-sm text-slate-600 mb-6 [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_a]:text-indigo-600 [&_a]:underline"
+                className="text-sm text-slate-600 mb-6 break-words [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_a]:text-indigo-600 [&_a]:underline [&_a]:break-all [&_img]:max-w-full [&_img]:h-auto [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_pre]:max-w-full [&_pre]:overflow-x-auto"
                 // Sanitized by the allowlist sanitizer above (no script,
                 // handlers, or unsafe URLs can survive it).
                 dangerouslySetInnerHTML={{ __html: descriptionHtml }}
               />
             ) : (
-              <p className="text-sm text-slate-600 mb-6 whitespace-pre-line">
+              <p className="text-sm text-slate-600 mb-6 whitespace-pre-line break-words">
                 {event.description}
               </p>
             ))}
@@ -529,7 +529,7 @@ const EventDetailPage = () => {
             <section
               id="tickets"
               aria-label="Tickets"
-              className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm mb-6"
+              className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm mb-6 sm:p-6"
             >
               <h2 className="text-lg font-bold text-slate-800 mb-4">Tickets</h2>
               {tiers.length === 0 ? (
@@ -547,7 +547,7 @@ const EventDetailPage = () => {
                     const cannotBuy = soldOut || bounds.max < bounds.min;
                     const currency = tier.currency ?? event.currency ?? null;
                     return (
-                      <li key={tier.id} className="rounded-lg border border-slate-200 p-4">
+                      <li key={tier.id} className="min-w-0 rounded-lg border border-slate-200 p-3 sm:p-4 [&_.ticket-tier-card]:min-w-0 [&_.ticket-tier-card__name]:break-words">
                         <TicketTierCard
                           tier={{ ...tier, currency, remaining, sold_out: soldOut }}
                           quantity={quantity}
@@ -636,7 +636,7 @@ const EventDetailPage = () => {
                           />
                         )}
                         <div className="p-4">
-                          <h3 className="text-sm font-medium text-slate-800 mb-1">
+                          <h3 className="mb-1 break-words text-sm font-medium text-slate-800">
                             {eventTitle(related)}
                           </h3>
                           {relatedStart && (

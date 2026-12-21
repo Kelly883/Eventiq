@@ -115,7 +115,7 @@ const TemplateEditor = forwardRef(({ content = '', onChange, template = null, on
         {['html', 'mjml'].map((m) => (
           <button key={m} type="button" aria-pressed={mode === m} onClick={() => switchMode(m)} className={`min-h-[40px] rounded-lg px-3 text-sm font-medium ${mode === m ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}`}>{m.toUpperCase()} mode</button>
         ))}
-        <span className="ml-auto flex gap-2">
+        <span className="ml-auto flex flex-wrap gap-2">
           {onSendTest && <button type="button" onClick={onSendTest} disabled={saving} className="min-h-[44px] rounded-lg border border-slate-300 px-4 text-sm font-medium disabled:opacity-50">Send Test Email</button>}
           {onSave && <button type="button" onClick={handleSaveClick} disabled={saving || saveDisabled} aria-busy={saving} className="min-h-[44px] rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white disabled:bg-slate-300">{saving ? 'Saving…' : 'Save Changes'}</button>}
         </span>
@@ -151,7 +151,7 @@ const TemplateEditor = forwardRef(({ content = '', onChange, template = null, on
   return (
     <div className="border border-slate-200 rounded-lg overflow-hidden">
       {formHeader}
-      <div className="flex items-center gap-1 border-b border-slate-200 bg-slate-50 px-2 py-1.5">
+      <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-slate-50 px-2 py-1.5">
         <ToolbarButton
           label="Bold"
           active={editor.isActive('bold')}
@@ -201,7 +201,7 @@ const TemplateEditor = forwardRef(({ content = '', onChange, template = null, on
           </ToolbarButton>
           {/* Tooltip explaining MJML */}
           <div
-            className="absolute bottom-full left-0 mb-2 w-64 bg-slate-900 text-white text-xs rounded-lg shadow-lg p-3 z-50"
+            className="absolute bottom-full left-0 mb-2 w-64 max-w-[calc(100vw-3rem)] bg-slate-900 text-white text-xs rounded-lg shadow-lg p-3 z-50"
             style={{ display: mjmlTooltipOpen ? 'block' : 'none' }}
           >
             <p className="font-semibold mb-1">What is MJML?</p>

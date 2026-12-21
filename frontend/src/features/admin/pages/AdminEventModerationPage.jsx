@@ -130,7 +130,7 @@ const AdminEventModerationPage = () => {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold text-gray-900">Event Moderation</h1>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Link
             to="/admin/events?status=draft"
             className="px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50"
@@ -165,7 +165,7 @@ const AdminEventModerationPage = () => {
           <input id="bulk-event-reason" value={bulkReason}
             onChange={(e) => setBulkReason(e.target.value)}
             placeholder="Reason (required to flag/cancel)"
-            className="min-h-[44px] rounded border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:min-h-0" />
+            className="min-h-[44px] min-w-0 max-w-full flex-1 rounded border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:min-h-0 sm:flex-none" />
           <button type="button" disabled={bulkBusy} onClick={() => runBulk('approve')}
             className="rounded bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50">
             Bulk approve
@@ -191,7 +191,7 @@ const AdminEventModerationPage = () => {
 
       <div className="bg-white shadow rounded-lg overflow-hidden">
         <div className="p-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="lg:col-span-2">
+          <div className="min-w-0 lg:col-span-2">
             <EventTable loading={loading} events={events} onRowClick={(e) => setSelectedEvent(e)}
               selectedIds={selectedIds} onToggleSelect={toggleSelect} />
             <PaginationControls
@@ -205,7 +205,7 @@ const AdminEventModerationPage = () => {
               label="Events pagination"
             />
           </div>
-          <div>
+          <div className="min-w-0">
             <EventDetailsPanel
               loading={loading}
               event={selectedEvent}

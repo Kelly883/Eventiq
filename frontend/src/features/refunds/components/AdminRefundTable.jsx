@@ -27,7 +27,7 @@ const AdminRefundTable = ({ refunds = [], onApprove, onReject, onRetry, onView, 
   };
   return (
     <div className="overflow-x-auto rounded-lg border border-slate-200">
-      <table className="min-w-full">
+      <table className="min-w-[760px]">
         <thead><tr>
           {onToggleSelect && <th className="border-b border-slate-200 p-3"><span className="sr-only">Select for bulk action</span></th>}
           <th className="border-b border-slate-200 p-3"><span className="sr-only">Expand</span></th>

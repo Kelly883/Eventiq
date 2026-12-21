@@ -215,7 +215,7 @@ const CheckInDashboardPage = () => {
               Unified check-in desk — scan QR codes, search attendees, view stats, export records & audit history. Select your event to begin.
             </p>
           </div>
-          <div style={{ flexShrink: 0 }}>
+          <div style={{ minWidth: 0, maxWidth: '100%' }}>
             <EventSelector
               compact
               selectedEventId={eventId}
@@ -229,6 +229,7 @@ const CheckInDashboardPage = () => {
           <div
             style={{
               display: 'flex',
+              flexWrap: 'wrap',
               alignItems: 'center',
               gap: '8px',
               padding: '8px 16px',
@@ -250,7 +251,7 @@ const CheckInDashboardPage = () => {
                 display: 'inline-block',
               }}
             />
-            <span style={{ fontWeight: 700 }}>
+            <span style={{ fontWeight: 700, minWidth: 0, overflowWrap: 'anywhere' }}>
               {eventLoading ? 'Loading event...' : eventDetails?.name || eventDetails?.title || 'Selected event'}
             </span>
             <span style={{ color: '#6366f1' }}>·</span>
@@ -292,6 +293,8 @@ const CheckInDashboardPage = () => {
               fontSize: '14px',
               color: '#475569',
               display: 'flex',
+              flexWrap: 'wrap',
+              gap: '8px',
               alignItems: 'center',
               justifyContent: 'space-between',
               marginBottom: '24px',
@@ -315,6 +318,8 @@ const CheckInDashboardPage = () => {
               fontSize: '14px',
               color: '#dc2626',
               display: 'flex',
+              flexWrap: 'wrap',
+              gap: '8px',
               alignItems: 'center',
               justifyContent: 'space-between',
               marginBottom: '24px',
@@ -354,21 +359,21 @@ const CheckInDashboardPage = () => {
         <div
           className="spa-grid"
           style={{
-            gridTemplateColumns: '1fr',
+            gridTemplateColumns: 'minmax(0, 1fr)',
             gap: '32px',
             marginTop: '32px',
-            ...(window.innerWidth >= 1024 ? { gridTemplateColumns: '2fr 1fr' } : {}),
+            ...(window.innerWidth >= 1024 ? { gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 1fr)' } : {}),
             ...(deskLocked ? { opacity: 0.5, pointerEvents: 'none' } : {}),
           }}
         >
           {/* Main scanner/manual input */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', minWidth: 0 }}>
             <CheckInQRScanner eventId={eventId ? Number(eventId) : null} onScanSettled={handleScanSettled} disabled={deskLocked} />
             <CheckInSearchBar eventId={eventId ? Number(eventId) : null} onScanSettled={handleScanSettled} disabled={deskLocked} />
           </div>
 
           {/* Sync logs and recent checks side panel */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', minWidth: 0 }}>
             
             {/* Pending Sync Queue — offline scans awaiting upload */}
             <div
@@ -378,6 +383,8 @@ const CheckInDashboardPage = () => {
               <div
                 style={{
                   display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: '8px',
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   marginBottom: '16px',
@@ -421,6 +428,8 @@ const CheckInDashboardPage = () => {
                         border: '1px solid #fef3c7',
                         borderRadius: '12px',
                         display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: '8px',
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         fontSize: '12px',
@@ -433,6 +442,7 @@ const CheckInDashboardPage = () => {
                             fontWeight: 700,
                             color: '#92400e',
                             display: 'block',
+                            overflowWrap: 'anywhere',
                           }}
                         >
                           {item.ticketCode}
@@ -461,6 +471,8 @@ const CheckInDashboardPage = () => {
               <div
                 style={{
                   display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: '8px',
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   marginBottom: '16px',
@@ -510,12 +522,14 @@ const CheckInDashboardPage = () => {
                         color: item.status === 'synced' ? '#333' : '#991b1b',
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', justifyContent: 'space-between' }}>
                         <span
                           style={{
                             fontFamily: 'monospace',
                             fontWeight: 700,
                             color: '#333',
+                            minWidth: 0,
+                            overflowWrap: 'anywhere',
                           }}
                         >
                           {item.ticketCode}

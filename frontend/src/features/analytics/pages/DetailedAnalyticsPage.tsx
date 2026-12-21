@@ -49,7 +49,7 @@ function BreakdownSection({
       {rows.length === 0 ? (
         <AnalyticsEmpty message="No transaction data available for this breakdown." />
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
+        <div className="max-w-full overflow-x-auto rounded-xl border border-slate-100 bg-white p-4 sm:p-5 shadow-sm">
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-100 text-xs uppercase tracking-wider text-slate-400">
@@ -132,7 +132,7 @@ const DetailedAnalyticsPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div className="min-h-screen bg-slate-50 px-0 py-2 sm:p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
         {eventId && (
           <Link
@@ -171,7 +171,7 @@ const DetailedAnalyticsPage = () => {
               id="detailed-tier-filter"
               value={tierId}
               onChange={(e) => { setTierId(e.target.value); setTransactionsPage(1); }}
-              className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+              className="max-w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
             >
               <option value="">All tiers</option>
               {data!.available_tiers.map((tier) => (
@@ -226,7 +226,7 @@ const DetailedAnalyticsPage = () => {
                       Showing {data.tabs.transactions.length} of {data.tabs.transactions_total} orders
                       (most recent first). Click a column to sort.
                     </p>
-                    <div className="max-h-[32rem] overflow-auto rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
+                    <div className="max-h-[32rem] max-w-full overflow-auto rounded-xl border border-slate-100 bg-white p-4 sm:p-5 shadow-sm">
                       <table className="w-full text-left text-sm">
                         <thead>
                           <tr className="border-b border-slate-100 text-xs uppercase tracking-wider text-slate-400">
@@ -266,7 +266,7 @@ const DetailedAnalyticsPage = () => {
                         </tbody>
                       </table>
                     </div>
-                    <div className="mt-3 flex items-center justify-between text-sm text-slate-600">
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
                       <span>
                         Page {data.tabs.transactions_page} of {data.tabs.transactions_last_page}
                         {' · '}{data.tabs.transactions_total} orders
@@ -359,7 +359,7 @@ const DetailedAnalyticsPage = () => {
                 {data.tabs.pricing.length === 0 ? (
                   <AnalyticsEmpty message="No ticket tiers for this event." />
                 ) : (
-                  <div className="overflow-x-auto rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
+                  <div className="max-w-full overflow-x-auto rounded-xl border border-slate-100 bg-white p-4 sm:p-5 shadow-sm">
                     <table className="w-full text-left text-sm">
                       <thead>
                         <tr className="border-b border-slate-100 text-xs uppercase tracking-wider text-slate-400">

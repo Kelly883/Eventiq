@@ -309,7 +309,7 @@ const EventEditPage = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10">
+      <div className="min-h-screen bg-[#F7F8FA] px-0 py-2 sm:p-6 md:p-10">
         <div className="mx-auto max-w-3xl space-y-6">
           <Skeleton variant="card" count={1} />
           <Skeleton variant="card" count={1} />
@@ -323,8 +323,8 @@ const EventEditPage = () => {
     const is404 = error.toLowerCase().includes('no longer available') || error.toLowerCase().includes('not found');
     const is403 = error.toLowerCase().includes('access denied');
     return (
-      <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10">
-        <div className="mx-auto max-w-xl text-center bg-white rounded-xl border border-[#E3E4E6] p-10 shadow-sm">
+      <div className="min-h-screen bg-[#F7F8FA] px-0 py-2 sm:p-6 md:p-10">
+        <div className="mx-auto max-w-xl text-center bg-white rounded-xl border border-[#E3E4E6] p-6 sm:p-10 shadow-sm">
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#F7F8FA] border border-[#E3E4E6] text-2xl">
             {is404 ? '🔍' : '⚠️'}
           </div>
@@ -343,7 +343,7 @@ const EventEditPage = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10 pb-28">
+    <div className="min-h-screen bg-[#F7F8FA] px-0 py-2 sm:p-6 md:p-10 pb-28">
       <div className="mx-auto max-w-3xl">
         <div className="mb-6">
           <Link to="/organizer/events" className="inline-flex items-center gap-2 text-sm font-medium text-[#999999] hover:text-[#333333] mb-3">
@@ -362,10 +362,10 @@ const EventEditPage = () => {
 
         <form onSubmit={handleSaveChanges} noValidate>
           {/* Basic Info */}
-          <div className="bg-white rounded-xl border border-[#E3E4E6] p-6 md:p-8 shadow-sm mb-6">
+          <div className="bg-white rounded-xl border border-[#E3E4E6] p-4 sm:p-6 md:p-8 shadow-sm mb-6">
             <h2 className="text-xl font-semibold text-[#333333] mb-1">Basic Information</h2>
             <p className="text-sm text-[#999999] mb-6">Editing core details</p>
-            <div className="grid md:grid-cols-2 gap-4">
+            <div className="grid md:grid-cols-2 gap-4 [&>*]:min-w-0">
               <div className="md:col-span-2">
                 <label className="block text-sm font-medium text-[#333333] mb-1">Event Title *</label>
                 <input name="title" value={form.title} onChange={handleInputChange} disabled={saving} className={`w-full rounded-lg border bg-white py-2.5 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B6B]/20 focus:border-[#FF6B6B] ${errors.title ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`} required />
@@ -437,10 +437,10 @@ const EventEditPage = () => {
           </div>
 
           {/* Venue */}
-          <div className="bg-white rounded-xl border border-[#E3E4E6] p-6 md:p-8 shadow-sm mb-6">
+          <div className="bg-white rounded-xl border border-[#E3E4E6] p-4 sm:p-6 md:p-8 shadow-sm mb-6">
             <h2 className="text-xl font-semibold text-[#333333] mb-1">Venue</h2>
             <p className="text-sm text-[#999999] mb-6">Where will it take place?</p>
-            <div className="grid md:grid-cols-2 gap-4">
+            <div className="grid md:grid-cols-2 gap-4 [&>*]:min-w-0">
               <div>
                 <label className="block text-sm font-medium text-[#333333] mb-1">Venue Name</label>
                 <input name="venueName" value={form.venueName} onChange={handleInputChange} disabled={saving} className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2.5 px-3 text-sm focus:outline-none focus:border-[#FF6B6B]" />
@@ -458,8 +458,8 @@ const EventEditPage = () => {
           </div>
 
           {/* Tickets */}
-          <div className="bg-white rounded-xl border border-[#E3E4E6] p-6 md:p-8 shadow-sm mb-6">
-            <div className="flex items-center justify-between mb-4">
+          <div className="bg-white rounded-xl border border-[#E3E4E6] p-4 sm:p-6 md:p-8 shadow-sm mb-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <h2 className="text-xl font-semibold text-[#333333]">Tickets</h2>
               <span className="text-xs font-medium text-[#999999] bg-[#F7F8FA] border border-[#E3E4E6] px-2 py-1 rounded-full">{tiers.length}/10</span>
             </div>
@@ -499,7 +499,7 @@ const EventEditPage = () => {
           </div>
 
           {/* Media */}
-          <div className="bg-white rounded-xl border border-[#E3E4E6] p-6 md:p-8 shadow-sm mb-6">
+          <div className="bg-white rounded-xl border border-[#E3E4E6] p-4 sm:p-6 md:p-8 shadow-sm mb-6">
             <h2 className="text-xl font-semibold text-[#333333] mb-1">Media</h2>
             {(bannerPreview || form.bannerUrl) ? (
               <div className="mb-4">
@@ -549,11 +549,11 @@ const EventEditPage = () => {
 
           {/* Sticky footer */}
           <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-[#E3E4E6] shadow-[0_-4px_12px_rgba(0,0,0,0.05)]">
-            <div className="mx-auto max-w-3xl px-6 py-4 flex gap-3">
-              <Link to="/organizer/events" className="flex-1 inline-flex items-center justify-center px-4 py-3 rounded-lg text-sm font-semibold bg-white text-[#333333] border border-[#D1D2D4] hover:bg-[#F7F8FA] text-center">
+            <div className="mx-auto max-w-3xl px-4 sm:px-6 py-4 flex gap-3">
+              <Link to="/organizer/events" className="flex-1 min-w-0 inline-flex items-center justify-center px-4 py-3 rounded-lg text-sm font-semibold bg-white text-[#333333] border border-[#D1D2D4] hover:bg-[#F7F8FA] text-center">
                 Cancel
               </Link>
-              <button type="submit" disabled={saving} className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg text-sm font-semibold bg-[#FF6B6B] text-white hover:bg-[#D94545] disabled:opacity-50 shadow-sm">
+              <button type="submit" disabled={saving} className="flex-1 min-w-0 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg text-sm font-semibold bg-[#FF6B6B] text-white hover:bg-[#D94545] disabled:opacity-50 shadow-sm">
                 {saving ? <span className="h-4 w-4 border-2 border-white border-t-transparent rounded-full animate-spin" /> : null}
                 {saving ? 'Saving...' : 'Save Changes'}
               </button>

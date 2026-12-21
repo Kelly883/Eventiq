@@ -854,6 +854,8 @@
    RichTextEditor
    ------------------------------------------------------------------------- */
 .rich-text-editor {
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -865,6 +867,7 @@
 
 .rich-text-editor__toolbar {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-1);
   padding: var(--space-2);
   background: var(--color-bg-secondary);
@@ -901,7 +904,20 @@
   cursor: not-allowed;
 }
 
+.rich-text-editor__link-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+}
+.rich-text-editor__link-row input {
+  flex: 1;
+  min-width: 0;
+}
 .rich-text-editor__content {
+  min-width: 0;
+  overflow-wrap: anywhere;
   min-height: 160px;
   padding: var(--space-3);
   font-size: var(--font-size-md);

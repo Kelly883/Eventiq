@@ -49,29 +49,29 @@ const MyTicketsLayout = () => {
   const breadcrumbs = getBreadcrumbs();
 
   return (
-    <div className="p-6 md:p-10">
+    <div className="p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-4xl">
         {/* Breadcrumbs */}
-        <nav className="mb-4 flex items-center gap-2 text-sm" aria-label="Breadcrumb">
+        <nav className="mb-4 flex flex-wrap items-center gap-2 text-sm" aria-label="Breadcrumb">
           {breadcrumbs.map((crumb, index) => (
             <React.Fragment key={index}>
               {index > 0 && <span className="text-slate-400">/</span>}
               {crumb.to ? (
                 <Link
                   to={crumb.to}
-                  className="text-slate-500 hover:text-slate-700 transition-colors"
+                  className="min-w-0 break-all text-slate-500 hover:text-slate-700 transition-colors"
                 >
                   {crumb.label}
                 </Link>
               ) : (
-                <span className="text-slate-900 font-medium">{crumb.label}</span>
+                <span className="min-w-0 break-all font-medium text-slate-900">{crumb.label}</span>
               )}
             </React.Fragment>
           ))}
         </nav>
 
         {/* Page Header */}
-        <div className="mb-6 flex items-center justify-between">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">
             {getPageTitle()}
           </h1>

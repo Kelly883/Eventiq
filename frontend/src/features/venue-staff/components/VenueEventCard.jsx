@@ -37,9 +37,9 @@ const VenueEventCard = ({ event }) => {
   const access = accessLabel(event.access);
 
   return (
-    <article className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+    <article className="min-w-0 rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
       <div className="mb-3 flex items-start justify-between gap-3">
-        <h3 className="text-lg font-semibold text-slate-900">{title}</h3>
+        <h3 className="min-w-0 break-words text-lg font-semibold text-slate-900">{title}</h3>
         <span
           className={`inline-flex flex-shrink-0 rounded-full px-2 py-1 text-xs font-medium capitalize ${statusClass(event.status)}`}
         >
@@ -47,7 +47,7 @@ const VenueEventCard = ({ event }) => {
         </span>
       </div>
 
-      <dl className="space-y-1 text-sm text-slate-600">
+      <dl className="space-y-1 break-words text-sm text-slate-600">
         <div>
           <dt className="sr-only">Starts</dt>
           <dd>{formatWhen(event.starts_at || event.start_datetime || event.start_date)}</dd>

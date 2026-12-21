@@ -122,8 +122,8 @@ const OrderConfirmationPage = () => {
 
   if (error || !order) {
     return (
-      <div className="min-h-screen bg-slate-50 p-6 md:p-10">
-        <div className="mx-auto max-w-3xl bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
+      <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
+        <div className="mx-auto max-w-3xl bg-white rounded-xl border border-slate-200 p-5 shadow-sm sm:p-6">
           <h2 className="text-xl font-bold text-slate-900 mb-2">Unable to Load Order</h2>
           <p className="text-slate-500 mb-4">{error || 'We could not find this order.'}</p>
           <div className="flex flex-wrap gap-3">
@@ -165,7 +165,7 @@ const OrderConfirmationPage = () => {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-2xl">
         <OrderConfirmation
           orderId={String(order.id)}

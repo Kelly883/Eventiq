@@ -336,7 +336,7 @@ const FraudDetectionDashboardPage = () => {
 
   if (accessDenied) {
     return (
-      <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+      <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
         <div role="alert" className="mx-auto max-w-2xl rounded-xl border border-red-200 bg-red-50 p-8 text-center">
           <h1 className="text-xl font-bold text-slate-900">Access Denied — only admins can view fraud dashboard</h1>
           <p className="mt-2 text-sm text-red-600">You do not have permission to view flagged transactions.</p>
@@ -352,7 +352,7 @@ const FraudDetectionDashboardPage = () => {
   const showListSkeleton = listLoading && alerts.length === 0 && !listError;
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
         <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div>
@@ -462,15 +462,15 @@ const FraudDetectionDashboardPage = () => {
           </div>
         )}
 
-        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm" aria-busy={listLoading}>
-          <div className="mb-4 flex items-center justify-between">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6" aria-busy={listLoading}>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-bold text-slate-800">Fraud Alerts</h2>
             {listLoading && alerts.length > 0 && (
               <span role="status" className="text-sm text-slate-500">
                 Updating…
               </span>
             )}
-            <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center gap-4">
               <label className="flex items-center gap-2 text-sm text-slate-600">
                 <input type="checkbox" checked={realtime} onChange={(e) => setRealtime(e.target.checked)} />
                 Real-time updates

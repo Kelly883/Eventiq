@@ -60,7 +60,7 @@ export const EventDetailsPanel = ({ event, loading, notes, onApprove, onFlag, on
 
   const btn = 'px-3 py-1.5 rounded text-white text-sm';
   return (
-    <div className="p-4 border rounded">
+    <div className="min-w-0 break-words p-4 border rounded">
       <div className="font-semibold text-gray-900">{event.title ?? 'Event'}</div>
       <div className="text-sm text-gray-600 mt-1">Status: {event.status ?? '—'} · Organizer: {event.organizerName ?? '—'}</div>
       <div className="text-sm text-gray-600 mt-1">

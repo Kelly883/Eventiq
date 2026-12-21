@@ -10,7 +10,8 @@ export const ReconciliationReport = ({ loading, report }) => {
       {statuses.length === 0 ? (
         <div className="text-sm text-gray-500 mt-1">No payments in range</div>
       ) : (
-        <table className="w-full text-sm mt-2">
+        <div className="mt-2 overflow-x-auto">
+        <table className="w-full min-w-[480px] text-sm">
           <thead>
             <tr className="text-left text-gray-500 border-b">
               <th className="py-2 px-2">Status</th>
@@ -32,6 +33,7 @@ export const ReconciliationReport = ({ loading, report }) => {
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </div>
   );

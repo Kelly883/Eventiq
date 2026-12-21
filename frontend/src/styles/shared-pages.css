@@ -359,6 +359,34 @@
   }
 }
 
+/* Checkout page: same phone guarantees as the cart page. */
+.checkout-page .spa-card,
+.checkout-page section,
+.checkout-page li {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.checkout-page .spa-alert {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .checkout-page {
+    padding: 16px 12px;
+  }
+
+  .checkout-page .spa-card--padded {
+    padding: 16px 12px;
+  }
+
+  .checkout-page .spa-btn {
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+  }
+}
+
 /* Grid */
 .spa-grid {
   display: grid;

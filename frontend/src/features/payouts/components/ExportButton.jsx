@@ -17,7 +17,7 @@ const ExportButton = ({ payouts, format: initialFormat = 'csv', filename, filter
     } finally { setExporting(false); }
   };
   return (
-    <span className="inline-flex items-stretch gap-1">
+    <span className="inline-flex max-w-full flex-wrap items-stretch gap-1">
       <label className="sr-only" htmlFor="payout-export-format">Export format</label>
       <select id="payout-export-format" value={format} onChange={(e) => setFormat(e.target.value)}
         className="min-h-[44px] rounded-md border px-2 py-2 text-sm sm:min-h-0">

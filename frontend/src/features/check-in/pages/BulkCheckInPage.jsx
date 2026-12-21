@@ -143,14 +143,14 @@ const BulkCheckInPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-4xl space-y-6">
         <VenueDeskHeader eventId={eventId} />
         <div className="flex flex-col sm:flex-row sm:items-center gap-4">
           <Link to={eventId ? `/check-in?eventId=${eventId}` : '/check-in'} className="text-slate-500 hover:text-slate-700 text-sm font-medium shrink-0">
             ← Back to Events / Check-In
           </Link>
-          <div className="flex-1 max-w-xs">
+          <div className="w-full min-w-0 max-w-xs flex-1">
             <EventSelector compact selectedEventId={eventId}
               onSelect={(id) => setSearchParams(id ? { eventId: id } : {})} />
           </div>
@@ -159,7 +159,7 @@ const BulkCheckInPage = () => {
           actionLabel="Bulk check-in for"
           noEventLabel="select an event above before bulk check-in." />
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Bulk Check-In{venue.eventName ? ` — ${venue.eventName}` : ''}</h1>
+          <h1 className="break-words text-2xl font-extrabold text-slate-900">Bulk Check-In{venue.eventName ? ` — ${venue.eventName}` : ''}</h1>
           <p className="text-sm text-slate-500 mt-1">
             Paste ticket codes, one per line or comma-separated. Each code gets the same
             server verdict as a door scan; offline codes queue and sync when connection returns
@@ -183,7 +183,7 @@ const BulkCheckInPage = () => {
           </div>
         )}
 
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
           <label htmlFor="bulk-ticket-codes" className="block text-sm font-semibold text-slate-800">
             Ticket codes{codes.length ? ` (${codes.length} unique)` : ''}
           </label>
@@ -212,7 +212,7 @@ const BulkCheckInPage = () => {
         </div>
 
         {summary && (
-          <section aria-label="Bulk check-in summary" className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+          <section aria-label="Bulk check-in summary" className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
             <h2 className="font-bold text-slate-900">
               {summary.admitted} checked in successfully · {summary.already} already checked in ·{' '}
               {summary.failed} failed{summary.queued ? ` · ${summary.queued} queued offline (not admitted yet)` : ''}
@@ -220,7 +220,7 @@ const BulkCheckInPage = () => {
             <ul className="divide-y divide-slate-100 text-sm">
               {results.map((r) => (
                 <li key={r.code} className="flex flex-wrap items-center gap-2 py-2">
-                  <span className="font-mono font-semibold">{r.code}</span>
+                  <span className="min-w-0 break-all font-mono font-semibold">{r.code}</span>
                   <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${
                     r.status === 'admitted' ? 'bg-green-100 text-green-800'
                       : r.status === 'queued' ? 'bg-amber-100 text-amber-800'
@@ -228,7 +228,7 @@ const BulkCheckInPage = () => {
                     {r.status === 'admitted' ? 'Admitted' : r.status === 'queued' ? 'Queued — not admitted'
                       : ['already-checked-in', 'duplicate', 'conflict'].includes(r.status) ? 'Already checked in' : 'Failed'}
                   </span>
-                  <span className="text-slate-500">{r.message}</span>
+                  <span className="min-w-0 break-words text-slate-500">{r.message}</span>
                 </li>
               ))}
             </ul>

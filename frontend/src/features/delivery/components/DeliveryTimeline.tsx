@@ -87,7 +87,7 @@ export const DeliveryTimeline: React.FC<DeliveryTimelineProps> = ({
             {isOpen && error && (
               <div className="ml-11 mt-2 rounded-lg bg-red-50 p-3 text-sm text-red-800">
                 <p className="mb-1 font-medium">Error</p>
-                <p className="whitespace-pre-line">{error}</p>
+                <p className="whitespace-pre-line break-words">{error}</p>
               </div>
             )}
           </li>

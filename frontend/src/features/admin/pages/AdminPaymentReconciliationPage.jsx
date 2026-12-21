@@ -94,7 +94,7 @@ const AdminPaymentReconciliationPage = () => {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold text-gray-900">Payment Reconciliation</h1>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             className="px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
@@ -120,7 +120,7 @@ const AdminPaymentReconciliationPage = () => {
 
       <div className="bg-white shadow rounded-lg overflow-hidden">
         <div className="p-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="lg:col-span-2">
+          <div className="min-w-0 lg:col-span-2">
             <PaymentTable loading={loading} payments={payments} onRowClick={(p) => setSelectedPayment(p)}
               sortBy={filters.sort_by} sortOrder={filters.sort_order}
               onSort={(sort_by, sort_order) => setValues({ sort_by, sort_order })}
@@ -137,7 +137,7 @@ const AdminPaymentReconciliationPage = () => {
               label="Payments pagination"
             />
           </div>
-          <div>
+          <div className="min-w-0">
             <PaymentDetailsPanel loading={loading} payment={selectedPayment} />
           </div>
         </div>
@@ -155,7 +155,7 @@ const AdminPaymentReconciliationPage = () => {
             <h2 className="text-lg font-bold text-gray-900">
               Refund {pendingRefund.currency} {pendingRefund.amount}?
             </h2>
-            <p className="mt-2 text-sm text-gray-600">
+            <p className="mt-2 break-words text-sm text-gray-600">
               This approves the pending refund request for payment{' '}
               {pendingRefund.gatewayReference ?? pendingRefund.id} to{' '}
               {pendingRefund.buyerEmail ?? 'the buyer'} and starts payout processing
@@ -163,7 +163,7 @@ const AdminPaymentReconciliationPage = () => {
               approve a refund you requested. Money movement cannot be undone
               from this console.
             </p>
-            <div className="mt-5 flex justify-end gap-2">
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button type="button" onClick={() => setPendingRefund(null)}
                 className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50">
                 Cancel

@@ -64,7 +64,7 @@ const FavoritesPage = () => {
   };
 
   return (
-    <div className="mx-auto max-w-5xl p-6 md:p-10">
+    <div className="mx-auto max-w-5xl p-4 sm:p-6 md:p-10">
       <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">Favorites</h1>
       <p className="mt-1 text-sm text-slate-600">Events you have saved for later.</p>
 
@@ -83,7 +83,7 @@ const FavoritesPage = () => {
             </button>
           </div>
         ) : items.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-10 text-center shadow-sm">
+          <div className="rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm sm:p-10">
             <p className="font-semibold text-slate-800">No favorites yet</p>
             <p className="mt-1 text-sm text-slate-500">
               Tap the heart on any event to save it here.
@@ -119,13 +119,13 @@ const FavoritesPage = () => {
                       <button
                         type="button"
                         onClick={() => navigate(`/events/${eventId}`)}
-                        className="text-left font-semibold text-slate-900 hover:text-indigo-700"
+                        className="break-words text-left font-semibold text-slate-900 hover:text-indigo-700"
                       >
                         {title}
                       </button>
                       <p className="mt-1 text-sm text-slate-500">{formatWhen(event)}</p>
                       {(event.venue_name || event.venue) && (
-                        <p className="text-sm text-slate-500">{event.venue_name || event.venue}</p>
+                        <p className="break-words text-sm text-slate-500">{event.venue_name || event.venue}</p>
                       )}
                       {event.status && (
                         <span className="mt-2 inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium capitalize text-slate-700">
@@ -150,7 +150,7 @@ const FavoritesPage = () => {
             </ul>
 
             {lastPage > 1 && (
-              <nav className="mt-4 flex items-center justify-between" aria-label="Favorites pages">
+              <nav className="mt-4 flex flex-wrap items-center justify-between gap-2" aria-label="Favorites pages">
                 <button
                   type="button"
                   disabled={page <= 1}

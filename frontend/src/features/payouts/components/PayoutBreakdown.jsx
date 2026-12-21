@@ -28,7 +28,7 @@ const PayoutBreakdown = ({ payout, calculationDetails }) => {
     <div className="grid gap-4 sm:grid-cols-2">
       <dl className="space-y-1 text-sm" aria-label="Payout breakdown">
         {rows.map(([k, v]) => (
-          <div key={k} className="flex justify-between gap-4"><dt className="text-gray-500">{k}</dt><dd className="font-medium">{v}</dd></div>))}
+          <div key={k} className="flex justify-between gap-4"><dt className="text-gray-500">{k}</dt><dd className="min-w-0 break-words text-right font-medium">{v}</dd></div>))}
         {Array.isArray(tierSales) && tierSales.length > 0 && (
           <div className="pt-2"><dt className="text-gray-500">Sales by tier</dt>
             {tierSales.map((t, i) => (

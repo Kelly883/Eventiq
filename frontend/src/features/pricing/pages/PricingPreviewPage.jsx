@@ -90,7 +90,7 @@ const PricingPreviewPage = () => {
         className="absolute inset-0 bg-black/50 backdrop-blur-sm"
       />
       <div className="relative w-full max-w-2xl bg-white rounded-2xl shadow-xl border border-[#E3E4E6] max-h-[90vh] overflow-auto">
-        <div className="sticky top-0 bg-white border-b border-[#E3E4E6] px-6 py-4 flex items-center justify-between rounded-t-2xl z-10">
+        <div className="sticky top-0 bg-white border-b border-[#E3E4E6] px-4 sm:px-6 py-4 flex items-center justify-between gap-3 rounded-t-2xl z-10">
           <div>
             <h2 className="text-lg font-bold text-[#333333]">Pricing Preview</h2>
             <p className="text-xs text-[#999999]">
@@ -108,7 +108,7 @@ const PricingPreviewPage = () => {
           </button>
         </div>
 
-        <div className="p-6">
+        <div className="p-4 sm:p-6">
           {loading ? (
             <div className="space-y-4" aria-label="Loading pricing preview">
               <Skeleton variant="card" count={1} />
@@ -175,7 +175,7 @@ const PricingPreviewPage = () => {
                   <h3 className="text-sm font-semibold text-[#333333]">Effective prices now</h3>
                   {tierRows.map(({ tier, price, source, window: applied }) => (
                     <div key={tier.id} className="border border-[#E3E4E6] rounded-lg p-4 bg-white">
-                      <div className="flex justify-between items-start gap-4">
+                      <div className="flex flex-wrap justify-between items-start gap-4">
                         <div>
                           <p className="text-sm font-semibold text-[#333333]">{tier.name}</p>
                           <p className="text-xs text-[#999999] mt-1">
@@ -230,7 +230,7 @@ const PricingPreviewPage = () => {
                     const status = windowStatus(win);
                     return (
                       <div key={win.id} className="border border-[#E3E4E6] rounded-lg p-4 bg-white">
-                        <div className="flex justify-between items-start gap-4">
+                        <div className="flex flex-wrap justify-between items-start gap-4">
                           <p className="text-sm font-semibold text-[#333333]">
                             {win.window_name || `Window #${win.id}`}
                           </p>
@@ -253,11 +253,11 @@ const PricingPreviewPage = () => {
                 </div>
               )}
 
-              <div className="mt-6 flex gap-3">
+              <div className="mt-6 flex flex-wrap gap-3">
                 <button
                   type="button"
                   onClick={close}
-                  className="flex-1 inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]"
+                  className="flex-1 min-w-0 inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]"
                 >
                   ← Back to Pricing Config
                 </button>

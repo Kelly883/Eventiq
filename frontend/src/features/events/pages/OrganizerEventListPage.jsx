@@ -123,7 +123,7 @@ const OrganizerEventListPage = () => {
   const rangeEnd = Math.min(meta.total, shownEvents.length);
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10">
+    <div className="min-h-screen bg-[#F7F8FA] p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
         <div className="mb-8">
           <h1 className="text-3xl font-bold text-[#333333] tracking-tight" style={{ fontFamily: 'Inter, system-ui, sans-serif', lineHeight: '1.2' }}>
@@ -151,12 +151,12 @@ const OrganizerEventListPage = () => {
         </div>
 
         {/* Tabs for status filtering */}
-        <div className="flex gap-1 bg-white rounded-xl p-1 mb-6 shadow-sm border border-[#E3E4E6]">
+        <div className="flex flex-wrap gap-1 bg-white rounded-xl p-1 mb-6 shadow-sm border border-[#E3E4E6]">
           {TABS.map((tab) => (
             <button
               key={tab.value}
               type="button"
-              className={`px-4 py-2 rounded-md text-sm font-medium transition-colors ${statusFilter === tab.value ? 'bg-[#FF6B6B] text-white' : 'text-[#333333] hover:bg-[#F7F8FA]'}`}
+              className={`px-3 sm:px-4 py-2 rounded-md text-sm font-medium transition-colors ${statusFilter === tab.value ? 'bg-[#FF6B6B] text-white' : 'text-[#333333] hover:bg-[#F7F8FA]'}`}
               onClick={() => selectTab(tab.value)}
             >
               {tab.label}
@@ -165,7 +165,7 @@ const OrganizerEventListPage = () => {
         </div>
 
         {/* Events list */}
-        <div className="bg-white rounded-xl border border-[#E3E4E6] shadow-sm p-6 md:p-8">
+        <div className="bg-white rounded-xl border border-[#E3E4E6] shadow-sm p-4 sm:p-6 md:p-8">
           {error && shownEvents.length > 0 && (
             <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
               {error}{' '}
@@ -227,12 +227,12 @@ const OrganizerEventListPage = () => {
                     key={event.id}
                     className="border border-[#E3E4E6] rounded-lg p-4 md:p-6 hover:bg-[#F7F8FA] transition-colors"
                   >
-                    <div className="flex justify-between items-start">
-                      <Link to={`/organizer/events/${event.id}`} className="text-lg font-semibold text-[#333333] hover:text-[#FF6B6B] hover:underline">
+                    <div className="flex justify-between items-start gap-3">
+                      <Link to={`/organizer/events/${event.id}`} className="text-lg font-semibold text-[#333333] hover:text-[#FF6B6B] hover:underline min-w-0 break-words">
                         {event.title}
                       </Link>
                       <span
-                        className={`inline-flex items-center gap-2 px-2 py-1 rounded text-xs font-medium ${
+                        className={`inline-flex shrink-0 items-center gap-2 px-2 py-1 rounded text-xs font-medium ${
                           label === 'Past' || label === 'Cancelled'
                             ? 'bg-[#F7F8FA] text-[#999999] border border-[#E3E4E6]'
                             : 'bg-[#FF9E9E] text-[#CC3838] border border-[#FF6B6B]/20'

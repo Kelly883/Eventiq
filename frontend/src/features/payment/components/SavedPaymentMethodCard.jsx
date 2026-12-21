@@ -58,18 +58,18 @@ export default function SavedPaymentMethodCard({ method, selected = false, onSel
           aria-label={`Pay with ${methodTitle(method)}`}
           style={{ marginTop: 3 }}
         />
-        <div>{body}</div>
+        <div style={{ minWidth: 0, flex: 1 }}>{body}</div>
       </label>
     );
   }
 
   return (
     <div style={{
-      display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12,
+      display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12,
       padding: 16, border: '1px solid #e2e8f0', borderRadius: 12, background: '#fff',
     }}>
-      <div>{body}</div>
-      {children && <div style={{ display: 'flex', gap: 8 }}>{children}</div>}
+      <div style={{ minWidth: 0, flex: '1 1 200px' }}>{body}</div>
+      {children && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>{children}</div>}
     </div>
   );
 }

@@ -206,7 +206,7 @@ const AdminDeliveryDashboardPage = () => {
   };
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="space-y-6 p-4 sm:p-6">
       <div>
         <Link to="/admin" className="mb-2 inline-block text-sm font-medium text-indigo-600 hover:text-indigo-800">
           ← Back to admin dashboard
@@ -260,11 +260,11 @@ const AdminDeliveryDashboardPage = () => {
               const pct = Math.round(((Number(count) || 0) / channelTotal) * 100);
               return (
                 <li key={name} className="flex items-center gap-3 text-sm">
-                  <span className="w-24 capitalize text-slate-600">{name}</span>
-                  <span className="flex-1 h-3 rounded bg-slate-100 overflow-hidden">
+                  <span className="w-20 min-w-0 shrink truncate capitalize text-slate-600 sm:w-24">{name}</span>
+                  <span className="min-w-0 flex-1 h-3 rounded bg-slate-100 overflow-hidden">
                     <span className="block h-full bg-indigo-500" style={{ width: `${pct}%` }} />
                   </span>
-                  <span className="w-16 text-right text-slate-600">{count} ({pct}%)</span>
+                  <span className="shrink-0 text-right text-slate-600 sm:w-16">{count} ({pct}%)</span>
                 </li>
               );
             })}
@@ -273,7 +273,7 @@ const AdminDeliveryDashboardPage = () => {
       )}
 
       {/* Filters */}
-      <div className="flex flex-col sm:flex-row gap-3">
+      <div className="flex flex-col flex-wrap gap-3 sm:flex-row">
         <label className="sr-only" htmlFor="delivery-search">Search deliveries</label>
         <input
           id="delivery-search"
@@ -281,14 +281,14 @@ const AdminDeliveryDashboardPage = () => {
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
           placeholder="Search by ticket code or recipient…"
-          className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
         <label className="sr-only" htmlFor="delivery-channel-filter">Delivery method</label>
         <select
           id="delivery-channel-filter"
           value={channel}
           onChange={(e) => { setChannel(e.target.value); setPage(1); }}
-          className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          className="max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         >
           <option value="all">All methods</option>
           <option value="email">Email</option>
@@ -298,11 +298,11 @@ const AdminDeliveryDashboardPage = () => {
         <label className="sr-only" htmlFor="delivery-start-date">From date</label>
         <input id="delivery-start-date" type="date" value={startDate} max={endDate || undefined}
           onChange={(e) => { setStartDate(e.target.value); setPage(1); }}
-          className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          className="max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
         <label className="sr-only" htmlFor="delivery-end-date">To date</label>
         <input id="delivery-end-date" type="date" value={endDate} min={startDate || undefined}
           onChange={(e) => { setEndDate(e.target.value); setPage(1); }}
-          className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          className="max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
         <label className="flex items-center gap-2 text-sm text-slate-600">
           <input type="checkbox" checked={realtime} onChange={(e) => setRealtime(e.target.checked)} />
           Real-time updates
@@ -316,7 +316,7 @@ const AdminDeliveryDashboardPage = () => {
           id="delivery-status-filter"
           value={status}
           onChange={(e) => { setStatus(e.target.value); setPage(1); }}
-          className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          className="max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         >
           {STATUS_FILTERS.map((f) => (
             <option key={f.value} value={f.value}>{f.label}</option>
@@ -332,11 +332,11 @@ const AdminDeliveryDashboardPage = () => {
 
       {/* List */}
       {listQuery.isLoading ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-12 text-center" aria-busy="true">
+        <div className="bg-white rounded-xl border border-slate-200 p-6 text-center sm:p-12" aria-busy="true">
           <p className="text-sm text-slate-500">Loading deliveries…</p>
         </div>
       ) : listQuery.isError && rows.length === 0 ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-12 text-center" role="alert">
+        <div className="bg-white rounded-xl border border-slate-200 p-6 text-center sm:p-12" role="alert">
           <h2 className="text-lg font-bold text-slate-900 mb-2">Unable to load deliveries</h2>
           <p className="text-sm text-slate-500 mb-4">
             {deliveryLoadErrorMessage(listQuery.error, 'admin')}
@@ -350,7 +350,7 @@ const AdminDeliveryDashboardPage = () => {
           </button>
         </div>
       ) : rows.length === 0 ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-12 text-center">
+        <div className="bg-white rounded-xl border border-slate-200 p-6 text-center sm:p-12">
           <h2 className="text-lg font-bold text-slate-900 mb-2">
             {isFiltered ? 'No matching deliveries' : 'No delivery events yet'}
           </h2>
@@ -389,7 +389,7 @@ const AdminDeliveryDashboardPage = () => {
             {listQuery.isFetching ? ' · updating…' : ''}
           </p>
           <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[760px] text-sm">
               <thead>
                 <tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wider text-slate-400">
                   <th className="px-4 py-3"><span className="sr-only">Select for bulk retry</span></th>
@@ -480,7 +480,7 @@ const AdminDeliveryDashboardPage = () => {
           </div>
 
           {lastPage > 1 && (
-            <div className="flex items-center justify-between pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-4">
               <button
                 type="button"
                 disabled={currentPage <= 1 || listQuery.isFetching}

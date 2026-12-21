@@ -42,10 +42,10 @@ const EventContextBanner = ({ eventId, venue, actionLabel, noEventLabel }) => {
   }
 
   return (
-    <div className="flex items-center gap-2 px-4 py-2 bg-indigo-50 border border-indigo-100 rounded-xl text-sm text-indigo-800 mb-4">
-      <span className="h-2 w-2 bg-emerald-500 rounded-full animate-pulse" />
+    <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-indigo-100 bg-indigo-50 px-4 py-2 text-sm text-indigo-800">
+      <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 animate-pulse" />
       {actionLabel}:{' '}
-      <span className="font-bold">{venue.loading ? 'Loading event…' : venue.eventName || 'Selected event'}</span>
+      <span className="min-w-0 font-bold [overflow-wrap:anywhere]">{venue.loading ? 'Loading event…' : venue.eventName || 'Selected event'}</span>
     </div>
   );
 };

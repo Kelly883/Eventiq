@@ -232,7 +232,7 @@ export default function OrganizerPaymentSettingsPage() {
         </section>
 
         <section aria-label="Payout methods">
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-slate-900">Payout bank account</h3>
             <span className="text-xs text-slate-400">Where payouts are sent</span>
           </div>
@@ -254,10 +254,10 @@ export default function OrganizerPaymentSettingsPage() {
                     return (
                       <li key={method.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                         <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div className="flex items-center gap-3">
+                          <div className="flex min-w-0 items-center gap-3">
                             <span className="text-lg">🏦</span>
-                            <div>
-                              <div className="text-sm font-semibold text-slate-900">
+                            <div className="min-w-0">
+                              <div className="text-sm font-semibold text-slate-900 break-words">
                                 {method.account_name || 'Bank account'}
                               </div>
                               <div className="text-xs text-slate-500">

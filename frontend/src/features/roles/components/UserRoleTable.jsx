@@ -224,17 +224,17 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
         <input
           type="search" aria-label="Search users by name or email"
           placeholder="Search name or email…"
-          className="flex-1 min-w-[200px] border rounded px-3 py-2 text-sm"
+          className="min-w-[min(200px,100%)] flex-1 border rounded px-3 py-2 text-sm"
           value={search}
           onChange={(e) => changeSearch(e.target.value)}
         />
-        <select aria-label="Filter by role" className="border rounded px-3 py-2 text-sm bg-white"
+        <select aria-label="Filter by role" className="max-w-full border rounded px-3 py-2 text-sm bg-white"
           value={roleFilter}
           onChange={(e) => changeRoleFilter(e.target.value)}>
           <option value="">All roles</option>
           {roles.map((r) => <option key={r.id} value={r.name}>{r.name}</option>)}
         </select>
-        <select aria-label="Filter by permission status" className="border rounded px-3 py-2 text-sm bg-white"
+        <select aria-label="Filter by permission status" className="max-w-full border rounded px-3 py-2 text-sm bg-white"
           value={permissionStatus}
           onChange={(e) => changePermissionStatus(e.target.value)}>
           <option value="">Any permissions</option>
@@ -274,7 +274,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
         </div>
       ) : (
         <div className="mt-4 overflow-x-auto">
-          <table className="spa-table w-full">
+          <table className="spa-table w-full min-w-[640px]">
             <thead>
               <tr>
                 <th>
@@ -360,7 +360,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
               })}
             </tbody>
           </table>
-          <div className="mt-3 flex items-center justify-between text-sm text-gray-600">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-gray-600">
             <span>{total} user{total === 1 ? '' : 's'} · page {page}</span>
             <span className="flex gap-2">
               <button type="button" disabled={page <= 1 || loading}
@@ -385,7 +385,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
               {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             </select>
           </label>
-          <label className="text-sm text-gray-700 flex-1 min-w-[180px]">
+          <label className="min-w-[min(180px,100%)] flex-1 text-sm text-gray-700">
             Reason (optional, audited)
             <input className="mt-1 block w-full border rounded px-3 py-2 text-sm"
               value={bulkReason} onChange={(e) => setBulkReason(e.target.value)} />

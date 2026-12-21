@@ -17,7 +17,7 @@ const VenueStaffEventsPage = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+      <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
         <div className="mx-auto max-w-7xl">
         <VenueDeskHeader />
           <Skeleton lines={5} />
@@ -27,7 +27,7 @@ const VenueStaffEventsPage = () => {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 md:p-10">
+    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
         <VenueDeskHeader />
         <div className="mb-8">
@@ -61,7 +61,7 @@ const VenueStaffEventsPage = () => {
               ))}
             </div>
             {lastPage > 1 && (
-              <nav className="mt-6 flex items-center justify-between" aria-label="Venue events pages">
+              <nav className="mt-6 flex flex-wrap items-center justify-between gap-2" aria-label="Venue events pages">
                 <button
                   type="button"
                   disabled={page <= 1}

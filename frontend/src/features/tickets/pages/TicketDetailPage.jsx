@@ -51,9 +51,9 @@ const TicketDetailPage = () => {
   if (isLoading) {
     return (
       <div className="py-8 px-4">
-        <div className="h-64 w-96 mb-4 bg-slate-200 rounded animate-pulse" />
-        <div className="h-16 w-80 mb-2 bg-slate-200 rounded animate-pulse" />
-        <div className="h-10 w-60 mb-2 bg-slate-200 rounded animate-pulse" />
+        <div className="mb-4 h-64 w-full max-w-sm rounded bg-slate-200 animate-pulse" />
+        <div className="mb-2 h-16 w-80 max-w-full rounded bg-slate-200 animate-pulse" />
+        <div className="mb-2 h-10 w-60 max-w-full rounded bg-slate-200 animate-pulse" />
         <div className="h-8 w-40 bg-slate-200 rounded animate-pulse" />
         <button
           onClick={() => navigate('/my-tickets', { replace: true })}
@@ -171,7 +171,7 @@ const TicketDetailPage = () => {
       </nav>
       <div className="mb-6 space-y-1">
         {ticket.attendeeName && <p className="text-sm text-slate-500">Attendee: {ticket.attendeeName}</p>}
-        {ticket.attendeeEmail && <p className="text-sm text-slate-500">Email: {ticket.attendeeEmail}</p>}
+        {ticket.attendeeEmail && <p className="break-all text-sm text-slate-500">Email: {ticket.attendeeEmail}</p>}
         {ticket.createdAt && (
           <p className="text-sm text-slate-500">
             Purchased: {new Date(ticket.createdAt).toLocaleDateString()}
@@ -228,9 +228,9 @@ const TicketDetailPage = () => {
 
       <section aria-label="Ticket information" className="mt-6 pt-4 border-t border-slate-100">
         <h2 className="text-base font-semibold text-slate-900 mb-2">Ticket information</h2>
-        <dl className="grid grid-cols-2 gap-3 text-sm">
+        <dl className="grid grid-cols-1 gap-3 text-sm min-[420px]:grid-cols-2 [&_dd]:min-w-0 [&_dd]:break-words">
           <div><dt className="text-slate-500">Tier</dt><dd className="font-medium text-slate-800">{ticket.tierName || 'Ticket'}</dd></div>
-          <div><dt className="text-slate-500">Ticket ID</dt><dd className="font-medium text-slate-800">{ticket.code || ticket.id}</dd></div>
+          <div><dt className="text-slate-500">Ticket ID</dt><dd className="break-all font-medium text-slate-800">{ticket.code || ticket.id}</dd></div>
           <div><dt className="text-slate-500">Status</dt><dd className="font-medium text-slate-800 capitalize">{ticket.fraudHeld ? 'Held for review' : ticket.checkedIn ? 'Checked in' : ticket.status || 'Unknown'}</dd></div>
           {ticket.createdAt && <div><dt className="text-slate-500">Purchase date</dt><dd className="font-medium text-slate-800">{new Date(ticket.createdAt).toLocaleDateString()}</dd></div>}
           {ticket.orderId && <div><dt className="text-slate-500">Order ID</dt><dd className="font-medium text-slate-800 break-all">{ticket.orderId}</dd></div>}

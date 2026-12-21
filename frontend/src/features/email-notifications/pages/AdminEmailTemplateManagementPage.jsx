@@ -372,7 +372,7 @@ const PreviewModal = ({ isOpen, onClose, content, templateName }) => {
       <div className="relative bg-white rounded-xl shadow-xl w-full max-w-2xl mx-4 overflow-hidden max-h-[90vh] flex flex-col">
         <div className="flex items-center justify-between p-4 border-b border-slate-200">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900">Preview: {templateName}</h2>
+            <h2 className="min-w-0 break-words text-lg font-semibold text-slate-900">Preview: {templateName}</h2>
             <p className="text-xs text-slate-500">Rendered preview of your email template</p>
           </div>
           <button
@@ -422,9 +422,9 @@ const UndoSnackbar = ({ message, onUndo, onDismiss, duration = UNDO_DURATION }) 
   }, [duration, onDismiss]);
 
   return (
-    <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white rounded-lg shadow-lg overflow-hidden">
+    <div className="fixed bottom-6 left-1/2 z-50 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 overflow-hidden rounded-lg bg-slate-900 text-white shadow-lg">
       <div className="flex items-center gap-4 px-4 py-3">
-        <span className="text-sm">{message}</span>
+        <span className="min-w-0 break-words text-sm">{message}</span>
         <button
           onClick={onUndo}
           className="text-sm font-medium text-indigo-300 hover:text-indigo-200 transition-colors"
@@ -780,8 +780,8 @@ const AdminEmailTemplateManagementPage = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="text-2xl font-extrabold text-slate-900">Email Templates</h1>
           <p className="text-sm text-slate-500 mt-1">
             Manage notification templates for transactional emails sent to users.
@@ -797,7 +797,7 @@ const AdminEmailTemplateManagementPage = () => {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-        <div>
+        <div className="min-w-0">
         <TemplateList
           templates={templates}
           selectedTemplate={selectedTemplate}
@@ -823,16 +823,16 @@ const AdminEmailTemplateManagementPage = () => {
         </div>
 
         {/* Template Editor */}
-        <div className="lg:col-span-3">
+        <div className="min-w-0 lg:col-span-3">
           {selectedTemplate ? (
-            <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-6">
-              <div className="flex items-center justify-between mb-4">
+            <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4 sm:p-6">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="font-semibold text-slate-800">{selectedTemplate.name}</h2>
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <h2 className="min-w-0 break-words font-semibold text-slate-800">{selectedTemplate.name}</h2>
                     <TemplateStatusBadge isActive={selectedTemplate.isActive} disabled={toggleActiveMutation.isPending}
                       onToggle={() => toggleActiveMutation.mutate({ id: selectedTemplate.id, isActive: !selectedTemplate.isActive })} />
-                    <span className="text-xs font-mono text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-100">
+                    <span className="break-all text-xs font-mono text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-100">
                       {selectedTemplate.key}
                     </span>
                   </div>
@@ -840,7 +840,7 @@ const AdminEmailTemplateManagementPage = () => {
                     Subject: {selectedTemplate.subject}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     onClick={handleDuplicateTemplate}
                     disabled={duplicateMutation.isPending}
@@ -888,7 +888,7 @@ const AdminEmailTemplateManagementPage = () => {
 
             </div>
           ) : (
-            <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-12 text-center">
+            <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-6 text-center sm:p-12">
               <span className="text-4xl mb-2 inline-block text-indigo-600">✉️</span>
               <h3 className="font-semibold text-slate-800">No templates yet</h3>
               <p className="text-sm text-slate-500 mb-4 max-w-xl mx-auto">

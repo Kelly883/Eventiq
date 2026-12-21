@@ -154,7 +154,7 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
   };
 
   return (
-    <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
+    <div className="min-w-0 rounded-2xl border border-slate-100 bg-white p-4 shadow-sm sm:p-6">
       <h3 className="text-base font-bold text-slate-800 mb-2">Attendee Lookup List</h3>
       <p className="text-xs text-slate-500 mb-4 leading-relaxed">
         Search for ticket holders by name, email, or ticket code to manually complete check-ins.
@@ -217,7 +217,7 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
             placeholder="e.g. Fraudulent ticket presented at door"
             className="mt-1 min-h-[48px] w-full rounded-lg border border-red-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
           />
-          <div className="mt-3 flex gap-2">
+          <div className="mt-3 flex flex-wrap gap-2">
             <button type="submit" disabled={voidBusy || !voidReason.trim()}
               className="min-h-[48px] rounded-lg bg-red-600 px-5 text-base font-bold text-white hover:bg-red-700 disabled:opacity-50">
               {voidBusy ? 'Voiding…' : 'Confirm Void'}

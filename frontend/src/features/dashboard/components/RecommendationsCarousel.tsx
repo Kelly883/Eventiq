@@ -7,16 +7,16 @@ export const RecommendationsCarousel: React.FC<RecommendationsCarouselProps> = (
   const track=useRef<HTMLUListElement>(null);
   const scroll=(dir:number)=>track.current?.scrollBy({left:dir*320,behavior:'smooth'});
   return (<section aria-label="Recommended events" aria-busy={loading} className="dashboard-section">
-    <div className="flex items-center justify-between gap-3"><h2 className="section-heading">Recommended Events</h2>
+    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="section-heading">Recommended Events</h2>
     {events.length>1 && <div className="flex gap-2"><button type="button" aria-label="Scroll recommendations left" onClick={()=>scroll(-1)} className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-200 bg-white">←</button><button type="button" aria-label="Scroll recommendations right" onClick={()=>scroll(1)} className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-200 bg-white">→</button></div>}</div>
-    {loading ? <div className="flex gap-4 overflow-hidden">{[1,2,3].map(i=><div key={i} role="status" aria-label="Loading recommendations" className="h-56 w-64 shrink-0 animate-pulse rounded-xl bg-slate-100" />)}</div>
+    {loading ? <div className="flex gap-4 overflow-hidden">{[1,2,3].map(i=><div key={i} role="status" aria-label="Loading recommendations" className="h-56 w-[min(16rem,calc(100vw-4rem))] shrink-0 animate-pulse rounded-xl bg-slate-100" />)}</div>
     : error ? <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"><p>{error}</p>{onRetry && <button type="button" onClick={onRetry} className="mt-2 font-semibold underline">Retry</button>}</div>
     : events.length===0 ? <div className="empty-state empty-state-sm"><h3 className="empty-state-title">No recommendations yet</h3><p className="empty-state-text">New upcoming events will appear here.</p><Link to="/events" className="btn-primary">Browse Events</Link></div>
     : <ul ref={track} className="flex snap-x gap-4 overflow-x-auto pb-2" aria-label="Recommended event list">{events.map(ev=>(
-        <li key={ev.id} className="w-64 shrink-0 snap-start overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <li key={ev.id} className="w-[min(16rem,calc(100vw-4rem))] shrink-0 snap-start overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           {ev.image ? <img src={ev.image} alt="" className="h-32 w-full object-cover" loading="lazy" /> : <div aria-hidden="true" className="h-32 w-full bg-indigo-50" />}
           <div className="space-y-2 p-4"><h3 className="truncate font-semibold text-slate-900" title={ev.title}>{ev.title}</h3>
-          <p className="text-sm text-slate-500">{ev.startDatetime ? new Date(ev.startDatetime).toLocaleString() : 'Date TBA'}{ev.venue ? ` · ${ev.venue}` : ''}</p>
+          <p className="break-words text-sm text-slate-500">{ev.startDatetime ? new Date(ev.startDatetime).toLocaleString() : 'Date TBA'}{ev.venue ? ` · ${ev.venue}` : ''}</p>
           <Link to={`/events/${ev.id}`} className="btn-secondary event-card-cta">View Event</Link></div></li>))}</ul>}
   </section>);
 };

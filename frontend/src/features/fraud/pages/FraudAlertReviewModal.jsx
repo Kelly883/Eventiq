@@ -219,7 +219,7 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
               </span>
             </div>
 
-            <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <dl className="grid grid-cols-1 gap-4 break-words sm:grid-cols-2">
               <DetailItem label="User">
                 {alert.user ? (
                   <>

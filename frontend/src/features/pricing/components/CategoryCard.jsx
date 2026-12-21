@@ -17,8 +17,8 @@ const CategoryCard = ({ category, tier, windows = [], loading = false, error = n
     <section className="category-card border border-[#E3E4E6] rounded-lg bg-white" aria-label={`Ticket category ${cat.name || cat.id}`}>
       <div className="flex items-center justify-between gap-3 p-4">
         <button type="button" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded}
-          className="text-left">
-          <span className="text-sm font-semibold text-[#333333]">{cat.name || `Tier #${cat.id}`}</span>
+          className="min-w-0 text-left">
+          <span className="text-sm font-semibold text-[#333333] break-words">{cat.name || `Tier #${cat.id}`}</span>
           <span className="block text-xs text-[#999999]">
             Base price {formatPrice(cat.price, cat.currency || 'NGN')} • {own.length} window{own.length === 1 ? '' : 's'} {expanded ? '▾' : '▸'}
           </span>
@@ -26,7 +26,7 @@ const CategoryCard = ({ category, tier, windows = [], loading = false, error = n
         {onAddWindow && (
           <button type="button" onClick={() => onAddWindow(cat)}
             aria-label={`Add window for ${cat.name || 'this category'}`}
-            className="text-xs font-medium border border-[#E3E4E6] bg-white px-2 py-1 rounded hover:bg-[#F7F8FA]">
+            className="shrink-0 text-xs font-medium border border-[#E3E4E6] bg-white px-2 py-1 rounded hover:bg-[#F7F8FA]">
             Add Window
           </button>
         )}

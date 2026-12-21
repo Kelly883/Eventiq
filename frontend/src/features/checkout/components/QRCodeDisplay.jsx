@@ -26,14 +26,14 @@ const QRCodeDisplay = ({ data, qrCodeData, size = 200, label = 'QR Code', lazy =
   }, [lazy]);
 
   if (loading) {
-    return <div role="status" aria-label="Loading QR code" className="animate-pulse rounded-lg bg-slate-100" style={{ width: px, height: px }} />;
+    return <div role="status" aria-label="Loading QR code" className="animate-pulse rounded-lg bg-slate-100" style={{ width: px, maxWidth: '100%', aspectRatio: '1', height: 'auto' }} />;
   }
   if (!value) {
     return (
       <div
         ref={containerRef}
         className="flex items-center justify-center text-sm text-gray-500"
-        style={{ width: px, height: px }}
+        style={{ width: px, maxWidth: '100%', aspectRatio: '1', height: 'auto' }}
         role="img"
         aria-label={label}
       >
@@ -47,7 +47,7 @@ const QRCodeDisplay = ({ data, qrCodeData, size = 200, label = 'QR Code', lazy =
       <div
         ref={containerRef}
         className="relative"
-        style={{ width: px, height: px }}
+        style={{ width: px, maxWidth: '100%', aspectRatio: '1', height: 'auto' }}
         role="img"
         aria-label={label}
       >
@@ -78,11 +78,12 @@ const QRCodeDisplay = ({ data, qrCodeData, size = 200, label = 'QR Code', lazy =
     <div
       ref={containerRef}
       className="relative"
-      style={{ width: px, height: px }}
+      style={{ width: px, maxWidth: '100%', aspectRatio: '1', height: 'auto' }}
     >
       <QRCodeSVG
         value={value}
         size={px}
+        className="h-auto max-w-full"
         level="M"
         includeMargin
         aria-label={label}
