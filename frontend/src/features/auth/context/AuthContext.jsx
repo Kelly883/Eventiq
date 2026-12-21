@@ -2,7 +2,19 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { api, refreshCsrf, showToast } from '../../../lib/api';
 import { getUserRoles, isAdminUser } from '../../../lib/authRoles';
 import { getAuthToken, hasAuthToken, setAuthToken, clearAuthToken, isRememberedSession } from '../services/authTokenStorage';
-import { loadAndApplyUserPreferences, clearUserPreferencesCache } from '../../../lib/userPreferences';
+import { clearUserPreferencesCache } from '../../../lib/userPreferences';
+import {
+  useAccessibilityPreferencesStore,
+  useLocalizationPreferencesStore,
+} from '../../accessibility-localization/store/preferencesStores';
+
+// Step 241: on startup/login load server accessibility + language
+// prefs into their stores (which apply them globally). Failures are
+// non-fatal: cached prefs already applied at boot.
+const loadStartupPreferences = () => Promise.allSettled([
+  useAccessibilityPreferencesStore.getState().loadAccessibilityPreferences(),
+  useLocalizationPreferencesStore.getState().loadLocalizationPreferences(),
+]);
 import { resetAuthScopedStores } from '../services/resetAuthScopedStores';
 
 const AuthContext = createContext(null);
@@ -180,7 +192,7 @@ export const AuthProvider = ({ children }) => {
         return fetchedUser;
       });
       // Boot/session-restore: apply saved accessibility + language prefs.
-      loadAndApplyUserPreferences().catch(() => {});
+      void loadStartupPreferences();
       await resolveOrganizerId();
     } catch (err) {
       const status = err?.response?.status;
@@ -302,9 +314,22 @@ export const AuthProvider = ({ children }) => {
       ? 7 * 24 * 60 * 60 * 1000
       : 30 * 60 * 1000;
 
+    let idleWarningTimer;
     const resetIdleTimer = () => {
       if (!user) return;
       clearTimeout(idleLogoutTimer);
+      clearTimeout(idleWarningTimer);
+      // PRD step 293: warn before the idle logout fires so work is not
+      // lost silently; any activity reschedules both timers.
+      idleWarningTimer = setTimeout(() => {
+        if (!document.hidden) {
+          showToast(
+            'Session expiring soon',
+            'You will be logged out in 2 minutes due to inactivity. Interact with the page to stay signed in.',
+            'warning',
+          );
+        }
+      }, Math.max(IDLE_TIMEOUT_MS - 2 * 60 * 1000, 0));
       idleLogoutTimer = setTimeout(() => {
         if (!document.hidden) {
           showToast('Session expired', 'You were logged out due to inactivity.', 'warning');
@@ -362,6 +387,7 @@ export const AuthProvider = ({ children }) => {
     return () => {
       clearTimeout(idleTimer);
       clearTimeout(idleLogoutTimer);
+      clearTimeout(idleWarningTimer);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('focus', handleFocus);
       window.removeEventListener('mousemove', scheduleRefresh);
@@ -528,7 +554,7 @@ export const AuthProvider = ({ children }) => {
       await resolveOrganizerId();
       broadcastAuthEvent('session-established');
       // Login: apply saved accessibility + language prefs immediately.
-      loadAndApplyUserPreferences().catch(() => {});
+      void loadStartupPreferences();
       return { user, remember_me: response.data?.remember_me ?? false, token };
     }
 
@@ -639,3 +665,6 @@ export const useAuthContext = () => {
   }
   return ctx;
 };
+
+/** PRD step 218 name for the auth hook (alias of useAuthContext). */
+export const useAuth = useAuthContext;

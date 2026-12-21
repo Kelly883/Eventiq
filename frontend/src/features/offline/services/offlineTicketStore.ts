@@ -90,15 +90,82 @@ async function toStoredRow(
   return row;
 }
 
-/** Decrypt rows, dropping undecryptable ones; returns legacy rows too. */
-async function fromStoredRows<T>(rows: StoredRow[]): Promise<{ records: T[]; legacy: T[] }> {
+/**
+ * PRD 322 corrupted-cache detection. A row is corrupted when it cannot
+ * be decrypted/parsed or fails its schema check. Corrupted rows are
+ * deleted (safe rebuild: the next sync re-fetches them) and counted in
+ * a report the UI surfaces as "cached data was corrupted — please sync
+ * again" instead of silently showing a partial cache. The queued
+ * check-in outbox lives in a different database and is never touched
+ * here, so unsynced scans survive a cache rebuild.
+ */
+export interface CacheCorruptionReport {
+  corruptedRows: number;
+  stores: string[];
+  detectedAt: string;
+}
+
+let corruptionReport: CacheCorruptionReport | null = null;
+
+function noteCorruption(store: string, count: number): void {
+  if (count <= 0) return;
+  const stores = new Set(corruptionReport?.stores ?? []);
+  stores.add(store);
+  corruptionReport = {
+    corruptedRows: (corruptionReport?.corruptedRows ?? 0) + count,
+    stores: [...stores],
+    detectedAt: new Date().toISOString(),
+  };
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+const hasId = (v: unknown): boolean =>
+  isRecord(v) && (typeof v.id === 'string' || typeof v.id === 'number') && String(v.id) !== '';
+
+/** Schema checks per store: enough shape that the UI cannot crash on it. */
+export const cacheRecordValidators = {
+  tickets: (v: unknown): boolean =>
+    hasId(v) && isRecord(v)
+    && (typeof v.ticket_code === 'string' || typeof v.qrCodeData === 'string' || v.ticket_code === null)
+    && (typeof v.eventId === 'string' || typeof v.event_id === 'string' || typeof v.event_id === 'number'),
+  events: (v: unknown): boolean => hasId(v),
+  tiers: (v: unknown): boolean => hasId(v),
+};
+
+/**
+ * Decrypt + schema-validate rows. Corrupted rows are reported and
+ * returned by key so the caller deletes exactly those rows; valid and
+ * legacy-plaintext rows pass through.
+ */
+async function fromStoredRows<T>(
+  rows: StoredRow[],
+  store: string,
+  validate: (v: unknown) => boolean,
+): Promise<{ records: T[]; legacy: T[] }> {
   const records: T[] = [];
   const legacy: T[] = [];
+  const corruptedKeys: string[] = [];
   for (const row of rows) {
     const decrypted = await decryptJson<T>(row);
-    if (decrypted === null || typeof decrypted !== 'object') continue;
+    if (decrypted === null || typeof decrypted !== 'object' || !validate(decrypted)) {
+      const key = row.id ?? row.key;
+      if (key !== undefined) corruptedKeys.push(String(key));
+      continue;
+    }
     records.push(decrypted);
     if (!isEncryptedRecord(row)) legacy.push(decrypted);
+  }
+  if (corruptedKeys.length > 0) {
+    noteCorruption(store, corruptedKeys.length);
+    try {
+      const db = await getDB();
+      const tx = db.transaction(store, 'readwrite');
+      await Promise.all(corruptedKeys.map((key) => tx.store.delete(key)));
+      await tx.done;
+    } catch {
+      // Deletion is best-effort; the report still tells the user to sync.
+    }
   }
   return { records, legacy };
 }
@@ -162,7 +229,7 @@ export const offlineTicketStore = {
 
   async getTickets(): Promise<OfflineTicketRecord[]> {
     const db = await getDB();
-    const { records, legacy } = await fromStoredRows<OfflineTicketRecord>(await db.getAll(TICKETS_STORE));
+    const { records, legacy } = await fromStoredRows<OfflineTicketRecord>(await db.getAll(TICKETS_STORE), TICKETS_STORE, cacheRecordValidators.tickets);
     if (legacy.length > 0) {
       // Migrate legacy plaintext rows to encrypted form (best effort).
       this.cacheTickets(legacy as OfflineTicket[]).catch(() => {});
@@ -172,14 +239,14 @@ export const offlineTicketStore = {
 
   async getEvents(): Promise<OfflineEvent[]> {
     const db = await getDB();
-    const { records, legacy } = await fromStoredRows<OfflineEvent>(await db.getAll(EVENTS_STORE));
+    const { records, legacy } = await fromStoredRows<OfflineEvent>(await db.getAll(EVENTS_STORE), EVENTS_STORE, cacheRecordValidators.events);
     if (legacy.length > 0) this.cacheEvents(legacy).catch(() => {});
     return records;
   },
 
   async getTiers(): Promise<OfflineTier[]> {
     const db = await getDB();
-    const { records, legacy } = await fromStoredRows<OfflineTier>(await db.getAll(TIERS_STORE));
+    const { records, legacy } = await fromStoredRows<OfflineTier>(await db.getAll(TIERS_STORE), TIERS_STORE, cacheRecordValidators.tiers);
     if (legacy.length > 0) this.cacheTiers(legacy).catch(() => {});
     return records;
   },
@@ -196,7 +263,7 @@ export const offlineTicketStore = {
   async getTicketsByEventId(eventId: string | number): Promise<OfflineTicketRecord[]> {
     const db = await getDB();
     const rows = await db.getAllFromIndex(TICKETS_STORE, EVENT_ID_INDEX, String(eventId));
-    const { records } = await fromStoredRows<OfflineTicketRecord>(rows);
+    const { records } = await fromStoredRows<OfflineTicketRecord>(rows, TICKETS_STORE, cacheRecordValidators.tickets);
     // Legacy rows may carry numeric event_id and miss the string index.
     if (records.length === 0) {
       const all = await this.getTickets();
@@ -252,12 +319,41 @@ export const offlineTicketStore = {
     if (!record) return null;
     if (isEncryptedRecord(record)) {
       const decrypted = await decryptJson<{ value: TValue }>(record);
-      return decrypted?.value ?? null;
+      if (!decrypted || typeof decrypted !== 'object' || !('value' in decrypted)) {
+        // Corrupted metadata: drop just this key so the next sync
+        // rebuilds it; queued check-ins (separate DB) are untouched.
+        noteCorruption(METADATA_STORE, 1);
+        await db.delete(METADATA_STORE, key).catch(() => {});
+        return null;
+      }
+      // Schema-check the well-known keys: a wrong-typed value would
+      // poison staleness/version logic downstream.
+      const value = decrypted.value as unknown;
+      const knownBad =
+        (key === 'lastSyncedAt' && value !== null
+          && (typeof value !== 'string' || Number.isNaN(Date.parse(value))))
+        || ((key === 'syncVersion' || key === 'maxCacheAgeHours') && value !== null
+          && (typeof value !== 'number' || !Number.isFinite(value)));
+      if (knownBad) {
+        noteCorruption(METADATA_STORE, 1);
+        await db.delete(METADATA_STORE, key).catch(() => {});
+        return null;
+      }
+      return decrypted.value ?? null;
     }
     // Legacy plaintext metadata: migrate on read.
     const value = (record.value as TValue | undefined) ?? null;
     if (value !== null) this.setMetadata(key, value).catch(() => {});
     return value;
+  },
+
+  /** PRD 322: corruption found since last clear (null when cache is clean). */
+  getCorruptionReport(): CacheCorruptionReport | null {
+    return corruptionReport;
+  },
+
+  clearCorruptionReport(): void {
+    corruptionReport = null;
   },
 
   async deleteMetadata(key: string): Promise<void> {

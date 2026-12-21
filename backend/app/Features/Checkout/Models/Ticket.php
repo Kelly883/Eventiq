@@ -102,6 +102,9 @@ class Ticket extends Model
         'sync_status',
     ];
 
+    /** Secret material never serializes (PRD step 288). */
+    protected $hidden = ['qr_code_secret', 'qr_nonce'];
+
     protected $casts = [
         'checked_in' => 'boolean',
         'checked_in_at' => 'datetime',

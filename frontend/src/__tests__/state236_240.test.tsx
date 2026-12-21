@@ -14,6 +14,7 @@ const m = vi.hoisted(() => ({
   store: {
     getTickets: vi.fn(), getEvents: vi.fn(), getTiers: vi.fn(),
     getMetadata: vi.fn(), isCacheStale: vi.fn(), applySyncPayload: vi.fn(), clearAllStores: vi.fn(),
+    getCorruptionReport: vi.fn(() => null),
   },
   getDeviceSecret: vi.fn(),
 }));
@@ -94,7 +95,7 @@ describe('236 refund lifecycle state', () => {
     )).toEqual({
       reason: 'Refund reason is required',
       refundMethod: 'Select a refund method allowed for this event',
-      explanation: 'Explanation must be 5000 characters or fewer',
+      explanation: 'Explanation must be 500 characters or fewer', // step 236 cap
       termsAccepted: 'Please confirm you understand the refund terms',
     });
     expect(validateRefundRequestForm(
@@ -180,14 +181,15 @@ describe('237 payout/settlement state', () => {
     const { result, rerender } = renderHook(({ f }) => useSettlementData(f), { initialProps: { f: { page: 1 } } });
     await waitFor(() => expect(result.current.settlements).toEqual([{ id: 1 }]));
     expect(result.current.loading).toBe(false);
-    expect(result.current.summaryError).toBe('no summary');
+    expect(result.current.summaryError).toBe('Failed to load settlement summary.');
     let resolveNext: any;
     m.getAdminSettlements.mockImplementationOnce(() => new Promise((res) => { resolveNext = res; }));
     rerender({ f: { page: 2 } });
     await waitFor(() => expect(result.current.isRefetching).toBe(true));
     expect(result.current.settlements).toEqual([{ id: 1 }]); // previous rows stay
     await act(async () => { resolveNext({ data: [{ id: 2 }], meta: { total: 2 } }); });
-    expect(result.current.settlements).toEqual([{ id: 2 }]);
+    // Step 237: page 2 appends to page 1 instead of replacing it.
+    expect(result.current.settlements).toEqual([{ id: 1 }, { id: 2 }]);
   });
 });
 

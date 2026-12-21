@@ -78,8 +78,16 @@ class OrganizerPayoutController extends Controller
         $columns = [
             'createdAt' => 'created_at',
             'payoutAmount' => 'payout_amount',
+            'grossRevenue' => 'gross_revenue',
+            'status' => 'status',
         ];
-        $query->orderBy($columns[$sortBy], $sortDir);
+        if ($request->filled('min_revenue')) {
+            $query->where('gross_revenue', '>=', $request->input('min_revenue'));
+        }
+        if ($request->filled('max_revenue')) {
+            $query->where('gross_revenue', '<=', $request->input('max_revenue'));
+        }
+        $query->orderBy($columns[$sortBy], $sortDir)->orderBy('id', $sortDir);
 
         // --- Pagination (default 50, hard cap 100, validated by the request) ---
         $perPage = $request->filled('limit')
@@ -120,7 +128,8 @@ class OrganizerPayoutController extends Controller
         if (! $user->isAdmin()) {
             $organizerId = $user->organizer?->id;
             if (!$organizerId || (string) $payout->organizer_id !== (string) $organizerId) {
-                return response()->json(['message' => 'Forbidden — you do not own this payout'], 403);
+                // PRD 265: 404, not 403 — do not confirm another organizer's payout exists.
+                abort(404);
             }
         }
 
@@ -164,7 +173,8 @@ class OrganizerPayoutController extends Controller
         if (! $user->isAdmin()) {
             $organizerId = $user->organizer?->id;
             if (!$organizerId || (string) $payout->organizer_id !== (string) $organizerId) {
-                return response()->json(['message' => 'Forbidden — you do not own this payout'], 403);
+                // PRD 265: 404, not 403 — do not confirm another organizer's payout exists.
+                abort(404);
             }
         }
 
@@ -175,5 +185,48 @@ class OrganizerPayoutController extends Controller
         }
 
         return new PayoutCalculationResource($payout->calculation);
+    }
+
+    /**
+     * POST /api/organizer/payouts/{payout}/retry (PRD 210)
+     *
+     * Organizer-initiated retry of their own failed payout. Same
+     * safety as the admin retry: Payout::canRetry() (failed status,
+     * retry budget, backoff) gates dispatch, and the transfer job
+     * claims the payout conditionally, so a double-click or a race
+     * with an admin retry cannot double-pay.
+     */
+    public function retry(Request $request, Payout $payout)
+    {
+        $user = $request->user();
+        if (! $user) {
+            return response()->json(['message' => 'Unauthorized'], 401);
+        }
+        if (! $user->isAdmin()) {
+            $organizerId = $user->organizer?->id;
+            if (! $organizerId || (string) $payout->organizer_id !== (string) $organizerId) {
+                // PRD 265: 404, not 403 — do not confirm another organizer's payout exists.
+                abort(404);
+            }
+        }
+        if (! $payout->canRetry()) {
+            throw ValidationException::withMessages([
+                'payout' => ['Payout is not retryable (status, retry limit, or backoff).'],
+            ]);
+        }
+
+        app(\App\Features\Compliance\Services\AuditLogService::class)->log(
+            'payout.retry_requested',
+            'payout',
+            $payout->id,
+            ['retry_count' => $payout->retry_count, 'requested_by_organizer' => ! $user->isAdmin()],
+            $user->id,
+        );
+        \App\Features\Payment\Jobs\ProcessOrganizerPayoutJob::dispatch($payout->id, $user->id);
+
+        return response()->json([
+            'message' => 'Retry dispatched.',
+            'data' => new PayoutResource($payout->fresh()),
+        ]);
     }
 }

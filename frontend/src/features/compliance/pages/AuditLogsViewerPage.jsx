@@ -6,6 +6,7 @@ import { PaginationControls } from '../../admin/components/common/PaginationCont
 import { showToast } from '../../../lib/api';
 import { Link } from 'react-router-dom';
 import '../../../styles/shared-pages.css';
+import { complianceErrorMessage } from '../utils/complianceErrors';
 
 const AuditLogsViewerPage = () => {
   const { values: filters, setValues, setPage, setPerPage } = useUrlListState({
@@ -57,7 +58,7 @@ const AuditLogsViewerPage = () => {
         result.truncated ? 'warning' : 'success',
       );
     } catch (e) {
-      showToast('Export failed', e?.response?.data?.message || e?.message || 'Could not export audit logs.', 'error');
+      showToast('Export failed', complianceErrorMessage(e, 'Could not export audit logs.'), 'error');
     }
   };
 
@@ -91,7 +92,7 @@ const AuditLogsViewerPage = () => {
               selectedCount={selectedIds?.length ?? 0}
               onTag={async (tag, notes) => {
                 try { await bulkTag(tag, notes); showToast('Logs tagged', `Tagged as ${tag}.`, 'success'); }
-                catch (e) { showToast('Tagging failed', e?.response?.data?.message || e?.message || 'Could not tag logs.', 'error'); throw e; }
+                catch (e) { showToast('Tagging failed', complianceErrorMessage(e, 'Could not tag logs.'), 'error'); throw e; }
               }}
               onClearSelection={clearSelection}
               onAction={(action) => bulkAction(action)}
@@ -120,6 +121,13 @@ const AuditLogsViewerPage = () => {
               onPerPageChange={setPerPage}
               label="Audit logs pagination"
             />
+            {pagination.currentPage < pagination.lastPage && (
+              <button type="button" disabled={isRefetching}
+                onClick={() => setPage(pagination.currentPage + 1)}
+                className="mb-4 rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                Load more ({logs.length} of {pagination.total})
+              </button>
+            )}
           </div>
         </div>
       </div>

@@ -46,3 +46,26 @@ export interface ResetPasswordRequest {
   token: string;
   newPassword: string;
 }
+
+/** PRD step 82: session shape (token material never leaves the server). */
+export interface Session {
+  id: string;
+  userId: string;
+  deviceName?: string | null;
+  ipAddress?: string | null;
+  userAgent?: string | null;
+  lastActivityAt?: string | null;
+  expiresAt?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/** PRD step 82: reset-token metadata only — the token itself is never typed/returned. */
+export interface PasswordResetToken {
+  id: string;
+  userId: string;
+  expiresAt: string;
+  usedAt?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}

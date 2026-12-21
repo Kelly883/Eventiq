@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useAuthContext } from '../context/AuthContext';
 import BrandLogo from '../../common/components/BrandLogo';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter';
-import { showToast } from '../../../lib/api';
+import { api, showToast } from '../../../lib/api';
 import { friendlyErrorMessage } from '../../../lib/friendlyError';
 import './AuthPage.css';
 
@@ -24,6 +24,29 @@ const ResetPasswordPage = () => {
   const [showPasswordConfirm, setShowPasswordConfirm] = useState(false);
   const [linkInvalid, setLinkInvalid] = useState(false);
   const [networkError, setNetworkError] = useState(false);
+  const [validating, setValidating] = useState(Boolean(token));
+
+  // PRD step 190: validate the link on mount so an expired token is
+  // reported before the user types a new password.
+  useEffect(() => {
+    if (!token) return undefined;
+    let cancelled = false;
+    api
+      .post('/auth/reset-password/validate', { token })
+      .then((res) => {
+        if (!cancelled && res?.data?.valid === false) {
+          setLinkInvalid(true);
+          setError('This link has expired or is invalid');
+        }
+      })
+      .catch(() => {
+        // Validation is best-effort; submit still enforces the token.
+      })
+      .finally(() => {
+        if (!cancelled) setValidating(false);
+      });
+    return () => { cancelled = true; };
+  }, [token]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -39,8 +62,7 @@ const ResetPasswordPage = () => {
     setNetworkError(false);
 
     try {
-      // No token pre-validation endpoint exists (token-only POST is a
-      // 422); an expired/invalid token surfaces as 400 on submit.
+      // Token was pre-validated on mount; submit enforces it again.
       await resetPassword(token, email, password);
       setPassword(''); setPasswordConfirm(''); // PRD 278
       setSuccess(true);
@@ -121,6 +143,12 @@ const ResetPasswordPage = () => {
             <h1>Reset Password</h1>
             <p>Enter your new password below.</p>
           </div>
+
+          {validating && (
+            <div className="auth-page__alert" role="status">
+              Validating reset link...
+            </div>
+          )}
 
           {error && (
             <div className="auth-page__alert auth-page__alert--error" role="alert">

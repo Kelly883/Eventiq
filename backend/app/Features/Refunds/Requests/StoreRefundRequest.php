@@ -20,7 +20,10 @@ class StoreRefundRequest extends FormRequest
             'ticket_id' => ['required', 'string', 'uuid', 'exists:tickets,id'],
             'reason' => ['required', Rule::enum(RefundReasonEnum::class)],
             'refund_method' => ['required', Rule::enum(RefundMethodEnum::class)],
-            'explanation' => ['nullable', 'string', 'max:5000'],
+            // PRD 209: explanation is capped at 500 chars (frontend
+            // mirrors this). Existing rows with longer explanations are
+            // untouched — this only validates new submissions.
+            'explanation' => ['nullable', 'string', 'max:500'],
             'guest_email' => ['nullable', 'email', 'max:255'],
             // No unique: rule — replaying a key must return the original
             // request (service-level idempotency), not a 422.

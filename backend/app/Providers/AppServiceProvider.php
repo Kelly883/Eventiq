@@ -98,16 +98,35 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('payment-method-set-default', fn($req) => Limit::perMinute(20)->by($req->user()?->id ?: $req->ip()));
         RateLimiter::for('organizer-payment-settings', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
 
+        // PRD 293 (batch F re-measure): the console bucket is now
+        // method-aware. Writes hit the checklist 5/min via
+        // admin-write below. Reads: dashboard fan-out is 3 parallel
+        // GETs (metrics+alerts+activity) polled every 60s = 3/min
+        // steady state, but the bucket is shared across every console
+        // read (users/events/payments/settings/approvals lists +
+        // search/filter/pagination refetches), so the checklist
+        // 20/min shared-read bucket 429s normal navigation between
+        // sections while the dashboard tab polls. Closest safe:
+        // 60/min reads (ACCEPTED-DEVIATION from 20, with the fan-out
+        // numbers above; per-section buckets — dashboard/activity/
+        // alerts/delivery/refunds/settlements/compliance — already
+        // sit at 20/min or below). Non-GET requests through this
+        // group bucket also cap at 5/min so no write path escapes
+        // the write limit by missing its admin-write middleware.
         RateLimiter::for('admin', function ($request) {
-            return Limit::perMinute(120)->by($request->user()?->id ?: $request->ip());
+            $read = $request->isMethod('GET') || $request->isMethod('HEAD');
+
+            // Distinct keys: reads must not consume the write budget.
+            return Limit::perMinute($read ? 60 : 5)
+                ->by(($request->user()?->id ?: $request->ip()).($read ? ':admin-read' : ':admin-write'));
         });
 
-        // PRD 293: admin-console writes get a tighter bucket than the
-        // 120/min read-heavy console bucket (dashboard fan-out makes
-        // the PRD's 20/5 read/write split unusable as-is; destructive
-        // actions additionally sit behind maker-checker approvals).
+        // PRD 293: admin-console writes 5/min per admin (checklist
+        // value). Bulk actions are single bulk-endpoint calls, and
+        // destructive actions additionally sit behind maker-checker
+        // approvals, so 5/min does not block legitimate moderation.
         RateLimiter::for('admin-write', function ($request) {
-            return Limit::perMinute(30)->by($request->user()?->id ?: $request->ip());
+            return Limit::perMinute(5)->by($request->user()?->id ?: $request->ip());
         });
 
         // Generic auth throttle for register/reset (less strict than login/forgot).
@@ -200,6 +219,13 @@ class AppServiceProvider extends ServiceProvider
         });
         RateLimiter::for('organizer-avatar', function ($request) {
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
+        });
+        // Step 192: follow toggles and contact-form mail (anti-spam).
+        RateLimiter::for('organizer-follow', function ($request) {
+            return Limit::perMinute(30)->by($request->user()?->id ?: $request->ip());
+        });
+        RateLimiter::for('organizer-contact', function ($request) {
+            return Limit::perHour(5)->by($request->user()?->id ?: $request->ip());
         });
 
         // Organizer event management — PRD 272: list 30/min, show
@@ -337,6 +363,12 @@ class AppServiceProvider extends ServiceProvider
         });
         RateLimiter::for('delivery-resend', function ($request) {
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
+        });
+        // PRD 259: delivery contact verification code request/confirm
+        // 5/min per user (on top of the 60s resend cooldown, 15-min
+        // expiry and 5-attempt cap enforced in the controller).
+        RateLimiter::for('delivery-verification', function ($request) {
+            return Limit::perMinute(5)->by($request->user()?->id ?: $request->ip());
         });
         // PRD 286: admin delivery list 20/min per admin (not generic admin 120).
         RateLimiter::for('admin-delivery', function ($request) {

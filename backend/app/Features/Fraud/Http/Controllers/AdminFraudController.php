@@ -48,7 +48,9 @@ class AdminFraudController extends Controller
             'gateway' => ['nullable', 'string', 'max:64'],
             // PRD 202 reason filter: fraud_type vocabulary (FraudEvent::getReadableEventType).
             'reason' => ['nullable', 'string', 'in:duplicate_ticket_attempt,velocity_check_failed,payment_pattern_suspicious,device_fingerprint_mismatch,geolocation_anomaly,card_testing,high_risk_payment_method,duplicate_checkin,invalid_qr,manual_override'],
-            'sort_by' => ['nullable', 'string', 'in:created_at,amount,risk_score'],
+            // PRD 202: every table column is sortable (order ID, buyer
+            // email and status included), not just amount/risk/date.
+            'sort_by' => ['nullable', 'string', 'in:created_at,amount,risk_score,status,order_id,user_email'],
             'sort_order' => ['nullable', 'string', 'in:asc,desc'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],

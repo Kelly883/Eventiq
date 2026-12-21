@@ -3,10 +3,11 @@ import { adminApi, type AdminListFilters } from '../services/apiClient';
 import type { AdminEvent } from '../types/admin.types';
 import { normalizePagination, type AdminPagination } from '../utils/pagination';
 import { showToast } from '../../../lib/api';
+import { adminErrorMessage, adminErrorStatus, reportAdminError } from '../utils/adminErrors';
 
 const errorMessage = (e: unknown, fallback: string): string => {
   const err = e as { response?: { data?: { message?: string } }; message?: string };
-  return err?.response?.data?.message ?? err?.message ?? fallback;
+  return adminErrorMessage(err, fallback);
 };
 
 /** Filters (incl. page/perPage) owned by the page via URL state; previous rows kept while refetching. */
@@ -14,6 +15,7 @@ export const useEventModeration = (filters: AdminListFilters = {}) => {
   const [loading, setLoading] = useState(true);
   const [isRefetching, setIsRefetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorStatus, setErrorStatus] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [events, setEvents] = useState<AdminEvent[]>([]);
@@ -39,9 +41,12 @@ export const useEventModeration = (filters: AdminListFilters = {}) => {
       setEvents(response.data ?? []);
       setPagination(normalizePagination(response, { page: parsed.page, perPage: parsed.perPage }));
       setError(null);
+      setErrorStatus(null);
       hasDataRef.current = true;
     } catch (e) {
       if (seq !== requestSeq.current) return;
+      reportAdminError(e, 'events');
+      setErrorStatus(adminErrorStatus(e));
       setError(errorMessage(e, 'Failed to load events'));
     } finally {
       if (seq === requestSeq.current) {
@@ -93,7 +98,8 @@ export const useEventModeration = (filters: AdminListFilters = {}) => {
         showToast(successTitle, updated.title ?? '', 'success');
         return updated;
       } catch (e) {
-        const message = errorMessage(e, 'Action failed');
+        reportAdminError(e, 'events-action');
+      const message = errorMessage(e, 'Action failed');
         setActionError(message);
         showToast('Action failed', `${message} Use Retry in the dialog to try again.`, 'error');
         throw e;
@@ -123,6 +129,7 @@ export const useEventModeration = (filters: AdminListFilters = {}) => {
     loading,
     isRefetching,
     error,
+    errorStatus,
     actionError,
     actionNotice,
     events,

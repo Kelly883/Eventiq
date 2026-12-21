@@ -139,14 +139,17 @@ describe('analytics params', () => {
     expect(invalid).toHaveLength(4);
   });
 
-  it('falls back when startDate is after endDate', () => {
-    const { params, invalid } = parseAnalyticsParams(
+  it('309: end-before-start keeps entered dates and reports a range error', () => {
+    const { params, invalid, rangeError } = parseAnalyticsParams(
       '?startDate=2026-12-01&endDate=2026-11-01',
       new Date(2026, 11, 18),
     );
-    expect(params.startDate).toBe('2026-11-19');
-    expect(params.endDate).toBe('2026-12-18');
-    expect(invalid).toEqual(['startDate is after endDate']);
+    // Not silently reset: the user sees/fixes their own input and the
+    // query hooks stay disabled (no API call) while rangeError is set.
+    expect(params.startDate).toBe('2026-12-01');
+    expect(params.endDate).toBe('2026-11-01');
+    expect(rangeError).toBe('End date must be on or after start date.');
+    expect(invalid).toEqual(['End date must be on or after start date.']);
   });
 
   it('serializes range plus extras and parses event_ids', () => {
@@ -203,6 +206,7 @@ describe('analyticsService URLs', () => {
     expect(apiGet).toHaveBeenLastCalledWith('/organizer/events/7/analytics/export', {
       params: { ...RANGE, format: 'csv' },
       responseType: 'blob',
+      onDownloadProgress: expect.any(Function),
     });
     expect(exported.filename).toBe('lagos-live.csv');
     expect(exported.blob).toBe(blob);
@@ -336,7 +340,7 @@ describe('analytics pages', () => {
       </Routes>,
       '/organizer/events/7/analytics',
     );
-    expect(await screen.findByText('Access denied')).toBeInTheDocument();
+    expect(await screen.findByText(/access denied/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Lagos Live — Analytics')).toBeInTheDocument();
   });

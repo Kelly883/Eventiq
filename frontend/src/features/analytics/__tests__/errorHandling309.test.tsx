@@ -57,10 +57,15 @@ describe('PRD 309 analytics error handling', () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
   it('initial network failure: full-screen Failed to load analytics with Retry, no partial data', async () => {
+    // PRD 225: network failures retry 3x with backoff before the
+    // error state surfaces; exhaust retries, then Retry succeeds.
     mocks.get.mockRejectedValueOnce(new Error('Network Error'))
+      .mockRejectedValueOnce(new Error('Network Error'))
+      .mockRejectedValueOnce(new Error('Network Error'))
+      .mockRejectedValueOnce(new Error('Network Error'))
       .mockResolvedValue({ data: SUMMARY, headers: {} });
     renderPage(<SalesAnalyticsDashboardPage />, '/organizer/events/7/analytics');
-    expect((await screen.findAllByText(/failed to load analytics/i)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/failed to load analytics/i, {}, { timeout: 12000 })).length).toBeGreaterThan(0);
     expect(screen.queryByText(/general admission/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /retry/i }));
     expect(await screen.findByText(/lagos live — analytics/i)).toBeInTheDocument();
@@ -69,7 +74,7 @@ describe('PRD 309 analytics error handling', () => {
   it('500 shows Something went wrong without raw server text', async () => {
     mocks.get.mockRejectedValue(err(500, { message: 'SQLSTATE boom' }));
     renderPage(<SalesAnalyticsDashboardPage />, '/organizer/events/7/analytics');
-    expect((await screen.findAllByText(/something went wrong/i)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/something went wrong/i, {}, { timeout: 12000 })).length).toBeGreaterThan(0);
     expect(screen.queryByText(/SQLSTATE/)).not.toBeInTheDocument();
   });
 
@@ -108,7 +113,7 @@ describe('PRD 309 analytics error handling', () => {
     renderPage(<SalesAnalyticsDashboardPage />, '/organizer/events/7/analytics');
     expect(await screen.findByText(/general admission/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^refresh$/i }));
-    await waitFor(() => expect(toastText()).toMatch(/data refresh failed/i));
+    await waitFor(() => expect(toastText()).toMatch(/data refresh failed/i), { timeout: 12000 });
     expect(screen.getByText(/general admission/i)).toBeInTheDocument();
   });
 
@@ -118,7 +123,7 @@ describe('PRD 309 analytics error handling', () => {
     renderPage(<SalesAnalyticsDashboardPage />, '/organizer/events/7/analytics');
     expect(await screen.findByText(/general admission/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^refresh$/i }));
-    await waitFor(() => expect(toastText()).toMatch(/too many requests, please wait a moment/i));
+    await waitFor(() => expect(toastText()).toMatch(/too many requests, please wait a moment/i), { timeout: 12000 });
     expect(screen.getByRole('button', { name: /^refresh$/i })).toBeDisabled();
     expect(screen.getByText(/general admission/i)).toBeInTheDocument();
   });
@@ -171,7 +176,7 @@ describe('PRD 309 analytics error handling', () => {
   it('comparison: event list failure, single event, and no events messages', async () => {
     mocks.get.mockRejectedValue(new Error('Network Error'));
     const { unmount } = renderPage(<AnalyticsComparisonPage />, '/organizer/analytics/compare');
-    expect(await screen.findByText(/failed to load events/i)).toBeInTheDocument();
+    expect(await screen.findByText(/failed to load events/i, {}, { timeout: 12000 })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
     unmount();
 
@@ -195,7 +200,7 @@ describe('PRD 309 analytics error handling', () => {
           headers: {},
         })));
     renderPage(<AnalyticsComparisonPage />, '/organizer/analytics/compare?event_ids=7,9');
-    expect(await screen.findByText(/failed to load comparison/i)).toBeInTheDocument();
+    expect(await screen.findByText(/failed to load comparison/i, {}, { timeout: 12000 })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
   });
 

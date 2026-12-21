@@ -14,6 +14,7 @@ import { useAuthContext } from './features/auth/context/AuthContext';
 import { safeRedirectPath, normalizeFromPath } from './features/auth/utils';
 import { getUserRoles } from './lib/authRoles';
 import { api, showToast } from './lib/api';
+import { useTranslation } from 'react-i18next';
 import './App.css';
 import './features/homepage/homepage.css';
 import Homepage from './features/homepage/Homepage';
@@ -92,6 +93,7 @@ const OfflineTicketsPage = lazy(() => import('./features/offline/pages/OfflineTi
 const SettingsNotFoundPage = lazy(() => import('./features/settings/pages/SettingsNotFoundPage'));
 const AccountSettingsPage = lazy(() => import('./features/settings/pages/AccountSettingsPage'));
 const NotificationPreferencesPage = lazy(() => import('./features/settings/pages/NotificationPreferencesPage'));
+const DeliverySettingsPage = lazy(() => import('./features/ticket-delivery/pages/DeliverySettingsPage'));
 const EmailVerifyPage = lazy(() => import('./features/settings/pages/EmailVerifyPage'));
 const MyTicketsLayout = lazy(() => import('./features/tickets/components/MyTicketsLayout'));
 const AdminLayout = lazy(() => import('./features/admin/components/AdminLayout'));
@@ -212,88 +214,89 @@ const hasAnyRole = (roles, ...names) => names.some((n) => roles.includes(n));
 const NAV_ITEMS = [
   {
     to: '/events',
-    label: 'Browse Events',
+    label: 'Browse Events', labelKey: 'nav.browseEvents',
     visible: () => true,
   },
   {
     to: '/events/calendar',
-    label: 'Calendar',
+    label: 'Calendar', labelKey: 'nav.calendar',
     visible: () => true,
   },
   {
     to: '/cart',
-    label: 'Cart',
+    label: 'Cart', labelKey: 'nav.cart',
     visible: () => true,
   },
   {
     to: '/dashboard',
-    label: 'Dashboard',
+    label: 'Dashboard', labelKey: 'nav.dashboard',
     visible: (isLoggedIn) => isLoggedIn,
   },
   {
     to: '/my-tickets',
-    label: 'My Tickets',
+    label: 'My Tickets', labelKey: 'nav.myTickets',
     visible: (isLoggedIn) => isLoggedIn,
   },
   {
     to: '/favorites',
-    label: 'Favorites',
+    label: 'Favorites', labelKey: 'nav.favorites',
     visible: (isLoggedIn) => isLoggedIn,
   },
   {
     to: '/notifications',
-    label: 'Notifications',
+    label: 'Notifications', labelKey: 'nav.notifications',
     visible: (isLoggedIn) => isLoggedIn,
   },
   {
     to: '/settings',
-    label: 'Settings',
+    label: 'Settings', labelKey: 'nav.settings',
     visible: (isLoggedIn) => isLoggedIn,
   },
   {
     to: '/dashboard/organizer',
-    label: 'Organizer Dashboard',
+    label: 'Organizer Dashboard', labelKey: 'nav.organizerDashboard',
     visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer'),
   },
   {
     // PRD 246: direct route to the organizer's event list.
     to: '/organizer/events',
-    label: 'My Events',
+    label: 'My Events', labelKey: 'nav.myEvents',
     visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer'),
   },
   {
     to: '/venue/dashboard',
-    label: 'Venue Dashboard',
+    label: 'Venue Dashboard', labelKey: 'nav.venueDashboard',
     visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'venue_staff', 'organizer', 'admin'),
   },
   {
     to: '/check-in',
-    label: 'Check-In',
+    label: 'Check-In', labelKey: 'nav.checkIn',
     visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'venue_staff', 'organizer', 'admin'),
   },
   {
     to: '/admin/dashboard',
-    label: 'Admin',
+    label: 'Admin', labelKey: 'nav.admin',
     visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'admin'),
   },
   {
     to: '/organizer/payouts',
-    label: 'Payouts',
+    label: 'Payouts', labelKey: 'nav.payouts',
     visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer'),
   },
   {
     to: '/developer',
-    label: 'Developer',
+    label: 'Developer', labelKey: 'nav.developer',
     visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer'),
   },
   {
     to: '/organizer/settings',
-    label: 'Organizer Settings',
+    label: 'Organizer Settings', labelKey: 'nav.organizerSettings',
     visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer'),
   },
 ];
 
 function App() {
+  const { t } = useTranslation();
   useFCMTokenSync();
   useForegroundPushNotifications();
   const location = useLocation();
@@ -458,8 +461,8 @@ function App() {
       {isOffline && user && location.pathname !== '/offline-tickets' && (
         <div className="app-recovery-banner" role="status">
           <div className="app-recovery-banner-inner">
-            <p><strong>You are offline.</strong> Cached tickets remain available.</p>
-            <NavLink to="/offline-tickets" className="app-recovery-banner-btn">Offline tickets</NavLink>
+            <p><strong>{t('nav.offlineMessage', { defaultValue: 'You are offline.' })}</strong> {t('nav.offlineTicketsAvailable', { defaultValue: 'Cached tickets remain available.' })}</p>
+            <NavLink to="/offline-tickets" className="app-recovery-banner-btn">{t('nav.offlineTickets', { defaultValue: 'Offline tickets' })}</NavLink>
           </div>
         </div>
       )}
@@ -469,13 +472,13 @@ function App() {
         <header className="app-header">
           <div className="app-header-inner">
             {/* Logo */}
-            <NavLink to="/" className="app-brand" aria-label="eventIQ home">
+            <NavLink to="/" className="app-brand" aria-label={t('nav.homeLabel', { defaultValue: 'EventIQ home' })}>
               <BrandLogo />
             </NavLink>
 
             {/* Navigation Links — filtered by auth state and role so users
                 never see destinations they cannot access */}
-            <nav className="app-header-nav" aria-label="Main">
+            <nav className="app-header-nav" aria-label={t('nav.mainNavigation', { defaultValue: 'Main' })}>
               {NAV_ITEMS.map((item) => {
                 if (!item.visible(isLoggedIn, roles)) return null;
                 if (item.to === '/cart') {
@@ -496,7 +499,7 @@ function App() {
                       `app-header-link ${isActive ? 'active' : ''}`
                     }
                   >
-                    {item.label}
+                    {t(item.labelKey, { defaultValue: item.label })}
                   </NavLink>
                 );
               })}
@@ -512,7 +515,7 @@ function App() {
                     `app-header-link ${isActive ? 'active' : ''}`
                   }
                 >
-                  My Profile
+                  {t('nav.myProfile', { defaultValue: 'My Profile' })}
                 </NavLink>
                 <button
                   type="button"
@@ -522,7 +525,7 @@ function App() {
                   }}
                   className="app-header-link"
                 >
-                  Sign Out
+                  {t('nav.signOut', { defaultValue: 'Sign Out' })}
                 </button>
               </>
             ) : (
@@ -532,7 +535,7 @@ function App() {
                   `app-header-link ${isActive ? 'active' : ''}`
                 }
               >
-                Sign In
+                {t('nav.signIn', { defaultValue: 'Sign In' })}
               </NavLink>
             )}
           </div>
@@ -540,7 +543,7 @@ function App() {
       )}
 
         {/* Page Content */}
-        <main className="app-main">
+        <main className="app-main" id="main-content" tabIndex={-1}>
           <ErrorBoundary>
             <Suspense fallback={<LoadingSpinner message="Loading page..." />}>
               <Routes>
@@ -595,6 +598,7 @@ function App() {
                    place (PRD 122/127): the deep link keeps its URL and the
                    Settings nav active state instead of redirecting away. */}
                <Route path="delivery-preferences" element={<NotificationPreferencesPage />} />
+               <Route path="delivery-settings" element={<DeliverySettingsPage />} />
                <Route path="accessibility" element={<AccessibilitySettingsPage />} />
                <Route path="language" element={<LanguagePreferencePage />} />
                <Route path="device-localization" element={<DeviceLocalizationSyncPage />} />

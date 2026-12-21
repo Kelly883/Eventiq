@@ -7,7 +7,9 @@ use App\Features\Payment\Enums\PaymentMethodStatus;
 use App\Features\Payment\Enums\PaymentMethodType;
 use App\Features\Payment\Models\PaymentMethod;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Upserts a saved PaymentMethod from a successful gateway verification,
@@ -18,12 +20,21 @@ use Illuminate\Support\Facades\Log;
  */
 class PaymentMethodCaptureService
 {
-    public function capture(User $user, string $gateway, array $verification): ?PaymentMethod
+    public function capture(User $user, string $gateway, array $verification, ?string $orderId = null): ?PaymentMethod
     {
         try {
-            return $gateway === PaymentGateway::PAYSTACK->value
+            $method = $gateway === PaymentGateway::PAYSTACK->value
                 ? $this->capturePaystack($user, $verification)
                 : $this->captureFlutterwave($user, $verification);
+            // PRD 270: stamp the order so its payload can honestly
+            // report payment_method_saved (consent alone is not proof
+            // capture succeeded — it is best-effort by design).
+            if ($method && $orderId && Schema::hasColumn('orders', 'captured_payment_method_id')) {
+                DB::table('orders')->where('id', $orderId)
+                    ->update(['captured_payment_method_id' => $method->id]);
+            }
+
+            return $method;
         } catch (\Throwable $e) {
             // Capture must never break fulfilment of a paid order.
             Log::warning('PaymentMethodCapture failed', ['gateway' => $gateway, 'error' => $e->getMessage()]);

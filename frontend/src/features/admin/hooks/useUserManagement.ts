@@ -3,10 +3,11 @@ import { adminApi, type AdminListFilters } from '../services/apiClient';
 import type { AdminUser, AdminUserUpdate, AuditLog } from '../types/admin.types';
 import { normalizePagination, type AdminPagination } from '../utils/pagination';
 import { showToast } from '../../../lib/api';
+import { adminErrorMessage, adminErrorStatus, reportAdminError } from '../utils/adminErrors';
 
 const errorMessage = (e: unknown, fallback: string): string => {
   const err = e as { response?: { data?: { message?: string } }; message?: string };
-  return err?.response?.data?.message ?? err?.message ?? fallback;
+  return adminErrorMessage(err, fallback);
 };
 
 /**
@@ -19,6 +20,7 @@ export const useUserManagement = (filters: AdminListFilters = {}) => {
   const [loading, setLoading] = useState(true);
   const [isRefetching, setIsRefetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorStatus, setErrorStatus] = useState<number | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [pagination, setPagination] = useState<AdminPagination>({
     total: 0,
@@ -43,9 +45,12 @@ export const useUserManagement = (filters: AdminListFilters = {}) => {
       setUsers(response.data ?? []);
       setPagination(normalizePagination(response, { page: parsed.page, perPage: parsed.perPage }));
       setError(null);
+      setErrorStatus(null);
       hasDataRef.current = true;
     } catch (e) {
       if (seq !== requestSeq.current) return;
+      reportAdminError(e, 'users');
+      setErrorStatus(adminErrorStatus(e));
       setError(errorMessage(e, 'Failed to load users'));
     } finally {
       if (seq === requestSeq.current) {
@@ -101,6 +106,7 @@ export const useUserManagement = (filters: AdminListFilters = {}) => {
       showToast(successTitle, updated.email ?? '', 'success');
       return updated;
     } catch (e) {
+      reportAdminError(e, 'users-action');
       const message = errorMessage(e, 'Action failed');
       setActionError(message);
       showToast('Action failed', `${message} Use Retry in the dialog to try again.`, 'error');
@@ -125,6 +131,7 @@ export const useUserManagement = (filters: AdminListFilters = {}) => {
     loading,
     isRefetching,
     error,
+    errorStatus,
     actionError,
     users,
     total: pagination.total,

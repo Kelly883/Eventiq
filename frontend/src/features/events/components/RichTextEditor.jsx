@@ -1,17 +1,37 @@
 import React, { useEffect, useRef, useState } from 'react';
-const BLOCKED_TAGS = ['SCRIPT','IFRAME','OBJECT','EMBED','LINK','META','STYLE','FORM'];
+// Allowlist sanitizer (step 193): only formatting tags the editor can
+// produce survive, with no attributes except safe http(s)/mailto links.
+// Everything else is unwrapped (text kept) or dropped with contents
+// (script/style/embeds), so stored descriptions can be rendered as
+// HTML without XSS via on* handlers, style, svg, or javascript: URLs.
+const ALLOWED_TAGS = new Set(['P','BR','STRONG','B','EM','I','U','S','UL','OL','LI','A','BLOCKQUOTE','H2','H3','H4','SPAN','DIV']);
+const DROP_WITH_CONTENTS = new Set(['SCRIPT','IFRAME','OBJECT','EMBED','LINK','META','STYLE','FORM','SVG','MATH','TEMPLATE','NOSCRIPT','IMG','VIDEO','AUDIO','INPUT','BUTTON']);
 export function sanitizeEditorHtml(html) {
   if (!html) return '';
   if (typeof DOMParser === 'undefined') return String(html).replace(/<[^>]*>/g, '');
   const doc = new DOMParser().parseFromString(String(html), 'text/html');
-  doc.body.querySelectorAll(BLOCKED_TAGS.join(',')).forEach((n) => n.remove());
-  doc.body.querySelectorAll('*').forEach((node) => {
-    Array.from(node.attributes).forEach((attr) => {
-      const name = attr.name.toLowerCase(); const value = attr.value.trim().toLowerCase();
-      if (name.startsWith('on') || ((name === 'href' || name === 'src') &&
-        (value.startsWith('javascript:') || value.startsWith('data:text/html')))) node.removeAttribute(attr.name);
+  const walk = (node) => {
+    Array.from(node.childNodes).forEach((child) => {
+      if (child.nodeType !== 1) return;
+      if (DROP_WITH_CONTENTS.has(child.tagName)) { child.remove(); return; }
+      walk(child);
+      if (!ALLOWED_TAGS.has(child.tagName)) {
+        child.replaceWith(...Array.from(child.childNodes));
+        return;
+      }
+      Array.from(child.attributes).forEach((attr) => {
+        const name = attr.name.toLowerCase();
+        const value = attr.value.trim();
+        const safeLink = child.tagName === 'A' && name === 'href'
+          && /^(https?:\/\/|mailto:)/i.test(value);
+        if (!safeLink) child.removeAttribute(attr.name);
+      });
+      if (child.tagName === 'A' && child.getAttribute('href')) {
+        child.setAttribute('rel', 'noopener noreferrer');
+      }
     });
-  });
+  };
+  walk(doc.body);
   return doc.body.innerHTML;
 }
 const textLength = (html) => {
@@ -38,7 +58,7 @@ const RichTextEditor = ({ value = '', onChange, onBlur, placeholder = 'Describe 
   }, [value]);
   const emit = () => {
     const el = editorRef.current; if (!el) return;
-    const html = el.innerHTML === '<br>' ? '' : el.innerHTML;
+    const html = el.innerHTML === '<br>' ? '' : sanitizeEditorHtml(el.innerHTML);
     lastEmittedRef.current = html; setCharCount(el.textContent.length); onChange?.(html);
   };
   const exec = (command, commandValue = null) => {

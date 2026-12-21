@@ -47,3 +47,41 @@ describe('PRD 320 admin error handling', () => {
     expect(screen.getByLabelText(/Loading dashboard/i)).toBeInTheDocument();
   });
 });
+
+import { fireEvent } from '@testing-library/react';
+import { adminErrorStatus, isAdminAccessDenied, reportAdminError } from '../utils/adminErrors';
+// @ts-ignore JS module
+import { AdminAccessDenied } from '../components/common/AdminAccessDenied';
+
+describe('PRD 320 per-page 403 + monitoring', () => {
+  it('status helpers identify 403 only', () => {
+    expect(adminErrorStatus(err(403))).toBe(403);
+    expect(isAdminAccessDenied(err(403))).toBe(true);
+    expect(isAdminAccessDenied(err(500))).toBe(false);
+    expect(adminErrorStatus(new Error('Network Error'))).toBeNull();
+  });
+
+  it('reportAdminError is a no-op without a DSN (never claims logged)', () => {
+    expect(reportAdminError(err(500, 'SQLSTATE'), 'dashboard')).toBe(false);
+    expect(reportAdminError(err(403), 'dashboard')).toBe(false);
+  });
+
+  it('dashboard 403 shows full-page Access Denied with back button, no skeleton', async () => {
+    getMetrics.mockRejectedValue(err(403, 'Forbidden raw'));
+    getAlerts.mockRejectedValue(err(403, 'Forbidden raw'));
+    getActivityFeed.mockRejectedValue(err(403, 'Forbidden raw'));
+    render(<MemoryRouter><AdminDashboardPage /></MemoryRouter>);
+    expect(await screen.findByRole('heading', { name: 'Access Denied' })).toBeInTheDocument();
+    expect(screen.getByText(/only admins can view this page/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Go back' })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Loading dashboard/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Forbidden raw/)).not.toBeInTheDocument();
+  });
+
+  it('AdminAccessDenied names the page and links to dashboard', () => {
+    render(<MemoryRouter><AdminAccessDenied pageName="user management" /></MemoryRouter>);
+    expect(screen.getByText(/permission to view user management/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to my dashboard' })).toHaveAttribute('href', '/dashboard');
+    fireEvent.click(screen.getByRole('button', { name: 'Go back' }));
+  });
+});

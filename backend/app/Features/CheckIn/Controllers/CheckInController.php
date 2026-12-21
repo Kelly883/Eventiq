@@ -263,13 +263,32 @@ class CheckInController extends Controller
     public function stats(Request $request)
     {
         $this->authorizeVenueStaff($request->user());
-        $eventId = $request->validate(['event_id' => ['nullable', 'integer', 'min:1']])['event_id'] ?? null;
+        $validated = $request->validate([
+            'event_id' => ['nullable', 'integer', 'min:1'],
+            // Step 233 delta polling: ISO timestamp of the client's
+            // lastUpdateAt; unchanged scope answers changed=false
+            // with no counts instead of a full stats payload.
+            'since' => ['nullable', 'date'],
+        ]);
+        $eventId = $validated['event_id'] ?? null;
+        $since = $validated['since'] ?? null;
 
         $query = CheckInTicket::query();
         $query = $this->scopeToAccessibleEvents($query, $request->user());
 
         if ($eventId) {
             $query->byEvent($eventId);
+        }
+
+        $lastUpdateAt = (clone $query)->max('updated_at');
+        $lastUpdateIso = $lastUpdateAt
+            ? \Carbon\Carbon::parse($lastUpdateAt)->toIso8601String() : null;
+        if ($since !== null && $lastUpdateIso !== null
+            && \Carbon\Carbon::parse($since)->greaterThanOrEqualTo(\Carbon\Carbon::parse($lastUpdateIso))) {
+            return response()->json([
+                'success' => true,
+                'data' => ['changed' => false, 'lastUpdateAt' => $lastUpdateIso],
+            ]);
         }
 
         $total = (clone $query)->count();
@@ -294,6 +313,13 @@ class CheckInController extends Controller
                 'void' => $void,
                 'totalVoid' => $void,
                 'rate' => $rate,
+                'changed' => true,
+                'lastUpdateAt' => $lastUpdateIso ?? now()->toIso8601String(),
+                // Real delta since the client's watermark (null on
+                // first load): tickets checked in after `since`.
+                'checkedInSince' => $since !== null
+                    ? (clone $query)->where('checked_in_at', '>', \Carbon\Carbon::parse($since))->count()
+                    : null,
             ],
         ]);
     }

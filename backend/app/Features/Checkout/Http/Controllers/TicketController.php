@@ -133,8 +133,13 @@ class TicketController extends Controller
     /**
      * POST /api/tickets/{identifier}/wallet-pass
      *
-     * Generates an Apple Wallet / Google Wallet pass for the ticket.
-     * Returns a pass URL that the frontend can use to trigger the wallet add flow.
+     * PRD 204: Apple Wallet passes must be PKCS#7-signed with a Pass
+     * Type ID certificate. Without owner-provisioned signing material
+     * (config/wallet.php) this answers 501 wallet_not_configured —
+     * the previous unsigned .pkpass was rejected by Apple, so serving
+     * it claimed a wallet feature that did not work. Google Wallet
+     * likewise needs an issuer account + service-account key and is
+     * not offered until provisioned.
      */
     public function walletPass(Request $request, string $identifier)
     {
@@ -146,7 +151,6 @@ class TicketController extends Controller
 
         $this->authorizeTicketAccess($ticket, $request->user());
 
-        // Check if ticket is valid for wallet pass
         if ($ticket->fraudHeld() || in_array($ticket->status, ['void', 'purged', 'checked_in'], true)) {
             return response()->json([
                 'message' => 'Cannot generate wallet pass for this ticket.',
@@ -154,37 +158,48 @@ class TicketController extends Controller
             ], 403);
         }
 
-        // Generate pass URL - in production this would generate a real PKPass file
-        // For now, return a URL that the frontend can use
-        $passUrl = $this->generatePassUrl($ticket);
+        if (! $this->walletSigningConfigured()) {
+            return $this->walletNotConfigured();
+        }
 
         return response()->json([
             'data' => [
-                'passUrl' => $passUrl,
+                'passUrl' => rtrim((string) config('app.url'), '/') . "/api/tickets/{$ticket->id}/wallet-pass/download",
                 'passType' => 'eventTicket',
             ],
         ]);
     }
 
-    /**
-     * Generate a wallet pass URL for the ticket.
-     * In production, this would generate a real .pkpass file for Apple Wallet
-     * or a JWT for Google Wallet, store it, and return a download URL.
-     */
-    private function generatePassUrl(Ticket $ticket): string
+    private function walletNotConfigured()
     {
-        $baseUrl = config('app.url');
-        $ticketId = $ticket->id;
-        
-        // For now, return a URL that serves a generated pass
-        // This would be replaced with actual pass generation logic
-        return "{$baseUrl}/api/tickets/{$ticketId}/wallet-pass/download";
+        return response()->json([
+            'message' => 'Wallet passes are not set up yet. Download the ticket PDF or add it to your calendar instead.',
+            'reason' => 'wallet_not_configured',
+        ], 501);
+    }
+
+    private function walletSigningConfigured(): bool
+    {
+        $apple = config('wallet.apple', []);
+        foreach (['pass_type_identifier', 'team_identifier', 'certificate_path', 'private_key_path', 'wwdr_certificate_path', 'icon_path'] as $key) {
+            if (empty($apple[$key])) {
+                return false;
+            }
+        }
+        foreach (['certificate_path', 'private_key_path', 'wwdr_certificate_path', 'icon_path'] as $key) {
+            if (! is_readable($apple[$key])) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
      * GET /api/tickets/{identifier}/wallet-pass/download
      *
-     * Downloads the wallet pass file (.pkpass for Apple Wallet).
+     * Builds a signed .pkpass (pass.json + icon.png + manifest.json +
+     * PKCS#7 signature) when signing is configured; 501 otherwise.
      */
     public function downloadWalletPass(Request $request, string $identifier)
     {
@@ -196,7 +211,6 @@ class TicketController extends Controller
 
         $this->authorizeTicketAccess($ticket, $request->user());
 
-        // Check if ticket is valid for wallet pass
         if ($ticket->fraudHeld() || in_array($ticket->status, ['void', 'purged', 'checked_in'], true)) {
             return response()->json([
                 'message' => 'Cannot generate wallet pass for this ticket.',
@@ -204,48 +218,74 @@ class TicketController extends Controller
             ], 403);
         }
 
-        // Generate a basic Apple Wallet pass
-        $passData = $this->buildPassData($ticket);
-        
-        // Create a temporary directory for pass generation
-        $tempDir = sys_get_temp_dir() . '/pass_' . $ticket->id;
-        if (!file_exists($tempDir)) {
-            mkdir($tempDir, 0755, true);
+        if (! $this->walletSigningConfigured()) {
+            return $this->walletNotConfigured();
         }
 
-        // Write pass.json
-        $passJsonPath = $tempDir . '/pass.json';
-        file_put_contents($passJsonPath, json_encode($passData, JSON_PRETTY_PRINT));
+        $apple = config('wallet.apple');
+        $tempDir = sys_get_temp_dir() . '/pass_' . $ticket->id . '_' . bin2hex(random_bytes(4));
+        mkdir($tempDir, 0700, true);
 
-        // Create manifest.json (list of files and their SHA1 hashes)
-        $manifest = [
-            'pass.json' => sha1_file($passJsonPath),
-        ];
-        $manifestPath = $tempDir . '/manifest.json';
-        file_put_contents($manifestPath, json_encode($manifest));
+        try {
+            $passJsonPath = $tempDir . '/pass.json';
+            file_put_contents($passJsonPath, json_encode($this->buildPassData($ticket), JSON_PRETTY_PRINT));
+            copy($apple['icon_path'], $tempDir . '/icon.png');
 
-        // For a real implementation, you would sign the manifest with a certificate
-        // and create a signature file. For now, we'll create a minimal pass.
-        // Note: This is a simplified implementation. A real PKPass requires:
-        // 1. A valid Apple Developer certificate
-        // 2. Signing the manifest with the certificate
-        // 3. Including the certificate chain
-        // 4. Creating a proper .pkpass ZIP file
+            $manifest = [
+                'pass.json' => sha1_file($passJsonPath),
+                'icon.png' => sha1_file($tempDir . '/icon.png'),
+            ];
+            $manifestPath = $tempDir . '/manifest.json';
+            file_put_contents($manifestPath, json_encode($manifest));
 
-        // Create a simple ZIP file (without signature for demo purposes)
-        $zipPath = $tempDir . '/pass.pkpass';
-        $zip = new \ZipArchive();
-        if ($zip->open($zipPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) === TRUE) {
-            $zip->addFile($passJsonPath, 'pass.json');
-            $zip->addFile($manifestPath, 'manifest.json');
-            // In production, add signature and certificate files here
+            // Detached PKCS#7 signature over manifest.json, chained to
+            // the WWDR intermediate — the format Apple verifies.
+            $signaturePath = $tempDir . '/signature';
+            $signed = openssl_pkcs7_sign(
+                $manifestPath,
+                $signaturePath,
+                'file://' . $apple['certificate_path'],
+                ['file://' . $apple['private_key_path'], $apple['private_key_passphrase'] ?? ''],
+                [],
+                PKCS7_BINARY | PKCS7_DETACHED,
+                $apple['wwdr_certificate_path'],
+            );
+            if (! $signed) {
+                return response()->json([
+                    'message' => 'Wallet pass signing failed.',
+                    'reason' => 'wallet_signing_failed',
+                ], 502);
+            }
+            // openssl writes S/MIME; Apple wants the raw DER signature.
+            $smime = file_get_contents($signaturePath);
+            if (preg_match('/Content-Disposition: attachment; filename="smime\.p7s"\s*\R\R(.+?)\R--/s', $smime, $m)) {
+                file_put_contents($signaturePath, base64_decode(preg_replace('/\s+/', '', $m[1])));
+            }
+
+            $zipPath = $tempDir . '/pass.pkpass';
+            $zip = new \ZipArchive();
+            if ($zip->open($zipPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+                return response()->json([
+                    'message' => 'Wallet pass packaging failed.',
+                    'reason' => 'wallet_signing_failed',
+                ], 502);
+            }
+            foreach (['pass.json', 'icon.png', 'manifest.json', 'signature'] as $name) {
+                $zip->addFile($tempDir . '/' . $name, $name);
+            }
             $zip->close();
-        }
 
-        // Return the pass file
-        return response()->download($zipPath, "ticket-{$ticket->ticket_id}.pkpass", [
-            'Content-Type' => 'application/vnd.apple.pkpass',
-        ])->deleteFileAfterSend(true);
+            return response()->download($zipPath, "ticket-{$ticket->ticket_id}.pkpass", [
+                'Content-Type' => 'application/vnd.apple.pkpass',
+            ])->deleteFileAfterSend(true);
+        } finally {
+            foreach (['pass.json', 'icon.png', 'manifest.json', 'signature'] as $name) {
+                @unlink($tempDir . '/' . $name);
+            }
+            // pass.pkpass is removed by deleteFileAfterSend; the dir
+            // itself may briefly remain and is cleaned by the OS.
+            @rmdir($tempDir);
+        }
     }
 
     /**
@@ -262,9 +302,9 @@ class TicketController extends Controller
 
         return [
             'formatVersion' => 1,
-            'passTypeIdentifier' => config('wallet.pass_type_identifier', 'pass.com.eventiq.ticket'),
+            'passTypeIdentifier' => config('wallet.apple.pass_type_identifier'),
             'serialNumber' => $ticket->ticket_id ?? $ticket->id,
-            'teamIdentifier' => config('wallet.team_identifier', 'TEAM_ID'),
+            'teamIdentifier' => config('wallet.apple.team_identifier'),
             'organizationName' => config('app.name', 'Eventiq'),
             'description' => "Ticket for {$event->title}",
             'logoText' => $event->title,

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { useAuthContext } from '../../auth/context/AuthContext';
 import { api, showToast } from '../../../lib/api';
 import { LoadingSpinner } from '../../common';
 import { organizerService } from '../services/organizerService';
@@ -22,6 +23,17 @@ const hasAnyProfileContent = (organizer) =>
   Boolean(organizer?.displayName || organizer?.bio || organizer?.avatarUrl);
 
 const OrganizerProfileView = ({ organizerId, actions = null }) => {
+  const { user } = useAuthContext();
+  const navigate = useNavigate();
+  const [followBusy, setFollowBusy] = useState(false);
+  const [contactOpen, setContactOpen] = useState(false);
+  const [contactSubject, setContactSubject] = useState('');
+  const [contactMessage, setContactMessage] = useState('');
+  const [contactBusy, setContactBusy] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [fromFilter, setFromFilter] = useState('');
+  const [toFilter, setToFilter] = useState('');
+  const [categories, setCategories] = useState([]);
   const [organizer, setOrganizer] = useState(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -74,7 +86,9 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
     let cancelled = false;
     setEvents(null);
     setEventsError(null);
-    organizerService.getPublicEvents(organizerId, eventStatus)
+    organizerService.getPublicEvents(organizerId, eventStatus, 0, 20, {
+      category: categoryFilter, from: fromFilter, to: toFilter,
+    })
       .then(({ events: rows, total }) => {
         if (cancelled) return;
         setEvents(rows);
@@ -86,14 +100,15 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
         showToast('Events not loaded', 'Could not load this organizer’s events. Please try again later.', 'error');
       });
     return () => { cancelled = true; };
-  }, [organizerId, organizer, eventStatus, eventsReload]);
+  }, [organizerId, organizer, eventStatus, eventsReload, categoryFilter, fromFilter, toFilter]);
 
   const loadMoreEvents = async () => {
     if (loadingMoreEvents || !events) return;
     setLoadingMoreEvents(true);
     try {
       const { events: rows, total } = await organizerService.getPublicEvents(
-        organizerId, eventStatus, events.length,
+        organizerId, eventStatus, events.length, 20,
+        { category: categoryFilter, from: fromFilter, to: toFilter },
       );
       setEvents((prev) => [...(prev ?? []), ...rows]);
       setEventsTotal(total);
@@ -116,6 +131,62 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
       }
     } catch {
       // Share sheet dismissed.
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    api.get('/categories')
+      .then((res) => {
+        if (cancelled) return;
+        const rows = res.data?.data ?? res.data ?? [];
+        setCategories(Array.isArray(rows) ? rows : []);
+      })
+      .catch(() => { if (!cancelled) setCategories([]); });
+    return () => { cancelled = true; };
+  }, []);
+
+  const toggleFollow = async () => {
+    if (!user) {
+      navigate('/login', { state: { from: window.location.pathname } });
+      return;
+    }
+    if (followBusy || !organizer) return;
+    setFollowBusy(true);
+    try {
+      const result = organizer.isFollowing
+        ? await organizerService.unfollowOrganizer(organizerId)
+        : await organizerService.followOrganizer(organizerId);
+      setOrganizer((prev) => (prev ? {
+        ...prev,
+        isFollowing: result.isFollowing,
+        followerCount: result.followerCount,
+      } : prev));
+    } catch {
+      showToast('Follow failed', 'Could not update your follow. Please try again.', 'error');
+    } finally {
+      setFollowBusy(false);
+    }
+  };
+
+  const submitContact = async (e) => {
+    e.preventDefault();
+    if (contactBusy) return;
+    setContactBusy(true);
+    try {
+      await organizerService.contactOrganizer(organizerId, {
+        subject: contactSubject.trim(),
+        message: contactMessage.trim(),
+      });
+      setContactOpen(false);
+      setContactSubject('');
+      setContactMessage('');
+      showToast('Message sent', 'Your message was sent to the organizer.', 'success');
+    } catch (err) {
+      showToast('Message not sent',
+        err?.response?.data?.message || 'Could not send your message. Please try again.', 'error');
+    } finally {
+      setContactBusy(false);
     }
   };
 
@@ -261,14 +332,63 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
             style={{ background: safeColor(organizer.brandingColors?.accentColor) || '#4f46e5' }}>
             Share Profile
           </button>
-          {organizer.email && (
-            <a href={`mailto:${organizer.email}`}
+          {!organizer.isOwner && (
+            <button type="button" onClick={() => void toggleFollow()} disabled={followBusy}
+              aria-pressed={Boolean(organizer.isFollowing)}
+              className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+              {organizer.isFollowing ? 'Following' : 'Follow'}
+              {typeof organizer.followerCount === 'number' ? ` (${organizer.followerCount})` : ''}
+            </button>
+          )}
+          {!organizer.isOwner && (
+            <button type="button"
+              onClick={() => (user
+                ? setContactOpen(true)
+                : navigate('/login', { state: { from: window.location.pathname } }))}
               className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50">
               Contact Organizer
-            </a>
+            </button>
           )}
         </div>
       </div>
+
+      {contactOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog" aria-modal="true" aria-labelledby="contact-organizer-title"
+          onMouseDown={(e) => { if (e.target === e.currentTarget && !contactBusy) setContactOpen(false); }}>
+          <form onSubmit={submitContact}
+            className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+            <h2 id="contact-organizer-title" className="text-lg font-bold text-slate-900">
+              Contact {organizer.displayName || 'organizer'}
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Your message is emailed to the organizer; they can reply to your account email.
+            </p>
+            <label className="mt-4 block text-sm font-medium text-slate-700" htmlFor="contact-subject">
+              Subject
+            </label>
+            <input id="contact-subject" required minLength={3} maxLength={150}
+              value={contactSubject} onChange={(e) => setContactSubject(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            <label className="mt-3 block text-sm font-medium text-slate-700" htmlFor="contact-message">
+              Message
+            </label>
+            <textarea id="contact-message" required minLength={10} maxLength={2000} rows={5}
+              value={contactMessage} onChange={(e) => setContactMessage(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" disabled={contactBusy} onClick={() => setContactOpen(false)}
+                className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-700">
+                Cancel
+              </button>
+              <button type="submit" disabled={contactBusy}
+                className="px-4 py-2 rounded-lg bg-indigo-600 text-sm font-semibold text-white disabled:opacity-50">
+                {contactBusy ? 'Sending…' : 'Send message'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {organizer.isPublic !== false && (
         <section className="mt-6" aria-label="Organizer events">
@@ -285,6 +405,37 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
                 </button>
               ))}
             </div>
+          </div>
+          <div className="mb-3 flex flex-wrap items-end gap-2">
+            <label className="text-sm text-slate-600">
+              Category
+              <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}
+                className="ml-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm">
+                <option value="">All categories</option>
+                {categories.map((cat) => {
+                  const name = typeof cat === 'string' ? cat : (cat.name ?? cat.slug);
+                  return name ? <option key={name} value={name}>{name}</option> : null;
+                })}
+              </select>
+            </label>
+            <label className="text-sm text-slate-600">
+              From
+              <input type="date" value={fromFilter} onChange={(e) => setFromFilter(e.target.value)}
+                className="ml-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm" />
+            </label>
+            <label className="text-sm text-slate-600">
+              To
+              <input type="date" value={toFilter} min={fromFilter || undefined}
+                onChange={(e) => setToFilter(e.target.value)}
+                className="ml-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm" />
+            </label>
+            {(categoryFilter || fromFilter || toFilter) && (
+              <button type="button"
+                onClick={() => { setCategoryFilter(''); setFromFilter(''); setToFilter(''); }}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700">
+                Clear filters
+              </button>
+            )}
           </div>
           {eventsError && events === null ? (
             <p role="alert" className="text-sm text-red-600">

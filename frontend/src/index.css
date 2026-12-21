@@ -173,6 +173,29 @@ body {
   outline: 3px solid #000000 !important;
   outline-offset: 2px !important;
 }
+/* Screen-reader optimized (PRD 269): skip link + live region are
+   injected by applyAccessibilityPreferences when the preference is
+   on; these classes keep them visually hidden until focused. */
+.a11y-skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  padding: 0.5rem 1rem;
+  background: #111827;
+  color: #ffffff;
+}
+.a11y-skip-link:focus {
+  left: 0;
+}
+.a11y-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
 /* Screen-reader optimized: stronger focus visibility. */
 :root[data-screen-reader-optimized='true'] :focus-visible {
   outline: 3px solid currentColor !important;

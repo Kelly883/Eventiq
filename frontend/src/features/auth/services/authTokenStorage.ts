@@ -1,5 +1,12 @@
 /**
- * Auth token storage.
+ * Auth token storage (PRD step 218).
+ * ACCEPTED-DEVIATION: the PRD checklist says the token is always in
+ * localStorage and closing/reopening keeps the user logged in. That is
+ * deliberately NOT the default here for security: localStorage only
+ * with explicit remember-me; sessionStorage otherwise. All other 218
+ * items (AuthProvider wraps app, loading, login/register/logout,
+ * Authorization header, 401 logout+redirect, useAuth) are implemented
+ * in AuthContext.jsx / lib/api.ts.
  *
  * Two modes, chosen at login by the "remember me" checkbox:
  * - remember me ON:  token in localStorage — survives new tabs and browser

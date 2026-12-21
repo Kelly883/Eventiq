@@ -6,9 +6,10 @@ export interface EventGridProps {
   events: Event[]; isLoading?: boolean; hasMore?: boolean; onLoadMore?: () => void;
   onEventClick?: (event: Event) => void; error?: string | null; onRetry?: () => void;
   emptyMessage?: string; favoriteIds?: Set<number> | null; onFavoriteToggle?: (eventId: number) => void;
+  onWishlistAuthRequired?: (event: Event) => void;
 }
 const gridClass = 'grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3';
-const EventGrid = ({ events, isLoading = false, hasMore = false, onLoadMore, onEventClick, error = null, onRetry, emptyMessage = 'No events found.', favoriteIds, onFavoriteToggle }: EventGridProps) => {
+const EventGrid = ({ events, isLoading = false, hasMore = false, onLoadMore, onEventClick, error = null, onRetry, emptyMessage = 'No events found.', favoriteIds, onFavoriteToggle, onWishlistAuthRequired }: EventGridProps) => {
   if (isLoading) return (
     <div className={gridClass} aria-busy="true" role="status" aria-label="Loading events">
       {Array.from({ length: 6 }).map((_, i) => <EventCardSkeleton key={i} />)}
@@ -31,7 +32,7 @@ const EventGrid = ({ events, isLoading = false, hasMore = false, onLoadMore, onE
       <div className={gridClass}>
         {events.map((event) => (
           <EventCard key={event.id} event={event} onClick={onEventClick}
-            {...(favoriteIds ? { isFavorite: favoriteIds.has(Number(event.id)), onFavoriteToggle } : {})} />
+            {...(favoriteIds ? { isFavorite: favoriteIds.has(Number(event.id)), onFavoriteToggle, onWishlistAuthRequired } : {})} />
         ))}
       </div>
       {hasMore && onLoadMore && (

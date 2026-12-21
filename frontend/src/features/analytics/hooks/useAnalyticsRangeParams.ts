@@ -25,12 +25,10 @@ export function useAnalyticsRangeParams(): ParsedAnalyticsParams & {
 
   const setRange = useCallback(
     (patch: Partial<AnalyticsRangeParams>) => {
+      // PRD 309: never silently reorder the user's bounds — an
+      // end-before-start range surfaces as a validation error and
+      // query hooks stay disabled until it is fixed.
       const merged: AnalyticsRangeParams = { ...parsed.params, ...patch };
-      // Keep the range ordered when one bound moves past the other.
-      if (merged.startDate > merged.endDate) {
-        if (patch.startDate) merged.endDate = merged.startDate;
-        else merged.startDate = merged.endDate;
-      }
       const next = new URLSearchParams(searchParams);
       next.set('startDate', merged.startDate);
       next.set('endDate', merged.endDate);

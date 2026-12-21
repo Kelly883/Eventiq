@@ -3,9 +3,9 @@ import {
   getRefundEligibility, getTicketForRefund, refundApiError, requestRefund,
 } from '../services/refundService';
 
-// Backend StoreRefundRequest caps explanation at 5000 chars (the PRD's
-// 500 predates the real contract; the server stays authoritative).
-export const REFUND_EXPLANATION_MAX = 5000;
+// PRD 209: explanation capped at 500 chars, mirrored by backend
+// StoreRefundRequest validation.
+export const REFUND_EXPLANATION_MAX = 500;
 
 export function validateRefundRequestForm(form, eligibility) {
   const errors = {};

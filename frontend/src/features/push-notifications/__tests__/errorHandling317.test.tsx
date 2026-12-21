@@ -76,3 +76,27 @@ describe('PRD 317 push error handling', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
 });
+
+describe('PRD 317 template deleted by another admin', () => {
+  const template = { id: 5, name: 'Hi', type: 'custom', title: 'T', body: 'B', isActive: true };
+  beforeEach(() => vi.clearAllMocks());
+
+  it('save 404: distinct deleted state in modal, list refreshed, no crash', async () => {
+    const { api } = await import('../../../lib/api');
+    (api as any).patch = vi.fn().mockRejectedValue(err(404, 'raw gone'));
+    let listCalls = 0;
+    apiGet.mockImplementation(async () => {
+      listCalls += 1;
+      return { data: { data: listCalls === 1 ? [template] : [], meta: { total: listCalls === 1 ? 1 : 0, current_page: 1, last_page: 1 } } };
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await screen.findByRole('button', { name: /save|update/i }));
+    expect(await screen.findByText('This template was deleted')).toBeInTheDocument();
+    expect(screen.getByText(/Another admin deleted/)).toBeInTheDocument();
+    expect(screen.queryByText(/raw gone/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to templates' }));
+    expect(await screen.findByText(/No push templates found/)).toBeInTheDocument();
+    expect(listCalls).toBeGreaterThan(1); // list refreshed after 404
+  });
+});

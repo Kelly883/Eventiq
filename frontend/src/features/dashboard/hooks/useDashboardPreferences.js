@@ -13,7 +13,8 @@ export const useDashboardPreferences = create(
         search: '',
       },
       isActivityFeedVisible: true,
-      autoRefreshEnabled: false,
+      // Step 198: 30s updates on by default; the toggle is the opt-out.
+      autoRefreshEnabled: true,
       
       setExpandedEventId: (eventId) => set({ expandedEventId: eventId }),
       setEvents: (events) => set({ events }),
@@ -30,6 +31,11 @@ export const useDashboardPreferences = create(
     }),
     {
       name: 'dashboard-ui-preferences',
+      version: 1,
+      // v0 persisted autoRefreshEnabled=false as the old default even
+      // for users who never touched the toggle, so reset it once to
+      // the new default; opting out after this persists normally.
+      migrate: (persisted) => ({ ...persisted, autoRefreshEnabled: true }),
       // UI preferences only — never persist server data (events) to
       // localStorage: stale on reload and needlessly exposes organizer data.
       partialize: (state) => ({

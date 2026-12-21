@@ -67,3 +67,37 @@ describe('PRD 321 compliance error handling', () => {
     expect(result.current.checklistError).not.toMatch(/SQLSTATE/);
   });
 });
+
+describe('PRD 321 generation timeout state', () => {
+  it('pending generation older than the timeout is flagged timedOut', async () => {
+    getComplianceReports.mockResolvedValue({
+      definitions: [{ code: 'audit', name: 'Audit' }],
+      generations: [{
+        id: 9, reportCode: 'audit', status: 'processing',
+        createdAt: new Date(Date.now() - 10 * 60_000).toISOString(), completedAt: null,
+      }],
+      schedules: [], meta: null,
+    });
+    getComplianceChecklist.mockResolvedValue([]);
+    const { result } = renderHook(() => useComplianceReports());
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+    expect(result.current.generationProgress?.timedOut).toBe(true);
+    expect(result.current.generationProgress?.elapsedSeconds).toBeGreaterThan(120);
+    expect(typeof result.current.checkGenerationStatus).toBe('function');
+  });
+
+  it('fresh pending generation is not timed out', async () => {
+    getComplianceReports.mockResolvedValue({
+      definitions: [{ code: 'audit', name: 'Audit' }],
+      generations: [{
+        id: 10, reportCode: 'audit', status: 'queued',
+        createdAt: new Date().toISOString(), completedAt: null,
+      }],
+      schedules: [], meta: null,
+    });
+    getComplianceChecklist.mockResolvedValue([]);
+    const { result } = renderHook(() => useComplianceReports());
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+    expect(result.current.generationProgress?.timedOut).toBe(false);
+  });
+});

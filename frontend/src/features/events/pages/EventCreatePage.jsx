@@ -5,6 +5,7 @@ import { friendlyErrorMessage } from '../../../lib/friendlyError';
 import { mapEventFormErrors } from '../utils/eventFormErrors';
 import { validateEventTiers } from '../utils/tierValidation';
 import { eventScheduleError } from '../utils/eventScheduleValidation';
+import RichTextEditor from '../components/RichTextEditor.jsx';
 
 /**
  * Event Create Page — comprehensive form for creating a new event.
@@ -366,17 +367,16 @@ const EventCreatePage = () => {
               </div>
 
               <div className="md:col-span-2">
-                <label className="block text-sm font-medium text-[#333333] mb-1">Description</label>
-                <textarea
-                  name="description"
+                <label className="block text-sm font-medium text-[#333333] mb-1" htmlFor="event-description">Description</label>
+                <RichTextEditor
+                  id="event-description"
                   value={form.description}
-                  onChange={handleInputChange}
+                  onChange={(html) => setForm((prev) => ({ ...prev, description: html }))}
                   disabled={isSaving}
-                  rows={4}
-                  placeholder="Describe your event... (rich text supported)"
-                  className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2.5 px-3 text-sm text-[#333333] placeholder:text-[#B3B3B3] focus:outline-none focus:border-[#FF6B6B] focus:ring-2 focus:ring-[#FF6B6B]/20"
+                  placeholder="Describe your event..."
+                  maxLength={5000}
+                  error={errors.description}
                 />
-                <p className="mt-1 text-xs text-[#B3B3B3]">Tip: Use clear formatting. Rich editor (TipTap/TinyMCE) can replace this textarea.</p>
               </div>
             </div>
           </div>

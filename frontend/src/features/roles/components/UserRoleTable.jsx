@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { showToast, showToastWithAction } from '../../../lib/api';
 import { friendlyErrorMessage, errorStatus } from '../../../lib/friendlyError';
 import { roleService } from '../services/roleService';
+import { useAdminRoleStore, useAdminAuditLogStore } from '../store/rolesStores';
 
 const ROLE_BADGE = {
   admin: 'bg-red-100 text-red-800',
@@ -25,74 +26,69 @@ const errText = (e, fallback) => friendlyErrorMessage(e, fallback);
  */
 const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }) => {
   const navigate = useNavigate();
-  const [users, setUsers] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState('');
-  const [loading, setLoading] = useState(true);
+  // PRD 219: list/selection/filter/audit state lives in Zustand stores
+  // (survives navigation); this component renders + orchestrates toasts.
+  const users = useAdminRoleStore((s) => s.users);
+  const total = useAdminRoleStore((s) => s.total);
+  const page = useAdminRoleStore((s) => s.page);
+  const search = useAdminRoleStore((s) => s.search);
+  const roleFilter = useAdminRoleStore((s) => s.roleFilter);
+  const permissionStatus = useAdminRoleStore((s) => s.permissionStatus);
+  const loading = useAdminRoleStore((s) => s.loading);
+  const selectedIds = useAdminRoleStore((s) => s.selectedIds);
+  const selected = new Set(selectedIds);
+  const auditOpen = useAdminAuditLogStore((s) => s.open);
+  const auditLogs = useAdminAuditLogStore((s) => s.logs);
+  const auditTotal = useAdminAuditLogStore((s) => s.total);
+  const auditLoadingMore = useAdminAuditLogStore((s) => s.loadingMore);
+  const auditActionFilter = useAdminAuditLogStore((s) => s.actionFilter);
   const [error, setError] = useState(null);
-  const [selected, setSelected] = useState(() => new Set());
+  const [auditError, setAuditError] = useState(null);
   const [bulkRoleId, setBulkRoleId] = useState('');
   const [bulkReason, setBulkReason] = useState('');
   const [confirmBulk, setConfirmBulk] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
-  const [pendingToggle, setPendingToggle] = useState(null); // {user, permission, action}
+  const [pendingToggle, setPendingToggle] = useState(null);
   const [toggleReason, setToggleReason] = useState('');
   const [busy, setBusy] = useState(false);
-  const [auditOpen, setAuditOpen] = useState(false);
-  const [auditLogs, setAuditLogs] = useState(null);
-  const [auditError, setAuditError] = useState(null);
-  const [auditTotal, setAuditTotal] = useState(0);
-  const [auditLoadingMore, setAuditLoadingMore] = useState(false);
   const loadSeqRef = useRef(0);
   const usersRef = useRef([]);
+  usersRef.current = users;
   const lastGoodRef = useRef({ roleFilter: '', page: 1 });
   const [bulkError, setBulkError] = useState('');
   const [toggleError, setToggleError] = useState('');
+  const setSelected = (next) => useAdminRoleStore.getState().setSelectedIds(
+    [...(typeof next === 'function' ? next(new Set(selectedIds)) : next)],
+  );
 
   const load = useCallback(async () => {
-    // Stale-response guard: a slow earlier search/filter response must
-    // not overwrite the list for the current filters.
     const seq = ++loadSeqRef.current;
-    setLoading(true);
     try {
-      const data = await roleService.listUsers({
-        search: search.trim() || undefined,
-        role: roleFilter || undefined,
-        page, limit: 20,
-      });
+      await useAdminRoleStore.getState().loadUsers();
       if (seq !== loadSeqRef.current) return;
-      setUsers(data.users);
-      usersRef.current = data.users;
-      setTotal(data.total);
       setError(null);
       lastGoodRef.current = { roleFilter, page };
     } catch (e) {
       if (seq !== loadSeqRef.current) return;
-      // PRD 298: a pagination/filter failure keeps already-loaded users
-      // on screen (brief notification + banner) and reverts the
-      // filter/page to the last combination that loaded. Only a
-      // first-load failure (nothing to keep) replaces the table.
       const message = errText(e, 'Failed to load users. Please try again.');
       setError(message);
       if (usersRef.current.length > 0) {
         showToast('Could not load users', message, 'error');
-        if (roleFilter !== lastGoodRef.current.roleFilter) setRoleFilter(lastGoodRef.current.roleFilter);
-        if (page !== lastGoodRef.current.page) setPage(lastGoodRef.current.page);
+        const store = useAdminRoleStore.getState();
+        if (roleFilter !== lastGoodRef.current.roleFilter) store.setRoleFilter(lastGoodRef.current.roleFilter);
+        if (page !== lastGoodRef.current.page) store.setPage(lastGoodRef.current.page);
       }
-    } finally {
-      if (seq === loadSeqRef.current) setLoading(false);
     }
-  }, [search, roleFilter, page]);
+  }, [search, roleFilter, permissionStatus, page]);
 
   // Selection is scoped to the visible list: changing search, role
   // filter or page clears it, so a bulk role change can never silently
   // include users the admin can no longer see.
-  const changeSearch = (value) => { setSearch(value); setPage(1); setSelected(new Set()); };
-  const changeRoleFilter = (value) => { setRoleFilter(value); setPage(1); setSelected(new Set()); };
-  const changePage = (next) => { setPage(next); setSelected(new Set()); };
-  const invalidateAudit = () => { setAuditLogs(null); setAuditError(null); setAuditTotal(0); };
+  const changeSearch = (value) => useAdminRoleStore.getState().setSearch(value);
+  const changeRoleFilter = (value) => useAdminRoleStore.getState().setRoleFilter(value);
+  const changePermissionStatus = (value) => useAdminRoleStore.getState().setPermissionStatus(value);
+  const changePage = (next) => useAdminRoleStore.getState().setPage(next);
+  const invalidateAudit = () => { useAdminAuditLogStore.getState().invalidate(); setAuditError(null); };
 
   useEffect(() => {
     const t = setTimeout(() => { void load(); }, search ? 300 : 0);
@@ -102,11 +98,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
   const selectable = users.filter((u) => u.id !== currentUserId);
   const allSelected = selectable.length > 0 && selectable.every((u) => selected.has(u.id));
 
-  const toggleSelect = (id) => setSelected((prev) => {
-    const next = new Set(prev);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    return next;
-  });
+  const toggleSelect = (id) => useAdminRoleStore.getState().toggleSelect(id);
 
   const bulkRole = roles.find((r) => String(r.id) === String(bulkRoleId));
 
@@ -124,11 +116,17 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
           : `Role assigned to ${result.updated} user(s). Their sessions were invalidated.`,
         'success',
       );
+      const assignedIds = [...selected];
       setSelected(new Set());
       invalidateAudit();
       setConfirmBulk(false);
       setBulkReason('');
-      await load();
+      if (!result.requiresSecondApproval && bulkRole) {
+        // PRD 219: update affected rows in the store, no full refetch.
+        useAdminRoleStore.getState().applyRoleToUsers(assignedIds, { id: bulkRole.id, name: bulkRole.name });
+      } else {
+        await load();
+      }
     } catch (e) {
       if (errorStatus(e) === 403) {
         setConfirmBulk(false);
@@ -182,39 +180,33 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
 
   const fetchAuditFirstPage = async () => {
     try {
-      const data = await roleService.listAuditLog({ page: 1, limit: 10 });
-      setAuditLogs(data.logs);
-      setAuditTotal(data.total);
+      await useAdminAuditLogStore.getState().loadFirstPage();
       setAuditError(null);
     } catch (e) {
-      // Non-blocking: main page stays usable, section shows retry.
       setAuditError(`Failed to load audit log. ${errText(e, 'Please try again.')}`);
-      setAuditLogs(null);
       showToast('Failed to load audit log', 'The rest of this page is unaffected.', 'error');
     }
   };
 
   const openAudit = async () => {
     const opening = !auditOpen;
-    setAuditOpen(opening);
+    useAdminAuditLogStore.getState().setOpen(opening);
     if (!opening || auditLogs !== null) return;
     await fetchAuditFirstPage();
   };
 
   const loadMoreAudit = async () => {
-    if (auditLoadingMore || !auditLogs) return;
-    setAuditLoadingMore(true);
     try {
-      const nextPage = Math.floor(auditLogs.length / 10) + 1;
-      const data = await roleService.listAuditLog({ page: nextPage, limit: 10 });
-      setAuditLogs((prev) => [...(prev ?? []), ...data.logs]);
-      setAuditTotal(data.total);
+      await useAdminAuditLogStore.getState().loadMore();
     } catch (e) {
       setAuditError(errText(e, 'Failed to load more audit entries.'));
       showToast('Could not load more audit entries', 'Already-loaded entries are still shown.', 'error');
-    } finally {
-      setAuditLoadingMore(false);
     }
+  };
+
+  const changeAuditAction = async (value) => {
+    useAdminAuditLogStore.getState().setActionFilter(value);
+    await fetchAuditFirstPage();
   };
 
   return (
@@ -241,6 +233,13 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
           onChange={(e) => changeRoleFilter(e.target.value)}>
           <option value="">All roles</option>
           {roles.map((r) => <option key={r.id} value={r.name}>{r.name}</option>)}
+        </select>
+        <select aria-label="Filter by permission status" className="border rounded px-3 py-2 text-sm bg-white"
+          value={permissionStatus}
+          onChange={(e) => changePermissionStatus(e.target.value)}>
+          <option value="">Any permissions</option>
+          <option value="direct">Has direct permissions</option>
+          <option value="none">No direct permissions</option>
         </select>
       </div>
 
@@ -459,6 +458,18 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
           onClick={() => void openAudit()}>
           {auditOpen ? '▾' : '▸'} Audit log (recent role/permission changes)
         </button>
+        {auditOpen && (
+          <div className="mt-2">
+            <label className="text-sm text-gray-700">
+              Filter by action{' '}
+              <input aria-label="Filter audit log by action"
+                className="border rounded px-2 py-1 text-sm"
+                placeholder="e.g. role_assigned"
+                defaultValue={auditActionFilter}
+                onKeyDown={(e) => { if (e.key === 'Enter') void changeAuditAction(e.target.value.trim()); }} />
+            </label>
+          </div>
+        )}
         {auditOpen && (
           auditError && auditLogs === null ? (
             <p role="alert" className="mt-2 text-sm text-red-700">

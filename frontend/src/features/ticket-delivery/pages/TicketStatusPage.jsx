@@ -278,11 +278,8 @@ const TicketStatusPage = () => {
             <div className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4" role="alert">
               <p className="font-semibold text-red-800">Delivery failed{failedEvent.channel ? ` via ${failedEvent.channel}` : ''}</p>
               {failedEvent.error_message && <p className="mt-1 text-sm text-red-700">{failedEvent.error_message}</p>}
-              <ul className="mt-2 list-disc pl-5 text-sm text-red-700">
-                <li>Check your spam or junk folder for the ticket email.</li>
-                <li>Verify the email address or phone number on your account is correct.</li>
-                <li>Re-send the ticket below, or send it to a different recipient.</li>
-              </ul>
+              {/* Troubleshooting steps live in the single list below
+                  (batch F: this alert duplicated them verbatim). */}
               <button type="button" disabled={resendingChannel !== null}
                 onClick={() => triggerRedelivery(failedEvent.channel || 'email')}
                 className="mt-3 px-4 py-2 rounded-lg bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50">
@@ -336,6 +333,13 @@ const TicketStatusPage = () => {
                         <span className="flex-1">{ticket.eventVenue}</span>
                       </div>
                     )}
+                    <div className="flex items-center">
+                      <span className="text-indigo-300 w-5 mr-1">💺</span>
+                      <span>
+                        Seat: {[rawTicket?.section, rawTicket?.row, rawTicket?.seat_number ?? rawTicket?.seat]
+                          .filter(Boolean).join(' · ') || 'No assigned seat (general admission)'}
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -428,6 +432,21 @@ const TicketStatusPage = () => {
                     </button>
                   </div>
                 </form>
+                <div className="mt-6 border-t border-slate-100 pt-4">
+                  <h3 className="text-sm font-bold text-slate-900 mb-2">Troubleshooting</h3>
+                  <ul className="list-disc pl-5 space-y-1 text-sm text-slate-600">
+                    <li>Check your spam or junk folder for the ticket email.</li>
+                    <li>Make sure the email address and phone number on your account are correct.</li>
+                    <li>Re-send the ticket above, or send it to a different recipient.</li>
+                    <li>
+                      Review your{' '}
+                      <Link to="/settings/delivery-settings" className="font-medium text-indigo-600 underline">
+                        delivery settings
+                      </Link>{' '}
+                      — a disabled method or scheduled timing can delay delivery.
+                    </li>
+                  </ul>
+                </div>
               </div>
             </div>
           </div>

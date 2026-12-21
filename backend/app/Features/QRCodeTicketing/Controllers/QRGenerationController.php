@@ -64,6 +64,8 @@ class QRGenerationController extends Controller
             $ticket->update([
                 'qr_code_data' => $encryptedPayload,
                 'qr_nonce' => $meta['nonce'],
+                // PRD step 288: QR secret stored only as bcrypt hash.
+                'qr_code_secret' => \Illuminate\Support\Facades\Hash::make($meta['nonce']),
                 'qr_code_generated_at' => now(),
                 'qr_code_expires_at' => now()->addDays((int) env('QR_CODE_EXPIRY_DAYS', 30)),
             ]);

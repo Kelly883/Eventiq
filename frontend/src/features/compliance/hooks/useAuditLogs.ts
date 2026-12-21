@@ -4,6 +4,7 @@ import type { AuditLog, AuditLogMetrics } from '../types/audit';
 import { normalizePagination, type AdminPagination } from '../../admin/utils/pagination';
 import { downloadCsv, downloadBlobResponse, datedFilename } from '../../admin/utils/csv';
 import { complianceErrorMessage } from '../utils/complianceErrors';
+import { mergeById } from '../../../lib/mergeList';
 
 export interface AuditLogUiFilters {
   query: string;
@@ -100,7 +101,11 @@ export const useAuditLogs = (filters: AuditLogUiFilters) => {
       const parsed = JSON.parse(filtersKey) as AuditLogUiFilters;
       const response = await complianceService.getAuditLogs(toQueryParams(parsed));
       if (seq !== requestSeq.current) return;
-      setLogs(response.data ?? []);
+      // Step 239: paging appends, 30s poll (silent, page 1) merges
+      // new events on top; only a filter/sort load replaces.
+      if (silent) setLogs((prev) => mergeById(prev, response.data ?? [], { prependNew: true }));
+      else if (parsed.page > 1) setLogs((prev) => mergeById(prev, response.data ?? []));
+      else setLogs(response.data ?? []);
       setSummary(response.summary ?? null);
       setPagination(
         normalizePagination(response as unknown as Record<string, unknown>, {

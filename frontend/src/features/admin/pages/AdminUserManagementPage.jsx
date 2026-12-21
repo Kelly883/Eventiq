@@ -6,8 +6,10 @@ import { useUrlListState } from '../hooks/useUrlListState';
 import { PaginationControls } from '../components/common/PaginationControls';
 import { adminApi } from '../services/apiClient';
 import { exportAdminList } from '../utils/exportList';
-import { datedFilename } from '../utils/csv';
+import { datedFilename, maskEmail } from '../utils/csv';
 import '../../../styles/shared-pages.css';
+import { adminErrorMessage, reportAdminError } from '../utils/adminErrors';
+import { AdminAccessDenied } from '../components/common/AdminAccessDenied';
 
 const AdminUserManagementPage = () => {
   const { values: filters, setValues, setPage, setPerPage } = useUrlListState({
@@ -21,6 +23,7 @@ const AdminUserManagementPage = () => {
     loading,
     isRefetching,
     error,
+    errorStatus,
     users,
     selectedUser,
     total,
@@ -33,6 +36,39 @@ const AdminUserManagementPage = () => {
     refetch,
   } = useUserManagement(filters);
   const [exporting, setExporting] = React.useState(false);
+  const [selectedIds, setSelectedIds] = React.useState(() => new Set());
+  const [bulkReason, setBulkReason] = React.useState('');
+  const [bulkBusy, setBulkBusy] = React.useState(false);
+  const [bulkResult, setBulkResult] = React.useState('');
+
+  const toggleSelect = (user, checked) => setSelectedIds((prev) => {
+    const next = new Set(prev);
+    if (checked) next.add(user.id); else next.delete(user.id);
+    return next;
+  });
+
+  // PRD 211: bulk endpoint runs the single-user path per id and
+  // reports per-item results; failures stay visible, not hidden.
+  const runBulk = async (action) => {
+    if (!selectedIds.size || bulkBusy) return;
+    if (!window.confirm(`${action === 'suspend' ? 'Suspend' : 'Unsuspend'} ${selectedIds.size} user(s)?`)) return;
+    setBulkBusy(true);
+    setBulkResult('');
+    try {
+      const result = await adminApi.bulkUsers({
+        action, ids: [...selectedIds], reason: bulkReason.trim() || undefined,
+      });
+      const failures = result.results.filter((r) => !r.ok);
+      setBulkResult(`Bulk ${action}: ${result.succeeded} succeeded, ${result.failed} failed`
+        + (failures.length ? ` — ${failures.map((f) => `${String(f.id).slice(0, 8)}: ${f.message ?? 'failed'}`).join('; ')}` : '.'));
+      setSelectedIds(new Set(failures.map((f) => f.id)));
+      refetch();
+    } catch (e) {
+      setBulkResult(adminErrorMessage(e, `Bulk ${action} failed.`));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   const handleFiltersChange = (next) => {
     const { page: _page, perPage: _perPage, ...rest } = next;
@@ -50,7 +86,7 @@ const AdminUserManagementPage = () => {
         columns: [
           { key: 'id', label: 'id' },
           { key: 'name', label: 'name' },
-          { key: 'email', label: 'email' },
+          { key: 'email', label: 'email (masked)', value: (u) => maskEmail(u.email) },
           { key: 'role', label: 'role' },
           { key: 'status', label: 'status' },
           { key: 'registeredAt', label: 'registeredAt' },
@@ -66,7 +102,7 @@ const AdminUserManagementPage = () => {
         result.truncated ? 'warning' : 'success',
       );
     } catch (e) {
-      showToast('Export failed', e?.response?.data?.message || e?.message || 'Could not export users.', 'error');
+      reportAdminError(e, 'users-export'); showToast('Export failed', adminErrorMessage(e, 'Could not export users.'), 'error');
     } finally {
       setExporting(false);
     }
@@ -108,19 +144,13 @@ const AdminUserManagementPage = () => {
       }
       setAdminForm({ name: '', email: '', password: '', passwordConfirmation: '' });
     } catch (error) {
-      setAdminFormError(
-        error?.response?.data?.errors?.name?.[0] ||
-        error?.response?.data?.errors?.email?.[0] ||
-        error?.response?.data?.errors?.password?.[0] ||
-        error?.response?.data?.errors?.password_confirmation?.[0] ||
-        error?.response?.data?.message ||
-        'Could not create the administrator account. Please try again.'
-      );
+      setAdminFormError(adminErrorMessage(error, 'Could not create the administrator account. Please try again.'));
     } finally {
       setAdminFormLoading(false);
     }
   };
 
+  if (errorStatus === 403) return <AdminAccessDenied pageName="user management" />;
   return (
     <div className="spa-page">
       <div className="spa-container">
@@ -210,7 +240,11 @@ const AdminUserManagementPage = () => {
 
         <div className="spa-card">
           <div style={{ padding: '16px', borderBottom: '1px solid #E3E4E6' }}>
-            <BulkActionBar loading={loading || isRefetching} total={total} onRefresh={refetch} />
+            <BulkActionBar loading={loading || isRefetching} total={total} onRefresh={refetch}
+              selectedCount={selectedIds.size} reason={bulkReason} onReasonChange={setBulkReason}
+              onBulkSuspend={() => runBulk('suspend')} onBulkUnsuspend={() => runBulk('unsuspend')}
+              onClearSelection={() => setSelectedIds(new Set())}
+              bulkBusy={bulkBusy} bulkResult={bulkResult} />
             <button type="button" className="spa-btn" onClick={handleExport} disabled={exporting} style={{ marginLeft: '8px' }}>
               {exporting ? 'Exporting…' : 'Export CSV'}
             </button>
@@ -222,6 +256,8 @@ const AdminUserManagementPage = () => {
                 loading={loading}
                 users={users}
                 onRowClick={(u) => setSelectedUser(u)}
+                selectedIds={selectedIds}
+                onToggleSelect={toggleSelect}
               />
             </div>
             <div>

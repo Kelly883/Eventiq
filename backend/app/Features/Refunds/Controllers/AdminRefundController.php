@@ -36,11 +36,59 @@ class AdminRefundController extends Controller
             'amount_max' => ['nullable', 'numeric', 'min:0', 'gte:amount_min'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            // Step 236: server-side sort whitelist (422 unknown) and
+            // keyset cursor pagination; offset page/per_page remains
+            // the default for existing callers.
+            'sort_by' => ['nullable', 'string', 'in:created_at,refund_amount,original_amount,status'],
+            'sort_order' => ['nullable', 'string', 'in:asc,desc'],
+            'pagination' => ['nullable', 'string', 'in:offset,cursor'],
+            'cursor' => ['nullable', 'string', 'max:512'],
         ]);
 
         $query = $this->filteredQuery($validated);
+        $sortBy = $validated['sort_by'] ?? 'created_at';
+        $sortOrder = $validated['sort_order'] ?? 'desc';
+        $perPage = $validated['per_page'] ?? 20;
 
-        $paginated = $query->latest()->paginate($validated['per_page'] ?? 20);
+        if (($validated['pagination'] ?? null) === 'cursor' || ! empty($validated['cursor'])) {
+            if (! empty($validated['cursor'])) {
+                $decoded = json_decode((string) base64_decode($validated['cursor'], true), true);
+                if (! is_array($decoded) || ! array_key_exists('v', $decoded) || empty($decoded['id'])
+                    || ! \Illuminate\Support\Str::isUuid((string) $decoded['id'])) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'cursor' => ['The cursor is invalid.'],
+                    ]);
+                }
+                $op = $sortOrder === 'asc' ? '>' : '<';
+                $query->where(function ($q) use ($sortBy, $op, $decoded) {
+                    $q->where($sortBy, $op, $decoded['v'])
+                        ->orWhere(fn ($inner) => $inner->where($sortBy, $decoded['v'])->where('id', $op, $decoded['id']));
+                });
+            }
+            $rows = $query->orderBy($sortBy, $sortOrder)->orderBy('id', $sortOrder)
+                ->limit($perPage + 1)->get();
+            $hasMore = $rows->count() > $perPage;
+            $pageRows = $rows->take($perPage);
+            $last = $pageRows->last();
+            $nextCursor = $hasMore && $last
+                ? base64_encode(json_encode([
+                    'v' => $sortBy === 'created_at'
+                        ? $last->created_at?->toDateTimeString() : (string) $last->{$sortBy},
+                    'id' => $last->id,
+                ])) : null;
+            $paginated = null;
+            $cursorMeta = [
+                'per_page' => $perPage,
+                'total' => $this->filteredQuery($validated)->count(),
+                'next_cursor' => $nextCursor,
+                'has_more' => $hasMore,
+            ];
+        } else {
+            $paginated = $query->orderBy($sortBy, $sortOrder)->orderBy('id', $sortOrder)
+                ->paginate($perPage);
+            $pageRows = null;
+            $cursorMeta = null;
+        }
 
         // PRD 209 real aggregates over the whole filtered set (not the
         // page): pending count/amount, approval rate among decided
@@ -58,7 +106,12 @@ class AdminRefundController extends Controller
         $byMethod = (clone $agg)->selectRaw('refund_method, COUNT(*) as c')->groupBy('refund_method')->get()
             ->mapWithKeys(fn ($r) => [($r->refund_method?->value ?? $r->refund_method) => (int) $r->c])->all();
 
-        return RefundRequestResource::collection($paginated)->additional([
+        $collection = $paginated
+            ? RefundRequestResource::collection($paginated)
+            : RefundRequestResource::collection($pageRows);
+
+        return $collection->additional(array_filter([
+            'meta' => $cursorMeta,
             'summary' => [
                 'pending_count' => $byStatus['pending'] ?? 0,
                 'pending_amount' => number_format((float) (clone $agg)->where('status', 'pending')->sum('refund_amount'), 2, '.', ''),
@@ -68,7 +121,7 @@ class AdminRefundController extends Controller
                 'by_status' => $byStatus,
                 'by_method' => $byMethod,
             ],
-        ]);
+        ], fn ($v) => $v !== null));
     }
 
     private function filteredQuery(array $validated)

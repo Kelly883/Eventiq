@@ -11,6 +11,7 @@ import {
 } from './offlineSyncClient';
 import { getDeviceToken } from './deviceToken';
 import { checkInVerdict } from '../../check-in/utils/checkInErrors';
+import { isTransientSyncError, syncBackoffDelayMs, withSyncRetry, SYNC_MAX_RETRIES } from './syncRetry';
 
 export interface QueuedCheckIn {
   id: string; // client-side generated UUID or timestamp
@@ -20,6 +21,29 @@ export interface QueuedCheckIn {
   status: 'pending' | 'syncing' | 'synced' | 'failed';
   error?: string;
   retryCount: number;
+  /** PRD 316: staff chose Continue anyway on a duplicate conflict.
+   * Local flag only — the server check-in record is unchanged. */
+  flaggedOverride?: boolean;
+}
+
+/**
+ * PRD 316: a queued scan the server rejected as a conflict (already
+ * checked in / void / fraud / not found). Server wins — conflicts are
+ * terminal server-side and there is no force-override endpoint, so
+ * Continue anyway never rewrites the server record; for a duplicate
+ * it only records a flagged local acknowledgement for organizer
+ * review. Void/fraud conflicts cannot be overridden at all.
+ */
+export interface SyncConflict {
+  id: string;
+  ticketCode: string;
+  eventId: number | string;
+  scannedAt: string;
+  message: string;
+  /** Server reason (duplicate/invalid_status/...) when supplied. */
+  reason?: string | null;
+  serverCheckedInAt?: string | null;
+  canContinueAnyway: boolean;
 }
 
 export interface EnqueueScanResult {
@@ -28,7 +52,7 @@ export interface EnqueueScanResult {
    * failed: server rejected it (invalid/held/already used...) — NOT admitted.
    * queued: stored locally, no server verdict yet — NOT admitted.
    */
-  status: 'admitted' | 'failed' | 'queued' | 'duplicate' | 'already-checked-in';
+  status: 'admitted' | 'failed' | 'queued' | 'duplicate' | 'already-checked-in' | 'conflict';
   message: string;
   /** PRD 315 verdict kind for colour-coding / rate-limit cooldown. */
   kind?: string;
@@ -40,13 +64,17 @@ export interface EnqueueScanResult {
 }
 
 export interface SyncOutcome {
-  status: 'synced' | 'failed';
+  status: 'synced' | 'failed' | 'conflict';
   error?: string;
 }
 
 interface OfflineCheckInStoreState {
   queue: QueuedCheckIn[];
   history: QueuedCheckIn[];
+  conflicts: SyncConflict[];
+  /** PRD 322: scheduled auto-retry of the queue (epoch ms) + attempt. */
+  nextSyncRetryAt: number | null;
+  syncRetryAttempt: number;
   isOnline: boolean;
   isSyncing: boolean;
   clockDriftOffset: number;
@@ -61,6 +89,7 @@ interface OfflineCheckInStoreState {
   syncQueue: () => Promise<Record<string, SyncOutcome>>;
   syncTickets: () => Promise<void>;
   clearSyncedHistory: () => void;
+  resolveConflict: (id: string, decision: 'continue' | 'cancel') => void;
   removeFailedScan: (id: string) => Promise<void>;
   loadOfflineQueue: () => Promise<void>;
   resetOfflineState: () => void;
@@ -77,11 +106,23 @@ const generateId = () =>
 
 let syncTicketsInFlight: Promise<void> | null = null;
 
+// PRD 322: queue auto-retry timer. One timer at a time; cleared on
+// success, manual/online sync, and reset. Attempts cap at
+// SYNC_MAX_RETRIES, after which the queue waits for reconnect/manual.
+let syncRetryTimer: ReturnType<typeof setTimeout> | null = null;
+function cancelScheduledSyncRetry(): void {
+  if (syncRetryTimer) clearTimeout(syncRetryTimer);
+  syncRetryTimer = null;
+}
+
 export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
   persist(
     (set, get) => ({
       queue: [],
       history: [],
+      conflicts: [],
+      nextSyncRetryAt: null,
+      syncRetryAttempt: 0,
       isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
       isSyncing: false,
       clockDriftOffset: 0,
@@ -99,6 +140,8 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
 
         // If transitioning from offline to online, trigger queue sync automatically
         if (isOnline && !previousOnline) {
+          cancelScheduledSyncRetry();
+          set({ nextSyncRetryAt: null, syncRetryAttempt: 0 });
           const queued = get().queue.length;
           void get().syncQueue().then((outcomes) => {
             // PRD 262: confirm the reconnect sync, but only when scans
@@ -231,6 +274,17 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
           if (outcome?.status === 'synced') {
             return { status: 'admitted' as const, message: 'Admitted — check-in confirmed by server.', attendeeName, scannedAt: adjustedScannedAt };
           }
+          if (outcome?.status === 'conflict') {
+            // PRD 316: dialog (mounted from store conflicts) asks
+            // Continue anyway / Cancel. Not admitted unless staff
+            // explicitly continue, and even then only as a flagged
+            // local acknowledgement — server record stands.
+            return {
+              status: 'conflict' as const,
+              kind: 'already-checked-in',
+              message: outcome.error || 'This ticket was already checked in. Continue anyway?',
+            };
+          }
           if (outcome?.status === 'failed') {
             const verdict = checkInVerdict({ response: { data: { message: outcome.error } } });
             return {
@@ -326,9 +380,36 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
               return outcomes;
             }
             if (result && result.status === 'conflict') {
-              throw Object.assign(new Error(result.error || 'Ticket already checked in'), {
-                response: { data: { message: result.error || 'Ticket already checked in' } },
-              });
+              // PRD 316: surface a Continue-anyway dialog per conflict
+              // instead of silently failing the scan. The server
+              // record is terminal (server wins); only a duplicate
+              // may be continued, and only as a flagged local ack.
+              const serverState = (result as { server_state?: { reason?: string; checkedInAt?: string } }).server_state;
+              const message = result.error || 'Ticket already checked in';
+              const reason = serverState?.reason ?? null;
+              const canContinueAnyway = reason === 'duplicate' || /already checked in/i.test(message);
+              try {
+                await indexedDbStore.deleteCheckIn(item.id);
+              } catch (dbErr) {
+                console.warn('Failed to delete from IndexedDB:', dbErr);
+              }
+              outcomes[item.id] = { status: 'conflict', error: message };
+              set((state) => ({
+                queue: state.queue.filter((q) => q.id !== item.id),
+                conflicts: state.conflicts.some((c) => c.id === item.id)
+                  ? state.conflicts
+                  : [...state.conflicts, {
+                      id: item.id,
+                      ticketCode: item.ticketCode,
+                      eventId: item.eventId,
+                      scannedAt: item.scannedAt,
+                      message,
+                      reason,
+                      serverCheckedInAt: serverState?.checkedInAt ?? null,
+                      canContinueAnyway,
+                    }],
+              }));
+              continue;
             }
             if (result && result.status === 'failed') {
               throw Object.assign(new Error(result.error || 'Check-in failed'), {
@@ -359,14 +440,32 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
             
             const isNetworkError = !err.response || err.code === 'ERR_NETWORK';
 
-            if (isNetworkError) {
-              // Revert to pending, stop sync loop since network is likely down again
+            if (isNetworkError || isTransientSyncError(err)) {
+              // PRD 322: keep the queue and auto-retry transient
+              // failures with exponential backoff + jitter (capped
+              // attempts). The online listener also re-triggers sync
+              // immediately on reconnect, superseding the timer.
+              const attempt = get().syncRetryAttempt;
+              const willRetry = attempt < SYNC_MAX_RETRIES && get().isOnline;
+              const delay = willRetry ? syncBackoffDelayMs(attempt, err) : null;
               set((state) => ({
                 queue: state.queue.map((q) =>
-                  q.id === item.id ? { ...q, status: 'pending' as const } : q
+                  q.id === item.id
+                    ? { ...q, status: 'pending' as const, retryCount: (q.retryCount ?? 0) + 1 }
+                    : q
                 ),
                 isSyncing: false,
+                syncRetryAttempt: willRetry ? attempt + 1 : attempt,
+                nextSyncRetryAt: delay !== null ? Date.now() + delay : null,
               }));
+              if (delay !== null) {
+                cancelScheduledSyncRetry();
+                syncRetryTimer = setTimeout(() => {
+                  syncRetryTimer = null;
+                  set({ nextSyncRetryAt: null });
+                  if (get().isOnline) void get().syncQueue();
+                }, delay);
+              }
               return outcomes;
             } else {
               // Severe application error (e.g., ticket invalid, expired, already scanned)
@@ -393,8 +492,33 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
           }
         }
 
-        set({ isSyncing: false });
+        cancelScheduledSyncRetry();
+        set({ isSyncing: false, syncRetryAttempt: 0, nextSyncRetryAt: null });
         return outcomes;
+      },
+
+      resolveConflict: (id, decision) => {
+        const conflict = get().conflicts.find((c) => c.id === id);
+        if (!conflict) return;
+        // Continue anyway is only honoured for duplicates; a void /
+        // fraud / not-found conflict can never be overridden locally.
+        const continued = decision === 'continue' && conflict.canContinueAnyway;
+        const entry: QueuedCheckIn = {
+          id: conflict.id,
+          ticketCode: conflict.ticketCode,
+          eventId: conflict.eventId,
+          scannedAt: conflict.scannedAt,
+          status: 'failed',
+          retryCount: 0,
+          flaggedOverride: continued,
+          error: continued
+            ? 'Staff continued anyway after duplicate check-in — flagged for organizer review. Server check-in record unchanged.'
+            : conflict.message,
+        };
+        set((state) => ({
+          conflicts: state.conflicts.filter((c) => c.id !== id),
+          history: [entry, ...state.history].slice(0, 100),
+        }));
       },
 
       syncTickets: async () => {
@@ -407,21 +531,26 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
         set({ isSyncing: true, syncError: null });
 
         try {
-          let cursor: string | null = null;
-          let lastSyncedAt: string | null = previousSyncAt;
-          let syncVersion = get().syncVersion;
-
-          for (;;) {
-            const payload = await syncOfflineTickets({ lastSyncAt: previousSyncAt, cursor });
-            await offlineTicketStore.applySyncPayload(payload);
-            lastSyncedAt = payload.lastSyncedAt;
-            syncVersion = payload.syncVersion;
-            set({
-              clockDriftOffset: new Date(payload.serverTime).getTime() - Date.now(),
-            });
-            if (!payload.hasMore) break;
-            cursor = payload.nextCursor;
-          }
+          // PRD 322: transient failures auto-retry with backoff.
+          // Restarting paging from previousSyncAt is safe: upserts are
+          // idempotent and lastSyncAt only advances on the final page.
+          const { lastSyncedAt, syncVersion } = await withSyncRetry(async () => {
+            let cursor: string | null = null;
+            let syncedAt: string | null = previousSyncAt;
+            let version = get().syncVersion;
+            for (;;) {
+              const payload = await syncOfflineTickets({ lastSyncAt: previousSyncAt, cursor });
+              await offlineTicketStore.applySyncPayload(payload);
+              syncedAt = payload.lastSyncedAt;
+              version = payload.syncVersion;
+              set({
+                clockDriftOffset: new Date(payload.serverTime).getTime() - Date.now(),
+              });
+              if (!payload.hasMore) break;
+              cursor = payload.nextCursor;
+            }
+            return { lastSyncedAt: syncedAt, syncVersion: version };
+          }, { shouldContinue: () => get().isOnline });
 
           set({ lastSyncAt: lastSyncedAt, syncVersion, isSyncing: false, isStale: false });
         } catch (err) {
@@ -433,10 +562,12 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
           set({
             lastSyncAt: previousSyncAt,
             isSyncing: false,
+            // PRD 322: plain language only — raw server/network text
+            // never reaches the UI.
             syncError:
               reason?.reason === 'offline_disabled'
                 ? 'Offline sync is disabled for this device.'
-                : (reason?.message ?? (err instanceof Error ? err.message : 'Sync failed')),
+                : 'Sync failed. Check your connection and try again.',
             isStale: await offlineTicketStore.isCacheStale().catch(() => true),
           });
         }
@@ -449,9 +580,13 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
       },
 
       resetOfflineState: () => {
+        cancelScheduledSyncRetry();
         set({
           queue: [],
           history: [],
+          conflicts: [],
+          nextSyncRetryAt: null,
+          syncRetryAttempt: 0,
           isSyncing: false,
           lastSyncAt: null,
           syncVersion: 0,

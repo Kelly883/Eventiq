@@ -5,6 +5,11 @@ import { complianceErrorMessage } from '../utils/complianceErrors';
 
 const errText = complianceErrorMessage;
 
+/** PRD 321: a generation still queued/processing after this long is
+ * surfaced as "taking longer than expected" with Check Status/Retry,
+ * instead of an indefinite spinner. Polling continues regardless. */
+export const GENERATION_TIMEOUT_SECONDS = 120;
+
 /**
  * Compliance reports state. Definitions (what can be generated, keyed by
  * report code) and generations (past runs, keyed by generation id, the only
@@ -24,6 +29,10 @@ export const useComplianceReports = () => {
   const [lastGeneration, setLastGeneration] = useState(null);
   const [page, setPage] = useState(1);
   const [meta, setMeta] = useState(null);
+  const [schedules, setSchedules] = useState([]);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const searchRef = useRef({ search: '', status: '' });
   const hasDataRef = useRef(false);
 
   const fetchReports = useCallback(async (targetPage = page, { silent = false } = {}) => {
@@ -33,14 +42,18 @@ export const useComplianceReports = () => {
     // failure must not blank the reports (and vice versa); each
     // surfaces its own plain-language error.
     const [reportsResult, checklistResult] = await Promise.allSettled([
-      complianceService.getComplianceReports(targetPage),
+      complianceService.getComplianceReports(targetPage, 25, {
+        search: searchRef.current.search || undefined,
+        status: searchRef.current.status || undefined,
+      }),
       complianceService.getComplianceChecklist(),
     ]);
     try {
       if (reportsResult.status === 'fulfilled') {
-        const { definitions: defs, generations: gens, meta: pageMeta } = reportsResult.value;
+        const { definitions: defs, generations: gens, schedules: scheds, meta: pageMeta } = reportsResult.value;
         setDefinitions(defs);
         setGenerations(gens);
+        setSchedules(scheds ?? []);
         setMeta(pageMeta);
         if (pageMeta) setPage(pageMeta.currentPage);
         setSelectedReportCode((prev) =>
@@ -79,9 +92,37 @@ export const useComplianceReports = () => {
     // pendingGeneration identity changes each poll; key on its id/status.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingGeneration?.id, pendingGeneration?.status, fetchReports, page]);
-  const generationProgress = pendingGeneration
-    ? { generationId: pendingGeneration.id, status: pendingGeneration.status, reportCode: pendingGeneration.reportCode ?? null }
-    : null;
+  // Step 239 progress from real status only. ETA is computed solely
+  // from completed generations of the same report in the loaded list
+  // (median created->completed duration minus elapsed); with no such
+  // history it is null and the UI states ETA unavailable — never a
+  // fabricated estimate.
+  const generationProgress = (() => {
+    if (!pendingGeneration) return null;
+    const startedAt = pendingGeneration.createdAt ? Date.parse(pendingGeneration.createdAt) : NaN;
+    const elapsedSeconds = Number.isFinite(startedAt)
+      ? Math.max(0, Math.round((Date.now() - startedAt) / 1000)) : null;
+    const durations = generations
+      .filter((g) => g.reportCode === pendingGeneration.reportCode
+        && ['completed', 'ready', 'succeeded'].includes(g.status)
+        && g.createdAt && g.completedAt)
+      .map((g) => (Date.parse(g.completedAt) - Date.parse(g.createdAt)) / 1000)
+      .filter((d) => Number.isFinite(d) && d > 0)
+      .sort((a, b) => a - b);
+    const median = durations.length
+      ? durations[Math.floor(durations.length / 2)] : null;
+    return {
+      generationId: pendingGeneration.id,
+      status: pendingGeneration.status,
+      reportCode: pendingGeneration.reportCode ?? null,
+      startedAt: pendingGeneration.createdAt ?? null,
+      elapsedSeconds,
+      timedOut: elapsedSeconds != null && elapsedSeconds > GENERATION_TIMEOUT_SECONDS,
+      estimatedSecondsRemaining: median != null && elapsedSeconds != null
+        ? Math.max(0, Math.round(median - elapsedSeconds)) : null,
+      etaBasisCount: durations.length,
+    };
+  })();
 
   const generateReport = async (reportCode, filters = {}) => {
     // Object payload = PRD report-type path; string = definition code.
@@ -153,6 +194,34 @@ export const useComplianceReports = () => {
     );
   };
 
+  // PRD 212: search/filter the generations list server-side.
+  const applySearch = (nextSearch, nextStatus) => {
+    searchRef.current = { search: nextSearch, status: nextStatus };
+    setSearch(nextSearch);
+    setStatusFilter(nextStatus);
+    void fetchReports(1);
+  };
+
+  const previewReport = async (generationId) => complianceService.previewComplianceReport(generationId);
+
+  const deleteReport = async (generationId) => {
+    await complianceService.deleteComplianceReport(generationId);
+    await fetchReports(page);
+  };
+
+  const createSchedule = async (reportCode, frequency) => {
+    const created = await complianceService.createComplianceSchedule({
+      report_code: reportCode, frequency,
+    });
+    await fetchReports(page);
+    return created;
+  };
+
+  const deleteSchedule = async (scheduleId) => {
+    await complianceService.deleteComplianceSchedule(scheduleId);
+    await fetchReports(page);
+  };
+
   return {
     loading,
     isRefetching,
@@ -177,7 +246,17 @@ export const useComplianceReports = () => {
     setSelectedReportId: setSelectedReportCode,
     page,
     meta,
+    schedules,
+    search,
+    statusFilter,
+    applySearch,
+    previewReport,
+    deleteReport,
+    createSchedule,
+    deleteSchedule,
     goToPage: (next) => fetchReports(Math.max(1, next)),
     refetch: () => fetchReports(page),
+    /** PRD 321 Check Status: immediate silent poll of generation state. */
+    checkGenerationStatus: () => fetchReports(page, { silent: true }),
   };
 };

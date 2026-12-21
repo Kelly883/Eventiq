@@ -4,6 +4,7 @@ import { showToast, showToastWithAction } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
 import { ticketingService } from '../services/ticketingService';
 import { useUnsavedChangesBlocker } from '../hooks/useUnsavedChangesBlocker';
+import { useTicketTiers } from '../hooks/useTicketTiers';
 import { mapTicketingErrors, MAX_TICKET_TIERS, validateTicketTiers } from '../utils/ticketingErrors';
 import { isoToLocalInput } from '../../pricing/utils';
 
@@ -20,8 +21,10 @@ const TicketTierManagementPage = () => {
   const outletContext = useOutletContext();
 
   const [event, setEvent] = useState(null);
-  const [tiers, setTiers] = useState([]);
-  const [initialTiers, setInitialTiers] = useState([]);
+  // PRD 222: tiers + saved snapshot + reset live in useTicketTiers.
+  const {
+    tiers, setTiers, setInitialTiers, resetTiers, isDirty,
+  } = useTicketTiers(eventId, { autoLoad: false });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -70,7 +73,7 @@ const TicketTierManagementPage = () => {
         sales_start_date: isoToLocalInput(tier.sales_start_date),
         sales_end_date: isoToLocalInput(tier.sales_end_date),
       })) : [];
-      setInitialTiers(JSON.parse(JSON.stringify(normalized)));
+      setInitialTiers(normalized);
       // PRD 307: edits preserved across a session-expiry login redirect
       // are restored (still unsaved) when the organizer returns.
       let restored = null;
@@ -98,8 +101,6 @@ const TicketTierManagementPage = () => {
     fetchData();
   }, [fetchData]);
 
-  // Dirty detection: compare JSON stringified tiers
-  const isDirty = JSON.stringify(tiers) !== JSON.stringify(initialTiers);
 
   // Reliable guard: data-router useBlocker covers link clicks, navigate(),
   // and browser back/forward before the transition commits; the hook also
@@ -518,9 +519,24 @@ const TicketTierManagementPage = () => {
               </button>
             )}
             {isDirty && !saving && (
-              <span className="inline-flex items-center text-xs font-medium text-[#FF6B6B] bg-[#FF6B6B]/10 border border-[#FF6B6B]/20 px-3 py-2 rounded-lg">
-                ● Unsaved changes
-              </span>
+              <>
+                <span className="inline-flex items-center text-xs font-medium text-[#FF6B6B] bg-[#FF6B6B]/10 border border-[#FF6B6B]/20 px-3 py-2 rounded-lg">
+                  ● Unsaved changes
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetTiers();
+                    setDeletedSoldTier(false);
+                    setFieldErrors({});
+                    setSavedAt(null);
+                    try { sessionStorage.removeItem(`ticketing-draft-${eventId}`); } catch { /* ignore */ }
+                  }}
+                  className="inline-flex items-center px-4 py-2 rounded-lg border border-[#D1D2D4] bg-white text-sm font-medium text-[#333333] hover:bg-[#F7F8FA]"
+                >
+                  Discard changes
+                </button>
+              </>
             )}
             {!isDirty && savedAt && !saving && (
               <span className="inline-flex items-center text-xs font-medium text-[#4ECDC4] bg-[#4ECDC4]/10 border border-[#4ECDC4]/20 px-3 py-2 rounded-lg">

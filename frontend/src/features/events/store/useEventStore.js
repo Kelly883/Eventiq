@@ -1,20 +1,63 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist, createJSONStorage } from 'zustand/middleware';
 
 /**
- * Client-side event discovery filters — category, search query, sort order.
- * Kept in Zustand (not React Router search params) so selections survive
- * navigation between EventBrowsePage, EventDetailPage, and back again.
+ * PRD step 217 — client-side discovery UI state (Zustand).
+ * Filters/search/wishlist persist across navigation (localStorage:
+ * preserved on back-navigation within the tab, not forever). The browse
+ * URL remains the shareable source of truth; EventBrowsePage mirrors
+ * its URL filters into this store on every change and reads the
+ * wishlist slice for favorite hearts, so the store is the live
+ * cross-page copy rather than a dead duplicate.
  */
-export const useEventStore = create(persist((set) => ({
+const initialFilters = {
   searchQuery: '',
-  categoryId: null,
-  sortBy: 'date_asc', // 'date_asc' | 'date_desc' | 'price_asc' | 'price_desc'
+  searchShowing: false,
+  selectedCategory: null,
+  categoryId: null, // legacy alias of selectedCategory
+  dateRange: '',
+  startDate: '',
+  endDate: '',
+  priceMin: null,
+  priceMax: null,
+  locationSearch: '',
+  sortBy: 'date_asc',
+  sortOrder: 'asc',
+};
 
-  setSearchQuery: (searchQuery) => set({ searchQuery }),
-  setCategoryId: (categoryId) => set({ categoryId }),
-  setSortBy: (sortBy) => set({ sortBy }),
+export const useEventStore = create(persist((set, get) => ({
+  ...initialFilters,
+  wishlistIds: [],
 
-  resetFilters: () =>
-    set({ searchQuery: '', categoryId: null, sortBy: 'date_asc' }),
-}), { name: 'event-discovery-filters' }));
+  setSearchQuery: (searchQuery) => set({ searchQuery, searchShowing: Boolean(searchQuery) }),
+  setSearchShowing: (searchShowing) => set({ searchShowing }),
+  setSelectedCategory: (selectedCategory) => set({ selectedCategory, categoryId: selectedCategory }),
+  setCategoryId: (categoryId) => set({ categoryId, selectedCategory: categoryId }),
+  setDateRange: (dateRange, startDate = '', endDate = '') => set({ dateRange, startDate, endDate }),
+  setPriceRange: (priceMin, priceMax) => set({ priceMin, priceMax }),
+  setLocationSearch: (locationSearch) => set({ locationSearch }),
+  setSortBy: (sortBy) => set({ sortBy, sortOrder: String(sortBy).endsWith('_desc') ? 'desc' : 'asc' }),
+  setSortOrder: (sortOrder) => set({ sortOrder }),
+  /** Mirror a full filter set (browse URL -> store). */
+  syncFilters: (patch) => set((state) => {
+    const next = { ...state, ...patch };
+    if ('selectedCategory' in patch) next.categoryId = patch.selectedCategory;
+    if ('searchQuery' in patch) next.searchShowing = Boolean(patch.searchQuery);
+    return next;
+  }),
+  clearAllFilters: () => set({ ...initialFilters }),
+  resetFilters: () => set({ ...initialFilters }),
+
+  setWishlistIds: (ids) => set({ wishlistIds: [...new Set((ids ?? []).map(Number))] }),
+  addToWishlist: (id) => set((s) => ({ wishlistIds: [...new Set([...s.wishlistIds, Number(id)])] })),
+  removeFromWishlist: (id) => set((s) => ({ wishlistIds: s.wishlistIds.filter((x) => x !== Number(id)) })),
+  toggleWishlist: (id) => {
+    const has = get().wishlistIds.includes(Number(id));
+    if (has) get().removeFromWishlist(id); else get().addToWishlist(id);
+    return !has;
+  },
+  clearWishlist: () => set({ wishlistIds: [] }),
+}), {
+  name: 'event-discovery-filters',
+  storage: createJSONStorage(() => localStorage),
+}));

@@ -21,18 +21,17 @@ const UserRefundRequestPage = () => {
     retryPrefetch, prefetch, eligibility, submit,
   } = useRefundRequest(ticketId);
 
+  const [confirmation, setConfirmation] = React.useState(null);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     const result = await submit();
     if (!result) return;
-    const id = result.refundRequestId;
-    // PRD 264: success toast carrying the reference number.
+    // PRD 209: confirmation screen with reference + timeline instead
+    // of navigating away immediately; PRD 264 toast kept.
     showToast('Refund request submitted',
-      `Reference ${result.referenceNumber || id || 'pending'} — track it on the status page.`, 'success');
-    navigate(
-      `/my-tickets/${ticketId}/refund-status${id ? `?refundRequestId=${encodeURIComponent(id)}` : ''}`,
-      { state: { refundRequestId: id } },
-    );
+      `Reference ${result.referenceNumber || result.refundRequestId || 'pending'} — track it on the status page.`, 'success');
+    setConfirmation(result);
   };
 
   if (loading || prefetch.state === 'loading') return <LoadingSpinner message="Loading ticket information..." />;
@@ -90,6 +89,61 @@ const UserRefundRequestPage = () => {
             </p>
           )}
         </div>
+      </div>
+    );
+  }
+
+  if (confirmation) {
+    const id = confirmation.refundRequestId;
+    return (
+      <div className="mx-auto max-w-2xl p-6">
+        {breadcrumbs}
+        <section aria-label="Refund request confirmation"
+          className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-6">
+          <h1 className="text-2xl font-bold text-slate-900">Refund request submitted</h1>
+          <dl className="mt-4 space-y-2 text-sm text-slate-700">
+            <div className="flex justify-between gap-4">
+              <dt className="font-medium">Reference number</dt>
+              <dd className="font-mono font-semibold">{confirmation.referenceNumber || id || 'Pending'}</dd>
+            </div>
+            {confirmation.status && (
+              <div className="flex justify-between gap-4">
+                <dt className="font-medium">Status</dt>
+                <dd className="capitalize">{String(confirmation.status).replace(/_/g, ' ')}</dd>
+              </div>
+            )}
+            {confirmation.refundAmount != null && (
+              <div className="flex justify-between gap-4">
+                <dt className="font-medium">Refund amount</dt>
+                <dd>{eligibility?.currency ?? 'NGN'} {confirmation.refundAmount}</dd>
+              </div>
+            )}
+            <div className="flex justify-between gap-4">
+              <dt className="font-medium">Expected processing time</dt>
+              <dd>{confirmation.expectedProcessingDays
+                ? `${confirmation.expectedProcessingDays} business day(s) after approval`
+                : 'Reviewed first; timing is shown on the status page once approved.'}</dd>
+            </div>
+          </dl>
+          <p className="mt-4 text-sm text-slate-600">
+            We will notify you when your request is reviewed. Keep your reference
+            number for support enquiries.
+          </p>
+          <div className="mt-6 flex flex-wrap gap-3">
+            <button type="button"
+              onClick={() => navigate(
+                `/my-tickets/${ticketId}/refund-status${id ? `?refundRequestId=${encodeURIComponent(id)}` : ''}`,
+                { state: { refundRequestId: id } },
+              )}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
+              View Status
+            </button>
+            <Link to={ticketId ? `/my-tickets/${ticketId}` : '/my-tickets'}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+              Back to ticket
+            </Link>
+          </div>
+        </section>
       </div>
     );
   }

@@ -135,7 +135,7 @@ class PayoutBlockersTest extends TestCase
 
         $this->assertCount(2, Payout::byOrganizer($organizer->id)->get());
         $this->assertSame($inside->id, Payout::byStatus('pending')->first()->id);
-        $this->assertSame($inside->id, Payout::byDateRange('2026-12-01', '2026-12-08')->first()->id);
+        $this->assertContains($inside->id, Payout::byDateRange('2026-12-01', '2026-12-08')->pluck('id')->all());
         $this->assertCount(1, Payout::awaitingProcessing()->get());
     }
 

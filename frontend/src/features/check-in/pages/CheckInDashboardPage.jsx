@@ -11,6 +11,7 @@ import {
 import { isEventEnded } from '../../analytics/components/EventSelector';
 import { isValidEventId } from '../hooks/useVenueEvent';
 import { useOfflineSyncStore } from '../../offline/services/offlineSyncStore';
+import { SyncConflictDialog } from '../../offline/components/SyncConflictDialog';
 import EventSelector from '../../analytics/components/EventSelector';
 import { api } from '../../../lib/api';
 import '../../../styles/shared-pages.css';
@@ -31,6 +32,8 @@ const CheckInDashboardPage = () => {
   const lastSyncAt = useOfflineSyncStore((state) => state.lastSyncAt);
   const loadOfflineQueue = useOfflineSyncStore((state) => state.loadOfflineQueue);
   const clearSyncedHistory = useOfflineSyncStore((state) => state.clearSyncedHistory);
+  const conflicts = useOfflineSyncStore((state) => state.conflicts) ?? [];
+  const resolveConflict = useOfflineSyncStore((state) => state.resolveConflict);
   // Restore queued scans from encrypted IndexedDB (survives reload).
   useEffect(() => { loadOfflineQueue(); }, [loadOfflineQueue]);
   // First-visit onboarding: shown until staff dismiss it (not merely
@@ -168,6 +171,13 @@ const CheckInDashboardPage = () => {
         <div style={{ marginBottom: '32px' }}>
           <OfflineIndicator isOnline={isOnline} lastSyncAt={lastSyncAt} queueCount={queue.length} isSyncing={isSyncing} onSync={syncQueue} />
         </div>
+        {/* PRD 316: one Continue-anyway dialog per sync conflict. */}
+        <SyncConflictDialog
+          conflict={conflicts[0] ?? null}
+          remaining={Math.max(0, conflicts.length - 1)}
+          onContinue={(id) => resolveConflict?.(id, 'continue')}
+          onCancel={(id) => resolveConflict?.(id, 'cancel')}
+        />
 
         {/* Dashboard Header */}
         <div
@@ -513,7 +523,7 @@ const CheckInDashboardPage = () => {
                         <span
                           className={`spa-badge ${item.status === 'synced' ? 'spa-badge--success' : 'spa-badge--error'}`}
                         >
-                          {item.status === 'synced' ? 'Admitted' : 'Not admitted'}
+                          {item.status === 'synced' ? 'Admitted' : item.flaggedOverride ? 'Continued anyway — flagged' : 'Not admitted'}
                         </span>
                       </div>
                       

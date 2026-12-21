@@ -10,7 +10,7 @@ import { RiskBadge } from './RiskBadge';
 import { FraudFactorsDisplay } from './FraudFactorsDisplay';
 import { VelocityMetricsPanel } from './VelocityMetricsPanel';
 
-export type FraudSortField = 'created_at' | 'amount' | 'risk_score';
+export type FraudSortField = 'created_at' | 'amount' | 'risk_score' | 'status' | 'order_id' | 'user_email';
 interface FraudAlertTableProps {
   alerts: FraudAlert[];
   page: number;
@@ -87,10 +87,11 @@ const FraudTransactionTable: React.FC<FraudAlertTableProps> = ({
         <thead>
           <tr className="border-b border-slate-300 bg-slate-50">
             {onToggleSelect && <th scope="col" className="p-3"><span className="sr-only">Select for bulk review</span></th>}
-            <th scope="col" className="p-3 text-left text-xs font-medium uppercase tracking-wide text-slate-600">User</th>
+            {sortable('Order ID', 'order_id')}
+            {sortable('Buyer email', 'user_email')}
             {sortable('Amount', 'amount')}
             {sortable('Risk', 'risk_score')}
-            <th scope="col" className="p-3 text-left text-xs font-medium uppercase tracking-wide text-slate-600">Status</th>
+            {sortable('Status', 'status')}
             {sortable('Date', 'created_at')}
             <th scope="col" className="p-3 text-left text-xs font-medium uppercase tracking-wide text-slate-600">Reference</th>
             <th scope="col" className="p-3 text-left text-xs font-medium uppercase tracking-wide text-slate-600">
@@ -103,10 +104,7 @@ const FraudTransactionTable: React.FC<FraudAlertTableProps> = ({
             <React.Fragment key={alert.id}>
             <tr
               className="cursor-pointer border-b last:border-b-0 transition-colors hover:bg-slate-50"
-              onClick={(event) => {
-                const btn = event.currentTarget.querySelector<HTMLElement>(`[data-fraud-alert-id="${alert.id}"]`);
-                onRowClick(alert, btn || event.currentTarget);
-              }}
+              onClick={() => setExpandedId(expandedId === alert.id ? null : alert.id)}
             >
               {onToggleSelect && (
                 <td className="p-3" onClick={(e) => e.stopPropagation()}>
@@ -119,12 +117,15 @@ const FraudTransactionTable: React.FC<FraudAlertTableProps> = ({
                   />
                 </td>
               )}
+              <td className="p-3 font-mono text-xs text-slate-700">
+                {(alert.order?.id ?? alert.order_id) ? `#${String(alert.order?.id ?? alert.order_id).slice(0, 8)}` : '—'}
+              </td>
               <td className="p-3">
                 <span className="block font-medium text-slate-800">
-                  {alert.user?.name || 'Unknown user'}
+                  {alert.user?.email || alert.user_email || 'Unknown buyer'}
                 </span>
-                {alert.user?.email && (
-                  <span className="block text-xs text-slate-500">{alert.user.email}</span>
+                {alert.user?.name && (
+                  <span className="block text-xs text-slate-500">{alert.user.name}</span>
                 )}
               </td>
               <td className="p-3 font-medium text-slate-800">
@@ -161,7 +162,7 @@ const FraudTransactionTable: React.FC<FraudAlertTableProps> = ({
             </tr>
             {expandedId === alert.id && (
               <tr className="border-b bg-slate-50">
-                <td colSpan={onToggleSelect ? 8 : 7} className="p-4">
+                <td colSpan={onToggleSelect ? 9 : 8} className="p-4">
                   <div className="grid gap-4 md:grid-cols-2">
                     <div>
                       <h3 className="mb-2 text-sm font-bold text-slate-800">Risk factors</h3>

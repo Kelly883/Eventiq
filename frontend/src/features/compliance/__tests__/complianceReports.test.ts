@@ -17,10 +17,10 @@ describe('normalizeComplianceReports', () => {
       ],
     });
     expect(definitions).toEqual([{ code: 'payment_audit', name: 'Payment audit', description: 'Payments' }]);
-    expect(generations).toEqual([{ id: 'gen-1', reportCode: 'payment_audit', status: 'completed', createdAt: '2026-12-19T00:00:00Z', includesRestricted: false, downloadable: true }]);
+    expect(generations).toEqual([{ id: 'gen-1', reportCode: 'payment_audit', status: 'completed', createdAt: '2026-12-19T00:00:00Z', completedAt: null, includesRestricted: false, downloadable: true }]);
   });
   it('derives a definition from generation-only lists and handles empty payloads', () => {
-    expect(normalizeComplianceReports({ reports: [] })).toEqual({ definitions: [], generations: [], meta: null });
+    expect(normalizeComplianceReports({ reports: [] })).toEqual({ definitions: [], generations: [], schedules: [], meta: null });
     const { definitions } = normalizeComplianceReports([{ id: 'g1', report_code: 'data_access', status: 'queued' }]);
     expect(definitions[0].code).toBe('data_access');
   });
@@ -34,7 +34,7 @@ describe('complianceService report endpoints', () => {
     expect(mocks.post).toHaveBeenCalledWith('/admin/compliance/reports/generate', {
       reportCode: 'payment_audit', filters: { created_from: '2026-12-01' },
     });
-    expect(res).toEqual({ id: 'gen-9', reportCode: 'payment_audit', status: 'queued', createdAt: null, includesRestricted: false, downloadable: true });
+    expect(res).toEqual({ id: 'gen-9', reportCode: 'payment_audit', status: 'queued', createdAt: null, completedAt: null, includesRestricted: false, downloadable: true });
   });
   it('downloads by generation id as a blob', async () => {
     mocks.get.mockResolvedValue({ data: new Blob(['x']), headers: {} });

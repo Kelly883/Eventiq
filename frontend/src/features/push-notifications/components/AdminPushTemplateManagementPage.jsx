@@ -112,7 +112,7 @@ const typeLabels = {
   custom: 'Custom',
 };
 
-const TemplateModal = ({ isOpen, onClose, onSubmit, isLoading, initial, error = null }) => {
+const TemplateModal = ({ isOpen, onClose, onSubmit, isLoading, initial, error = null, deleted = false, onDeletedClose = null }) => {
   if (!isOpen) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
@@ -122,7 +122,23 @@ const TemplateModal = ({ isOpen, onClose, onSubmit, isLoading, initial, error = 
             <h2 className="text-lg font-bold text-slate-900">{initial ? 'Edit Push Template' : 'Create Push Template'}</h2>
             <button type="button" onClick={onClose} aria-label="Close" className="min-h-[44px] min-w-[44px] text-slate-400 hover:text-slate-600 text-xl">×</button>
           </div>
-          <TemplateEditor key={initial?.id ?? 'new'} template={initial ?? null} onSave={onSubmit} onCancel={onClose} loading={isLoading} error={error} />
+          {deleted ? (
+            <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+              <h3 className="text-base font-semibold text-amber-900">This template was deleted</h3>
+              <p className="mt-1 text-sm text-amber-800">
+                Another admin deleted “{initial?.name ?? 'this template'}” while you were
+                editing it, so your changes could not be saved. The template list has
+                been refreshed. Copy anything you still need from your draft before
+                closing, then create a new template if it is still wanted.
+              </p>
+              <button type="button" onClick={onDeletedClose ?? onClose}
+                className="mt-4 min-h-[44px] rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700">
+                Back to templates
+              </button>
+            </div>
+          ) : (
+            <TemplateEditor key={initial?.id ?? 'new'} template={initial ?? null} onSave={onSubmit} onCancel={onClose} loading={isLoading} error={error} />
+          )}
         </div>
       </div>
     </div>
@@ -218,12 +234,19 @@ const AdminPushTemplateManagementPage = () => {
   const [editing, setEditing] = React.useState(null);
   const [deleting, setDeleting] = React.useState(null);
   const [testTemplate, setTestTemplate] = React.useState(null);
+  // PRD 317: template deleted by another admin while editing.
+  const [deletedTemplateId, setDeletedTemplateId] = React.useState(null);
+  const [deletedNotice, setDeletedNotice] = React.useState('');
   const [testResult, setTestResult] = React.useState(null);
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['push-templates'] });
+  const invalidate = React.useCallback(
+    () => queryClient.invalidateQueries({ queryKey: ['push-templates'] }),
+    [queryClient],
+  );
 
   const closeEditor = React.useCallback(() => {
     setEditing(null);
+    setDeletedTemplateId(null);
     if (deepLinkId) navigate('/admin/settings/push-templates', { replace: true });
   }, [deepLinkId, navigate]);
 
@@ -246,8 +269,15 @@ const AdminPushTemplateManagementPage = () => {
         if (template?.id != null) setEditing(template);
         else showToast('Template not found', 'That push template does not exist.', 'error');
       })
-      .catch(() => showToast('Template not found', 'That push template does not exist or could not be loaded.', 'error'));
-  }, [deepLinkId, templates, isLoading]);
+      .catch((err) => {
+        if (err?.response?.status === 404) {
+          setDeletedNotice('This template was deleted. It no longer exists, so it cannot be edited.');
+          invalidate();
+        } else {
+          showToast('Template not found', 'That push template does not exist or could not be loaded.', 'error');
+        }
+      });
+  }, [deepLinkId, templates, isLoading, invalidate]);
 
   const createMutation = useMutation({
     mutationFn: createTemplate,
@@ -266,7 +296,17 @@ const AdminPushTemplateManagementPage = () => {
       showToast('Template saved', 'Push notification template updated.', 'success');
       closeEditor();
     },
-    onError: (err) => showToast('Save failed', pushErrorMessage(err, 'Failed to update template.'), 'error'),
+    onError: (err, variables) => {
+      if (err?.response?.status === 404) {
+        // Deleted by another admin mid-edit: distinct state in the
+        // modal (draft stays visible behind it until closed) and the
+        // list refreshes so the row disappears.
+        setDeletedTemplateId(variables?.id ?? editing?.id ?? null);
+        invalidate();
+        return;
+      }
+      showToast('Save failed', pushErrorMessage(err, 'Failed to update template.'), 'error');
+    },
   });
 
   const deleteMutation = useMutation({
@@ -279,7 +319,15 @@ const AdminPushTemplateManagementPage = () => {
       // the admin on an empty page.
       if (templates.length <= 1 && page > 1) setPage(page - 1);
     },
-    onError: (err) => showToast('Deletion failed', pushErrorMessage(err, 'Failed to delete template.'), 'error'),
+    onError: (err) => {
+      if (err?.response?.status === 404) {
+        setDeleting(null);
+        setDeletedNotice('This template was deleted. Another admin already removed it; the list has been refreshed.');
+        invalidate();
+        return;
+      }
+      showToast('Deletion failed', pushErrorMessage(err, 'Failed to delete template.'), 'error');
+    },
   });
 
   const toggleActiveMutation = useMutation({
@@ -287,7 +335,14 @@ const AdminPushTemplateManagementPage = () => {
     onSuccess: () => {
       invalidate();
     },
-    onError: (err) => showToast('Update failed', pushErrorMessage(err, 'Failed to toggle template.'), 'error'),
+    onError: (err) => {
+      if (err?.response?.status === 404) {
+        setDeletedNotice('This template was deleted. Another admin removed it; the list has been refreshed.');
+        invalidate();
+        return;
+      }
+      showToast('Update failed', pushErrorMessage(err, 'Failed to toggle template.'), 'error');
+    },
   });
 
   // Single test-send flow (one mutation, guarded against double-submit).
@@ -374,6 +429,16 @@ const AdminPushTemplateManagementPage = () => {
           + New Template
         </button>
       </div>
+
+      {deletedNotice && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+          <p className="min-w-0 text-sm font-medium text-amber-900">{deletedNotice}</p>
+          <button type="button" onClick={() => setDeletedNotice('')}
+            className="min-h-[44px] shrink-0 rounded-lg border border-amber-300 px-3 text-sm font-semibold text-amber-800 hover:bg-amber-100">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div className="relative">
         <input
@@ -490,7 +555,9 @@ const AdminPushTemplateManagementPage = () => {
         onClose={closeEditor}
         onSubmit={(payload) => updateMutation.mutate({ id: editing.id, ...payload })}
         isLoading={updateMutation.isPending}
-        error={updateMutation.isError ? pushErrorMessage(updateMutation.error, 'Failed to update template.') : null}
+        error={updateMutation.isError && deletedTemplateId == null ? pushErrorMessage(updateMutation.error, 'Failed to update template.') : null}
+        deleted={deletedTemplateId != null && String(deletedTemplateId) === String(editing?.id)}
+        onDeletedClose={closeEditor}
       />
       <SendTestModal
         template={testTemplate}

@@ -10,6 +10,7 @@ const apiGet = vi.hoisted(() => vi.fn());
 vi.mock('../lib/api', () => ({
   api: { get: (...a: unknown[]) => apiGet(...a), patch: vi.fn(), post: vi.fn(), delete: vi.fn() },
   showToast: vi.fn(),
+  showToastWithAction: vi.fn(),
 }));
 
 // @ts-ignore JSX components

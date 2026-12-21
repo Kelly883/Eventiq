@@ -11,16 +11,28 @@ Route::middleware('bearer')->group(function () {
     Route::get('/organizers/me/profile-settings', [OrganizerProfileController::class, 'profileSettings']);
     Route::put('/organizers/me/profile-settings', [OrganizerProfileController::class, 'updateProfileSettings'])->middleware('throttle:organizer-update');
     Route::post('/organizers/me/upload-avatar', [OrganizerProfileController::class, 'uploadAvatar'])->middleware('throttle:organizer-avatar');
+    // PRD 306: organizer profile deletion (owner-only, 409 on blockers).
+    Route::delete('/organizers/me/profile', [OrganizerProfileController::class, 'destroyProfile'])->middleware('throttle:organizer-update');
 });
 
 // Public organizer profile — 20/min per IP, supports optional auth for private owner view
 // Explicitly exclude "me" so /organizers/me is not captured as {id}=me (defense in depth, order already fixes)
 Route::middleware(['bearer.optional', 'throttle:organizer-public'])->group(function () {
-    Route::get('/organizers/{id}', [OrganizerProfileController::class, 'show'])->whereNumber('id');
+    Route::get('/organizers/{id}', [OrganizerProfileController::class, 'show'])->where('id', '[0-9]{1,18}');
+});
+
+// Step 192: follow/unfollow + contact form (authenticated only).
+Route::middleware('bearer')->group(function () {
+    Route::post('/organizers/{id}/follow', [OrganizerProfileController::class, 'follow'])
+        ->where('id', '[0-9]{1,18}')->middleware('throttle:organizer-follow');
+    Route::delete('/organizers/{id}/follow', [OrganizerProfileController::class, 'unfollow'])
+        ->where('id', '[0-9]{1,18}')->middleware('throttle:organizer-follow');
+    Route::post('/organizers/{id}/contact', [OrganizerProfileController::class, 'contact'])
+        ->where('id', '[0-9]{1,18}')->middleware('throttle:organizer-contact');
 });
 
 Route::middleware(['bearer.optional', 'throttle:organizer-public-events'])->group(function () {
-    Route::get('/organizers/{id}/events', [OrganizerProfileController::class, 'events'])->whereNumber('id');
+    Route::get('/organizers/{id}/events', [OrganizerProfileController::class, 'events'])->where('id', '[0-9]{1,18}');
 });
 
 // Legacy singular routes for backward compat (frontend still uses /organizer/profile)

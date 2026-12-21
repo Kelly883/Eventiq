@@ -5,13 +5,13 @@ import { OfflineTicketCard } from '../components/OfflineTicketCard';
 import { relativeTime } from '../components/relativeTime';
 
 /**
- * PRD 213: read-only cached tickets, grouped by event. Shown whether
- * online or offline (hiding a user's own tickets while online helps
- * no one); the banner states freshness and, when online, Refresh
- * goes to sync settings.
+ * PRD 213: read-only cached tickets, grouped by event, rendered
+ * only while offline (navigator.onLine is false) per the checklist.
+ * Online, the page explains and links to the live ticket list and
+ * sync settings instead of showing stale cached copies as current.
  */
 const OfflineTicketsPage = () => {
-  const { tickets, events, tiers, lastSyncedAt, isStale } = useOfflineSync();
+  const { tickets, events, tiers, lastSyncedAt, isStale, cacheError } = useOfflineSync();
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine);
   useEffect(() => {
     const on = () => setOnline(true);
@@ -35,6 +35,28 @@ const OfflineTicketsPage = () => {
   // PRD 322: cached data older than 7 days is called out as outdated.
   const isOutdated = Boolean(lastSyncedAt)
     && Date.now() - new Date(lastSyncedAt).getTime() > 7 * 86400000;
+  if (online) {
+    return (
+      <div className="mx-auto w-full max-w-4xl space-y-4 p-4 sm:p-6">
+        <header>
+          <h1 className="text-2xl font-bold text-slate-900">Offline tickets</h1>
+          <p className="mt-1 text-sm text-slate-500" role="status">
+            You are online. Cached offline tickets are shown here only when
+            you lose connection{synced ? ` (last synced ${synced})` : ''} — use your
+            live tickets while online so you always see current status.
+          </p>
+        </header>
+        <div className="flex flex-wrap gap-3">
+          <Link to="/my-tickets" className="inline-flex min-h-[44px] items-center rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700">
+            View my tickets
+          </Link>
+          <Link to="/settings/offline-sync?sync=1" className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+            Sync offline tickets
+          </Link>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="mx-auto w-full max-w-4xl space-y-4 p-4 sm:p-6">
       <header>
@@ -50,6 +72,14 @@ const OfflineTicketsPage = () => {
           </Link>
         )}
       </header>
+      {cacheError && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4" role="alert">
+          <p className="min-w-0 text-sm font-medium text-red-900">{cacheError}</p>
+          <Link to="/settings/offline-sync?sync=1" className="inline-flex min-h-[44px] items-center rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700">
+            Sync Now
+          </Link>
+        </div>
+      )}
       {isOutdated && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4" role="alert">
           <p className="text-sm font-medium text-amber-900">

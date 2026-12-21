@@ -248,7 +248,7 @@ describe('AccountSettingsPage', () => {
       return Promise.resolve({ data: { data: [] } });
     });
     renderPage();
-    expect(await screen.findByText('Profile unavailable')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong. Please try again.')).toBeInTheDocument();
     mockHappyApi();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByDisplayValue('Ada Attendee')).toBeInTheDocument();

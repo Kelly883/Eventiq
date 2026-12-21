@@ -17,6 +17,10 @@ vi.mock('../../../lib/api', () => ({
   showToast: (...args: unknown[]) => showToast(...args),
 }));
 
+vi.mock('../../auth/context/AuthContext', () => ({
+  useAuthContext: () => ({ user: { id: 1, name: 'Door Dana' }, logout: vi.fn() }),
+}));
+
 import VenueStaffDashboardPage from '../pages/VenueStaffDashboardPage';
 import VenueStaffEventsPage from '../pages/VenueStaffEventsPage';
 import VenueStaffManager from '../components/VenueStaffManager';
@@ -99,7 +103,7 @@ describe('venue door-staff UI', () => {
     expect(await screen.findByRole('heading', { name: /no events available/i })).toBeInTheDocument();
     unmount();
 
-    apiGet.mockRejectedValue({ response: { data: { message: 'Venue unavailable' } } });
+    apiGet.mockRejectedValue({ response: { status: 422, data: { message: 'Venue unavailable' } } });
     render(
       <MemoryRouter>
         <VenueStaffEventsPage />

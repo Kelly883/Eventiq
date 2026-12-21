@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { api } from '../../../lib/api';
 import { getUserRoles } from '../../../lib/authRoles';
@@ -8,6 +9,7 @@ import CalendarGrid from '../components/calendar/CalendarGrid';
 import FilterSidebar from '../../events/components/FilterSidebar';
 import SearchBar from '../../events/components/SearchBar';
 import CalendarDayDetailModal from './CalendarDayDetailModal';
+import { useEventFilters } from '../hooks/useEventFilters';
 import {
   calendarMonthParams,
   eventsOnDate,
@@ -32,6 +34,7 @@ const monthKeyOf = (date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
 
 const EventCalendarPage = () => {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -42,6 +45,10 @@ const EventCalendarPage = () => {
   const selectedDateParam = searchParams.get('selectedDate');
   const monthParam = searchParams.get('month');
   const viewParam = searchParams.get('view');
+  const sortByParam = searchParams.get('sort_by') || '';
+  const sortOrderParam = searchParams.get('sort') || '';
+  const sortBy = ['date', 'price', 'popularity'].includes(sortByParam) ? sortByParam : '';
+  const sortOrder = ['asc', 'desc'].includes(sortOrderParam) ? sortOrderParam : '';
   const category = searchParams.get('category') || '';
   const locationFilter = searchParams.get('location') || '';
   // PRD 256 deep links use priceMin/priceMax; canonical min_price/
@@ -146,6 +153,53 @@ const EventCalendarPage = () => {
     [setSearchParams],
   );
 
+  // Step 227 filter state: persisted to localStorage via
+  // useEventFilters; URL stays the shareable source of truth, so a
+  // bare visit restores persisted filters into the URL once, and
+  // every URL filter change is mirrored back to storage.
+  const { filters: persistedFilters, setFilters: setPersistedFilters } = useEventFilters();
+  const restoredFiltersRef = useRef(false);
+  useEffect(() => {
+    if (restoredFiltersRef.current) return;
+    restoredFiltersRef.current = true;
+    const hasUrlFilters = category || locationFilter || minPriceParam != null
+      || maxPriceParam != null || sortByParam;
+    if (!hasUrlFilters && Object.keys(persistedFilters).length) {
+      updateParams({
+        category: persistedFilters.category || null,
+        location: persistedFilters.location || null,
+        min_price: persistedFilters.min_price ?? null,
+        max_price: persistedFilters.max_price ?? null,
+        sort_by: persistedFilters.sort_by || null,
+        sort: persistedFilters.sort || null,
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!restoredFiltersRef.current) return;
+    setPersistedFilters({
+      category: category || undefined,
+      location: locationFilter || undefined,
+      min_price: !priceRangeInvalid && minPrice != null ? minPrice : undefined,
+      max_price: !priceRangeInvalid && maxPrice != null ? maxPrice : undefined,
+      sort_by: sortBy || undefined,
+      sort: sortOrder || undefined,
+    });
+  }, [category, locationFilter, minPrice, maxPrice, priceRangeInvalid, sortBy, sortOrder, setPersistedFilters]);
+
+  const handleInventoryUpdate = useCallback((freshDayEvents) => {
+    // Merge fresh availability into the loaded month by id; rows not
+    // in the month are not invented into it.
+    setEvents((prev) => {
+      const freshById = new Map(freshDayEvents.map((e) => [String(e.id), e]));
+      return prev.map((event) => {
+        const fresh = freshById.get(String(event.id));
+        return fresh ? { ...event, ...fresh } : event;
+      });
+    });
+  }, []);
+
   const setSelectedDate = useCallback(
     (dateKey) => updateParams({ selectedDate: dateKey }),
     [updateParams],
@@ -187,6 +241,8 @@ const EventCalendarPage = () => {
     if (locationFilter) params.location = locationFilter;
     if (!priceRangeInvalid && minPrice != null) params.min_price = minPrice;
     if (!priceRangeInvalid && maxPrice != null) params.max_price = maxPrice;
+    if (sortBy) params.sort_by = sortBy;
+    if (sortBy && sortOrder) params.sort = sortOrder;
     lastFetchRef.current = params;
 
     async function fetchEvents() {
@@ -257,7 +313,7 @@ const EventCalendarPage = () => {
     return () => {
       cancelled = true;
     };
-  }, [visibleMonthKey, retryCount, category, locationFilter, minPrice, maxPrice, priceRangeInvalid, navigate, updateParams]);
+  }, [visibleMonthKey, retryCount, category, locationFilter, minPrice, maxPrice, priceRangeInvalid, sortBy, sortOrder, navigate, updateParams]);
 
   // Step 200: silent availability refresh every 30s; transient
   // failures keep the last good month instead of flashing empty/error.
@@ -292,11 +348,8 @@ const EventCalendarPage = () => {
     [events, selectedDate],
   );
 
-  // /organizer/events/create is organizer-only, so the button follows the
-  // route exactly: organizers go straight there, guests are offered the
-  // button and routed through login with the create page as the return
-  // target, and other signed-in roles (incl. admin) don't get a button
-  // that would land them on Access Denied.
+  // Step 200: Create Event only for logged-in organizers (the route is
+  // organizer-only); guests and other roles don't see the button.
   const isOrganizer = getUserRoles(user).includes('organizer');
 
   // Carry the exact calendar URL (filters + selectedDate + month) so
@@ -344,23 +397,13 @@ const EventCalendarPage = () => {
       <div className="mx-auto max-w-7xl">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">
-            Event Calendar
+            {t('calendar.title', { defaultValue: 'Event Calendar' })}
           </h1>
-          {isOrganizer ? (
+          {isOrganizer && (
             <Link to="/organizer/events/create" className="btn-primary">
               ✨ Create Event
             </Link>
-          ) : !user ? (
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() =>
-                navigate('/login', { state: { from: '/organizer/events/create' } })
-              }
-            >
-              ✨ Create Event
-            </button>
-          ) : null}
+          )}
         </div>
 
         {invalidParams.length > 0 && (
@@ -382,8 +425,27 @@ const EventCalendarPage = () => {
           </div>
         )}
 
-        <div className="mb-6 max-w-xl">
-          <SearchBar label="Search events" placeholder="Search by title or keyword" />
+        <div className="mb-6 flex max-w-3xl flex-wrap items-end gap-3">
+          <div className="min-w-56 flex-1">
+            <SearchBar label="Search events" placeholder="Search by title or keyword" />
+          </div>
+          <div>
+            <label htmlFor="calendar-sort" className="mb-1 block text-sm font-medium text-slate-700">{t('calendar.sortBy', { defaultValue: 'Sort events by' })}</label>
+            <select id="calendar-sort" className="min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              value={sortBy ? `${sortBy}:${sortOrder || (sortBy === 'popularity' ? 'desc' : 'asc')}` : ''}
+              onChange={(e) => {
+                const [nextSortBy, nextSort] = e.target.value.split(':');
+                updateParams({ sort_by: nextSortBy || null, sort: nextSort || null });
+              }}>
+              <option value="">Date (default)</option>
+              <option value="date:asc">Date, soonest first</option>
+              <option value="date:desc">Date, latest first</option>
+              <option value="price:asc">Price, low to high</option>
+              <option value="price:desc">Price, high to low</option>
+              <option value="popularity:desc">Popularity, most popular</option>
+              <option value="popularity:asc">Popularity, least popular</option>
+            </select>
+          </div>
         </div>
 
         {/* Error, empty and content are mutually exclusive: a failed fetch
@@ -454,6 +516,7 @@ const EventCalendarPage = () => {
                 error={modalError}
                 onRetry={() => setRetryCount((count) => count + 1)}
                 isToday={selectedDate === todayKey}
+                onInventoryUpdate={handleInventoryUpdate}
               />
             )}
           </>

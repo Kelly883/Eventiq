@@ -94,6 +94,7 @@ export function applyAccessibilityPreferences(
     root.dataset.colorBlindness = prefs.colorBlindnessMode;
     root.classList.toggle('a11y-high-contrast', prefs.highContrast);
     root.classList.toggle('a11y-reduced-motion', prefs.motionReduced);
+    applyScreenReaderOptimizations(prefs.screenReaderOptimized);
   }
   try {
     // Preview applies (settings page, before Save) must not write the
@@ -108,6 +109,74 @@ export function applyAccessibilityPreferences(
     window.dispatchEvent(new CustomEvent('eventiq:accessibility-changed', { detail: prefs }));
   }
   return prefs;
+}
+
+
+const SR_SKIP_LINK_ID = 'eventiq-skip-to-content';
+const SR_LIVE_REGION_ID = 'eventiq-sr-live-region';
+
+/**
+ * PRD 269: screenReaderOptimized must add real ARIA, not just a data
+ * attribute. When enabled this injects (and when disabled removes):
+ *  - a skip-to-content link as the first focusable element,
+ *  - a polite live region (role=status) that announceToScreenReader
+ *    writes to, so async outcomes are spoken,
+ *  - landmark labels on header/nav/main when they lack one
+ *    (marked data-a11y-labelled so only ours are removed again).
+ */
+export function applyScreenReaderOptimizations(enabled: boolean): void {
+  if (typeof document === 'undefined' || !document.body) return;
+  const existingSkip = document.getElementById(SR_SKIP_LINK_ID);
+  const existingLive = document.getElementById(SR_LIVE_REGION_ID);
+  if (!enabled) {
+    existingSkip?.remove();
+    existingLive?.remove();
+    document.querySelectorAll('[data-a11y-labelled="true"]').forEach((el) => {
+      el.removeAttribute('aria-label');
+      el.removeAttribute('data-a11y-labelled');
+    });
+    return;
+  }
+  if (!existingSkip) {
+    const skip = document.createElement('a');
+    skip.id = SR_SKIP_LINK_ID;
+    skip.href = '#main-content';
+    skip.className = 'a11y-skip-link';
+    skip.textContent = 'Skip to main content';
+    document.body.prepend(skip);
+  }
+  if (!existingLive) {
+    const live = document.createElement('div');
+    live.id = SR_LIVE_REGION_ID;
+    live.className = 'a11y-sr-only';
+    live.setAttribute('role', 'status');
+    live.setAttribute('aria-live', 'polite');
+    live.setAttribute('aria-atomic', 'true');
+    document.body.appendChild(live);
+  }
+  const landmarks: Array<[string, string]> = [
+    ['header', 'Site header'],
+    ['nav', 'Navigation'],
+    ['main', 'Main content'],
+  ];
+  landmarks.forEach(([selector, label]) => {
+    document.querySelectorAll(selector).forEach((el) => {
+      if (!el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby')) {
+        el.setAttribute('aria-label', label);
+        el.setAttribute('data-a11y-labelled', 'true');
+      }
+    });
+  });
+}
+
+/** Speak a message via the SR live region (no-op when not enabled). */
+export function announceToScreenReader(message: string): void {
+  if (typeof document === 'undefined') return;
+  const live = document.getElementById(SR_LIVE_REGION_ID);
+  if (!live) return;
+  // Clear first so repeating the same message still announces.
+  live.textContent = '';
+  window.setTimeout(() => { live.textContent = message; }, 30);
 }
 
 /** Boot path: apply the last-known prefs before first paint (no flash). */
@@ -276,6 +345,7 @@ export function clearUserPreferencesCache(): void {
     delete root.dataset.screenReaderOptimized;
     delete root.dataset.colorBlindness;
     root.classList.remove('a11y-high-contrast', 'a11y-reduced-motion');
+    applyScreenReaderOptimizations(false);
     root.lang = 'en';
     root.dir = 'ltr';
   }

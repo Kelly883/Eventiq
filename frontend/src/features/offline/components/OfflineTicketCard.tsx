@@ -21,7 +21,7 @@ export const OfflineTicketCard: React.FC<OfflineTicketCardProps> = ({ ticket, ev
   const qr = ticket.qrCodeData ?? ticket.qrCode ?? ticket.ticket_code ?? null;
   const synced = relativeTime(lastSyncedAt ?? ticket.updatedAt);
   return (
-    <article className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:flex-row md:items-center" aria-label={`Offline ticket for ${eventName}`}>
+    <article className="flex w-full min-w-0 flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:flex-row md:items-center" aria-label={`Offline ticket for ${eventName}`}>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="truncate text-base font-semibold text-slate-900">{eventName}</h3>
@@ -31,12 +31,12 @@ export const OfflineTicketCard: React.FC<OfflineTicketCardProps> = ({ ticket, ev
           {ticket.status && <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium capitalize text-slate-700">{ticket.status}</span>}
         </div>
         <dl className="mt-2 space-y-1 text-sm text-slate-600">
-          {tierName && <div className="flex gap-2"><dt className="font-medium text-slate-500">Tier</dt><dd>{tierName}</dd></div>}
-          <div className="flex gap-2"><dt className="font-medium text-slate-500">Order</dt><dd>{ticket.orderNumber ?? ticket.orderId ?? '—'}</dd></div>
-          {ticket.ticket_code && <div className="flex gap-2"><dt className="font-medium text-slate-500">Ticket code</dt><dd>{ticket.ticket_code}</dd></div>}
+          {tierName && <div className="flex gap-2"><dt className="font-medium text-slate-500">Tier</dt><dd className="min-w-0 break-all">{tierName}</dd></div>}
+          <div className="flex gap-2"><dt className="font-medium text-slate-500">Order</dt><dd className="min-w-0 break-all">{ticket.orderNumber ?? ticket.orderId ?? '—'}</dd></div>
+          {ticket.ticket_code && <div className="flex gap-2"><dt className="font-medium text-slate-500">Ticket code</dt><dd className="min-w-0 break-all">{ticket.ticket_code}</dd></div>}
           {start && <div className="flex gap-2"><dt className="font-medium text-slate-500">Starts</dt>
             <dd><time dateTime={start}>{new Date(start).toLocaleString()}</time></dd></div>}
-          {event?.venueName && <div className="flex gap-2"><dt className="font-medium text-slate-500">Venue</dt><dd>{event.venueName}</dd></div>}
+          {event?.venueName && <div className="flex gap-2"><dt className="font-medium text-slate-500">Venue</dt><dd className="min-w-0 break-all">{event.venueName}</dd></div>}
         </dl>
         {onRefresh && (
           <button type="button" onClick={onRefresh}

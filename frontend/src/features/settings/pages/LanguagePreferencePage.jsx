@@ -18,11 +18,12 @@ const SUPPORTED_LANGUAGES = [
   { code: 'zh', label: 'Chinese', nativeLabel: '\u4e2d\u6587', flag: '\u{1F1E8}\u{1F1F3}' },
   { code: 'ja', label: 'Japanese', nativeLabel: '\u65e5\u672c\u8a9e', flag: '\u{1F1EF}\u{1F1F5}' },
   { code: 'ar', label: 'Arabic', nativeLabel: '\u0627\u0644\u0639\u0631\u0628\u064a\u0629', flag: '\u{1F1F8}\u{1F1E6}' },
+  { code: 'he', label: 'Hebrew', nativeLabel: '\u05e2\u05d1\u05e8\u05d9\u05ea', flag: '\u{1F1EE}\u{1F1F1}' },
 ];
 
 // RTL is derived from the language by the backend; mirror that here so the
 // checkbox reflects what will actually be saved.
-const RTL_LANGUAGES = new Set(['ar']);
+const RTL_LANGUAGES = new Set(['ar', 'he']);
 
 const LanguagePreferencePage = () => {
   // PRD 241: state lives in the localization store.
@@ -197,7 +198,7 @@ const LanguagePreferencePage = () => {
             </select>
           </div>
         </div>
-        <SettingCard label="Right-to-left layout" description="Set automatically from your language (Arabic).">
+        <SettingCard label="Right-to-left layout" description="Set automatically from your language (Arabic, Hebrew).">
           <input
             type="checkbox"
             checked={RTL_LANGUAGES.has(preferences.language)}

@@ -2,8 +2,12 @@ import React, { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { showToast } from '../../../lib/api';
 import { useAuthContext } from '../../auth/context/AuthContext';
-import { useSettlementData } from '../hooks';
+import { useSettlementData, useDeepLinkPayout, withDeepLinkPayout } from '../hooks';
+import { payoutService } from '../services';
 import { SummaryCards, PayoutTable, FilterBar, ExportButton } from '../components';
+import PayoutFailureDialog from '../components/PayoutFailureDialog';
+import { payoutErrorMessage } from '../utils/payoutErrors';
+import { BreakdownChart } from '../../../components/BreakdownChart';
 
 const PER_PAGE = 20;
 
@@ -22,13 +26,38 @@ const AdminSettlementDashboardPage = () => {
   } = useSettlementData({ ...filters, page, per_page: PER_PAGE });
 
   const lastPage = meta?.last_page ?? 1;
+  // PRD 265: deep link fetches the settlement by id and expands it
+  // even when it is not on the current list page.
+  const { deepLinkPayout, deepLinkError, deepLinkLoading } =
+    useDeepLinkPayout(deepLinkSettlementId, payoutService.getAdminSettlement);
+  const displaySettlements = withDeepLinkPayout(settlements, deepLinkPayout);
 
-  const run = async (label, fn) => {
+  // PRD 319: action failures open a dialog with the reason and a
+  // backoff-gated, user-confirmed Retry (never auto-retry money moves).
+  const [failure, setFailure] = useState(null);
+  const [failureBusy, setFailureBusy] = useState(false);
+  const run = async (label, fn, attempt = 1) => {
     try {
       await fn();
+      setFailure(null);
       showToast('Success', label, 'success');
+      return true;
     } catch (err) {
-      showToast('Error', err?.response?.data?.message || err?.message || 'Payout action failed.', 'error');
+      setFailure({
+        title: 'Payout action failed',
+        message: payoutErrorMessage(err, 'Payout action failed.'),
+        label, fn, attempt,
+      });
+      return false;
+    }
+  };
+  const retryFailure = async () => {
+    if (!failure || failureBusy) return;
+    setFailureBusy(true);
+    try {
+      await run(failure.label, failure.fn, failure.attempt + 1);
+    } finally {
+      setFailureBusy(false);
     }
   };
 
@@ -71,7 +100,7 @@ const AdminSettlementDashboardPage = () => {
         else await rejectPayout(payout.id, notes);
         ok += 1;
       } catch (err) {
-        failures.push(`#${String(payout.id).slice(0, 8)}: ${err?.response?.data?.message || err?.message || 'failed'}`);
+        failures.push(`#${String(payout.id).slice(0, 8)}: ${payoutErrorMessage(err, 'failed')}`);
       }
     }
     setBulkResult(`Bulk ${kind}: ${ok} succeeded, ${failures.length} failed${failures.length ? ` — ${failures.join('; ')}` : ''}.`);
@@ -139,7 +168,7 @@ const AdminSettlementDashboardPage = () => {
           </button>
           <ExportButton
             filters={filters}
-            onError={(err) => showToast('Export failed', err?.response?.data?.message || err?.message || 'Export failed.', 'error')}
+            onError={(err) => showToast('Export failed', payoutErrorMessage(err, 'Export failed.'), 'error')}
           />
         </div>
       </div>
@@ -157,6 +186,31 @@ const AdminSettlementDashboardPage = () => {
         showAdminFilters
         onFiltersChange={(next) => { setFilters(next); setPage(1); }}
       />
+      <div className="flex flex-wrap items-center gap-3">
+        <label htmlFor="settlement-sort" className="text-sm font-medium text-slate-700">Sort settlements by</label>
+        <select id="settlement-sort" className="min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          value={filters.sort_by ? `${filters.sort_by}:${filters.sort_order || 'desc'}` : ''}
+          onChange={(e) => {
+            const [sort_by, sort_order] = e.target.value.split(':');
+            setFilters((prev) => ({ ...prev, sort_by: sort_by || undefined, sort_order: sort_order || undefined }));
+            setPage(1);
+          }}>
+          <option value="">Newest first (default)</option>
+          <option value="created_at:desc">Date, newest first</option>
+          <option value="created_at:asc">Date, oldest first</option>
+          <option value="payout_amount:desc">Payout amount, high to low</option>
+          <option value="payout_amount:asc">Payout amount, low to high</option>
+          <option value="gross_revenue:desc">Gross revenue, high to low</option>
+          <option value="gross_revenue:asc">Gross revenue, low to high</option>
+          <option value="status:asc">Status A–Z</option>
+        </select>
+        {page < lastPage && (
+          <button type="button" disabled={loading} onClick={() => setPage((p) => p + 1)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+            Load more ({settlements.length} of {meta?.total ?? settlements.length})
+          </button>
+        )}
+      </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs text-gray-500">{selectedIds.size} selected (calculated/pending only)</span>
@@ -169,26 +223,30 @@ const AdminSettlementDashboardPage = () => {
           Bulk reject
         </button>
         {methodBreakdown.length > 0 && (
-          <span className="text-xs text-gray-500" aria-label="Settlement method breakdown (this page)">
-            Methods (this page): {methodBreakdown.map(([m, c]) =>
-              `${String(m).replace(/_/g, ' ')} ${settlements.length ? Math.round((c / settlements.length) * 100) : 0}% (${c})`).join(' · ')}
-          </span>
+          <BreakdownChart
+            title="Settlement method breakdown (this page)"
+            entries={methodBreakdown}
+            formatLabel={(m) => String(m).replace(/_/g, ' ')}
+          />
         )}
       </div>
       {bulkResult && <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">{bulkResult}</p>}
 
-      {deepLinkSettlementId && !loading && !error
-        && !settlements.some((p) => String(p.id) === String(deepLinkSettlementId)) && (
+      {deepLinkSettlementId && deepLinkLoading && (
+        <p role="status" className="text-sm text-slate-500">Loading linked settlement…</p>
+      )}
+      {deepLinkSettlementId && deepLinkError && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="alert">
-          Settlement {deepLinkSettlementId} is not in the current view — it may be on another
-          page, filtered out, or no longer exist.{' '}
+          {deepLinkError === 'not-found'
+            ? <>Settlement {deepLinkSettlementId} was not found.</>
+            : <>Could not load settlement {deepLinkSettlementId}. Please try again.</>}{' '}
           <Link to="/admin/settlements/dashboard" className="font-semibold underline">View all settlements</Link>
         </div>
       )}
 
       <div className="bg-white shadow rounded-lg overflow-hidden">
         <PayoutTable
-          payouts={settlements}
+          payouts={displaySettlements}
           loading={loading}
           actingId={actingId}
           currentUserId={user?.id}
@@ -253,6 +311,13 @@ const AdminSettlementDashboardPage = () => {
           </form>
         </div>
       )}
+
+      <PayoutFailureDialog
+        failure={failure}
+        busy={failureBusy}
+        onRetry={retryFailure}
+        onClose={() => setFailure(null)}
+      />
 
       {lastPage > 1 && (
         <div className="flex items-center justify-between text-sm text-gray-600">

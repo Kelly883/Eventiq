@@ -1,4 +1,5 @@
 import React from 'react';
+import { captureException } from '../../../lib/monitoring';
 
 /**
  * Global Error Boundary — covers the entire React tree.
@@ -19,8 +20,9 @@ export default class GlobalErrorBoundary extends React.Component {
   }
 
   componentDidCatch(error, errorInfo) {
-    // Log to console for diagnostics; in production send to backend.
     console.error('GlobalErrorBoundary caught:', error, errorInfo);
+    // PRD 302/309: report to monitoring when configured (no-op otherwise).
+    captureException(error, { area: 'error-boundary', componentStack: errorInfo?.componentStack });
   }
 
   render() {

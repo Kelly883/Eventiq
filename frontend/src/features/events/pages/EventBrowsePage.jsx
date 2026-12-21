@@ -5,7 +5,13 @@ import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { getUserRoles } from '../../../lib/authRoles';
 import SearchBar from '../components/SearchBar';
 import FilterSidebar from '../components/FilterSidebar';
+import { useEventStore } from '../store/useEventStore';
+import { useEventFilters } from '../hooks/useDiscovery';
 import EventGrid from '../components/EventGrid';
+import WishlistSignInModal from '../components/WishlistSignInModal';
+import {
+  savePendingWishlist, consumePendingWishlist, clearPendingWishlist,
+} from '../utils/pendingWishlist';
 import {
   DEFAULT_SORT,
   SORT_OPTIONS,
@@ -17,7 +23,7 @@ import {
 const PER_PAGE = 12;
 // Backend contract (Public EventController): filter in today|week|month|popular.
 const VALID_FILTERS = ['today', 'week', 'month', 'popular'];
-const RATE_LIMIT_COOLDOWN_MS = 30000;
+const RATE_LIMIT_COOLDOWN_MS = 60000; // PRD step 301: 60s 429 cooldown
 
 /**
  * Public browse. Canonical category addressing is /events?category=<slug>
@@ -29,7 +35,7 @@ const RATE_LIMIT_COOLDOWN_MS = 30000;
  */
 const EventBrowsePage = () => {
   const navigate = useNavigate();
-  const { user } = useAuthContext();
+  const { user, loading: authLoading } = useAuthContext();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const q = searchParams.get('q') || '';
@@ -56,6 +62,7 @@ const EventBrowsePage = () => {
   const [categoriesLoaded, setCategoriesLoaded] = useState(false);
   const [reloadCount, setReloadCount] = useState(0);
   const [favoriteIds, setFavoriteIds] = useState(null); // null = unknown / guest
+  const [wishlistModalEvent, setWishlistModalEvent] = useState(null);
   const [searchDraft, setSearchDraft] = useState(q);
   const searchTimer = useRef(null);
   const lastParamsRef = useRef(null);
@@ -64,7 +71,25 @@ const EventBrowsePage = () => {
   const lastGoodSearchRef = useRef(null);
   const invalidFilterNotifiedRef = useRef(null);
   const cooldownTimerRef = useRef(null);
+  const loadedFilterKeyRef = useRef(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const isOrganizer = getUserRoles(user).includes('organizer');
+  // PRD 217: Zustand discovery store is the cross-page copy of filters
+  // (URL stays shareable source of truth) and owns wishlist state.
+  const syncFilters = useEventStore((s) => s.syncFilters);
+  const wishlistIds = useEventStore((s) => s.wishlistIds);
+  const setWishlistIds = useEventStore((s) => s.setWishlistIds);
+  const toggleWishlist = useEventStore((s) => s.toggleWishlist);
+  const clearAllFilters = useEventStore((s) => s.clearAllFilters);
+  useEffect(() => {
+    syncFilters({
+      searchQuery: q, selectedCategory: category || null, dateRange,
+      startDate, endDate,
+      priceMin: minPriceParam != null && minPriceParam !== '' ? Number(minPriceParam) : null,
+      priceMax: maxPriceParam != null && maxPriceParam !== '' ? Number(maxPriceParam) : null,
+      locationSearch: location, sortBy: sort,
+    });
+  }, [q, category, dateRange, startDate, endDate, minPriceParam, maxPriceParam, location, sort, syncFilters]);
 
   // Keep the input in step when the URL changes elsewhere (clear filters,
   // homepage hero search, back button).
@@ -145,7 +170,17 @@ const EventBrowsePage = () => {
       .then((eventsRes) => {
         if (!isActive) return;
         const rows = extractRows(eventsRes.data);
-        setEvents(rows);
+        // PRD 217: Load-more appends (deduped); a filter change replaces.
+        const filterKey = JSON.stringify({ ...params, page: undefined });
+        if (page > 1 && loadedFilterKeyRef.current === filterKey) {
+          setEvents((prev) => {
+            const seen = new Set(prev.map((e) => e.id));
+            return [...prev, ...rows.filter((r) => !seen.has(r.id))];
+          });
+        } else {
+          setEvents(rows);
+        }
+        loadedFilterKeyRef.current = filterKey;
         setMeta(parsePaginationMeta(eventsRes.data, rows.length));
         lastGoodSearchRef.current = searchParams.toString();
       })
@@ -176,7 +211,7 @@ const EventBrowsePage = () => {
         }
       })
       .finally(() => {
-        if (isActive) setLoading(false);
+        if (isActive) { setLoading(false); setLoadingMore(false); }
       });
 
     return () => {
@@ -184,14 +219,21 @@ const EventBrowsePage = () => {
     };
     }, [q, category, validFilter, sort, page, reloadCount, dateRange, startDate, endDate, minPriceParam, maxPriceParam, location, searchParams, setSearchParams]);
 
-  // Categories are static filter data: fetch once, independently — a
-  // categories failure must not blank the event list, and filter changes
-  // must not refetch them.
+  // Categories are static filter data: useEventFilters caches them for
+  // the session (fetched once); a failure degrades to no options and
+  // must not blank the event list. The /categories payload carries
+  // events_count, so it remains the sidebar source when available.
+  const { categories: filterCategories } = useEventFilters();
+  useEffect(() => {
+    if (Array.isArray(filterCategories) && filterCategories.length) {
+      setCategories((prev) => (prev.length ? prev : filterCategories));
+      setCategoriesLoaded(true);
+    }
+  }, [filterCategories]);
   useEffect(() => {
     let isActive = true;
     api.get('/categories')
       .then((res) => {
-        // GET /categories returns {id, slug, name, events_count} objects.
         if (isActive) {
           setCategories(extractRows(res.data));
           setCategoriesLoaded(true);
@@ -201,53 +243,87 @@ const EventBrowsePage = () => {
     return () => { isActive = false; };
   }, []);
 
-  // Step 199: silent availability refresh every 30s. Keeps current
-  // results on transient failure and never shows the skeleton; skips
-  // hidden tabs.
+  // Step 199/217: silent availability refresh every 30s. Refetches every
+  // loaded page and merges, so appended results are refreshed in place
+  // rather than replaced by a single page. Skips hidden tabs; transient
+  // failure keeps current results.
   useEffect(() => {
-    const timer = setInterval(() => {
+    const timer = setInterval(async () => {
       if (document.hidden || !lastParamsRef.current) return;
       const paramsAtDispatch = lastParamsRef.current;
-      api.get('/events', { params: paramsAtDispatch })
-        .then((res) => {
-          // Filters changed while this poll was in flight: its results
-          // belong to the old view and must not overwrite the new one.
-          if (lastParamsRef.current !== paramsAtDispatch) return;
-          const rows = extractRows(res.data);
-          setEvents(rows);
-          setMeta(parsePaginationMeta(res.data, rows.length));
-          setError(false);
-        })
-        .catch(() => { /* keep showing last good results */ });
+      const loadedPages = Math.max(1, paramsAtDispatch.page || 1);
+      try {
+        const responses = await Promise.all(
+          Array.from({ length: loadedPages }, (_, i) =>
+            api.get('/events', { params: { ...paramsAtDispatch, page: i + 1 } })),
+        );
+        if (lastParamsRef.current !== paramsAtDispatch) return;
+        const seen = new Set(); const rows = [];
+        for (const res of responses) {
+          for (const row of extractRows(res.data)) {
+            if (!seen.has(row.id)) { seen.add(row.id); rows.push(row); }
+          }
+        }
+        setEvents(rows);
+        setMeta(parsePaginationMeta(responses[responses.length - 1].data, rows.length));
+        setError(false);
+      } catch { /* keep showing last good results */ }
     }, 30000);
     return () => clearInterval(timer);
   }, []);
 
-  // Favorite hearts only for signed-in users (the endpoint requires auth).
+  // Favorite hearts: signed-in users get their real state; guests get
+  // empty hearts whose click opens the sign-in modal (PRD 301).
   useEffect(() => {
     if (!user) {
       setFavoriteIds(null);
       return undefined;
     }
     let isActive = true;
-    // ids endpoint returns every favorite, so hearts stay correct
-    // beyond the first page of GET /favorites.
-    api
-      .get('/favorites/ids')
-      .then((res) => {
+    (async () => {
+      // PRD 301 retry-after-login: a wishlist add persisted before the
+      // sign-in redirect fires exactly once, before the ids fetch so
+      // the fetched state already includes it.
+      const pending = consumePendingWishlist();
+      if (pending) {
+        try {
+          await api.post('/favorites', { event_id: pending.eventId },
+            { skipSessionExpired: true });
+          if (isActive) {
+            showToast('Added to your wishlist', 'Welcome back — the event you saved is in your wishlist.', 'success');
+          }
+        } catch {
+          if (isActive) {
+            showToast('Could not add to your wishlist', 'Please tap the heart again to retry.', 'error');
+          }
+        }
+      }
+      try {
+        // ids endpoint returns every favorite, so hearts stay correct
+        // beyond the first page of GET /favorites.
+        const res = await api.get('/favorites/ids');
         if (!isActive) return;
         const ids = res.data?.data?.ids ?? res.data?.ids ?? [];
-        setFavoriteIds(new Set((Array.isArray(ids) ? ids : []).map(Number)));
-      })
-      .catch(() => {
+        const idList = (Array.isArray(ids) ? ids : []).map(Number);
+        setFavoriteIds(new Set(idList));
+        setWishlistIds(idList);
+      } catch {
         if (isActive) setFavoriteIds(new Set());
-      });
+      }
+    })();
     return () => {
       isActive = false;
     };
-  }, [user]);
+  }, [user, setWishlistIds]);
+
+  // PRD 301: guest/expired wishlist click -> persist intent + modal.
+  const handleWishlistAuthRequired = useCallback((event) => {
+    savePendingWishlist(event.id, '/events');
+    setWishlistModalEvent(event);
+  }, []);
 
   const handleFavoriteToggle = useCallback((eventId) => {
+    toggleWishlist(eventId);
     setFavoriteIds((prev) => {
       if (!prev) return prev;
       const next = new Set(prev);
@@ -255,7 +331,13 @@ const EventBrowsePage = () => {
       else next.add(Number(eventId));
       return next;
     });
-  }, []);
+  }, [toggleWishlist]);
+  // Wishlist store is authoritative once loaded (survives navigation).
+  // Guests (auth settled, no user) see empty hearts that open the
+  // sign-in modal; while auth is still loading hearts stay hidden.
+  const effectiveFavoriteIds = favoriteIds !== null
+    ? new Set(wishlistIds)
+    : (!user && !authLoading ? new Set() : null);
 
   const handleFiltersChange = useCallback(
     (next) => {
@@ -276,15 +358,6 @@ const EventBrowsePage = () => {
 
   const activeCategory = categories.find((cat) => cat.slug === category);
   const hasFilters = Boolean(q || category || filter || dateRange || location || minPriceParam || maxPriceParam || sort !== DEFAULT_SORT);
-  const pageNumbers = [];
-  for (
-    let p = Math.max(1, meta.currentPage - 2);
-    p <= Math.min(meta.lastPage, meta.currentPage + 2);
-    p += 1
-  ) {
-    pageNumbers.push(p);
-  }
-
   return (
     <div className="p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
@@ -375,7 +448,7 @@ const EventBrowsePage = () => {
               {meta.lastPage > 1 ? ` · Page ${meta.currentPage} of ${meta.lastPage}` : ''}
             </span>
             {hasFilters && (
-              <Link to="/events" className="text-indigo-600 underline hover:text-indigo-800">
+              <Link to="/events" onClick={() => clearAllFilters()} className="text-indigo-600 underline hover:text-indigo-800">
                 Clear all filters
               </Link>
             )}
@@ -412,8 +485,9 @@ const EventBrowsePage = () => {
             error={null}
             onRetry={() => setReloadCount((count) => count + 1)}
             onEventClick={(e) => navigate(`/events/${e.id}`)}
-            favoriteIds={favoriteIds}
+            favoriteIds={effectiveFavoriteIds}
             onFavoriteToggle={handleFavoriteToggle}
+            onWishlistAuthRequired={handleWishlistAuthRequired}
           />
         )}
         {!loading && !error && events.length === 0 && !(categoriesLoaded && category && !activeCategory) && (
@@ -423,24 +497,23 @@ const EventBrowsePage = () => {
             </Link>
           </p>
         )}
-        {!loading && !error && events.length > 0 && meta.lastPage > 1 && (
-          <nav aria-label="Events pagination" className="mt-8 flex items-center justify-center gap-2">
-            <button type="button" disabled={meta.currentPage <= 1}
-              onClick={() => updateParams({ page: meta.currentPage - 1 })}
-              className="rounded border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-40">Previous</button>
-            {pageNumbers.map((p) => (
-              <button key={p} type="button" aria-current={p === meta.currentPage ? 'page' : undefined}
-                onClick={() => updateParams({ page: p === 1 ? null : p })}
-                className={`rounded border px-3 py-1.5 text-sm ${p === meta.currentPage ? 'border-indigo-600 bg-indigo-50 font-semibold text-indigo-700' : 'border-slate-300'}`}>{p}</button>
-            ))}
-            <button type="button" disabled={meta.currentPage >= meta.lastPage}
-              onClick={() => updateParams({ page: meta.currentPage + 1 })}
-              className="rounded border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-40">Next</button>
-          </nav>
+        {!error && events.length > 0 && meta.currentPage < meta.lastPage && (
+          <div className="mt-8 text-center">
+            <button type="button" disabled={loadingMore || loading}
+              onClick={() => { setLoadingMore(true); updateParams({ page: meta.currentPage + 1 }); }}
+              className="rounded-lg border border-indigo-600 px-5 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50">
+              {loadingMore ? 'Loading…' : `Load more events (${events.length} of ${meta.total})`}
+            </button>
+          </div>
         )}
           </div>
         </div>
       </div>
+      <WishlistSignInModal
+        open={wishlistModalEvent !== null}
+        eventTitle={wishlistModalEvent?.title}
+        onClose={() => { clearPendingWishlist(); setWishlistModalEvent(null); }}
+      />
     </div>
   );
 };

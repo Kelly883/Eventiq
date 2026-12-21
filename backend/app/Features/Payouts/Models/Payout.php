@@ -301,7 +301,8 @@ class Payout extends Model
      */
     public function scopeByDateRange($query, $startDate, $endDate)
     {
-        return $query->whereBetween('settlement_period_start_date', [
+        return $query->orderBy('settlement_period_start_date')->orderBy('created_at')->orderBy('id')
+            ->whereBetween('settlement_period_start_date', [
             Carbon::parse($startDate)->startOfDay(),
             Carbon::parse($endDate)->endOfDay(),
         ]);

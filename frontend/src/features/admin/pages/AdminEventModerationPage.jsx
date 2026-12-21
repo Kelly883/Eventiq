@@ -13,6 +13,8 @@ import {
   EventFilters,
   ModerationNotes,
 } from '../components/events';
+import { adminErrorMessage, reportAdminError } from '../utils/adminErrors';
+import { AdminAccessDenied } from '../components/common/AdminAccessDenied';
 
 const AdminEventModerationPage = () => {
   const { values: filters, setValues, setPage, setPerPage } = useUrlListState({
@@ -26,6 +28,7 @@ const AdminEventModerationPage = () => {
     loading,
     isRefetching,
     error,
+    errorStatus,
     events,
     selectedEvent,
     pagination,
@@ -41,6 +44,46 @@ const AdminEventModerationPage = () => {
     refetch,
   } = useEventModeration(filters);
   const [exporting, setExporting] = React.useState(false);
+  const [selectedIds, setSelectedIds] = React.useState(() => new Set());
+  const [bulkReason, setBulkReason] = React.useState('');
+  const [bulkBusy, setBulkBusy] = React.useState(false);
+  const [bulkResult, setBulkResult] = React.useState('');
+
+  const toggleSelect = (event, checked) => setSelectedIds((prev) => {
+    const next = new Set(prev);
+    if (checked) next.add(event.id); else next.delete(event.id);
+    return next;
+  });
+
+  // PRD 211 bulk approve/flag/cancel via the bulk endpoint; cancel
+  // of events with paid sales returns pending_approval per item
+  // (maker-checker), reported as such — never as cancelled.
+  const runBulk = async (action) => {
+    if (!selectedIds.size || bulkBusy) return;
+    if (action !== 'approve' && !bulkReason.trim()) {
+      setBulkResult(`A reason is required to ${action} events.`);
+      return;
+    }
+    if (!window.confirm(`${action[0].toUpperCase() + action.slice(1)} ${selectedIds.size} event(s)?`)) return;
+    setBulkBusy(true);
+    setBulkResult('');
+    try {
+      const result = await adminApi.bulkEvents({
+        action, ids: [...selectedIds], reason: bulkReason.trim() || undefined,
+      });
+      const pending = result.results.filter((r) => r.pending_approval);
+      const failures = result.results.filter((r) => !r.ok);
+      setBulkResult(`Bulk ${action}: ${result.succeeded} succeeded, ${result.failed} failed`
+        + (pending.length ? `, ${pending.length} pending second-admin approval` : '')
+        + (failures.length ? ` — ${failures.map((f) => `#${f.id}: ${f.message ?? 'failed'}`).join('; ')}` : '.'));
+      setSelectedIds(new Set(failures.map((f) => f.id)));
+      refetch();
+    } catch (e) {
+      setBulkResult(adminErrorMessage(e, `Bulk ${action} failed.`));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   const handleFiltersChange = (next) => {
     const { page: _page, perPage: _perPage, ...rest } = next;
@@ -76,12 +119,13 @@ const AdminEventModerationPage = () => {
         result.truncated ? 'warning' : 'success',
       );
     } catch (e) {
-      showToast('Export failed', e?.response?.data?.message || e?.message || 'Could not export events.', 'error');
+      reportAdminError(e, 'events-export'); showToast('Export failed', adminErrorMessage(e, 'Could not export events.'), 'error');
     } finally {
       setExporting(false);
     }
   };
 
+  if (errorStatus === 403) return <AdminAccessDenied pageName="event moderation" />;
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -114,12 +158,42 @@ const AdminEventModerationPage = () => {
 
       <EventFilters filters={filters} onFiltersChange={handleFiltersChange} />
 
+      {selectedIds.size > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-3" role="region" aria-label="Bulk event actions">
+          <span className="text-sm font-medium text-indigo-900">{selectedIds.size} selected</span>
+          <label className="sr-only" htmlFor="bulk-event-reason">Reason for bulk action</label>
+          <input id="bulk-event-reason" value={bulkReason}
+            onChange={(e) => setBulkReason(e.target.value)}
+            placeholder="Reason (required to flag/cancel)"
+            className="min-h-[44px] rounded border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:min-h-0" />
+          <button type="button" disabled={bulkBusy} onClick={() => runBulk('approve')}
+            className="rounded bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50">
+            Bulk approve
+          </button>
+          <button type="button" disabled={bulkBusy || !bulkReason.trim()} onClick={() => runBulk('flag')}
+            className="rounded bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50">
+            Bulk flag
+          </button>
+          <button type="button" disabled={bulkBusy || !bulkReason.trim()} onClick={() => runBulk('cancel')}
+            className="rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50">
+            Bulk cancel
+          </button>
+          <button type="button" disabled={bulkBusy} onClick={() => setSelectedIds(new Set())}
+            className="rounded bg-white border px-3 py-1.5 text-sm text-gray-900 disabled:opacity-50">
+            Clear selection
+          </button>
+          {bulkBusy && <span role="status" className="text-sm text-indigo-700">Working…</span>}
+        </div>
+      )}
+      {bulkResult && <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">{bulkResult}</p>}
+
       {error && <div className="p-4 rounded-md bg-red-50 text-red-800" role="alert">{error} <button type="button" className="ml-2 min-h-[44px] underline" onClick={() => refetch()}>Retry</button></div>}
 
       <div className="bg-white shadow rounded-lg overflow-hidden">
         <div className="p-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div className="lg:col-span-2">
-            <EventTable loading={loading} events={events} onRowClick={(e) => setSelectedEvent(e)} />
+            <EventTable loading={loading} events={events} onRowClick={(e) => setSelectedEvent(e)}
+              selectedIds={selectedIds} onToggleSelect={toggleSelect} />
             <PaginationControls
               page={pagination.currentPage}
               lastPage={pagination.lastPage}

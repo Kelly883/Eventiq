@@ -8,6 +8,12 @@ import Breadcrumb from '../components/Breadcrumb';
 import OrganizerCard from '../components/OrganizerCard';
 import PricingWindow from '../components/PricingWindow';
 import TicketTierCard from '../components/TicketTierCard';
+import { sanitizeEditorHtml } from '../components/RichTextEditor.jsx';
+import { useEventDetail, useEventPricing, useRelatedEvents } from '../hooks/useDiscovery';
+import WishlistSignInModal from '../components/WishlistSignInModal';
+import {
+  savePendingWishlist, consumePendingWishlist, clearPendingWishlist,
+} from '../utils/pendingWishlist';
 import {
   buildCartItem,
   cartQuantityForTier,
@@ -83,6 +89,7 @@ function useEventSeo(event) {
     if (!event) return undefined;
     const title = `${eventTitle(event)} | Eventiq`;
     const description = (event.description || `Get tickets for ${eventTitle(event)} on Eventiq.`)
+      .replace(/<[^>]*>/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 300);
@@ -141,118 +148,91 @@ const EventDetailPage = () => {
   const { user } = useAuthContext();
   const { cart, addToCart } = useCartContext();
 
-  const [event, setEvent] = useState(null);
-  const [status, setStatus] = useState('loading'); // loading | ready | not-found | error
-  const [reloadCount, setReloadCount] = useState(0);
-  const [relatedEvents, setRelatedEvents] = useState([]);
-  const [isLoadingRelated, setIsLoadingRelated] = useState(false);
   const [quantities, setQuantities] = useState({});
   const [addedTierId, setAddedTierId] = useState(null);
   const [isFavorite, setIsFavorite] = useState(false);
   const [favoriteBusy, setFavoriteBusy] = useState(false);
-  const [pricing, setPricing] = useState(null);
+  const [wishlistModalOpen, setWishlistModalOpen] = useState(false);
+  const [reloadCount, setReloadCount] = useState(0);
+
+  // PRD 217: discovery hooks own detail/related/pricing fetching+caching.
+  const detail = useEventDetail(eventId);
+  const event = detail.event && detail.event.id != null ? detail.event : null;
+  const status = detail.isLoading && !event
+    ? 'loading'
+    : detail.error
+      ? (detail.error?.response?.status === 404 ? 'not-found' : 'error')
+      : event ? 'ready' : detail.isLoading ? 'loading' : 'not-found';
+  const { related: relatedEvents, isLoading: isLoadingRelated, error: relatedError } =
+    useRelatedEvents(status === 'ready' ? eventId : null, 4);
+  const { pricing: pricingData, error: pricingError } =
+    useEventPricing(status === 'ready' ? eventId : null);
+  const pricing = (() => {
+    const current = pricingData?.current_pricing ?? pricingData?.fallback_pricing ?? null;
+    const next = pricingData?.next_pricing ?? null;
+    return current?.price != null || next?.price != null
+      ? {
+          currentPrice: current?.price ?? null,
+          nextPrice: next?.price ?? null,
+          nextPriceChangeAt: next?.start_date_time ?? current?.end_date_time ?? null,
+        }
+      : null;
+  })();
 
   useEffect(() => {
-    let cancelled = false;
-    setStatus('loading');
-    setEvent(null);
+    // Per-event state must not bleed across navigation to another event.
     setAddedTierId(null);
-    // Per-event state must not bleed across navigation to another event:
-    // stale related/pricing/favorite/quantities would render under the
-    // new event until (or unless) their refetches land.
-    setRelatedEvents([]);
-    setPricing(null);
     setQuantities({});
     setIsFavorite(false);
-    api
-      .get(`/events/${eventId}`)
-      .then((res) => {
-        if (cancelled) return;
-        const data = res.data?.data ?? res.data ?? null;
-        if (!data || data.id == null) {
-          setStatus('not-found');
-          return;
-        }
-        setEvent(data);
-        setStatus('ready');
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setStatus(err?.response?.status === 404 ? 'not-found' : 'error');
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [eventId, reloadCount]);
+  }, [eventId]);
 
-  // Canonical related endpoint (the old call passed category/organizerId
-  // params to a route that did not exist and always 404'd).
   useEffect(() => {
-    if (status !== 'ready') return undefined;
-    let cancelled = false;
-    setIsLoadingRelated(true);
-    api
-      .get(`/events/${eventId}/related`, { params: { limit: 4 } })
-      .then((res) => {
-        if (!cancelled) setRelatedEvents(extractRows(res.data));
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setRelatedEvents([]);
-        // PRD 301: secondary failure notifies but keeps the event visible.
-        toast.error('Could not load related events. Please try again later.');
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoadingRelated(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [eventId, status]);
+    if (reloadCount > 0) void detail.refetch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reloadCount]);
 
-  // Favorite state (endpoint requires auth; guests get a login prompt).
+  useEffect(() => {
+    if (relatedError) toast.error('Could not load related events. Please try again later.');
+  }, [relatedError]);
+  useEffect(() => {
+    if (pricingError) toast.error('Could not load pricing information. Please try again later.');
+  }, [pricingError]);
+
+  // Favorite state (endpoint requires auth; guests get the sign-in
+  // modal). PRD 301: a pending wishlist add from before sign-in is
+  // retried exactly once here, before the ids fetch.
   useEffect(() => {
     if (!user || status !== 'ready') return undefined;
     let cancelled = false;
-    api
-      .get('/favorites/ids')
-      .then((res) => {
+    (async () => {
+      const pending = consumePendingWishlist();
+      if (pending && Number(pending.eventId) === Number(eventId)) {
+        try {
+          await api.post('/favorites', { event_id: pending.eventId },
+            { skipSessionExpired: true });
+          if (!cancelled) {
+            setIsFavorite(true);
+            toast.success('Added to your wishlist');
+          }
+        } catch {
+          if (!cancelled) toast.error('Could not add to your wishlist. Please try again.');
+        }
+      } else if (pending) {
+        // Pending add for a different event: still honour it.
+        api.post('/favorites', { event_id: pending.eventId },
+          { skipSessionExpired: true }).catch(() => {});
+      }
+      try {
+        const res = await api.get('/favorites/ids');
         if (cancelled) return;
         const ids = res.data?.data?.ids ?? res.data?.ids ?? [];
         setIsFavorite((Array.isArray(ids) ? ids : []).map(Number).includes(Number(eventId)));
-      })
-      .catch(() => {});
+      } catch { /* heart stays in its current state */ }
+    })();
     return () => {
       cancelled = true;
     };
   }, [user, eventId, status]);
-
-  // Current/next pricing window (optional enhancement: failure hides it).
-  useEffect(() => {
-    if (status !== 'ready') return undefined;
-    let cancelled = false;
-    api
-      .get(`/events/public/${eventId}/pricing`)
-      .then((res) => {
-        if (cancelled) return;
-        const data = res.data?.data ?? res.data ?? {};
-        const current = data.current_pricing ?? data.fallback_pricing ?? null;
-        const next = data.next_pricing ?? null;
-        if (current?.price != null || next?.price != null) {
-          setPricing({
-            currentPrice: current?.price ?? null,
-            nextPrice: next?.price ?? null,
-            nextPriceChangeAt: next?.start_date_time ?? current?.end_date_time ?? null,
-          });
-        }
-      })
-      .catch(() => {
-        if (!cancelled) toast.error('Could not load pricing information. Please try again later.');
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [eventId, status]);
 
   useEventSeo(event);
 
@@ -273,7 +253,10 @@ const EventDetailPage = () => {
 
   const handleFavorite = async () => {
     if (!user) {
-      navigate('/login', { state: { from: location.pathname } });
+      // PRD 301: persist the intended add and ask via modal; the add
+      // retries automatically after sign-in returns here.
+      savePendingWishlist(event.id, location.pathname);
+      setWishlistModalOpen(true);
       return;
     }
     if (favoriteBusy) return;
@@ -281,11 +264,18 @@ const EventDetailPage = () => {
     setIsFavorite(next);
     setFavoriteBusy(true);
     try {
-      if (next) await api.post('/favorites', { event_id: event.id });
-      else await api.delete(`/favorites/${event.id}`);
-    } catch {
+      const config = { skipSessionExpired: true };
+      if (next) await api.post('/favorites', { event_id: event.id }, config);
+      else await api.delete(`/favorites/${event.id}`, config);
+    } catch (err) {
       setIsFavorite(!next);
-      toast.error('Could not update your favorites. Please try again.');
+      if (err?.response?.status === 401 && next) {
+        // Expired session: same modal + retry-after-login path.
+        savePendingWishlist(event.id, location.pathname);
+        setWishlistModalOpen(true);
+      } else {
+        toast.error('Could not update your favorites. Please try again.');
+      }
     } finally {
       setFavoriteBusy(false);
     }
@@ -319,6 +309,28 @@ const EventDetailPage = () => {
   const venue = event ? eventVenue(event) : null;
   const venueAddress = event ? eventVenueAddress(event) : null;
   const image = event ? eventImage(event) : null;
+  // Step 199: capacity from the event + real tier remaining counts.
+  const tierRemainingTotal = tiers.reduce((sum, tier) => {
+    const remaining = tierRemaining(tier);
+    return remaining === null ? sum : sum + remaining;
+  }, 0);
+  const hasTierRemaining = tiers.some((tier) => tierRemaining(tier) !== null);
+  const capacity = event?.capacity != null ? Number(event.capacity) : null;
+  const ticketsRemaining = event?.tickets_remaining != null
+    ? Number(event.tickets_remaining)
+    : (hasTierRemaining ? tierRemainingTotal : null);
+  const directionsUrl = (() => {
+    if (event?.latitude != null && event?.longitude != null) {
+      return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${event.latitude},${event.longitude}`)}`;
+    }
+    const query = [venue, venueAddress].filter(Boolean).join(', ');
+    return query
+      ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(query)}`
+      : null;
+  })();
+  const descriptionHtml = event?.description && /<[a-z][\s\S]*>/i.test(event.description)
+    ? sanitizeEditorHtml(event.description)
+    : null;
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -426,7 +438,37 @@ const EventDetailPage = () => {
                   </dd>
                 </div>
               )}
+              {(capacity !== null || ticketsRemaining !== null) && (
+                <div className="flex gap-2">
+                  <dt className="font-semibold text-slate-800">Capacity</dt>
+                  <dd>
+                    {capacity !== null ? `${capacity.toLocaleString()} attendees` : ''}
+                    {capacity !== null && ticketsRemaining !== null ? ' · ' : ''}
+                    {ticketsRemaining !== null
+                      ? (ticketsRemaining > 0
+                        ? `${ticketsRemaining.toLocaleString()} tickets remaining`
+                        : 'Sold out')
+                      : ''}
+                  </dd>
+                </div>
+              )}
             </dl>
+
+            {venue && (
+              <section aria-label="Venue" className="mb-6 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+                <h2 className="mb-2 text-lg font-bold text-slate-800">Venue</h2>
+                <p className="text-sm font-medium text-slate-800">{venue}</p>
+                {venueAddress && venueAddress !== venue && (
+                  <p className="mt-1 text-sm text-slate-600">{venueAddress}</p>
+                )}
+                {directionsUrl && (
+                  <a href={directionsUrl} target="_blank" rel="noreferrer"
+                    className="mt-3 inline-block rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-700">
+                    Get directions
+                  </a>
+                )}
+              </section>
+            )}
 
             {organizerName && (
               <div className="mb-6">
@@ -451,11 +493,18 @@ const EventDetailPage = () => {
               </div>
             )}
 
-            {event.description && (
+            {event.description && (descriptionHtml ? (
+              <div
+                className="text-sm text-slate-600 mb-6 [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_a]:text-indigo-600 [&_a]:underline"
+                // Sanitized by the allowlist sanitizer above (no script,
+                // handlers, or unsafe URLs can survive it).
+                dangerouslySetInnerHTML={{ __html: descriptionHtml }}
+              />
+            ) : (
               <p className="text-sm text-slate-600 mb-6 whitespace-pre-line">
                 {event.description}
               </p>
-            )}
+            ))}
 
             <div className="mb-6 flex flex-wrap items-center gap-2">
               <button
@@ -478,6 +527,7 @@ const EventDetailPage = () => {
 
             {/* Ticket tiers + buy path */}
             <section
+              id="tickets"
               aria-label="Tickets"
               className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm mb-6"
             >
@@ -606,9 +656,39 @@ const EventDetailPage = () => {
                 </div>
               </section>
             ) : null}
+
+            {/* Step 199: sticky Buy Tickets bar */}
+            <div className="sticky bottom-0 z-40 -mx-4 mt-8 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-4px_16px_rgba(0,0,0,0.08)] backdrop-blur">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0 text-sm">
+                  <p className="truncate font-semibold text-slate-900">{eventTitle(event)}</p>
+                  <p className="text-slate-500">
+                    {allSoldOut
+                      ? 'Sold out'
+                      : ticketsRemaining !== null
+                        ? `${ticketsRemaining.toLocaleString()} tickets remaining`
+                        : 'Tickets available'}
+                  </p>
+                </div>
+                <a href="#tickets"
+                  aria-disabled={allSoldOut || undefined}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    document.getElementById('tickets')?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  className={`shrink-0 rounded-lg px-5 py-2.5 text-sm font-semibold text-white ${allSoldOut ? 'pointer-events-none bg-slate-400' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
+                  {allSoldOut ? 'Sold Out' : 'Buy Tickets'}
+                </a>
+              </div>
+            </div>
           </div>
         )}
       </div>
+      <WishlistSignInModal
+        open={wishlistModalOpen}
+        eventTitle={event ? eventTitle(event) : undefined}
+        onClose={() => { clearPendingWishlist(); setWishlistModalOpen(false); }}
+      />
     </div>
   );
 };

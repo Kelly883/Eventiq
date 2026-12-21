@@ -30,14 +30,14 @@ Route::get('/payments/flutterwave/callback', [FlutterwaveCallbackController::cla
 Route::middleware(['bearer', 'role:organizer'])->prefix('organizer/payout-methods')->group(function () {
     Route::get('/', [OrganizerPayoutMethodController::class, 'index']);
     Route::post('/', [OrganizerPayoutMethodController::class, 'store'])->middleware('throttle:payment-method-write');
-    Route::post('/{id}/verify', [OrganizerPayoutMethodController::class, 'verify'])->middleware('throttle:payment-method-write');
-    Route::delete('/{id}', [OrganizerPayoutMethodController::class, 'destroy'])->middleware('throttle:payment-method-write');
+    Route::post('/{id}/verify', [OrganizerPayoutMethodController::class, 'verify'])->where('id', '[0-9]{1,18}')->middleware('throttle:payment-method-write');
+    Route::delete('/{id}', [OrganizerPayoutMethodController::class, 'destroy'])->where('id', '[0-9]{1,18}')->middleware('throttle:payment-method-write');
 });
 
 // Saved-method charge completion (OTP/PIN/phone/birthday submit, pending
 // poll). Strictly rate-limited: OTP guessing must be expensive.
 Route::middleware(['bearer', 'throttle:payment-action'])
-    ->post('/user/payment-methods/charges/{paymentId}/submit-action', \App\Features\Payment\Controllers\SavedMethodChargeActionController::class);
+    ->post('/user/payment-methods/charges/{paymentId}/submit-action', \App\Features\Payment\Controllers\SavedMethodChargeActionController::class)->whereUuid('paymentId');
 
 // User payment methods. PRD step 162 (Stripe-shaped) maps onto these
 // canonical Paystack/Flutterwave routes: GET/POST /user/payment-methods,
@@ -65,5 +65,5 @@ Route::middleware(['bearer', 'role:organizer'])->prefix('organizer/payment-setti
 // User transaction history
 Route::middleware('bearer')->prefix('user/transactions')->group(function () {
     Route::get('/', [TransactionController::class, 'history']);
-    Route::get('/{id}', [TransactionController::class, 'show']);
+    Route::get('/{id}', [TransactionController::class, 'show'])->whereUuid('id');
 });

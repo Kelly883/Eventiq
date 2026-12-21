@@ -178,7 +178,7 @@ export function useDashboardMetrics(
       });
       return normalizeMetrics(data);
     },
-    staleTime: 1000 * 60 * 5,
+    staleTime: 30_000, // PRD step 226: overview cache 30s
     // Step 255: overview metrics refetch every 30s when auto-refresh on.
     refetchInterval: autoRefreshEnabled ? 30_000 : false,
     refetchIntervalInBackground: false,

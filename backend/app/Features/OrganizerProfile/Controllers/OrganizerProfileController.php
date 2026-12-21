@@ -8,7 +8,10 @@ use App\Models\Organizer;
 use App\Models\Event;
 use App\Features\OrganizerProfile\Requests\UpdateOrganizerProfileRequest;
 use App\Features\Compliance\Services\AuditLogService;
+use App\Features\OrganizerProfile\Models\OrganizerFollow;
 use App\Http\Controllers\Controller;
+use App\Mail\OrganizerContactMessage;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
@@ -39,8 +42,20 @@ class OrganizerProfileController extends Controller
             }
         }
 
+        $profile = $organizer->getPublicProfile();
+        // Step 192: real follower count + whether the (optionally
+        // authenticated) caller follows this organizer.
+        $profile['followerCount'] = OrganizerFollow::where('organizer_id', $organizer->id)->count();
+        $viewer = $request->user();
+        $profile['isFollowing'] = $viewer
+            ? OrganizerFollow::where('organizer_id', $organizer->id)
+                ->where('user_id', $viewer->id)->exists()
+            : false;
+        $profile['isOwner'] = $viewer
+            && (string) $viewer->id === (string) ($organizer->user_id ?? $organizer->userId);
+
         return response()->json([
-            'data' => $organizer->getPublicProfile(),
+            'data' => $profile,
         ], Response::HTTP_OK);
     }
 
@@ -68,6 +83,10 @@ class OrganizerProfileController extends Controller
             'status' => 'sometimes|in:upcoming,past',
             'limit' => 'sometimes|integer|min:1|max:100',
             'offset' => 'sometimes|integer|min:0|max:100000',
+            // Step 192: category + date-range filters for the profile grid.
+            'category' => 'sometimes|string|max:100',
+            'from' => 'sometimes|date',
+            'to' => 'sometimes|date|after_or_equal:from',
         ]);
 
         $limit = (int) ($validated['limit'] ?? 20);
@@ -88,6 +107,17 @@ class OrganizerProfileController extends Controller
             $query->where('start_datetime', '<=', now());
         }
 
+        if (! empty($validated['category'])) {
+            $query->whereRaw('LOWER(events.category) = LOWER(?)', [trim($validated['category'])]);
+        }
+        if (! empty($validated['from'])) {
+            $query->where('start_datetime', '>=', $validated['from']);
+        }
+        if (! empty($validated['to'])) {
+            // Inclusive end date: everything before the following day.
+            $query->where('start_datetime', '<', date('Y-m-d', strtotime($validated['to'].' +1 day')));
+        }
+
         $total = (clone $query)->count();
         $events = $query->orderByDesc('start_datetime')->limit($limit)->offset($offset)->get();
 
@@ -105,6 +135,7 @@ class OrganizerProfileController extends Controller
                 'thumbnailUrl' => $event->banner_image_url ?? null,
                 'ticketsAvailable' => $ticketsAvailable,
                 'ticketsSold' => $ticketsSold,
+                'category' => $event->category,
             ];
         });
 
@@ -114,6 +145,91 @@ class OrganizerProfileController extends Controller
             'limit' => $limit,
             'offset' => $offset,
         ]);
+    }
+
+    /**
+     * POST /api/organizers/:id/follow — authenticated, idempotent.
+     * Owners cannot follow themselves; private profiles 404 like show().
+     */
+    public function follow(Request $request, $id)
+    {
+        $organizer = $this->followableOrganizer($request, $id);
+        if ($organizer instanceof \Illuminate\Http\JsonResponse) {
+            return $organizer;
+        }
+        OrganizerFollow::firstOrCreate([
+            'user_id' => $request->user()->id,
+            'organizer_id' => $organizer->id,
+        ]);
+
+        return response()->json(['data' => [
+            'isFollowing' => true,
+            'followerCount' => OrganizerFollow::where('organizer_id', $organizer->id)->count(),
+        ]]);
+    }
+
+    /** DELETE /api/organizers/:id/follow — authenticated, idempotent. */
+    public function unfollow(Request $request, $id)
+    {
+        $organizer = Organizer::find($id);
+        if (! $organizer) {
+            return response()->json(['message' => 'Organizer not found'], 404);
+        }
+        OrganizerFollow::where('user_id', $request->user()->id)
+            ->where('organizer_id', $organizer->id)->delete();
+
+        return response()->json(['data' => [
+            'isFollowing' => false,
+            'followerCount' => OrganizerFollow::where('organizer_id', $organizer->id)->count(),
+        ]]);
+    }
+
+    private function followableOrganizer(Request $request, $id): Organizer|\Illuminate\Http\JsonResponse
+    {
+        $organizer = Organizer::find($id);
+        if (! $organizer) {
+            return response()->json(['message' => 'Organizer not found'], 404);
+        }
+        $ownerId = $organizer->user_id ?? $organizer->userId;
+        if ((string) $request->user()->id === (string) $ownerId) {
+            return response()->json(['message' => 'You cannot follow your own profile.'], 422);
+        }
+        if (! $organizer->isPublic) {
+            return response()->json(['message' => 'Organizer not found'], 404);
+        }
+
+        return $organizer;
+    }
+
+    /**
+     * POST /api/organizers/:id/contact — authenticated + throttled.
+     * Delivers to the organizer's address without exposing it; the
+     * sender's address is the Reply-To. Replaces the mailto button,
+     * which only worked when the organizer published their email.
+     */
+    public function contact(Request $request, $id)
+    {
+        $validated = $request->validate([
+            'subject' => 'required|string|min:3|max:150',
+            'message' => 'required|string|min:10|max:2000',
+        ]);
+        $organizer = Organizer::with('user')->find($id);
+        if (! $organizer || ! $organizer->isPublic) {
+            return response()->json(['message' => 'Organizer not found'], 404);
+        }
+        $recipient = $organizer->email ?: $organizer->user?->email;
+        if (! $recipient) {
+            return response()->json(['message' => 'This organizer cannot be contacted by email.'], 422);
+        }
+        $sender = $request->user();
+        Mail::to($recipient)->queue(new OrganizerContactMessage(
+            senderName: (string) ($sender->name ?: 'Eventiq user'),
+            senderEmail: (string) $sender->email,
+            messageSubject: $validated['subject'],
+            messageBody: $validated['message'],
+        ));
+
+        return response()->json(['message' => 'Message sent to the organizer.']);
     }
 
     /**
@@ -277,6 +393,121 @@ class OrganizerProfileController extends Controller
             'data' => $this->profileSettingsPayload($organizer),
             'message' => 'Profile settings updated successfully.',
         ]);
+    }
+
+
+    /**
+     * DELETE /api/organizers/me/profile — PRD 306 organizer profile
+     * deletion (distinct from account deletion, which stays in account
+     * settings). Owner-only via resolveOwnOrganizer. Refuses with 409
+     * while the organizer still has published upcoming/ongoing events
+     * or unsettled payouts, so tickets and money are never orphaned.
+     * Otherwise anonymizes the public profile, removes the organizer
+     * role, deletes follows, and soft-deletes the row. Financial
+     * records (orders, payments, payouts, events) are never deleted.
+     * Requires typed confirmation: {confirmation: "DELETE"}.
+     */
+    public function destroyProfile(Request $request)
+    {
+        $resolved = $this->resolveOwnOrganizer($request);
+        if ($resolved instanceof \Illuminate\Http\JsonResponse) {
+            return $resolved;
+        }
+        $organizer = $resolved;
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'confirmation' => ['required', 'string', 'in:DELETE'],
+        ], [
+            'confirmation.in' => 'Type DELETE to confirm profile deletion.',
+        ]);
+
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($organizer, $user) {
+            $locked = Organizer::where('id', $organizer->id)->lockForUpdate()->first() ?? $organizer;
+
+            $activeEvents = Event::where('organizer_id', $locked->id)
+                ->where('status', 'published')
+                ->where(function ($q) {
+                    $q->where('end_datetime', '>=', now())
+                        ->orWhere(function ($q2) {
+                            $q2->whereNull('end_datetime')->where('start_datetime', '>=', now());
+                        });
+                })
+                ->count();
+
+            $pendingPayouts = 0;
+            if (\Illuminate\Support\Facades\Schema::hasTable('payouts')) {
+                $pendingPayouts += \Illuminate\Support\Facades\DB::table('payouts')
+                    ->where('organizer_id', $locked->id)
+                    ->whereIn('status', ['pending', 'calculated', 'approved', 'processing'])
+                    ->count();
+            }
+            if (\Illuminate\Support\Facades\Schema::hasTable('organizer_payouts')) {
+                $pendingPayouts += \Illuminate\Support\Facades\DB::table('organizer_payouts')
+                    ->where('organizer_id', $locked->id)
+                    ->whereIn('status', ['initiated', 'pending', 'processing', 'refund_pending'])
+                    ->count();
+            }
+
+            if ($activeEvents > 0 || $pendingPayouts > 0) {
+                $blockers = [];
+                if ($activeEvents > 0) {
+                    $blockers[] = "{$activeEvents} published upcoming event(s) must finish or be cancelled first";
+                }
+                if ($pendingPayouts > 0) {
+                    $blockers[] = "{$pendingPayouts} payout(s) are still pending settlement";
+                }
+
+                return response()->json([
+                    'message' => 'Your organizer profile cannot be deleted yet: '.implode('; ', $blockers).'.',
+                    'blockers' => [
+                        'active_events' => $activeEvents,
+                        'pending_payouts' => $pendingPayouts,
+                    ],
+                ], 409);
+            }
+
+            // Anonymize public identity; keep the row (soft-deleted) so
+            // historical events/orders/payouts keep their foreign keys.
+            $locked->forceFill([
+                'displayName' => 'Deleted organizer',
+                'bio' => null,
+                'avatarUrl' => null,
+                'email' => null,
+                'phone' => null,
+                'website' => null,
+                'socialLinks' => null,
+                'isPublic' => false,
+                'emailPublic' => false,
+                'phonePublic' => false,
+            ])->save();
+            $locked->delete(); // SoftDeletes (deletedAt)
+
+            OrganizerFollow::where('organizer_id', $locked->id)->delete();
+
+            // Drop the organizer role; the account itself stays usable
+            // as an attendee (account deletion is a separate flow).
+            $organizerRoleIds = \App\Models\Role::whereIn('name', ['organizer', 'Organizer'])->pluck('id');
+            if ($organizerRoleIds->isNotEmpty()) {
+                $user->roles()->detach($organizerRoleIds);
+            }
+            if (strtolower((string) $user->role) === 'organizer') {
+                $user->forceFill(['role' => 'attendee'])->save();
+            }
+
+            try {
+                $this->auditLogService->log('organizer_profile_deleted', 'organizer', $locked->id, [
+                    'active_events' => 0,
+                    'pending_payouts' => 0,
+                ], $user->id);
+            } catch (\Throwable $e) {
+            }
+
+            return response()->json([
+                'message' => 'Your organizer profile has been deleted. Your account remains active as an attendee, and records the platform must retain (such as completed transactions) are kept.',
+                'data' => ['deleted' => true, 'organizerId' => $locked->id],
+            ]);
+        });
     }
 
     private function profileSettingsPayload(Organizer $organizer): array

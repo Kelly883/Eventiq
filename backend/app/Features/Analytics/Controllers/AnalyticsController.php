@@ -63,6 +63,40 @@ class AnalyticsController extends Controller
     }
 
     /**
+     * PRD 225 tier filter: ?tier_id must be a tier of this event
+     * (422 otherwise, never silently unfiltered).
+     */
+    private function tierFilter(Request $request, Event $event): ?int
+    {
+        $raw = $request->query('tier_id', $request->query('tierId'));
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+        if (! is_numeric($raw) || (int) $raw <= 0
+            || ! \Illuminate\Support\Facades\DB::table('ticket_tiers')
+                ->where('id', (int) $raw)->where('event_id', $event->id)->exists()) {
+            throw ValidationException::withMessages([
+                'tier_id' => 'The selected tier does not belong to this event.',
+            ]);
+        }
+
+        return (int) $raw;
+    }
+
+    private function paginationParam(Request $request, string $key, int $default, int $max): int
+    {
+        $raw = $request->query($key);
+        if ($raw === null || $raw === '') {
+            return $default;
+        }
+        if (! is_numeric($raw) || (int) $raw < 1) {
+            throw ValidationException::withMessages([$key => "The {$key} must be a positive integer."]);
+        }
+
+        return min($max, (int) $raw);
+    }
+
+    /**
      * GET /api/organizer/events/{event}/analytics/summary
      * ?startDate&endDate (YYYY-MM-DD or ISO) &timezone (IANA) &interval=day|week|month
      */
@@ -72,9 +106,10 @@ class AnalyticsController extends Controller
         $range = $this->analytics->parseRange($request, $this->organizerTimezone($request));
         $this->logAccess($request, 'summary', (int) $event->id,
             ['start_date' => $range['start_date'], 'end_date' => $range['end_date'], 'interval' => $range['interval']]);
-        $aggregate = $this->analytics->aggregate([(int) $event->id], $range);
+        $tierId = $this->tierFilter($request, $event);
+        $aggregate = $this->analytics->aggregate([(int) $event->id], $range, null, $tierId);
 
-        return response()->json(['data' => $this->summaryPayload($event, $range, $aggregate, withTrends: true)]);
+        return response()->json(['data' => $this->summaryPayload($event, $range, $aggregate, withTrends: true, tierId: $tierId)]);
     }
 
     /**
@@ -85,17 +120,26 @@ class AnalyticsController extends Controller
     {
         $event = $this->authorizeEventAccess($request, $eventId);
         $range = $this->analytics->parseRange($request, $this->organizerTimezone($request));
-        $aggregate = $this->analytics->aggregate([(int) $event->id], $range);
+        $tierId = $this->tierFilter($request, $event);
+        $aggregate = $this->analytics->aggregate([(int) $event->id], $range, null, $tierId);
 
         $this->logAccess($request, 'detailed', (int) $event->id,
             ['start_date' => $range['start_date'], 'end_date' => $range['end_date'], 'interval' => $range['interval']]);
-        $data = $this->summaryPayload($event, $range, $aggregate, withTrends: true);
+        $data = $this->summaryPayload($event, $range, $aggregate, withTrends: true, tierId: $tierId);
         $data['breakdowns'] = $this->analytics->breakdowns((int) $event->id, $range);
+        $data['tabs'] = $this->analytics->detailedTabs(
+            (int) $event->id,
+            $event->organizer_id !== null ? (int) $event->organizer_id : null,
+            $range,
+            $this->paginationParam($request, 'transactions_page', 1, 100000),
+            $this->paginationParam($request, 'transactions_per_page', 50, 100),
+            $tierId,
+        );
 
         return response()->json(['data' => $data]);
     }
 
-    private function summaryPayload(Event $event, array $range, array $aggregate, bool $withTrends = false): array
+    private function summaryPayload(Event $event, array $range, array $aggregate, bool $withTrends = false, ?int $tierId = null): array
     {
         $payload = [
             'event' => ['id' => (int) $event->id, 'title' => $event->title],
@@ -103,12 +147,20 @@ class AnalyticsController extends Controller
             'totals_by_currency' => $this->analytics->totalsFor($aggregate, (int) $event->id),
             'timeline' => $this->analytics->timelineFor($aggregate, (int) $event->id),
             'tiers' => $this->analytics->tiersFor($aggregate, (int) $event->id),
+            // Unfiltered tier list for the filter dropdown (tiers above
+            // narrows to the selected tier when tier_id is applied).
+            'available_tiers' => \Illuminate\Support\Facades\DB::table('ticket_tiers')
+                ->where('event_id', $event->id)->orderBy('name')
+                ->get(['id', 'name'])
+                ->map(fn ($row) => ['tier_id' => (int) $row->id, 'name' => $row->name])
+                ->values()->all(),
+            'tier_id' => $tierId,
             // PRD step 143 lastUpdatedAt: aggregates are computed live
             // (no cache), so this is the computation instant.
             'lastUpdatedAt' => now()->toIso8601String(),
         ];
         if ($withTrends) {
-            $payload['trends_by_currency'] = $this->trends($event, $range, $payload['totals_by_currency']);
+            $payload['trends_by_currency'] = $this->trends($event, $range, $payload['totals_by_currency'], $tierId);
         }
 
         return $payload;
@@ -122,7 +174,7 @@ class AnalyticsController extends Controller
      * values are 'flat'. Conversion/page-view trends are omitted: no
      * page-view writer exists, so they would be fabricated.
      */
-    private function trends(Event $event, array $range, array $currentTotals): array
+    private function trends(Event $event, array $range, array $currentTotals, ?int $tierId = null): array
     {
         $lengthSeconds = $range['end_exclusive_utc']->getTimestamp() - $range['start_utc']->getTimestamp();
         $previousRange = $this->analytics->rangeBetween(
@@ -132,7 +184,7 @@ class AnalyticsController extends Controller
             $range['interval'],
         );
         $previous = collect($this->analytics->totalsFor(
-            $this->analytics->aggregate([(int) $event->id], $previousRange),
+            $this->analytics->aggregate([(int) $event->id], $previousRange, null, $tierId),
             (int) $event->id,
         ))->keyBy('currency');
         $current = collect($currentTotals)->keyBy('currency');
@@ -180,7 +232,7 @@ class AnalyticsController extends Controller
 
         $this->logAccess($request, 'sales-velocity', (int) $event->id,
             ['start_date' => $range['start_date'], 'end_date' => $range['end_date'], 'interval' => $interval]);
-        $aggregate = $this->analytics->aggregate([(int) $event->id], $range, $interval);
+        $aggregate = $this->analytics->aggregate([(int) $event->id], $range, $interval, $this->tierFilter($request, $event));
         $rows = collect($this->analytics->timelineFor($aggregate, (int) $event->id))
             ->map(fn ($row) => [
                 'date' => $row['bucket'],

@@ -4,7 +4,7 @@ import { useAuthContext } from '../../auth/context/AuthContext';
 import { api, showToast } from '../../../lib/api';
 import { friendlyErrorMessage } from '../../../lib/friendlyError';
 import { getUserRoles } from '../../../lib/authRoles';
-import { roleService } from '../services/roleService';
+import { useUserPermissionsStore } from '../store/rolesStores';
 
 const ACCESS_OPTIONS = [
   { value: 'admin-access', label: 'Admin access' },
@@ -36,32 +36,20 @@ const UserPermissionsPage = () => {
   const userRoles = getUserRoles(user);
   const isAdmin = userRoles.includes('admin');
 
-  // Step 191: effective permissions + own requests from the API
-  // (roles in the auth payload alone don't show permission grants).
-  const [myPerms, setMyPerms] = useState(null);
-  const [myRequests, setMyRequests] = useState(null);
-  const [permsError, setPermsError] = useState(null);
-  const [requestsError, setRequestsError] = useState(null);
-  // Permissions and requests load independently: one failing must not
-  // hide the other section (previously a single Promise.all).
-  const loadMine = useCallback(async () => {
-    const [permsResult, requestsResult] = await Promise.allSettled([
-      roleService.myPermissions(),
-      roleService.myPermissionRequests(),
-    ]);
-    if (permsResult.status === 'fulfilled') {
-      setMyPerms(permsResult.value);
-      setPermsError(null);
-    } else {
-      setPermsError(friendlyErrorMessage(permsResult.reason, 'Could not load your permissions. Please try again.'));
-    }
-    if (requestsResult.status === 'fulfilled') {
-      setMyRequests(requestsResult.value);
-      setRequestsError(null);
-    } else {
-      setRequestsError(friendlyErrorMessage(requestsResult.reason, 'Could not load your access requests. Please try again.'));
-    }
-  }, []);
+  // PRD 219: permissions/requests/collapsed groups live in the
+  // user-permissions Zustand store (survives navigation, reset on logout).
+  const myPerms = useUserPermissionsStore((s) => s.myPerms);
+  const myRequests = useUserPermissionsStore((s) => s.myRequests);
+  const permsError = useUserPermissionsStore((s) => s.permsError);
+  const requestsError = useUserPermissionsStore((s) => s.requestsError);
+  const collapsedGroups = useUserPermissionsStore((s) => s.collapsedGroups);
+  const toggleGroup = useUserPermissionsStore((s) => s.toggleGroup);
+  const loadMine = useCallback(
+    () => useUserPermissionsStore.getState().loadMine(
+      (e) => friendlyErrorMessage(e, 'Could not load your permissions. Please try again.'),
+    ),
+    [],
+  );
   useEffect(() => { void loadMine(); }, [loadMine, requestStatus]);
 
   // PRD 298: role changed while viewing (e.g. an admin just granted or
@@ -76,8 +64,13 @@ const UserPermissionsPage = () => {
     if (rolesKey) prevRolesRef.current = rolesKey;
   }, [rolesKey, loadMine]);
 
+  // Step 191: group the full catalog (granted + ungranted) by category
+  // for collapsible cards; fall back to granted-only for older payloads.
+  const catalog = myPerms?.availablePermissions?.length
+    ? myPerms.availablePermissions
+    : (myPerms?.permissions ?? []).map((perm) => ({ ...perm, granted: true }));
   const permGroups = {};
-  (myPerms?.permissions ?? []).forEach((perm) => {
+  catalog.forEach((perm) => {
     const group = perm.group || 'general';
     permGroups[group] = [...(permGroups[group] ?? []), perm];
   });
@@ -91,6 +84,12 @@ const UserPermissionsPage = () => {
       await api.post('/permissions/request', {
         requestedPermission,
         reason: reason.trim(),
+      });
+      useUserPermissionsStore.getState().addPendingRequest({
+        id: `pending-${requestedPermission}`,
+        status: 'pending',
+        permission: { name: requestedPermission },
+        createdAt: new Date().toISOString(),
       });
       setRequestStatus('submitted');
       setReason('');
@@ -197,7 +196,7 @@ const UserPermissionsPage = () => {
             </p>
           ) : myPerms === null ? (
             <p className="text-sm text-slate-500" role="status">Loading your permissions…</p>
-          ) : myPerms.permissionCount === 0 ? (
+          ) : catalog.length === 0 ? (
             <p className="text-sm text-slate-500">
               You have no permissions yet. Your role may still let you use the platform;
               request elevated access below if you need more.
@@ -206,25 +205,48 @@ const UserPermissionsPage = () => {
             <>
               <p className="text-sm text-slate-500 mb-4">
                 {myPerms.permissionCount} granted permission{myPerms.permissionCount === 1 ? '' : 's'}
-                {' '}(direct grants and via your role).
+                {' '}(direct grants and via your role). Permissions you do not hold are grayed out.
               </p>
-              {Object.entries(permGroups).map(([group, perms]) => (
-                <div key={group} className="mb-4">
-                  <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500 mb-2">
-                    {group}
-                  </h3>
-                  <ul className="space-y-1">
-                    {perms.map((perm) => (
-                      <li key={perm.id} className="flex items-center gap-2 text-sm text-slate-700">
-                        <span aria-hidden="true" className="text-emerald-600 font-bold">✓</span>
-                        <span className="font-medium">{perm.name}</span>
-                        {perm.description && <span className="text-slate-400">— {perm.description}</span>}
-                        <span className="text-xs text-slate-400">({perm.source})</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
+              {Object.entries(permGroups).map(([group, perms]) => {
+                const grantedInGroup = perms.filter((perm) => perm.granted).length;
+                const collapsed = Boolean(collapsedGroups[group]);
+                return (
+                  <div key={group} className="mb-3 rounded-lg border border-slate-200">
+                    <button
+                      type="button"
+                      aria-expanded={!collapsed}
+                      onClick={() => toggleGroup(group)}
+                      className="flex w-full items-center justify-between px-4 py-3 text-left"
+                    >
+                      <span className="text-sm font-semibold uppercase tracking-wide text-slate-600">
+                        {group}
+                      </span>
+                      <span className="text-xs text-slate-400">
+                        {grantedInGroup}/{perms.length} granted {collapsed ? '▸' : '▾'}
+                      </span>
+                    </button>
+                    {!collapsed && (
+                      <ul className="space-y-1 px-4 pb-3">
+                        {perms.map((perm) => (
+                          <li
+                            key={perm.id}
+                            className={`flex items-center gap-2 text-sm ${perm.granted ? 'text-slate-700' : 'text-slate-400'}`}
+                          >
+                            <span aria-hidden="true" className={perm.granted ? 'text-emerald-600 font-bold' : 'font-bold'}>
+                              {perm.granted ? '✓' : '—'}
+                            </span>
+                            <span className="font-medium">{perm.name}</span>
+                            {perm.description && <span className="text-slate-400">— {perm.description}</span>}
+                            {perm.granted
+                              ? <span className="text-xs text-slate-400">({perm.source})</span>
+                              : <span className="text-xs text-slate-400">(not granted)</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })}
             </>
           )}
           {isAdmin && (

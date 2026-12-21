@@ -1,5 +1,6 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId } from 'react';
 import { formatPrice } from '../utils';
+import { usePricingForm } from '../hooks/usePricingForm';
 
 const inputClass = (hasError) =>
   `w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] ${
@@ -31,15 +32,10 @@ const PricingWindowForm = ({
   onCancel,
   onDirtyChange,
 }) => {
-  const [form, setForm] = useState(initial);
+  // PRD 223: form state/dirty/validation live in usePricingForm.
+  const { form, handleChange: set, isDirty } = usePricingForm(initial);
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   const fid = (name) => `pricing-window-${name}-${uid}`;
-  const initialRef = useRef(initial);
-
-  const isDirty = useMemo(
-    () => JSON.stringify(form) !== JSON.stringify(initialRef.current),
-    [form],
-  );
 
   useEffect(() => {
     onDirtyChange?.(isDirty);
@@ -47,11 +43,6 @@ const PricingWindowForm = ({
 
   // Unmounting (cancel/save) clears the dirty flag for the route blocker.
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
-
-  const set = (field) => (e) => {
-    const value = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
-    setForm((prev) => ({ ...prev, [field]: value }));
-  };
 
   const handleSubmit = (e) => {
     e.preventDefault();

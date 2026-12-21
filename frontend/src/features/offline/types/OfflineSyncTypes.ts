@@ -26,6 +26,7 @@ export type ApplyDueResponse = {
     id?: number;
     error?: string;
     idempotency?: OfflineOperationIdempotency;
+    server_state?: { reason?: string; checkedInAt?: string; [key: string]: unknown };
   }>;
 };
 

@@ -100,7 +100,8 @@ describe('184 compliance components', () => {
     fireEvent.click(screen.getByRole('button', { name: /Generate Report/ }));
     await waitFor(() => expect(onReportGenerated).toHaveBeenCalledWith('job-9', { id: 'job-9' }));
     expect(onGenerate).toHaveBeenCalledWith(expect.objectContaining({ reportType: 'payment_audit', format: 'csv', startDate: '2026-11-01', endDate: '2026-12-01' }));
-    expect(screen.getByText(/estimated completion/)).toBeInTheDocument();
+    // ETA is never fabricated: without server progress it says so.
+    expect(screen.getByText(/ETA unavailable/)).toBeInTheDocument();
   });
   it('checklist summary + status dots + last checked', () => {
     render(<ComplianceChecklist items={[

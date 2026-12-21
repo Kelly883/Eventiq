@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { api } from '../../../lib/api';
+import { useEventSearch } from '../hooks/useDiscovery.js';
 import type { SearchSuggestion } from '../types/shared';
 
 export interface SearchBarProps {
@@ -16,8 +16,6 @@ export interface SearchBarProps {
   locale?: string;
 }
 
-const DEBOUNCE_MS = 300;
-
 /**
  * Autocomplete over GET /events/public/search (debounced, stale-response
  * guarded). Combobox pattern: focus stays in the input, arrows move the
@@ -31,51 +29,16 @@ const SearchBar = ({ onSearch, value, onQueryChange, placeholder, label, id }: S
   const listId = `${inputId}-listbox`;
   const [internalQuery, setInternalQuery] = useState('');
   const query = value !== undefined ? value : internalQuery;
-  const [suggestions, setSuggestions] = useState<SearchSuggestion[]>([]);
   const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
   const [active, setActive] = useState(-1);
-  const seqRef = useRef(0);
   const focusedRef = useRef(false);
-
+  // PRD 217: debounced autocomplete hook (300ms, stale-guarded, cached).
+  const { suggestions, loading, isError: failed } = useEventSearch(query);
   useEffect(() => {
-    const trimmed = query.trim();
-    if (trimmed.length < 2) {
-      // Invalidate any in-flight >=2-char request so its late response
-      // cannot repopulate suggestions after the query was cleared.
-      seqRef.current += 1;
-      setSuggestions([]);
-      setOpen(false);
-      setLoading(false);
-      setFailed(false);
-      return undefined;
-    }
-    const seq = ++seqRef.current;
-    const timer = setTimeout(async () => {
-      setLoading(true);
-      try {
-        const res = await api.get('/events/public/search', { params: { q: trimmed } });
-        if (seq !== seqRef.current) return;
-        const data = res.data?.data ?? [];
-        setSuggestions(Array.isArray(data) ? data : []);
-        setFailed(false);
-        setActive(-1);
-        if (focusedRef.current) setOpen(true);
-      } catch {
-        if (seq !== seqRef.current) return;
-        // PRD 311: keep previous suggestions visible on failure.
-        setFailed(true);
-        if (focusedRef.current) setOpen(true);
-      } finally {
-        if (seq === seqRef.current) setLoading(false);
-      }
-    }, DEBOUNCE_MS);
-    return () => {
-      clearTimeout(timer);
-      seqRef.current += 1;
-    };
-  }, [query]);
+    if (query.trim().length < 2) { setOpen(false); return; }
+    if (!loading && focusedRef.current) setOpen(true);
+  }, [query, loading, suggestions]);
+  useEffect(() => { setActive(-1); }, [suggestions]);
 
   const setQuery = (next: string) => {
     if (value === undefined) setInternalQuery(next);
@@ -84,7 +47,6 @@ const SearchBar = ({ onSearch, value, onQueryChange, placeholder, label, id }: S
 
   const handleSelect = (suggestion: SearchSuggestion) => {
     setOpen(false);
-    setSuggestions([]);
     onSearch?.(suggestion);
     navigate(`/events/${suggestion.id}`);
   };

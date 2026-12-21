@@ -116,3 +116,9 @@ Schedule::job(new \App\Features\Delivery\Jobs\RetryFailedDeliveryJob())
     ->everyFiveMinutes()
     ->name('delivery:retry-failed')
     ->withoutOverlapping();
+
+// PRD 212: due compliance report schedules become generations hourly.
+Schedule::command('compliance:run-scheduled-reports')
+    ->hourly()
+    ->name('compliance:run-scheduled-reports')
+    ->withoutOverlapping();

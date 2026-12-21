@@ -267,6 +267,68 @@ class AdminUserController extends Controller
         return response()->json(['data' => (new AdminUserResource($user))->toArray($request)]);
     }
 
+    /**
+     * POST /api/admin/users/bulk {action: suspend|unsuspend, ids[], reason?}
+     * PRD 211. Each id runs the exact single-user path (guards, session
+     * invalidation, per-user audit), so bulk cannot bypass protections
+     * the single endpoint enforces. Per-item results are reported;
+     * one failure never rolls back or hides the others.
+     */
+    public function bulk(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'action' => ['required', 'string', 'in:suspend,unsuspend'],
+            'ids' => ['required', 'array', 'min:1', 'max:100'],
+            'ids.*' => ['string', 'uuid'],
+            'reason' => ['nullable', 'string', 'max:1000'],
+        ]);
+        if ($validated['action'] === 'suspend' && empty(trim((string) ($validated['reason'] ?? '')))) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'reason' => ['A reason is required to suspend users.'],
+            ]);
+        }
+
+        $results = [];
+        foreach (array_unique($validated['ids']) as $id) {
+            $sub = Request::create('/', 'POST', ['reason' => $validated['reason'] ?? null]);
+            $sub->setUserResolver(fn () => $request->user());
+            try {
+                $response = $validated['action'] === 'suspend'
+                    ? $this->suspend($sub, $id)
+                    : $this->unsuspend($sub, $id);
+                $payload = $response->getData(true);
+                $results[] = [
+                    'id' => $id,
+                    'ok' => $response->getStatusCode() < 300,
+                    'status' => $response->getStatusCode(),
+                    'message' => $payload['message'] ?? null,
+                ];
+            } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+                $results[] = ['id' => $id, 'ok' => false, 'status' => 404, 'message' => 'User not found.'];
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                $results[] = ['id' => $id, 'ok' => false, 'status' => 422,
+                    'message' => collect($e->errors())->flatten()->first()];
+            }
+        }
+
+        $succeeded = collect($results)->where('ok', true)->count();
+        $this->auditLogService->log('user_bulk_' . $validated['action'], 'user', $request->user()->id, [
+            'ids' => array_column($results, 'id'),
+            'succeeded' => $succeeded,
+            'failed' => count($results) - $succeeded,
+            'reason' => $validated['reason'] ?? null,
+        ], $request->user()->id);
+
+        return response()->json([
+            'data' => [
+                'action' => $validated['action'],
+                'succeeded' => $succeeded,
+                'failed' => count($results) - $succeeded,
+                'results' => $results,
+            ],
+        ]);
+    }
+
     private function suspensionGuard(User $actor, User $target): ?JsonResponse
     {
         if ($target->id === $actor->id) {

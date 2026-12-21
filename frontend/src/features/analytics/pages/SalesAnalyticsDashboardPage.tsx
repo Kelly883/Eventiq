@@ -14,6 +14,7 @@ import {
 import { RevenueBreakdownChart, SalesVelocityChart } from '../components/AnalyticsCharts';
 import { useAnalyticsRangeParams } from '../hooks/useAnalyticsRangeParams';
 import { useAnalyticsSummary } from '../hooks/useAnalyticsSummary';
+import { useDemographicInsights } from '../hooks/useDemographicInsights';
 import { analyticsSearch } from '../utils/analyticsParams';
 import { track } from '../../../lib/analytics';
 import { showToast } from '../../../lib/api';
@@ -26,8 +27,13 @@ import { showToast } from '../../../lib/api';
  */
 const SalesAnalyticsDashboardPage = () => {
   const { eventId } = useParams();
-  const { params, invalid, search, setRange } = useAnalyticsRangeParams();
-  const { data, isLoading, isError, error, refetch } = useAnalyticsSummary(eventId, params);
+  const { params, invalid, rangeError, search, setRange } = useAnalyticsRangeParams();
+  const [tierId, setTierId] = useState<string>('');
+  const { data, isLoading, isError, error, refetch } = useAnalyticsSummary(
+    eventId, params, tierId || null,
+  );
+  const [demographicsOpen, setDemographicsOpen] = useState(false);
+  const demographics = useDemographicInsights(eventId, params, demographicsOpen);
   const navigate = useNavigate();
   const [refreshCoolingDown, setRefreshCoolingDown] = useState(false);
   const cooldownTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -109,7 +115,25 @@ const SalesAnalyticsDashboardPage = () => {
           )}
         </div>
 
-        <AnalyticsRangeControls params={params} invalid={invalid} onChange={handleRangeChange} />
+        <AnalyticsRangeControls params={params} invalid={invalid} rangeError={rangeError} onChange={handleRangeChange} />
+        {(data?.available_tiers?.length ?? 0) > 0 && (
+          <div className="mb-6">
+            <label htmlFor="analytics-tier-filter" className="mb-1 block text-sm font-medium text-slate-600">
+              Ticket tier
+            </label>
+            <select
+              id="analytics-tier-filter"
+              value={tierId}
+              onChange={(e) => setTierId(e.target.value)}
+              className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+            >
+              <option value="">All tiers</option>
+              {data!.available_tiers.map((tier) => (
+                <option key={String(tier.tier_id)} value={String(tier.tier_id)}>{tier.name}</option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {!eventId ? (
           <AnalyticsEmpty message="Choose an event from your events list to view its analytics." />
@@ -163,6 +187,46 @@ const SalesAnalyticsDashboardPage = () => {
               </div>
             )}
             <TiersSection tiers={data.tiers} />
+            <section className="mt-8 rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
+              <button
+                type="button"
+                aria-expanded={demographicsOpen}
+                onClick={() => setDemographicsOpen((open) => !open)}
+                className="text-lg font-bold text-slate-800"
+              >
+                {demographicsOpen ? '▾' : '▸'} Attendee breakdown
+              </button>
+              {demographicsOpen && (
+                demographics.isLoading ? (
+                  <p className="mt-2 text-sm text-slate-500" role="status">Loading attendee breakdown…</p>
+                ) : demographics.isError ? (
+                  <p className="mt-2 text-sm text-red-600" role="alert">
+                    Could not load attendee breakdown.{' '}
+                    <button type="button" className="font-semibold underline" onClick={() => void demographics.refetch()}>
+                      Retry
+                    </button>
+                  </p>
+                ) : (
+                  <div className="mt-3">
+                    {demographics.byTier.length === 0 ? (
+                      <p className="text-sm text-slate-500">No ticket sales in this date range.</p>
+                    ) : (
+                      <ul className="space-y-1 text-sm text-slate-700">
+                        {demographics.byTier.map((tier) => (
+                          <li key={`${tier.tier_id}-${tier.currency}`}>
+                            <span className="font-medium">{tier.name}</span>
+                            {' — '}{tier.net_tickets} attendee{tier.net_tickets === 1 ? '' : 's'} ({tier.currency})
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <p className="mt-2 text-xs text-slate-400">
+                      {demographics.geographicUnavailableReason}
+                    </p>
+                  </div>
+                )
+              )}
+            </section>
           </>
           )
         ) : null}

@@ -3,3 +3,8 @@ export { useDetailedAnalytics } from './useDetailedAnalytics';
 export { useEventComparison, useOrganizerEventOptions } from './useEventComparison';
 export { useAnalyticsRangeParams } from './useAnalyticsRangeParams';
 export { useSalesVelocity } from './useSalesVelocity';
+export { useSalesAnalyticsDashboard } from './useAnalyticsSummary';
+export { useSalesVelocityChart } from './useSalesVelocity';
+export { useAnalyticsComparison } from './useEventComparison';
+export { useDemographicInsights } from './useDemographicInsights';
+export { analyticsRetry, analyticsRetryDelay } from './analyticsRetry';

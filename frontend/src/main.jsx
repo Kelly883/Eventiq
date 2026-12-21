@@ -11,6 +11,7 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { queryClient } from './lib/queryClient'
 import GlobalErrorBoundary from './features/common/components/ErrorBoundary'
 import { initAnalytics } from './lib/analytics'
+import { initMonitoring } from './lib/monitoring'
 import { initAccessibilityLocalizationI18n } from './features/accessibility-localization/i18n/config'
 import { runBootDiagnostics } from './lib/bootDiagnostics'
 import { applyCachedAccessibilityPreferences } from './lib/userPreferences'
@@ -75,6 +76,10 @@ async function bootstrap() {
 
   // --- Optional initialisation that must not prevent core rendering ---
   await i18nReady
+
+  // PRD 302/309: env-gated error monitoring; no-op without
+  // VITE_SENTRY_DSN (and without the optional @sentry/react package).
+  void initMonitoring()
 
   try {
     initAnalytics()

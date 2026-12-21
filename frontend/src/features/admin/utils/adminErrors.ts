@@ -1,4 +1,5 @@
 import { friendlyErrorMessage } from '../../../lib/friendlyError';
+import { captureUnexpected } from '../../../lib/monitoring';
 
 /**
  * PRD 320: one plain-language mapping for admin pages. Validation
@@ -25,4 +26,24 @@ export function adminErrorMessage(err: unknown, fallback = 'Something went wrong
     403: 'Access Denied — only admins can view this page',
     500: 'Something went wrong. Please try again.',
   });
+}
+
+/** HTTP status of an admin API error, when it has one. */
+export function adminErrorStatus(err: unknown): number | null {
+  const status = (err as { response?: { status?: number } } | null)?.response?.status;
+  return typeof status === 'number' ? status : null;
+}
+
+export function isAdminAccessDenied(err: unknown): boolean {
+  return adminErrorStatus(err) === 403;
+}
+
+/**
+ * PRD 320: report unexpected admin failures (5xx / network) to
+ * monitoring. captureUnexpected already ignores expected client
+ * errors (401/403/404/422/429) and is a no-op without a Sentry DSN —
+ * this never claims the error was logged when monitoring is off.
+ */
+export function reportAdminError(err: unknown, area: string): boolean {
+  return captureUnexpected(err, { area: `admin-${area}` });
 }

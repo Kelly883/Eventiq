@@ -11,22 +11,26 @@ import ptTranslation from './locales/pt/translation.json'
 import zhTranslation from './locales/zh/translation.json'
 import jaTranslation from './locales/ja/translation.json'
 import arTranslation from './locales/ar/translation.json'
+import heTranslation from './locales/he/translation.json'
 import { getAuthToken } from '../../auth/services/authTokenStorage'
 
-const DEFAULT_LANGUAGE = 'en'
+const BUNDLED = ['en', 'es', 'fr', 'de', 'pt', 'zh', 'ja', 'ar', 'he']
 
-export const SUPPORTED_LANGUAGES = [
-  'en',
-  'es',
-  'fr',
-  'de',
-  'pt',
-  'zh',
-  'ja',
-  'ar',
-]
+// PRD step 52: supported/default languages are env-configurable, bounded
+// to the bundles that actually ship (an env typo cannot offer a language
+// with no translations).
+const envSupported = (import.meta.env?.VITE_SUPPORTED_LANGUAGES as string | undefined)
+  ?.split(',')
+  .map((l) => l.trim())
+  .filter((l) => BUNDLED.includes(l))
+export const SUPPORTED_LANGUAGES =
+  envSupported && envSupported.length > 0 ? envSupported : BUNDLED
 
-const FALLBACK_LANGUAGE = 'en'
+const envDefault = import.meta.env?.VITE_DEFAULT_LANGUAGE as string | undefined
+const DEFAULT_LANGUAGE =
+  envDefault && SUPPORTED_LANGUAGES.includes(envDefault) ? envDefault : 'en'
+
+const FALLBACK_LANGUAGE = DEFAULT_LANGUAGE
 const NAMESPACE = 'translation'
 
 const RTL_LANGUAGES = new Set(['ar', 'he', 'ur'])
@@ -92,6 +96,7 @@ const resources = {
   zh: { [NAMESPACE]: zhTranslation },
   ja: { [NAMESPACE]: jaTranslation },
   ar: { [NAMESPACE]: arTranslation },
+  he: { [NAMESPACE]: heTranslation },
 }
 
 // Initializes i18next for feature-scoped translations.

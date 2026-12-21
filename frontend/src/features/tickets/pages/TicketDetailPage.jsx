@@ -234,6 +234,7 @@ const TicketDetailPage = () => {
           <div><dt className="text-slate-500">Status</dt><dd className="font-medium text-slate-800 capitalize">{ticket.fraudHeld ? 'Held for review' : ticket.checkedIn ? 'Checked in' : ticket.status || 'Unknown'}</dd></div>
           {ticket.createdAt && <div><dt className="text-slate-500">Purchase date</dt><dd className="font-medium text-slate-800">{new Date(ticket.createdAt).toLocaleDateString()}</dd></div>}
           {ticket.orderId && <div><dt className="text-slate-500">Order ID</dt><dd className="font-medium text-slate-800 break-all">{ticket.orderId}</dd></div>}
+          <div><dt className="text-slate-500">Seat</dt><dd className="font-medium text-slate-800">{[raw.section, raw.row, raw.seat_number ?? raw.seat].filter(Boolean).join(' · ') || 'No assigned seat (general admission)'}</dd></div>
         </dl>
         {ticket.checkedIn && (
           <p className="mt-3 text-sm text-slate-600" role="status">

@@ -14,6 +14,8 @@ import { FraudTransactionTable } from '../components/FraudTransactionTable';
 import { FraudMetricCard } from '../components/FraudMetricCard';
 import FraudAlertReviewModal from './FraudAlertReviewModal';
 import { ConfirmationDialog } from '../components/ConfirmationDialog';
+import { mergeById } from '../../../lib/mergeList';
+import { captureUnexpected } from '../../../lib/monitoring';
 
 const PER_PAGE = 15;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -96,6 +98,9 @@ const FraudDetectionDashboardPage = () => {
     const requestId = ++listRequestRef.current;
     setListLoading(true);
     try {
+      // Step 229: realtime polls always read page 1 (newest) and
+      // merge; paging forward appends. Neither replaces the list.
+      const fetchPage = options.realtime ? 1 : page;
       const result = await fraudApi.listAlerts({
         search: debouncedSearch || undefined,
         status: filters.status,
@@ -106,17 +111,27 @@ const FraudDetectionDashboardPage = () => {
         reason: filters.reason,
         sort_by: filters.sort_by,
         sort_order: filters.sort_order,
-        page,
+        page: fetchPage,
         per_page: PER_PAGE,
       });
       if (requestId !== listRequestRef.current) return; // superseded
-      setAlerts(result.data);
-      setMeta(result.meta);
+      if (options.realtime) {
+        setAlerts((prev) => mergeById(prev, result.data, { prependNew: true }));
+        setMeta((prev) => ({ ...result.meta, current_page: prev.current_page, last_page: result.meta.last_page }));
+      } else if (page > 1) {
+        setAlerts((prev) => mergeById(prev, result.data));
+        setMeta(result.meta);
+      } else {
+        setAlerts(result.data);
+        setMeta(result.meta);
+      }
       setListError('');
       setAccessDenied(false);
       lastGoodListRef.current = snapshot;
     } catch (err) {
       if (requestId !== listRequestRef.current) return;
+      // PRD 302: unexpected failures go to monitoring (no-op unconfigured).
+      captureUnexpected(err, { area: 'fraud', action: 'list-alerts' });
       const status = err?.response?.status ?? null;
       const lastGood = lastGoodListRef.current;
       if (options.realtime) {
@@ -155,6 +170,7 @@ const FraudDetectionDashboardPage = () => {
       setStatsError('');
     } catch (err) {
       if (requestId !== statsRequestRef.current) return;
+      captureUnexpected(err, { area: 'fraud', action: 'stats' });
       setStatsError(fraudErrorMessage(err, 'Failed to load fraud statistics.'));
     } finally {
       if (requestId === statsRequestRef.current) setStatsLoading(false);
@@ -172,7 +188,10 @@ const FraudDetectionDashboardPage = () => {
   // PRD 202 real-time updates: opt-in 30s refresh of list + stats.
   useEffect(() => {
     if (!realtime) return undefined;
-    const timer = setInterval(() => { fetchAlerts({ realtime: true }); fetchStats(); }, 30000);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchAlerts({ realtime: true }); fetchStats();
+    }, 30000);
     return () => clearInterval(timer);
   }, [realtime, fetchAlerts, fetchStats]);
 
@@ -195,7 +214,7 @@ const FraudDetectionDashboardPage = () => {
     setBulkError('');
     const failures = [];
     for (const id of ids) {
-      try { await fraudApi.reviewAlert(id, action); } catch { failures.push(id); }
+      try { await fraudApi.reviewAlert(id, action); } catch (err) { captureUnexpected(err, { area: 'fraud', action: 'bulk-review' }); failures.push(id); }
     }
     setBulkIds(new Set(failures));
     await Promise.all([fetchAlerts(), fetchStats()]);
@@ -222,7 +241,8 @@ const FraudDetectionDashboardPage = () => {
     link.download = 'flagged-transactions.csv';
     link.click();
     URL.revokeObjectURL(url);
-    } catch {
+    } catch (err) {
+      captureUnexpected(err, { area: 'fraud', action: 'export-csv' });
       // PRD 302: export failure toasts with a retry option.
       showToastWithAction('Export failed', 'Unable to export transactions. Please try again.', 'error', 'Retry', () => exportCsv());
     }
@@ -384,17 +404,42 @@ const FraudDetectionDashboardPage = () => {
               <FraudMetricCard title="Auto-blocked" value={stats.auto_blocked} color="text-rose-600" />
               <FraudMetricCard title="Flagged rate" value={formatFlaggedRate(stats.flagged_rate)} />
               <FraudMetricCard title="Avg risk score" value={formatRiskScore(stats.avg_risk_score)} />
-              <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Risk score distribution">
                 <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                  By risk level
+                  Risk score distribution
                 </p>
-                <ul className="mt-1 space-y-0.5 text-sm text-slate-700">
-                  {FRAUD_RISK_LEVELS.map((level) => (
-                    <li key={level} className="flex justify-between">
-                      <span>{FRAUD_RISK_LABELS[level]}</span>
-                      <span className="font-semibold">{stats.by_risk_level?.[level] ?? 0}</span>
-                    </li>
-                  ))}
+                <ul className="mt-2 space-y-1.5 text-sm text-slate-700">
+                  {FRAUD_RISK_LEVELS.map((level) => {
+                    const count = stats.by_risk_level?.[level] ?? 0;
+                    const total = FRAUD_RISK_LEVELS.reduce(
+                      (sum, l) => sum + (stats.by_risk_level?.[l] ?? 0), 0);
+                    const badge = {
+                      low: 'bg-green-100 text-green-800 border-green-200',
+                      medium: 'bg-amber-100 text-amber-800 border-amber-200',
+                      high: 'bg-red-100 text-red-800 border-red-200',
+                      critical: 'bg-red-600 text-white border-red-600',
+                    }[level] ?? 'bg-slate-100 text-slate-700 border-slate-200';
+                    const bar = {
+                      low: 'bg-green-500', medium: 'bg-amber-500',
+                      high: 'bg-red-500', critical: 'bg-red-700',
+                    }[level] ?? 'bg-slate-400';
+                    return (
+                      <li key={level}>
+                        <span className="flex items-center justify-between gap-2">
+                          <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${badge}`}>
+                            {FRAUD_RISK_LABELS[level]}
+                          </span>
+                          <span className="font-semibold tabular-nums">
+                            {count}{total ? ` (${Math.round((count / total) * 100)}%)` : ''}
+                          </span>
+                        </span>
+                        <span className="mt-0.5 block h-1.5 overflow-hidden rounded bg-slate-100" aria-hidden="true">
+                          <span className={`block h-full rounded ${bar}`}
+                            style={{ width: total ? `${(count / total) * 100}%` : '0%' }} />
+                        </span>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             </div>
@@ -519,6 +564,13 @@ const FraudDetectionDashboardPage = () => {
               selectedIds={bulkIds}
               onToggleSelect={toggleBulk}
             />
+          )}
+          {alerts.length > 0 && meta.current_page < meta.last_page && (
+            <button type="button" disabled={listLoading}
+              onClick={() => setPage((p) => p + 1)}
+              className="mt-4 rounded border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+              {listLoading ? 'Loading more…' : `Load more (${alerts.length} of ${meta.total})`}
+            </button>
           )}
         </div>
 

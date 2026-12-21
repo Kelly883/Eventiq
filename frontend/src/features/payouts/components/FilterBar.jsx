@@ -18,7 +18,7 @@ const FilterBar = ({ filters = {}, onFiltersChange, onFilterChange, showAdminFil
     const next = selected.includes(status) ? selected.filter((s) => s !== status) : [...selected, status];
     set({ statuses: next, status: next.length === 1 ? next[0] : '' });
   };
-  const activeCount = selected.length + ['currency', 'eventId', 'search', 'start_date', 'end_date'].filter((k) => filters[k]).length;
+  const activeCount = selected.length + ['currency', 'eventId', 'search', 'start_date', 'end_date', 'min_revenue', 'max_revenue'].filter((k) => filters[k]).length;
   const panel = (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <fieldset>
@@ -68,6 +68,19 @@ const FilterBar = ({ filters = {}, onFiltersChange, onFilterChange, showAdminFil
           <label className="mb-1 block text-sm font-medium text-gray-700" htmlFor="payout-event-filter">Event ID</label>
           <input id="payout-event-filter" type="number" min="1" value={filters.eventId || ''} placeholder="Any event"
             onChange={(e) => set({ eventId: e.target.value })} className={input} />
+        </div>
+        <div>
+          <label className="mb-1 block text-sm font-medium text-gray-700" htmlFor="payout-min-revenue">Min revenue</label>
+          <input id="payout-min-revenue" type="number" min="0" value={filters.min_revenue || ''} placeholder="Any"
+            onChange={(e) => set({ min_revenue: e.target.value })} className={input} />
+        </div>
+        <div>
+          <label className="mb-1 block text-sm font-medium text-gray-700" htmlFor="payout-max-revenue">Max revenue</label>
+          <input id="payout-max-revenue" type="number" min="0" value={filters.max_revenue || ''} placeholder="Any"
+            aria-invalid={Boolean(filters.min_revenue && filters.max_revenue && Number(filters.max_revenue) < Number(filters.min_revenue))}
+            onChange={(e) => set({ max_revenue: e.target.value })} className={input} />
+          {filters.min_revenue && filters.max_revenue && Number(filters.max_revenue) < Number(filters.min_revenue) && (
+            <p className="mt-1 text-xs text-red-600" role="alert">Max revenue must be at least min revenue.</p>)}
         </div>
         <div>
           <label className="mb-1 block text-sm font-medium text-gray-700" htmlFor="payout-search-filter">Search</label>

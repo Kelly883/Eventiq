@@ -43,6 +43,10 @@ const OrganizerProfileSettingsPage = () => {
   const [notSetUp, setNotSetUp] = useState(false);
   const [saving, setSaving] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState(null);
   const [auditLogs, setAuditLogs] = useState(null);
   const [auditError, setAuditError] = useState(null);
 
@@ -118,6 +122,30 @@ const OrganizerProfileSettingsPage = () => {
       toast.error(organizerApiError(err, 'Could not save settings. Check your connection and try again.'));
     } finally {
       setSaving(false);
+    }
+  };
+
+  // PRD 306: profile-only deletion with typed confirmation. Failure
+  // (incl. 409 blockers) keeps the dialog and button available.
+  const handleDeleteProfile = async () => {
+    if (deleteConfirm !== 'DELETE' || deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await organizerService.deleteProfile(deleteConfirm);
+      toast.success('Your organizer profile has been deleted.');
+      navigate('/dashboard');
+    } catch (err) {
+      const blockers = err?.response?.data?.blockers;
+      const serverMessage = err?.response?.data?.message;
+      setDeleteError(
+        err?.response?.status === 409 && serverMessage
+          ? serverMessage
+          : organizerApiError(err, 'Could not delete your organizer profile. Please try again.'),
+      );
+      if (blockers) setDeleteConfirm('');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -255,6 +283,61 @@ const OrganizerProfileSettingsPage = () => {
                 </ul>
               )
             )}
+
+            <hr style={{ border: 'none', borderTop: '1px solid #E3E4E6', margin: '20px 0' }} />
+            <div role="alert" style={{ border: '1px solid #fecaca', background: '#fef2f2', borderRadius: '12px', padding: '16px' }}>
+              <h2 style={{ marginTop: 0, color: '#991b1b' }}>Delete organizer profile</h2>
+              <p style={{ fontSize: '14px', color: '#7f1d1d' }}>
+                <strong>Warning:</strong> deleting your organizer profile removes your
+                public page and organizer access. Your account stays active as an
+                attendee. Deletion is refused while you have published upcoming events
+                or payouts still pending settlement, so tickets and money are never
+                orphaned. Records the platform must legally retain (such as completed
+                transactions) are kept. This cannot be undone. If you only want to hide
+                your profile, turn off “Public profile” above instead.
+              </p>
+              {!deleteOpen ? (
+                <button type="button" onClick={() => { setDeleteOpen(true); setDeleteError(null); }}
+                  style={{ display: 'inline-block', marginTop: '8px', padding: '8px 16px', borderRadius: '8px', background: '#dc2626', color: '#fff', fontWeight: 600, fontSize: '14px', border: 'none', cursor: 'pointer' }}>
+                  Delete my organizer profile…
+                </button>
+              ) : (
+                <div role="dialog" aria-label="Confirm organizer profile deletion" style={{ marginTop: '12px' }}>
+                  <label htmlFor="delete-profile-confirm" style={{ display: 'block', fontSize: '14px', fontWeight: 600, color: '#7f1d1d' }}>
+                    Type DELETE to confirm
+                  </label>
+                  <input
+                    id="delete-profile-confirm"
+                    type="text"
+                    value={deleteConfirm}
+                    onChange={(e) => setDeleteConfirm(e.target.value)}
+                    autoComplete="off"
+                    style={{ marginTop: '6px', padding: '8px 12px', borderRadius: '8px', border: '1px solid #fca5a5', fontSize: '14px' }}
+                  />
+                  {deleteError && (
+                    <p role="alert" style={{ fontSize: '14px', color: '#b91c1c', marginTop: '8px' }}>{deleteError}</p>
+                  )}
+                  <div style={{ display: 'flex', gap: '8px', marginTop: '12px', flexWrap: 'wrap' }}>
+                    <button type="button" disabled={deleteConfirm !== 'DELETE' || deleting}
+                      onClick={() => void handleDeleteProfile()}
+                      style={{ padding: '8px 16px', borderRadius: '8px', background: '#dc2626', color: '#fff', fontWeight: 600, fontSize: '14px', border: 'none', cursor: deleteConfirm === 'DELETE' && !deleting ? 'pointer' : 'not-allowed', opacity: deleteConfirm === 'DELETE' && !deleting ? 1 : 0.5 }}>
+                      {deleting ? 'Deleting…' : 'Permanently delete profile'}
+                    </button>
+                    <button type="button" disabled={deleting}
+                      onClick={() => { setDeleteOpen(false); setDeleteConfirm(''); setDeleteError(null); }}
+                      style={{ padding: '8px 16px', borderRadius: '8px', background: '#fff', color: '#334155', fontWeight: 600, fontSize: '14px', border: '1px solid #cbd5e1', cursor: 'pointer' }}>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+              <p style={{ fontSize: '13px', marginTop: '12px' }}>
+                Want to remove your whole account instead?{' '}
+                <Link to="/settings/account" style={{ color: '#b91c1c', fontWeight: 600 }}>
+                  Delete my account and profile…
+                </Link>
+              </p>
+            </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '8px', marginTop: '16px' }}>
               {dirty && <span style={{ fontSize: '13px', color: '#b45309', marginRight: 'auto' }}>Unsaved changes</span>}

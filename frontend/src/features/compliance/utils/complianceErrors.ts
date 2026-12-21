@@ -11,8 +11,12 @@ export function complianceErrorMessage(
   fallback = 'Something went wrong. Please try again later.',
 ): string {
   const e = err as {
+    code?: string; message?: string;
     response?: { status?: number; data?: { message?: string; errors?: Record<string, unknown> } };
   } | null;
+  if (!e?.response && (e?.code === 'ECONNABORTED' || /timeout/i.test(e?.message ?? ''))) {
+    return 'Report generation is taking longer than expected. Check the generations list for its status before trying again.';
+  }
   const status = e?.response?.status;
   if ((status === 400 || status === 422) && e?.response?.data?.errors) {
     const first = Object.values(e.response.data.errors).flat()[0];

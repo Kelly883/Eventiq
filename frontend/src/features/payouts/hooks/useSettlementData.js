@@ -1,11 +1,9 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { payoutService } from '../services';
+import { mergeById } from '../../../lib/mergeList';
+import { payoutErrorMessage } from '../utils/payoutErrors';
 
-const errorMessage = (err, fallback) => (
-  err?.response?.data?.errors
-    ? Object.values(err.response.data.errors).flat()[0]
-    : err?.response?.data?.message || err?.message || fallback
-);
+const errorMessage = (err, fallback) => payoutErrorMessage(err, fallback);
 
 /**
  * Admin settlements: list (paginated, filtered) + summary + policies,
@@ -42,7 +40,11 @@ export const useSettlementData = (filters = {}) => {
       const parsed = JSON.parse(filtersKey);
       const response = await payoutService.getAdminSettlements(parsed);
       if (seq !== requestSeq.current) return; // stale filter response
-      setSettlements(response.data || []);
+      if (silent || (JSON.parse(filtersKey).page ?? 1) > 1) {
+        setSettlements((prev) => mergeById(prev, response.data || []));
+      } else {
+        setSettlements(response.data || []);
+      }
       setMeta(response.meta || null);
       hasDataRef.current = true;
     } catch (err) {

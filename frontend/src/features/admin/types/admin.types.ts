@@ -138,6 +138,7 @@ export interface AdminPayment {
   readonly paidAt: string | null;
   readonly fees: string | null;
   readonly netAmount: string | null;
+  readonly pendingRefundRequestId?: string | null;
 }
 
 export interface AdminSettings {

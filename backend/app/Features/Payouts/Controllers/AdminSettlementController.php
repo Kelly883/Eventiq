@@ -61,8 +61,14 @@ class AdminSettlementController extends Controller
             'search' => ['nullable', 'string', 'max:100'],
             'start_date' => ['nullable', 'date_format:Y-m-d'],
             'end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:start_date'],
+            // PRD 210 revenue-range filter (gross revenue).
+            'min_revenue' => ['nullable', 'numeric', 'min:0'],
+            'max_revenue' => ['nullable', 'numeric', 'min:0', 'gte:min_revenue'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:500'],
+            // Step 237 server-side sort whitelist (422 unknown).
+            'sort_by' => ['nullable', 'string', 'in:created_at,payout_amount,gross_revenue,status'],
+            'sort_order' => ['nullable', 'string', 'in:asc,desc'],
         ]);
         $query = Payout::with(['calculation', 'organizer', 'settlementPolicy', 'payoutMethod']);
         if ($request->filled('status')) {
@@ -103,8 +109,17 @@ class AdminSettlementController extends Controller
         if ($request->filled('end_date')) {
             $query->where('created_at', '<=', $request->end_date . ' 23:59:59');
         }
+        if ($request->filled('min_revenue')) {
+            $query->where('gross_revenue', '>=', $request->min_revenue);
+        }
+        if ($request->filled('max_revenue')) {
+            $query->where('gross_revenue', '<=', $request->max_revenue);
+        }
 
-        return $query->orderByDesc('created_at');
+        $sortBy = $request->input('sort_by', 'created_at');
+        $sortOrder = $request->input('sort_order', 'desc');
+
+        return $query->orderBy($sortBy, $sortOrder)->orderBy('id', $sortOrder);
     }
 
     public function index(Request $request)

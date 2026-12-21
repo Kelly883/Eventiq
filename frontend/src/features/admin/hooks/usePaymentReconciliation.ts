@@ -6,10 +6,11 @@ import type {
   ReconciliationReport,
 } from '../types/admin.types';
 import { normalizePagination, type AdminPagination } from '../utils/pagination';
+import { adminErrorMessage, adminErrorStatus, reportAdminError } from '../utils/adminErrors';
 
 const errorMessage = (e: unknown, fallback: string): string => {
   const err = e as { response?: { data?: { message?: string } }; message?: string };
-  return err?.response?.data?.message ?? err?.message ?? fallback;
+  return adminErrorMessage(err, fallback);
 };
 
 /** Filters (incl. page/perPage) owned by the page via URL state; previous rows kept while refetching. */
@@ -17,6 +18,7 @@ export const usePaymentReconciliation = (filters: AdminListFilters = {}) => {
   const [loading, setLoading] = useState(true);
   const [isRefetching, setIsRefetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorStatus, setErrorStatus] = useState<number | null>(null);
   const [payments, setPayments] = useState<AdminPayment[]>([]);
   const [pagination, setPagination] = useState<AdminPagination>({
     total: 0,
@@ -43,9 +45,12 @@ export const usePaymentReconciliation = (filters: AdminListFilters = {}) => {
       setReport(response.report ?? null);
       setChart(response.chart ?? []);
       setError(null);
+      setErrorStatus(null);
       hasDataRef.current = true;
     } catch (e) {
       if (seq !== requestSeq.current) return;
+      reportAdminError(e, 'payments');
+      setErrorStatus(adminErrorStatus(e));
       setError(errorMessage(e, 'Failed to load payments'));
     } finally {
       if (seq === requestSeq.current) {
@@ -59,10 +64,28 @@ export const usePaymentReconciliation = (filters: AdminListFilters = {}) => {
     void fetchPayments();
   }, [fetchPayments]);
 
+  // Step 238 refund mutation: approves the payment's pending refund
+  // request (maker-checker server-side), then refetches the list.
+  const [refundingId, setRefundingId] = useState<string | null>(null);
+  const refundPayment = useCallback(async (payment: AdminPayment, adminNotes?: string) => {
+    if (!payment.pendingRefundRequestId) {
+      throw new Error('No pending refund request exists for this payment.');
+    }
+    setRefundingId(payment.id);
+    try {
+      const result = await adminApi.refundPayment(payment.pendingRefundRequestId, adminNotes);
+      await fetchPayments();
+      return result;
+    } finally {
+      setRefundingId(null);
+    }
+  }, [fetchPayments]);
+
   return {
     loading,
     isRefetching,
     error,
+    errorStatus,
     payments,
     total: pagination.total,
     pagination,
@@ -70,6 +93,8 @@ export const usePaymentReconciliation = (filters: AdminListFilters = {}) => {
     report,
     chart,
     setSelectedPayment,
+    refundPayment,
+    refundingId,
     refetch: fetchPayments,
   };
 };

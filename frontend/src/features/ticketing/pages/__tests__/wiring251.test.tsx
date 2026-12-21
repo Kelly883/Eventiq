@@ -102,7 +102,7 @@ describe('Step 251 ticket tiers wiring', () => {
     const router = renderPage();
     await makeDirtyAndLeave();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
-    await waitFor(() => expect(showToast).toHaveBeenCalledWith('Save failed', 'Boom', 'error'));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith('Save failed', 'Server error. Please try again later.', 'error'));
     expect(router.state.location.pathname).toBe('/organizer/events/5/ticketing');
     expect(screen.getByDisplayValue('Regular Plus')).toBeTruthy();
   });

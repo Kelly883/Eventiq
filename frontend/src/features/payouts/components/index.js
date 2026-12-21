@@ -7,3 +7,4 @@ export { default as PayoutBreakdown } from './PayoutBreakdown';
 export { default as PayoutMethodDisplay } from './PayoutMethodDisplay';
 export { default as FilterBar } from './FilterBar';
 export { default as ExportButton } from './ExportButton';
+export { default as PayoutFailureDialog } from './PayoutFailureDialog';

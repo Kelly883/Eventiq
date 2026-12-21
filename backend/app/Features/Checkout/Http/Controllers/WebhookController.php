@@ -340,7 +340,7 @@ class WebhookController extends Controller
 
         if ($order->save_payment_method && $order->user) {
             app(\App\Features\Payment\Services\PaymentMethodCaptureService::class)
-                ->capture($order->user, $gateway, $verification);
+                ->capture($order->user, $gateway, $verification, $order->id);
         }
 
         $this->organizerNotificationService->notifyPaymentSuccess($order);

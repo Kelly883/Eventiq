@@ -4,6 +4,7 @@ import { syncOfflineTickets } from '../services/offlineSyncClient';
 import { offlineTicketStore } from '../services/offlineTicketStore';
 import { getDeviceSecret } from '../services/deviceToken';
 import { friendlyErrorMessage } from '../../../lib/friendlyError';
+import { withSyncRetry } from '../services/syncRetry';
 
 /**
  * PRD 322: plain-language offline-sync errors. Server bodies and raw
@@ -49,7 +50,12 @@ const initialState: OfflineSyncState = {
   hasMore: false,
   nextCursor: null,
   isStale: true,
+  cacheError: null,
+  syncRetryAttempt: 0,
 };
+
+export const CORRUPTED_CACHE_MESSAGE =
+  'Some cached ticket data was corrupted and has been cleared. Please sync again while online to rebuild it. Queued check-ins were not affected.';
 
 /**
  * Unified offline sync (protocol v2): pages the canonical endpoint,
@@ -70,6 +76,7 @@ export function useOfflineSync() {
       offlineTicketStore.getMetadata<number>('syncVersion'),
       offlineTicketStore.isCacheStale(),
     ]);
+    const corruption = offlineTicketStore.getCorruptionReport();
     setState((prev) => ({
       ...prev,
       tickets: tickets as OfflineTicket[],
@@ -78,6 +85,7 @@ export function useOfflineSync() {
       lastSyncedAt,
       syncVersion: syncVersion ?? prev.syncVersion,
       isStale,
+      cacheError: corruption ? CORRUPTED_CACHE_MESSAGE : prev.cacheError ?? null,
     }));
   }, []);
 
@@ -94,29 +102,36 @@ export function useOfflineSync() {
     // in-flight sync instead of paging the endpoint twice.
     if (inFlightRef.current) return inFlightRef.current;
     const run = (async () => {
-    setState((prev) => ({ ...prev, isSyncing: true, syncError: null }));
+    setState((prev) => ({ ...prev, isSyncing: true, syncError: null, syncRetryAttempt: 0 }));
     // Overall abort so a wedged sync cannot leave isSyncing stuck;
     // per-request axios timeout (30s) bounds each page.
     const controller = new AbortController();
     const abortTimer = setTimeout(() => controller.abort(), 5 * 60_000);
     try {
       const lastSyncAt = await offlineTicketStore.getMetadata<string>('lastSyncedAt');
-      let cursor: string | null = null;
-      let deletedTicketIds: string[] = [];
-      let serverTime: string | null = null;
-      let syncVersion = 0;
-      let syncedAt: string | null = null;
-
-      for (;;) {
-        const payload = await syncOfflineTickets({ lastSyncAt, cursor, signal: controller.signal });
-        await offlineTicketStore.applySyncPayload(payload);
-        deletedTicketIds = [...deletedTicketIds, ...payload.deletedTicketIds];
-        serverTime = payload.serverTime;
-        syncVersion = payload.syncVersion;
-        syncedAt = payload.lastSyncedAt;
-        if (!payload.hasMore) break;
-        cursor = payload.nextCursor;
-      }
+      // PRD 322: transient failures auto-retry with exponential
+      // backoff + jitter; restarting paging is safe (idempotent
+      // upserts, lastSyncedAt advances only on the final page).
+      const { deletedTicketIds, serverTime, syncVersion, syncedAt } = await withSyncRetry(async () => {
+        let cursor: string | null = null;
+        let deleted: string[] = [];
+        let server: string | null = null;
+        let version = 0;
+        let synced: string | null = null;
+        for (;;) {
+          const payload = await syncOfflineTickets({ lastSyncAt, cursor, signal: controller.signal });
+          await offlineTicketStore.applySyncPayload(payload);
+          deleted = [...deleted, ...payload.deletedTicketIds];
+          server = payload.serverTime;
+          version = payload.syncVersion;
+          synced = payload.lastSyncedAt;
+          if (!payload.hasMore) break;
+          cursor = payload.nextCursor;
+        }
+        return { deletedTicketIds: deleted, serverTime: server, syncVersion: version, syncedAt: synced };
+      }, {
+        onRetry: (attempt) => setState((prev) => ({ ...prev, syncRetryAttempt: attempt })),
+      });
 
       const [tickets, events, tiers] = await Promise.all([
         offlineTicketStore.getTickets(),
@@ -137,12 +152,16 @@ export function useOfflineSync() {
         hasMore: false,
         nextCursor: null,
         isStale: false,
+        cacheError: null,
+        syncRetryAttempt: 0,
       });
+      offlineTicketStore.clearCorruptionReport();
       return true;
     } catch (error) {
       setState((prev) => ({
         ...prev,
         isSyncing: false,
+        syncRetryAttempt: 0,
         syncError: offlineSyncErrorMessage(error),
       }));
       return false;
@@ -188,7 +207,8 @@ export function useOfflineSync() {
   }, []);
 
   const clearSyncError = useCallback(() => {
-    setState((prev) => ({ ...prev, syncError: null }));
+    offlineTicketStore.clearCorruptionReport();
+    setState((prev) => ({ ...prev, syncError: null, cacheError: null }));
   }, []);
 
   return { ...state, sync, loadCached, clearCached, clearSyncError };

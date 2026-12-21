@@ -317,7 +317,7 @@ class ReconcilePayments extends Command
             // Payment::gateway is enum-cast; pass its string value.
             $gateway = $payment->gateway?->value ?? (string) $payment->gateway;
             app(\App\Features\Payment\Services\PaymentMethodCaptureService::class)
-                ->capture($order->user, $gateway, $verification);
+                ->capture($order->user, $gateway, $verification, $order->id);
         }
     }
 

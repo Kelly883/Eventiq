@@ -9,15 +9,19 @@ use App\Models\User;
 use App\Features\Fraud\Models\FraudEvent;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 
 /**
- * No SoftDeletes: delivery_events has no deleted_at column;
- * retention is via archived_at (scopeActive/scopeArchived).
+ * SoftDeletes (step 95, deleted_at added 2026_12_21_010001) for
+ * explicit hides; retention/archival remains via archived_at
+ * (scopeActive/scopeArchived, ArchiveOldDeliveryEventsJob).
+ * Trashed rows are excluded from default queries, including the
+ * archive job's, which is the intended interaction.
  */
 class DeliveryEvent extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
     /**
      * Threshold in bytes above which payload is auto-offloaded to delivery_event_data.
@@ -81,6 +85,7 @@ class DeliveryEvent extends Model
         'opened_at' => 'datetime',
         'clicked_at' => 'datetime',
         'archived_at' => 'datetime',
+        'deleted_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
         

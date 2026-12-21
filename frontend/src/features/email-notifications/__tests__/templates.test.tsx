@@ -237,7 +237,7 @@ describe('AdminPushTemplateManagementPage', () => {
     }));
   });
   it('PRD 235: failed test push result stays visible and dismissable', async () => {
-    mockedApi.post.mockRejectedValue({ response: { data: { message: 'No devices registered' } } });
+    mockedApi.post.mockRejectedValue({ response: { status: 422, data: { message: 'No devices registered' } } });
     wrap(<AdminPushTemplateManagementPage />);
     expect((await screen.findAllByText('Order Confirmation')).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: /Send test/i }));

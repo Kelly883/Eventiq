@@ -21,6 +21,30 @@ export interface ParsedAnalyticsParams {
   params: AnalyticsRangeParams;
   /** Human-readable descriptions of params that were ignored. */
   invalid: string[];
+  /**
+   * PRD 309: set when endDate is before startDate. The entered dates are
+   * kept (not silently reset) so the user sees and fixes their own
+   * input; query hooks stay disabled while this is set, so no API call
+   * is made with an invalid range.
+   */
+  rangeError: string | null;
+}
+
+export const RANGE_ORDER_ERROR = 'End date must be on or after start date.';
+
+/** True when the range is ordered and safe to send to the API. */
+export function isValidAnalyticsRange(params: AnalyticsRangeParams): boolean {
+  return isValidDateString(params.startDate)
+    && isValidDateString(params.endDate)
+    && params.startDate <= params.endDate;
+}
+
+/** Inclusive day count of the range (0 when invalid). */
+export function analyticsRangeDays(params: AnalyticsRangeParams): number {
+  if (!isValidAnalyticsRange(params)) return 0;
+  const start = Date.parse(`${params.startDate}T00:00:00Z`);
+  const end = Date.parse(`${params.endDate}T00:00:00Z`);
+  return Math.round((end - start) / 86400000) + 1;
 }
 
 export const ANALYTICS_INTERVALS: AnalyticsInterval[] = ['day', 'week', 'month'];
@@ -95,10 +119,10 @@ export function parseAnalyticsParams(
     else invalid.push(`endDate "${endDate}" is not a valid date`);
   }
 
+  let rangeError: string | null = null;
   if (params.startDate > params.endDate) {
-    invalid.push('startDate is after endDate');
-    params.startDate = defaults.startDate;
-    params.endDate = defaults.endDate;
+    rangeError = RANGE_ORDER_ERROR;
+    invalid.push(RANGE_ORDER_ERROR);
   }
 
   const interval = searchParams.get('interval');
@@ -116,7 +140,7 @@ export function parseAnalyticsParams(
     else invalid.push(`timezone "${timezone}" is not a valid timezone`);
   }
 
-  return { params, invalid };
+  return { params, invalid, rangeError };
 }
 
 /** Serialize range params (plus any extras, e.g. event_ids) to a query string. */

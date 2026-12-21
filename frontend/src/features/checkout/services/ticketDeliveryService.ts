@@ -141,7 +141,7 @@ export async function addToWallet({ ticketId, baseUrl = '' }: { ticketId: string
     );
     data = response.data;
   } catch (err: any) {
-    throw new Error(err?.response?.data?.error || `Wallet provisioning failed (${err?.response?.status ?? 'network'})`);
+    throw new Error(err?.response?.data?.message || err?.response?.data?.error || `Wallet provisioning failed (${err?.response?.status ?? 'network'})`);
   }
   const passUrl = data.data?.passUrl || data.passUrl || data.data?.url || data.url;
   
@@ -151,4 +151,45 @@ export async function addToWallet({ ticketId, baseUrl = '' }: { ticketId: string
   }
   
   return passUrl;
+}
+
+/**
+ * Real calendar file for the ticket (PRD 204 fallback while wallet
+ * passes await Apple/Google issuer provisioning). Builds an RFC 5545
+ * VEVENT from the ticket's actual event data and downloads it.
+ */
+export function buildTicketIcs({ ticket, event }: TicketDeliveryInput): string {
+  const esc = (v: unknown): string =>
+    String(v ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+  const stamp = (d: Date): string => d.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
+  const startRaw = event?.date || ticket.eventDate;
+  const start = startRaw ? new Date(startRaw) : new Date();
+  const end = new Date(start.getTime() + 2 * 60 * 60 * 1000);
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Eventiq//Ticket//EN',
+    'BEGIN:VEVENT',
+    `UID:ticket-${ticket.id}@eventiq`,
+    `DTSTAMP:${stamp(new Date())}`,
+    `DTSTART:${stamp(start)}`,
+    `DTEND:${stamp(end)}`,
+    `SUMMARY:${esc(event?.title || ticket.eventTitle)}`,
+    `LOCATION:${esc(event?.venue || ticket.eventVenue || '')}`,
+    `DESCRIPTION:${esc(`Ticket ${ticket.id} · Status ${ticket.status || 'valid'}`)}`,
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n');
+}
+
+export function downloadTicketIcs(input: TicketDeliveryInput): void {
+  const blob = new Blob([buildTicketIcs(input)], { type: 'text/calendar;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `ticket-${input.ticket.id}.ics`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }

@@ -7,6 +7,8 @@ import { validateEventTiers } from '../utils/tierValidation';
 import { eventScheduleError } from '../utils/eventScheduleValidation';
 import { editableEventStatus, rawEventStatus } from '../utils/eventStatus';
 import Skeleton from '../../../components/Skeleton';
+import RichTextEditor from '../components/RichTextEditor.jsx';
+import { useEventDetail, useEventForm } from '../hooks/useEventList';
 
 /**
  * Event Edit Page — form for editing an existing event.
@@ -21,6 +23,8 @@ const EventEditPage = () => {
   const outletContext = useOutletContext();
   const layoutEvent = outletContext?.event;
   const populatedEventIdRef = useRef(null);
+  const pendingSnapshotRef = useRef(null);
+  const tiersRef = useRef(null);
 
   const [form, setForm] = useState({
     title: '',
@@ -42,6 +46,7 @@ const EventEditPage = () => {
   const [rawStatus, setRawStatus] = useState('');
 
   const [tiers, setTiers] = useState([{ name: 'Regular', price: '', quantity: '' }]);
+  tiersRef.current = tiers;
   const [bannerFile, setBannerFile] = useState(null);
   const [bannerPreview, setBannerPreview] = useState('');
   const [loading, setLoading] = useState(true);
@@ -51,6 +56,10 @@ const EventEditPage = () => {
   const [deletedSoldTier, setDeletedSoldTier] = useState(false);
   const [saveError, setSaveError] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
+  // PRD 221: dirty/submission meta-state. Snapshot is set when the form
+  // is populated (markSaved) and after a successful save.
+  const formMeta = useEventForm({ form, tiers, bannerFileName: bannerFile?.name ?? null });
+  const { isDirty: formIsDirty } = formMeta;
 
   const handleInputChange = useCallback((e) => {
     const { name, value, type, checked } = e.target;
@@ -108,6 +117,7 @@ const EventEditPage = () => {
     // blank (= keep current stock), new-tier quantity required > 0.
     Object.assign(n, validateEventTiers(tiers));
     setErrors(n);
+    formMeta.setErrors(n);
     return Object.keys(n).length === 0;
   }, [form, tiers]);
 
@@ -115,6 +125,7 @@ const EventEditPage = () => {
     e.preventDefault();
     if (!validateForm()) return;
     setSaveError(null);
+    formMeta.setSubmissionState('saving');
     setSaving(true);
     try {
       await api.patch(`/organizer/events/${eventId}`, {
@@ -160,6 +171,7 @@ const EventEditPage = () => {
           else showToast('Banner upload failed', 'Failed to upload banner. Please try again.', 'warning');
         }
       }
+      formMeta.markSaved();
       showToast('Changes saved', 'Event updated successfully!', 'success');
       navigate('/organizer/events');
     } catch (err) {
@@ -178,7 +190,7 @@ const EventEditPage = () => {
     } finally {
       setSaving(false);
     }
-  }, [validateForm, form, tiers, bannerFile, eventId, navigate, deletedSoldTier]);
+  }, [validateForm, form, tiers, bannerFile, eventId, navigate, deletedSoldTier, formMeta]);
 
   const handleArchive = useCallback(async ({ skipConfirm = false } = {}) => {
     if (!skipConfirm && !window.confirm('Archive this event? This will hide it from listings.')) return;
@@ -209,7 +221,7 @@ const EventEditPage = () => {
     };
     const start = splitDateTime(data.start_datetime);
     const end = splitDateTime(data.end_datetime);
-    setForm({
+    const nextForm = {
       title: data.title || '',
       description: data.description || '',
       category: data.category || 'concert',
@@ -223,19 +235,32 @@ const EventEditPage = () => {
       bannerUrl: data.banner_image_url || data.banner_url || data.bannerUrl || '',
       isPublic: data.is_public ?? data.isPublic ?? true,
       status: editableEventStatus(data),
-    });
+    };
+    setForm(nextForm);
     setRawStatus(rawEventStatus(data));
     const apiTiers = data.ticket_tiers || data.ticketTiers || data.tiers;
+    let nextTiers = tiersRef.current;
     if (Array.isArray(apiTiers) && apiTiers.length) {
-      setTiers(apiTiers.map((t) => ({
+      nextTiers = apiTiers.map((t) => ({
         id: t.id,
         name: t.name || '',
         price: t.price != null ? String(t.price) : '',
         quantity: t.quantity != null ? String(t.quantity) : t.available != null ? String(t.available) : '',
         sold_count: t.sold_count ?? 0,
-      })));
+      }));
+      setTiers(nextTiers);
     }
+    pendingSnapshotRef.current = { form: nextForm, tiers: nextTiers, bannerFileName: null };
   }, []);
+
+  useEffect(() => {
+    if (pendingSnapshotRef.current
+      && JSON.stringify(pendingSnapshotRef.current.form) === JSON.stringify(form)) {
+      formMeta.markSaved(pendingSnapshotRef.current);
+      pendingSnapshotRef.current = null;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form, tiers]);
 
   useEffect(() => {
     // Layout (OrganizerEventLayout) already loaded this event for the
@@ -254,36 +279,33 @@ const EventEditPage = () => {
       setLoading(false);
       return undefined;
     }
-    let cancelled = false;
-    async function fetchEvent() {
-      if (!eventId) {
-        setError('Invalid event ID');
-        setLoading(false);
-        return;
-      }
-      try {
-        const res = await api.get(`/organizer/events/${eventId}`);
-        if (cancelled) return;
-        const data = res.data?.event || res.data?.data || res.data;
-        if (!data || !data.id) {
-          setError('Event no longer available');
-          return;
-        }
+    // Fallback handled by useEventDetail below (cached).
+    return undefined;
+  }, [eventId, layoutEvent, populateForm]);
+
+  const detail = useEventDetail(eventId, { enabled: !layoutEvent });
+  useEffect(() => {
+    if (layoutEvent) return;
+    if (detail.event) {
+      if (!detail.event.id) { setError('Event no longer available'); setLoading(false); return; }
+      if (populatedEventIdRef.current !== String(eventId)) {
         populatedEventIdRef.current = String(eventId);
-        populateForm(data);
-      } catch (err) {
-        if (cancelled) return;
-        const status = errorStatus(err);
-        if (status === 404) setError('Event no longer available');
-        else if (status === 403) setError('Access Denied');
-        else setError(friendlyErrorMessage(err, 'Failed to load event. Please try again.'));
-      } finally {
-        if (!cancelled) setLoading(false);
+        populateForm(detail.event);
       }
+      setLoading(false);
+    } else if (detail.error) {
+      const status = errorStatus(detail.error);
+      if (status === 404) setError('Event no longer available');
+      else if (status === 403) setError('Access Denied');
+      else setError(friendlyErrorMessage(detail.error, 'Failed to load event. Please try again.'));
+      setLoading(false);
     }
-    fetchEvent();
-    return () => { cancelled = true; };
-  }, [eventId, layoutEvent, populateForm, reloadKey]);
+  }, [detail.event, detail.error, eventId, layoutEvent, populateForm]);
+
+  useEffect(() => {
+    if (reloadKey > 0) void detail.refetch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reloadKey]);
 
   if (loading) {
     return (
@@ -331,6 +353,11 @@ const EventEditPage = () => {
             Editing: {form.title || 'Event'}
           </h1>
           <p className="mt-1 text-sm text-[#999999]">Update details for event #{eventId}</p>
+          {formIsDirty && !saving && (
+            <p className="mt-2 inline-flex items-center text-xs font-medium text-[#FF6B6B] bg-[#FF6B6B]/10 border border-[#FF6B6B]/20 px-3 py-1.5 rounded-lg">
+              ● Unsaved changes
+            </p>
+          )}
         </div>
 
         <form onSubmit={handleSaveChanges} noValidate>
@@ -395,8 +422,16 @@ const EventEditPage = () => {
                 <input name="endTime" type="time" value={form.endTime} onChange={handleInputChange} disabled={saving} className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2.5 px-3 text-sm focus:outline-none focus:border-[#FF6B6B]" />
               </div>
               <div className="md:col-span-2">
-                <label className="block text-sm font-medium text-[#333333] mb-1">Description</label>
-                <textarea name="description" value={form.description} onChange={handleInputChange} disabled={saving} rows={4} placeholder="Describe your event..." className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2.5 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] focus:ring-2 focus:ring-[#FF6B6B]/20" />
+                <label className="block text-sm font-medium text-[#333333] mb-1" htmlFor="event-description">Description</label>
+                <RichTextEditor
+                  id="event-description"
+                  value={form.description}
+                  onChange={(html) => setForm((prev) => ({ ...prev, description: html }))}
+                  disabled={saving}
+                  placeholder="Describe your event..."
+                  maxLength={5000}
+                  error={errors.description}
+                />
               </div>
             </div>
           </div>

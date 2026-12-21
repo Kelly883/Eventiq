@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({ showToast: vi.fn(), showToastWithAction: vi.fn
 vi.mock('../../context/AuthContext', () => ({ useAuthContext: () => auth }));
 vi.mock('../../../../lib/api', () => ({
   showToast: mocks.showToast, showToastWithAction: mocks.showToastWithAction, clearToasts: vi.fn(),
+  api: { post: vi.fn().mockResolvedValue({ data: { valid: true } }) },
 }));
 vi.mock('../../../common/components/BrandLogo', () => ({ default: () => <div>logo</div> }));
 

@@ -847,7 +847,7 @@ class QRCodeCheckInTest extends TestCase
             ->assertNotFound();
     }
 
-    public function test_double_check_in_does_not_increment_scan_count(): void
+    public function test_double_check_in_counts_duplicate_scan(): void
     {
         $user = $this->makeUser();
         $staff = $this->makeUser('venue_staff');
@@ -858,7 +858,8 @@ class QRCodeCheckInTest extends TestCase
         $afterFirst = $ticket->fresh()->qr_code_scanned_count;
 
         $this->actingAs($staff, 'sanctum')->postJson('/api/tickets/' . $ticket->id . '/check-in', [])->assertOk();
-        $this->assertSame($afterFirst, $ticket->fresh()->qr_code_scanned_count);
+        // Duplicate scans count toward rapid-rescan detection (step 288).
+        $this->assertSame($afterFirst + 1, $ticket->fresh()->qr_code_scanned_count);
     }
 
     public function test_failed_and_already_checked_in_verifications_are_audit_logged(): void

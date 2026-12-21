@@ -5,7 +5,8 @@ import EmptyState from '../../../components/EmptyState';
 import { api, showToast, showToastWithAction } from '../../../lib/api';
 import { friendlyErrorMessage, errorStatus } from '../../../lib/friendlyError';
 import { eventStatusLabel } from '../utils/eventFormErrors';
-import { useEventList } from '../hooks/useEventList';
+import { useOrganizerEventListInfinite } from '../hooks/useEventList';
+import DeleteConfirmationModal from '../components/DeleteConfirmationModal.jsx';
 
 const PER_PAGE = 15;
 const TABS = [
@@ -25,13 +26,11 @@ const OrganizerEventListPage = () => {
   const [statusFilter, setStatusFilter] = useState('upcoming');
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
 
   // Debounce search; a new search always returns to page 1.
   useEffect(() => {
     const t = setTimeout(() => {
       setSearch(searchInput.trim());
-      setPage(1);
     }, 300);
     return () => clearTimeout(t);
   }, [searchInput]);
@@ -45,14 +44,16 @@ const OrganizerEventListPage = () => {
     isFetching,
     error: listError,
     refetch,
-  } = useEventList({
+    loadMore,
+    hasMore,
+    loadingMore,
+  } = useOrganizerEventListInfinite({
     status: statusFilter,
-    page,
     per_page: PER_PAGE,
     ...(search ? { search } : {}),
   });
   const meta = {
-    current_page: rawMeta?.currentPage ?? page,
+    current_page: rawMeta?.currentPage ?? 1,
     last_page: rawMeta?.lastPage ?? 1,
     total: rawMeta?.total ?? events.length,
   };
@@ -85,7 +86,6 @@ const OrganizerEventListPage = () => {
     }
     if (statusFilter !== lastGoodTabRef.current) {
       setStatusFilter(lastGoodTabRef.current);
-      setPage(1);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listError]);
@@ -94,29 +94,33 @@ const OrganizerEventListPage = () => {
 
   const selectTab = (value) => {
     setStatusFilter(value);
-    setPage(1);
   };
 
-  const handleDelete = async (eventId, { skipConfirm = false } = {}) => {
-    if (!skipConfirm && !window.confirm('Delete this event?')) return;
+  // Step 193: confirmation modal instead of window.confirm.
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const handleDelete = async (eventId) => {
+    setDeleting(true);
     try {
       await api.delete(`/organizer/events/${eventId}`);
+      setDeleteTarget(null);
       showToast('Event deleted', 'The event has been deleted.', 'success');
-      // Refetch so pagination/total stay truthful; step back a page if
-      // this was the last item on a page beyond the first.
-      if (shownEvents.length === 1 && page > 1) setPage(page - 1);
-      else refetch();
+      // Refetch first page so total stays truthful after deletion.
+      refetch();
     } catch (err) {
       showToastWithAction('Delete failed',
         errorStatus(err) === 429
           ? 'Too many requests, try again in a minute'
           : 'Failed to delete event. Please try again.',
-        'error', 'Retry', () => { void handleDelete(eventId, { skipConfirm: true }); });
+        'error', 'Retry', () => { void handleDelete(eventId); });
+    } finally {
+      setDeleting(false);
     }
   };
 
-  const rangeStart = meta.total === 0 ? 0 : (meta.current_page - 1) * PER_PAGE + 1;
-  const rangeEnd = Math.min(meta.total, meta.current_page * PER_PAGE);
+  const rangeStart = meta.total === 0 ? 0 : 1;
+  const rangeEnd = Math.min(meta.total, shownEvents.length);
 
   return (
     <div className="min-h-screen bg-[#F7F8FA] p-6 md:p-10">
@@ -272,7 +276,7 @@ const OrganizerEventListPage = () => {
                       </Link>
                       <button
                         type="button"
-                        onClick={() => handleDelete(event.id)}
+                        onClick={() => setDeleteTarget(event)}
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium text-[#999999] hover:bg-[#F7F8FA] border border-transparent hover:border-[#E3E4E6] transition-colors"
                       >
                         Delete
@@ -284,37 +288,33 @@ const OrganizerEventListPage = () => {
             </div>
           )}
 
-          {/* Pagination */}
+          {/* PRD 221: append pagination */}
           {!loading && (!error || shownEvents.length > 0) && meta.total > 0 && (
             <div className="mt-6 flex flex-col sm:flex-row items-center justify-between gap-3">
               <p className="text-sm text-[#999999]">
                 Showing {rangeStart}–{rangeEnd} of {meta.total} event{meta.total === 1 ? '' : 's'}
               </p>
-              <div className="flex items-center gap-2">
+              {hasMore && (
                 <button
                   type="button"
-                  disabled={meta.current_page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="px-3 py-1.5 rounded-md text-sm font-medium border border-[#D1D2D4] bg-white text-[#333333] hover:bg-[#F7F8FA] disabled:opacity-40 disabled:cursor-not-allowed"
+                  disabled={loadingMore}
+                  onClick={() => void loadMore()}
+                  className="px-4 py-2 rounded-md text-sm font-semibold border border-[#D1D2D4] bg-white text-[#333333] hover:bg-[#F7F8FA] disabled:opacity-40"
                 >
-                  ← Previous
+                  {loadingMore ? 'Loading…' : 'Load more events'}
                 </button>
-                <span className="text-sm text-[#999999]">
-                  Page {meta.current_page} of {meta.last_page}
-                </span>
-                <button
-                  type="button"
-                  disabled={meta.current_page >= meta.last_page}
-                  onClick={() => setPage((p) => p + 1)}
-                  className="px-3 py-1.5 rounded-md text-sm font-medium border border-[#D1D2D4] bg-white text-[#333333] hover:bg-[#F7F8FA] disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  Next →
-                </button>
-              </div>
+              )}
             </div>
           )}
         </div>
       </div>
+      <DeleteConfirmationModal
+        isOpen={Boolean(deleteTarget)}
+        eventTitle={deleteTarget?.title}
+        isDeleting={deleting}
+        onCancel={() => { if (!deleting) setDeleteTarget(null); }}
+        onConfirm={() => { if (deleteTarget) void handleDelete(deleteTarget.id); }}
+      />
     </div>
   );
 };

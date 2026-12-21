@@ -109,6 +109,12 @@ class DatabaseSeeder extends Seeder
             'status' => 'flagged',
         ]);
 
+        // PRD step 78: a test device record exists after seeding.
+        \App\Features\PushNotifications\Models\PushNotificationDevice::factory()->create([
+            'user_id' => $attendee->id,
+            'device_name' => 'Seeded Test Device',
+        ]);
+
         $this->command->info('Database seeded successfully!');
     }
 }

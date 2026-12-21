@@ -5,6 +5,9 @@ import { checkoutService } from '../services/checkoutService';
 import { normalizeOrder } from '../utils/checkoutFlow';
 import { OrderConfirmationSkeleton } from '../components/Skeletons';
 import OrderConfirmation from '../components/OrderConfirmation';
+import {
+  showPaymentMethodAddedToast, claimPaymentMethodToast,
+} from '../../payment/paymentMethodToast';
 
 const POLL_INTERVAL_MS = 3000;
 const POLL_TIMEOUT_MS = 120000;
@@ -41,6 +44,11 @@ const OrderConfirmationPage = () => {
       if (normalized.normalizedStatus === 'success' && clearedForRef.current !== normalized.id) {
         clearedForRef.current = normalized.id;
         void clearCart();
+      }
+      // PRD 270: payment-method-added toast on real capture signal.
+      if (normalized.normalizedStatus === 'success' && normalized.paymentMethodSaved
+        && claimPaymentMethodToast(normalized.id, normalized.savedPaymentMethodId)) {
+        showPaymentMethodAddedToast(navigate, normalized.savedPaymentMethodId);
       }
       return normalized;
     } catch (err) {

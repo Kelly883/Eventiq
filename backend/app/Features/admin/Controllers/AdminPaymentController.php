@@ -17,8 +17,7 @@ class AdminPaymentController extends Controller
     /** GET /api/admin/payments — list with status/method/date filters. */
     public function list(Request $request): JsonResponse
     {
-        $payments = $this->filteredQuery($request)
-            ->orderByDesc('created_at')
+        $payments = $this->sortedQuery($request)
             ->paginate(AdminPagination::perPage($request->input('perPage', $request->input('per_page'))));
 
         return AdminPagination::response(
@@ -39,8 +38,7 @@ class AdminPaymentController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $payments = $this->filteredQuery($request)
-            ->orderByDesc('created_at')
+        $payments = $this->sortedQuery($request)
             ->paginate(AdminPagination::perPage($request->input('perPage', $request->input('per_page'))));
 
         $defaultCurrency = PlatformSettings::defaultCurrency();
@@ -116,6 +114,14 @@ class AdminPaymentController extends Controller
         );
     }
 
+    private function sortedQuery(Request $request)
+    {
+        $sortBy = $request->input('sort_by', 'created_at');
+        $sortOrder = $request->input('sort_order', 'desc');
+
+        return $this->filteredQuery($request)->orderBy($sortBy, $sortOrder)->orderBy('id', $sortOrder);
+    }
+
     private function filteredQuery(Request $request)
     {
         $request->validate([
@@ -127,6 +133,9 @@ class AdminPaymentController extends Controller
             'date_to' => ['nullable', 'date'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
             'perPage' => ['nullable', 'integer', 'min:1', 'max:100'],
+            // Step 238 server-side sort whitelist (422 unknown).
+            'sort_by' => ['nullable', 'string', 'in:created_at,amount,status,refunded_amount'],
+            'sort_order' => ['nullable', 'string', 'in:asc,desc'],
         ]);
 
         return Payment::query()

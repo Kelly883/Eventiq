@@ -14,7 +14,65 @@ const ComplianceReportsPage = () => {
     definitions, generations, checklist, checklistError, lastGeneration, generationProgress,
     generateReport, downloadReport, exportCsv,
     selectedReportCode, setSelectedReportCode, refetch, page, meta, goToPage,
+    schedules, search, statusFilter, applySearch,
+    previewReport, deleteReport, createSchedule, deleteSchedule, checkGenerationStatus,
   } = useComplianceReports();
+  const [preview, setPreview] = React.useState(null);
+  const [previewError, setPreviewError] = React.useState('');
+  const [scheduleFor, setScheduleFor] = React.useState(null);
+  const [scheduleFrequency, setScheduleFrequency] = React.useState('weekly');
+  const [scheduleBusy, setScheduleBusy] = React.useState(false);
+  const [scheduleError, setScheduleError] = React.useState('');
+  const [checkingStatus, setCheckingStatus] = React.useState(false);
+
+  const handlePreview = async (generation) => {
+    setPreviewError('');
+    try {
+      const result = await previewReport(generation.id);
+      setPreview({ generation, ...result });
+    } catch (e) {
+      setPreviewError(complianceErrorMessage(e, 'Could not preview report.'));
+    }
+  };
+
+  const handleDelete = async (generation) => {
+    if (!window.confirm(`Delete generated report ${generation.reportCode} (#${generation.id})? The file will be removed.`)) return;
+    try {
+      await deleteReport(generation.id);
+      if (preview?.generation?.id === generation.id) setPreview(null);
+      showToast('Report deleted', '', 'success');
+    } catch (e) {
+      showToast('Delete failed', complianceErrorMessage(e, 'Could not delete report.'), 'error');
+    }
+  };
+
+  const handleCreateSchedule = async (e) => {
+    e.preventDefault();
+    if (!scheduleFor || scheduleBusy) return;
+    setScheduleBusy(true);
+    setScheduleError('');
+    try {
+      await createSchedule(scheduleFor, scheduleFrequency);
+      showToast('Schedule created', `Report will generate ${scheduleFrequency}.`, 'success');
+      setScheduleFor(null);
+    } catch (err) {
+      // PRD 321: scheduling failure shows inside the schedule modal
+      // (modal stays open so the admin can fix/retry), not just a toast.
+      setScheduleError(complianceErrorMessage(err, 'Could not create schedule.'));
+    } finally {
+      setScheduleBusy(false);
+    }
+  };
+
+  const handleDeleteSchedule = async (schedule) => {
+    if (!window.confirm(`Delete the ${schedule.frequency} schedule for ${schedule.name}?`)) return;
+    try {
+      await deleteSchedule(schedule.id);
+      showToast('Schedule deleted', '', 'success');
+    } catch (e) {
+      showToast('Delete failed', complianceErrorMessage(e, 'Could not delete schedule.'), 'error');
+    }
+  };
 
   const handleGenerate = async (reportCode, filters) => {
     try {
@@ -67,7 +125,34 @@ const ComplianceReportsPage = () => {
         {lastGeneration && (
           <div className="spa-alert spa-alert--info" role="status">
             Latest generation {lastGeneration.id ?? ''} ({lastGeneration.reportCode}): {generationProgress?.status ?? lastGeneration.status ?? 'queued'}
-            {generationProgress ? ' — updating automatically…' : ''}
+            {generationProgress
+              ? ` — updating automatically…${generationProgress.elapsedSeconds != null ? ` ${generationProgress.elapsedSeconds}s elapsed;` : ''} ${generationProgress.estimatedSecondsRemaining != null
+                ? `estimated ${generationProgress.estimatedSecondsRemaining}s remaining (based on ${generationProgress.etaBasisCount} previous run(s))`
+                : 'ETA unavailable (no completed run history for this report)'}`
+              : ''}
+          </div>
+        )}
+        {generationProgress?.timedOut && (
+          <div className="spa-alert spa-alert--error" role="alert">
+            <p>
+              Report generation is taking longer than expected
+              {generationProgress.elapsedSeconds != null
+                ? ` (${generationProgress.elapsedSeconds}s so far, status: ${generationProgress.status})`
+                : ''}. It may still finish — check its status, or generate it again.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" className="spa-btn" disabled={checkingStatus}
+                onClick={async () => {
+                  setCheckingStatus(true);
+                  try { await checkGenerationStatus?.(); } finally { setCheckingStatus(false); }
+                }}>
+                {checkingStatus ? 'Checking…' : 'Check Status'}
+              </button>
+              <button type="button" className="spa-btn" disabled={generating || !generationProgress.reportCode}
+                onClick={() => handleGenerate(generationProgress.reportCode, {})}>
+                {generating ? 'Generating…' : 'Retry generation'}
+              </button>
+            </div>
           </div>
         )}
         {!loading && definitions.length === 0 && (
@@ -83,10 +168,84 @@ const ComplianceReportsPage = () => {
           selectedReportCode={selectedReportCode}
           onSelect={setSelectedReportCode}
           onGenerate={handleGenerate}
+          onSchedule={(code) => { setScheduleError(''); setScheduleFor(code); }}
         />
 
+        {schedules.length > 0 && (
+          <div className="bg-white shadow rounded-lg p-4" style={{ marginTop: 16 }}>
+            <div className="text-sm font-semibold text-gray-900">Scheduled reports</div>
+            <ul className="mt-2 divide-y divide-gray-100">
+              {schedules.map((schedule) => (
+                <li key={schedule.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                  <span>
+                    <span className="font-medium text-gray-900">{schedule.name}</span>
+                    {' · '}{schedule.frequency}
+                    {schedule.nextRunAt ? ` · next ${new Date(schedule.nextRunAt).toLocaleString()}` : ''}
+                    {schedule.lastRunAt ? ` · last ${new Date(schedule.lastRunAt).toLocaleString()}` : ''}
+                  </span>
+                  <button type="button" onClick={() => handleDeleteSchedule(schedule)}
+                    className="px-3 py-1.5 rounded bg-white border border-red-300 text-red-700 text-sm hover:bg-red-50">
+                    Delete schedule
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         <div className="bg-white shadow rounded-lg p-4" style={{ marginTop: 16 }}>
-          <div className="text-sm font-semibold text-gray-900">Generated reports</div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="text-sm font-semibold text-gray-900">Generated reports</div>
+            <div className="flex flex-wrap gap-2">
+              <label className="sr-only" htmlFor="report-search">Search generated reports</label>
+              <input id="report-search" type="search" value={search} placeholder="Search by report or ID"
+                onChange={(e) => applySearch(e.target.value, statusFilter)}
+                className="min-h-[44px] rounded border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:min-h-0" />
+              <label className="sr-only" htmlFor="report-status-filter">Filter by status</label>
+              <select id="report-status-filter" value={statusFilter}
+                onChange={(e) => applySearch(search, e.target.value)}
+                className="min-h-[44px] rounded border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:min-h-0">
+                <option value="">All statuses</option>
+                {['queued', 'processing', 'ready', 'failed'].map((st) => (
+                  <option key={st} value={st}>{st}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+          {previewError && <p role="alert" className="mt-2 text-sm text-red-600">{previewError}</p>}
+          {preview?.preview && (
+            <section aria-label="Report preview" className="mt-3 rounded-lg border border-slate-200 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-gray-900">
+                  Preview: {preview.generation.reportCode} (#{preview.generation.id})
+                </h3>
+                <button type="button" onClick={() => setPreview(null)}
+                  className="px-2 py-1 rounded bg-white border border-gray-300 text-xs text-gray-700">Close preview</button>
+              </div>
+              <p className="mt-1 text-xs text-gray-500">
+                {preview.preview.total_rows} row(s)
+                {preview.preview.truncated ? ` — showing first ${preview.preview.rows.length}` : ''}
+              </p>
+              <div className="mt-2 overflow-x-auto">
+                <table className="w-full min-w-[560px] text-left text-xs" aria-label="Report preview rows">
+                  <thead>
+                    <tr className="border-b text-gray-500">
+                      {preview.preview.headers.map((h) => <th key={h} scope="col" className="py-1 pr-3">{h}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {preview.preview.rows.map((row, i) => (
+                      <tr key={i} className="border-b border-gray-50">
+                        {preview.preview.headers.map((h) => (
+                          <td key={h} className="py-1 pr-3">{row[h] ?? '—'}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
           {loading && generations.length === 0 ? (
             <div className="text-sm text-gray-500 mt-2" role="status" aria-label="Loading generated reports">Loading…</div>
           ) : generations.length === 0 ? (
@@ -98,7 +257,7 @@ const ComplianceReportsPage = () => {
                   <th scope="col" className="py-2 pr-3">Report</th>
                   <th scope="col" className="py-2 pr-3">Status</th>
                   <th scope="col" className="py-2 pr-3">Created</th>
-                  <th scope="col" className="py-2 text-right">Download</th>
+                  <th scope="col" className="py-2 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -108,6 +267,15 @@ const ComplianceReportsPage = () => {
                     <td className="py-2 pr-3">{g.status}</td>
                     <td className="py-2 pr-3">{g.createdAt ? new Date(g.createdAt).toLocaleString() : '—'}</td>
                     <td className="py-2 text-right">
+                      <span className="inline-flex flex-wrap justify-end gap-1">
+                      <button
+                        type="button"
+                        className="px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
+                        onClick={() => handlePreview(g)}
+                        disabled={g.status !== 'ready'}
+                      >
+                        Preview
+                      </button>
                       <button
                         type="button"
                         className="px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
@@ -117,6 +285,15 @@ const ComplianceReportsPage = () => {
                       >
                         {downloadingId === g.id ? 'Downloading…' : g.downloadable === false ? 'Restricted' : 'Download'}
                       </button>
+                      <button
+                        type="button"
+                        className="px-3 py-1.5 rounded bg-white border border-red-300 text-red-700 text-sm hover:bg-red-50 disabled:opacity-50"
+                        onClick={() => handleDelete(g)}
+                        disabled={g.status === 'processing'}
+                      >
+                        Delete
+                      </button>
+                      </span>
                     </td>
                   </tr>
                 ))}
@@ -130,6 +307,44 @@ const ComplianceReportsPage = () => {
             <button type="button" className="px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm disabled:opacity-50" disabled={page <= 1 || isRefetching} onClick={() => goToPage(page - 1)}>Previous</button>
             <span className="text-sm text-gray-600">Page {meta.currentPage} of {meta.lastPage} ({meta.total} generations)</span>
             <button type="button" className="px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm disabled:opacity-50" disabled={page >= meta.lastPage || isRefetching} onClick={() => goToPage(page + 1)}>Next</button>
+          </div>
+        )}
+
+        {scheduleFor && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+            <form onSubmit={handleCreateSchedule} role="dialog" aria-modal="true" aria-label="Schedule report"
+              className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+              <h2 className="text-lg font-bold text-gray-900">Schedule report</h2>
+              <p className="mt-1 text-sm text-gray-500">
+                Automatically generate {definitions.find((d) => d.code === scheduleFor)?.name ?? scheduleFor}.
+                The first run is one period from now; generated reports appear in the list above.
+              </p>
+              <label className="mt-4 block text-sm font-medium text-gray-700" htmlFor="schedule-frequency">
+                Frequency
+              </label>
+              <select id="schedule-frequency" value={scheduleFrequency}
+                onChange={(e) => setScheduleFrequency(e.target.value)}
+                className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
+              </select>
+              {scheduleError && (
+                <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                  {scheduleError}
+                </p>
+              )}
+              <div className="mt-6 flex justify-end gap-3">
+                <button type="button" onClick={() => setScheduleFor(null)}
+                  className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50">
+                  Cancel
+                </button>
+                <button type="submit" disabled={scheduleBusy}
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
+                  {scheduleBusy ? 'Scheduling…' : 'Create schedule'}
+                </button>
+              </div>
+            </form>
           </div>
         )}
 

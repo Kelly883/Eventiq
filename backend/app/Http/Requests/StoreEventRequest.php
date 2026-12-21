@@ -28,6 +28,14 @@ class StoreEventRequest extends FormRequest
     {
         // Normalize frontend camelCase / split date+time to spec snake_case
         $merge = [];
+        // Step 193: description is rich text (HTML) from the editor.
+        // Sanitize server-side with the allowlist sanitizer so stored
+        // HTML can never carry script/handlers even from a raw API
+        // client; plain text without markup is left untouched.
+        if (is_string($this->input('description')) && str_contains($this->input('description'), '<')) {
+            $merge['description'] = \App\Features\EmailNotifications\Services\HtmlSanitizer::clean($this->input('description'));
+        }
+
 
         if ($this->has('venueName') && !$this->has('venue_name')) {
             $merge['venue_name'] = $this->input('venueName');

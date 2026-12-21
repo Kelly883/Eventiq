@@ -34,6 +34,7 @@ const mockTicketTier = {
 
 vi.mock('../../services/ticketDeliveryService', () => ({
   downloadTicketPdf: vi.fn().mockResolvedValue(undefined),
+  downloadTicketIcs: vi.fn(),
   addToWallet: vi.fn().mockResolvedValue('https://example.com/pass.pkpass'),
 }));
 

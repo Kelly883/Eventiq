@@ -1,5 +1,5 @@
 import { api } from '../../../lib/api';
-import type { AnalyticsRangeParams } from '../utils/analyticsParams';
+import { isValidAnalyticsRange, RANGE_ORDER_ERROR, type AnalyticsRangeParams } from '../utils/analyticsParams';
 
 /**
  * Organizer analytics API client.
@@ -107,6 +107,13 @@ function normalizeSummary(raw: Raw, params: AnalyticsRangeParams): AnalyticsSumm
         }))
       : [],
     lastUpdatedAt: raw.lastUpdatedAt ? str(raw.lastUpdatedAt) : null,
+    available_tiers: Array.isArray(raw.available_tiers)
+      ? raw.available_tiers.map((row: Raw) => ({
+          tier_id: (row.tier_id as number | string) ?? '',
+          name: str(row.name, 'Ticket tier'),
+        }))
+      : [],
+    tier_id: raw.tier_id == null ? null : num(raw.tier_id),
     tiers: Array.isArray(raw.tiers)
       ? raw.tiers.map((row: Raw) => ({
           tier_id: (row.tier_id as number | string) ?? '',
@@ -158,9 +165,10 @@ export const analyticsService = {
   async getSummary(
     eventId: string | number,
     params: AnalyticsRangeParams,
+    extra: { tierId?: number | string | null } = {},
   ): Promise<AnalyticsSummary> {
     const response = await api.get(`/organizer/events/${eventId}/analytics/summary`, {
-      params: rangeQuery(params),
+      params: { ...rangeQuery(params), ...(extra.tierId ? { tier_id: extra.tierId } : {}) },
     });
     return normalizeSummary(unwrap(response), params);
   },
@@ -168,9 +176,19 @@ export const analyticsService = {
   async getDetailed(
     eventId: string | number,
     params: AnalyticsRangeParams,
+    extra: {
+      tierId?: number | string | null;
+      transactionsPage?: number;
+      transactionsPerPage?: number;
+    } = {},
   ): Promise<DetailedAnalytics> {
     const response = await api.get(`/organizer/events/${eventId}/analytics/detailed`, {
-      params: rangeQuery(params),
+      params: {
+        ...rangeQuery(params),
+        ...(extra.tierId ? { tier_id: extra.tierId } : {}),
+        ...(extra.transactionsPage ? { transactions_page: extra.transactionsPage } : {}),
+        ...(extra.transactionsPerPage ? { transactions_per_page: extra.transactionsPerPage } : {}),
+      },
     });
     const raw = unwrap(response);
     const breakdowns = (raw.breakdowns ?? {}) as Raw;
@@ -191,6 +209,49 @@ export const analyticsService = {
           currency: str(row.currency, 'NGN').toUpperCase(),
         })),
       },
+      tabs: (() => {
+        const tabs = (raw.tabs ?? {}) as Raw;
+        const cohorts = (tabs.cohorts ?? {}) as Raw;
+        return {
+          transactions: rows(tabs.transactions).map((row: Raw) => ({
+            id: (row.id as number | string) ?? '',
+            created_at: str(row.created_at),
+            status: str(row.status, 'unknown'),
+            currency: str(row.currency, 'NGN').toUpperCase(),
+            total: num(row.total),
+            gateway: str(row.gateway, 'unknown'),
+            tickets: num(row.tickets),
+          })),
+          transactions_total: num(tabs.transactions_total),
+          transactions_page: num(tabs.transactions_page) || 1,
+          transactions_per_page: num(tabs.transactions_per_page) || 50,
+          transactions_last_page: num(tabs.transactions_last_page) || 1,
+          funnel: rows(tabs.funnel).map((row: Raw) => ({
+            stage: str(row.stage), count: num(row.count),
+          })),
+          cohorts: {
+            buyers: num(cohorts.buyers),
+            repeat_buyers: num(cohorts.repeat_buyers),
+            first_time_buyers: num(cohorts.first_time_buyers),
+          },
+          pricing: rows(tabs.pricing).map((row: Raw) => ({
+            tier_id: (row.tier_id as number | string) ?? '',
+            name: str(row.name, 'Ticket tier'),
+            price: num(row.price),
+            capacity: row.capacity == null ? null : num(row.capacity),
+            sold_count: num(row.sold_count),
+            tickets_sold: num(row.tickets_sold),
+            revenue: num(row.revenue),
+            sell_through: row.sell_through == null ? null : num(row.sell_through),
+          })),
+          channels: rows(tabs.channels).map((row: Raw) => ({
+            channel: str(row.channel, 'unknown'),
+            orders: num(row.orders),
+            gross: num(row.gross),
+            currency: str(row.currency, 'NGN').toUpperCase(),
+          })),
+        };
+      })(),
     };
   },
 
@@ -256,8 +317,9 @@ export const analyticsService = {
   async exportCsv(
     eventId: string | number,
     params: AnalyticsRangeParams,
+    onProgress?: (percent: number | null) => void,
   ): Promise<{ blob: Blob; filename: string }> {
-    return this.exportReport(eventId, params, 'csv');
+    return this.exportReport(eventId, params, 'csv', onProgress);
   },
 
   /** Export the analytics report as CSV or JSON (step 254). */
@@ -265,11 +327,26 @@ export const analyticsService = {
     eventId: string | number,
     params: AnalyticsRangeParams,
     format: 'csv' | 'json',
+    onProgress?: (percent: number | null) => void,
   ): Promise<{ blob: Blob; filename: string }> {
+    // PRD 309: never send an end-before-start range to the API
+    // (backend also 422s); surface the validation error locally.
+    if (!isValidAnalyticsRange(params)) {
+      throw new Error(RANGE_ORDER_ERROR);
+    }
     try {
       const response = await api.get(`/organizer/events/${eventId}/analytics/export`, {
         params: { ...rangeQuery(params), format },
         responseType: 'blob',
+        // Real download progress for large exports; percent is null
+        // when the server sends no Content-Length (indeterminate).
+        onDownloadProgress: (event: { loaded: number; total?: number }) => {
+          onProgress?.(
+            event.total && event.total > 0
+              ? Math.min(100, Math.round((event.loaded / event.total) * 100))
+              : null,
+          );
+        },
       });
       const headers = (response.headers ?? {}) as Record<string, string | undefined>;
       return {

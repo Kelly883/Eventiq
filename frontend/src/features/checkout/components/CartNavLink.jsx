@@ -1,5 +1,6 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useCartContext } from '../context/CartContext';
 import { cartItemQuantity } from '../utils/checkoutFlow';
 
@@ -9,7 +10,9 @@ import { cartItemQuantity } from '../utils/checkoutFlow';
  * CartProvider (context default is an empty cart) so marketing
  * headers/tests don't need the provider mounted.
  */
-const CartNavLink = ({ className, activeClassName, onClick, label = 'Cart' }) => {
+const CartNavLink = ({ className, activeClassName, onClick, label }) => {
+  const { t } = useTranslation();
+  const cartLabel = label ?? t('nav.cart', { defaultValue: 'Cart' });
   const { cart } = useCartContext() || {};
   const count = (Array.isArray(cart) ? cart : []).reduce(
     (sum, item) => sum + cartItemQuantity(item),
@@ -19,7 +22,7 @@ const CartNavLink = ({ className, activeClassName, onClick, label = 'Cart' }) =>
     <NavLink
       to="/cart"
       onClick={onClick}
-      aria-label={count > 0 ? `Cart, ${count} item${count === 1 ? '' : 's'}` : 'Cart'}
+      aria-label={count > 0 ? `${cartLabel}, ${count} item${count === 1 ? '' : 's'}` : cartLabel}
       className={
         typeof className === 'function' || activeClassName
           ? ({ isActive }) =>
@@ -29,7 +32,7 @@ const CartNavLink = ({ className, activeClassName, onClick, label = 'Cart' }) =>
           : className
       }
     >
-      {label}
+      {cartLabel}
       {count > 0 && (
         <span
           data-testid="cart-count-badge"

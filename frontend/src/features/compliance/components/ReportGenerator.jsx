@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { complianceErrorMessage } from '../utils/complianceErrors';
 export const REPORT_TYPES = [
   ['data_access', 'Data access'], ['user_activity', 'User activity'],
   ['payment_audit', 'Payment audit'], ['refund_audit', 'Refund audit'],
@@ -12,7 +13,7 @@ export const REPORT_TYPES = [
  * onGenerate(payload) receives {reportType,...} or (code, filters) legacy
  * via onGenerateDefinition when supplied.
  */
-const ReportGenerator = ({ loading, definitions = [], reports, selectedReportCode, selectedReportId, onSelect, onGenerate, onReportGenerated, onError }) => {
+const ReportGenerator = ({ loading, definitions = [], reports, selectedReportCode, selectedReportId, onSelect, onGenerate, onReportGenerated, onError, onSchedule }) => {
   const options = definitions.length ? definitions : (reports ?? []).map((r) => ({
     code: r.code ?? r.report_code ?? r.id, name: r.name ?? r.title ?? r.code ?? r.report_code ?? 'Report', description: r.description ?? '',
   })).filter((d) => d.code);
@@ -27,32 +28,32 @@ const ReportGenerator = ({ loading, definitions = [], reports, selectedReportCod
   const selected = selectedReportCode ?? selectedReportId ?? '';
   const today = new Date().toISOString().slice(0, 10);
 
-  const validate = () => {
-    if (mode === 'type' && (!createdFrom || !createdTo)) return 'Start and end dates are required.';
+  const validate = (codeOverride) => {
+    if (!codeOverride && mode === 'type' && (!createdFrom || !createdTo)) return 'Start and end dates are required.';
     if (createdFrom && createdTo && createdTo <= createdFrom) return 'End date must be after the start date.';
     if (createdTo && createdTo > today) return 'Dates cannot be in the future.';
     if (createdFrom && createdFrom > today) return 'Dates cannot be in the future.';
     return null;
   };
-  const handleGenerate = async () => {
-    const err = validate();
+  const handleGenerate = async (codeOverride) => {
+    const err = validate(codeOverride);
     if (err) { setRangeError(err); onError?.(err); return; }
     setRangeError(null);
     try {
       let result;
-      if (mode === 'type') {
+      if (!codeOverride && mode === 'type') {
         result = await onGenerate?.({ reportType, startDate: createdFrom, endDate: createdTo, classification: classification || undefined, format });
       } else {
         const filters = {};
         if (createdFrom) filters.created_from = createdFrom;
         if (createdTo) filters.created_to = createdTo;
-        result = await onGenerate?.(selected, filters);
+        result = await onGenerate?.(codeOverride ?? selected, filters);
       }
       const jobId = result?.id ?? result?.jobId ?? null;
       setSubmitted({ jobId, at: new Date() });
       onReportGenerated?.(jobId, result);
     } catch (e) {
-      const message = e?.response?.data?.message ?? e?.message ?? 'Report generation failed.';
+      const message = complianceErrorMessage(e, 'Report generation failed.');
       setRangeError(message);
       onError?.(message);
     }
@@ -62,6 +63,30 @@ const ReportGenerator = ({ loading, definitions = [], reports, selectedReportCod
     <div className="rounded-lg bg-white p-4 shadow">
       <div className="text-sm font-semibold text-gray-900">Generate a report</div>
       <p className="mt-1 text-sm text-gray-500">Generation runs asynchronously; download it from the generations list once ready.</p>
+      {options.length > 0 && (
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label="Report templates">
+          {options.map((d) => (
+            <article key={d.code} className={`rounded-lg border p-3 ${selected === d.code && mode === 'definition' ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200'}`}>
+              <h4 className="text-sm font-semibold text-gray-900">{d.name}</h4>
+              <p className="mt-1 text-xs text-gray-500">{d.description}</p>
+              <div className="mt-2 flex gap-2">
+                <button type="button" disabled={loading}
+                  onClick={() => { setMode('definition'); onSelect?.(d.code); void handleGenerate(d.code); }}
+                  className="min-h-[44px] rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50 sm:min-h-0">
+                  Generate
+                </button>
+                {onSchedule && (
+                  <button type="button" disabled={loading}
+                    onClick={() => onSchedule(d.code)}
+                    className="min-h-[44px] rounded border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 disabled:opacity-50 sm:min-h-0">
+                    Schedule
+                  </button>
+                )}
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
       <fieldset className="mt-3">
         <legend className="text-sm font-medium text-gray-700">Report type</legend>
         <div className="mt-2 flex flex-wrap gap-2">
@@ -105,7 +130,7 @@ const ReportGenerator = ({ loading, definitions = [], reports, selectedReportCod
             <option value="pdf" disabled>PDF (not generated by server)</option>
             <option value="json" disabled>JSON (not generated by server)</option>
           </select></label>
-        <button type="button" onClick={handleGenerate}
+        <button type="button" onClick={() => handleGenerate()}
           disabled={loading || (mode === 'definition' && (!selected || !options.length))}
           className="min-h-[44px] rounded bg-gray-900 px-4 py-2 text-sm text-white disabled:opacity-50">
           {loading ? 'Generating…' : 'Generate Report'}</button>
@@ -116,8 +141,8 @@ const ReportGenerator = ({ loading, definitions = [], reports, selectedReportCod
           <span role="progressbar" aria-label="Report generation progress" className="block h-1.5 w-full overflow-hidden rounded bg-slate-200">
             <span className={`block h-full bg-indigo-500 ${loading ? 'w-1/2 animate-pulse' : 'w-full'}`} /></span>
           <p className="mt-1 text-xs text-gray-500">
-            {loading ? 'Generating… estimated completion under a minute for typical ranges.'
-              : `Queued${submitted.jobId ? ` (job ${submitted.jobId})` : ''} — estimated completion under a minute; refresh the generations list to download.`}
+            {loading ? 'Generating… ETA unavailable until the server reports progress.'
+              : `Queued${submitted.jobId ? ` (job ${submitted.jobId})` : ''} — ETA unavailable; the generations list updates automatically.`}
           </p>
         </div>)}
     </div>);

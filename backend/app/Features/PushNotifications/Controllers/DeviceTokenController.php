@@ -23,6 +23,83 @@ class DeviceTokenController extends Controller
         return $this->registerDeviceToken($request);
     }
 
+    /**
+     * GET /api/notifications/device-tokens (PRD 214)
+     * The caller's registered devices. Token material is never
+     * serialized — only identity/sync metadata for the device page.
+     */
+    public function index(Request $request): \Illuminate\Http\JsonResponse
+    {
+        $devices = PushNotificationDevice::query()
+            ->where('user_id', $request->user()->id)
+            ->orderByDesc('last_used_at')
+            ->orderByDesc('created_at')
+            ->get()
+            ->map(fn (PushNotificationDevice $d) => $this->presentDevice($d))
+            ->all();
+
+        return response()->json(['data' => $devices]);
+    }
+
+    /**
+     * PATCH /api/notifications/device-tokens/{id} (PRD 214)
+     * Edit own device metadata: display name, locale, timezone,
+     * offline flag. Used by per-device Edit and Apply-to-All.
+     */
+    public function updateDevice(Request $request, string $id): \Illuminate\Http\JsonResponse
+    {
+        $validated = $request->validate([
+            'device_name' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'locale' => ['sometimes', 'nullable', 'string', 'max:16'],
+            'timezone' => ['sometimes', 'nullable', 'string', 'max:64'],
+            'offline_enabled' => ['sometimes', 'boolean'],
+        ]);
+        $device = PushNotificationDevice::query()
+            ->where('user_id', $request->user()->id)
+            ->findOrFail($id);
+        $updates = array_filter(
+            $validated,
+            fn ($k) => \Illuminate\Support\Facades\Schema::hasColumn('push_notification_devices', $k),
+            ARRAY_FILTER_USE_KEY,
+        );
+        if ($updates !== []) {
+            $device->forceFill($updates)->save();
+        }
+
+        return response()->json(['data' => $this->presentDevice($device->fresh())]);
+    }
+
+    /** DELETE /api/notifications/device-tokens/{id} — remove own device. */
+    public function destroyDevice(Request $request, string $id): \Illuminate\Http\JsonResponse
+    {
+        $device = PushNotificationDevice::query()
+            ->where('user_id', $request->user()->id)
+            ->findOrFail($id);
+        $device->delete();
+
+        return response()->json(['message' => 'Device removed.', 'id' => $id]);
+    }
+
+    private function presentDevice(PushNotificationDevice $device): array
+    {
+        return [
+            'id' => $device->id,
+            'device_name' => $device->device_name,
+            'device_type' => $device->device_type,
+            'provider' => $device->provider,
+            'model' => $device->model ?? null,
+            'app_version' => $device->app_version ?? null,
+            'os_version' => $device->os_version ?? null,
+            'locale' => $device->locale ?? null,
+            'timezone' => $device->timezone ?? null,
+            'offline_enabled' => (bool) $device->offline_enabled,
+            'last_sync_at' => $device->last_sync_at?->toIso8601String(),
+            'last_used_at' => $device->last_used_at?->toIso8601String(),
+            'error_count' => (int) ($device->error_count ?? 0),
+            'created_at' => $device->created_at?->toIso8601String(),
+        ];
+    }
+
     public function destroy(Request $request, string $token)
     {
         $this->pushNotificationService->unregisterDevice($token, $request->user()->id);

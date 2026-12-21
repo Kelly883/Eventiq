@@ -13,6 +13,8 @@ import {
   ReconciliationReport,
   PaymentMethodChart,
 } from '../components/payments';
+import { adminErrorMessage, reportAdminError } from '../utils/adminErrors';
+import { AdminAccessDenied } from '../components/common/AdminAccessDenied';
 
 const AdminPaymentReconciliationPage = () => {
   const { values: filters, setValues, setPage, setPerPage } = useUrlListState({
@@ -23,19 +25,25 @@ const AdminPaymentReconciliationPage = () => {
     paymentMethod: '',
     date_from: '',
     date_to: '',
+    sort_by: '',
+    sort_order: '',
   });
   const {
     loading,
     isRefetching,
     error,
+    errorStatus,
     payments,
     selectedPayment,
     pagination,
     report,
     chart,
     setSelectedPayment,
+    refundPayment,
+    refundingId,
     refetch,
   } = usePaymentReconciliation(filters);
+  const [pendingRefund, setPendingRefund] = React.useState(null);
   const [exporting, setExporting] = React.useState(false);
 
   const handleFiltersChange = (next) => {
@@ -75,12 +83,13 @@ const AdminPaymentReconciliationPage = () => {
         result.truncated ? 'warning' : 'success',
       );
     } catch (e) {
-      showToast('Export failed', e?.response?.data?.message || e?.message || 'Could not export payments.', 'error');
+      reportAdminError(e, 'payments-export'); showToast('Export failed', adminErrorMessage(e, 'Could not export payments.'), 'error');
     } finally {
       setExporting(false);
     }
   };
 
+  if (errorStatus === 403) return <AdminAccessDenied pageName="payment reconciliation" />;
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -112,7 +121,11 @@ const AdminPaymentReconciliationPage = () => {
       <div className="bg-white shadow rounded-lg overflow-hidden">
         <div className="p-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div className="lg:col-span-2">
-            <PaymentTable loading={loading} payments={payments} onRowClick={(p) => setSelectedPayment(p)} />
+            <PaymentTable loading={loading} payments={payments} onRowClick={(p) => setSelectedPayment(p)}
+              sortBy={filters.sort_by} sortOrder={filters.sort_order}
+              onSort={(sort_by, sort_order) => setValues({ sort_by, sort_order })}
+              onRefund={(payment) => setPendingRefund(payment)}
+              refundingId={refundingId} />
             <PaginationControls
               page={pagination.currentPage}
               lastPage={pagination.lastPage}
@@ -135,6 +148,43 @@ const AdminPaymentReconciliationPage = () => {
           </div>
         </div>
       </div>
+      {pendingRefund && (
+        <div role="dialog" aria-modal="true" aria-label="Confirm refund"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+            <h2 className="text-lg font-bold text-gray-900">
+              Refund {pendingRefund.currency} {pendingRefund.amount}?
+            </h2>
+            <p className="mt-2 text-sm text-gray-600">
+              This approves the pending refund request for payment{' '}
+              {pendingRefund.gatewayReference ?? pendingRefund.id} to{' '}
+              {pendingRefund.buyerEmail ?? 'the buyer'} and starts payout processing
+              to the original payment method. Maker-checker applies: you cannot
+              approve a refund you requested. Money movement cannot be undone
+              from this console.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={() => setPendingRefund(null)}
+                className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50">
+                Cancel
+              </button>
+              <button type="button" disabled={refundingId === pendingRefund.id}
+                className="rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                onClick={async () => {
+                  try {
+                    await refundPayment(pendingRefund);
+                    showToast('Success', 'Refund approved.', 'success');
+                    setPendingRefund(null);
+                  } catch (e) {
+                    showToast('Refund failed', adminErrorMessage(e, 'Could not approve refund.'), 'error');
+                  }
+                }}>
+                {refundingId === pendingRefund.id ? 'Refunding…' : 'Confirm refund'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

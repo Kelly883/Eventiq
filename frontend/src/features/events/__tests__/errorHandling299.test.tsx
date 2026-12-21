@@ -67,10 +67,13 @@ describe('PRD 299 event list error handling', () => {
   it('delete failure toasts exact message with Retry action', async () => {
     mocks.get.mockResolvedValue(page('Lagos Jazz Night'));
     mocks.delete.mockRejectedValue(new Error('Network Error'));
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     renderList();
     expect(await screen.findByText('Lagos Jazz Night')).toBeTruthy();
+    // Step 193: confirmation modal instead of window.confirm.
     fireEvent.click(screen.getByRole('button', { name: /^delete$/i }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    const deleteButtons = screen.getAllByRole('button', { name: /^delete$/i });
+    fireEvent.click(deleteButtons[deleteButtons.length - 1]);
     await waitFor(() => expect(mocks.showToastWithAction).toHaveBeenCalledWith(
       'Delete failed', 'Failed to delete event. Please try again.', 'error', 'Retry', expect.any(Function)));
   });

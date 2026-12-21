@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatCurrency } from '../../../lib/currencyUtils';
 import { track } from '../../../lib/analytics';
 import { showToast } from '../../../lib/api';
+import { captureUnexpected } from '../../../lib/monitoring';
 import {
   analyticsService,
   downloadCsvFile,
@@ -12,9 +13,14 @@ import {
 } from '../services/analyticsService';
 import {
   ANALYTICS_INTERVALS,
+  analyticsRangeDays,
+  isValidAnalyticsRange,
   type AnalyticsInterval,
   type AnalyticsRangeParams,
 } from '../utils/analyticsParams';
+
+/** Ranges longer than this warn before exporting (PRD 309 large export). */
+export const LARGE_EXPORT_DAYS = 90;
 
 export function money(amount: number, currency: string): string {
   return formatCurrency(amount, currency);
@@ -29,10 +35,13 @@ const buttonClass =
 export function AnalyticsRangeControls({
   params,
   invalid,
+  rangeError = null,
   onChange,
 }: {
   params: AnalyticsRangeParams;
   invalid: string[];
+  /** PRD 309 end-before-start validation error; API stays uncalled. */
+  rangeError?: string | null;
   onChange: (patch: Partial<AnalyticsRangeParams>) => void;
 }) {
   return (
@@ -45,7 +54,8 @@ export function AnalyticsRangeControls({
             aria-label="Start date"
             className={inputClass}
             value={params.startDate}
-            max={params.endDate}
+            aria-invalid={rangeError ? true : undefined}
+            aria-describedby={rangeError ? 'analytics-range-error' : undefined}
             onChange={(event) => event.target.value && onChange({ startDate: event.target.value })}
           />
         </label>
@@ -56,7 +66,8 @@ export function AnalyticsRangeControls({
             aria-label="End date"
             className={inputClass}
             value={params.endDate}
-            min={params.startDate}
+            aria-invalid={rangeError ? true : undefined}
+            aria-describedby={rangeError ? 'analytics-range-error' : undefined}
             onChange={(event) => event.target.value && onChange({ endDate: event.target.value })}
           />
         </label>
@@ -77,7 +88,11 @@ export function AnalyticsRangeControls({
         </label>
         <span className="pb-2 text-xs text-slate-400">Timezone: {params.timezone}</span>
       </div>
-      {invalid.length > 0 && (
+      {rangeError ? (
+        <p id="analytics-range-error" role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+          {rangeError} Analytics are paused until the dates are fixed.
+        </p>
+      ) : invalid.length > 0 && (
         <p role="alert" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
           Some link parameters were ignored ({invalid.join('; ')}). Showing{' '}
           {params.startDate} to {params.endDate} by {params.interval} instead.
@@ -118,6 +133,15 @@ export function AnalyticsError({
 }) {
   const status = (error as { response?: { status?: number } })?.response?.status;
   const text = message ?? analyticsErrorMessage(error);
+  // PRD 309: unexpected analytics failures go to monitoring (once per
+  // error object; no-op when unconfigured).
+  const reportedRef = useRef<unknown>(null);
+  useEffect(() => {
+    if (error && reportedRef.current !== error) {
+      reportedRef.current = error;
+      captureUnexpected(error, { area: 'analytics' });
+    }
+  }, [error]);
   return (
     <div className="rounded-xl border border-rose-200 bg-rose-50 p-10 text-center shadow-sm" role="alert">
       <h2 className="text-xl font-bold text-slate-900">{text}</h2>
@@ -357,6 +381,43 @@ export function TiersSection({ tiers }: { tiers: TierTotals[] }) {
   );
 }
 
+function ExportProgress({ percent }: { percent: number | null }) {
+  return (
+    <span className="flex w-44 flex-col gap-1" role="status" aria-live="polite">
+      <span className="text-xs text-slate-500">
+        {percent === null ? 'Preparing export…' : `Downloading export… ${percent}%`}
+      </span>
+      <span
+        role="progressbar"
+        aria-label="Export progress"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        {...(percent === null ? {} : { 'aria-valuenow': percent })}
+        className="h-1.5 overflow-hidden rounded-full bg-slate-200"
+      >
+        <span
+          className={`block h-full bg-indigo-600 transition-all ${percent === null ? 'w-1/3 animate-pulse' : ''}`}
+          style={percent === null ? undefined : { width: `${percent}%` }}
+        />
+      </span>
+    </span>
+  );
+}
+
+/**
+ * PRD 309: a range over LARGE_EXPORT_DAYS may produce a large file, so
+ * confirm before starting. Returns false when the user cancels (or the
+ * range is invalid — the range error already explains why).
+ */
+function confirmLargeExport(params: AnalyticsRangeParams): boolean {
+  if (!isValidAnalyticsRange(params)) return false;
+  const days = analyticsRangeDays(params);
+  if (days <= LARGE_EXPORT_DAYS) return true;
+  return window.confirm(
+    `This export covers ${days} days and may be a large file that takes a while to download. Continue?`,
+  );
+}
+
 /** CSV export via the authenticated api client (blob download). */
 export function ExportCsvButton({
   eventId,
@@ -371,27 +432,35 @@ export function ExportCsvButton({
   onExport?: () => Promise<void>;
 }) {
   const [exporting, setExporting] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const handleExport = async () => {
+    if (!confirmLargeExport(params)) {
+      if (!isValidAnalyticsRange(params)) setError('End date must be on or after start date.');
+      return;
+    }
     setExporting(true);
+    setProgress(null);
     setError(null);
     try {
       let filename: string | null = null;
       if (onExport) {
         await onExport();
       } else {
-        const exported = await analyticsService.exportCsv(eventId, params);
+        const exported = await analyticsService.exportCsv(eventId, params, setProgress);
         filename = exported.filename;
         downloadCsvFile(exported.blob, exported.filename);
       }
       track('Analytics Report Exported', { event_id: eventId, format: 'csv' });
       showToast?.('Report exported successfully', filename ?? 'Your report has downloaded.', 'success');
     } catch (err) {
+      captureUnexpected(err, { area: 'analytics', action: 'export-csv' });
       setError('Failed to export report, please try again');
       showToast?.('Failed to export report, please try again', analyticsErrorMessage(err), 'error');
     } finally {
       setExporting(false);
+      setProgress(null);
     }
   };
 
@@ -400,6 +469,7 @@ export function ExportCsvButton({
       <button type="button" onClick={handleExport} disabled={exporting} className={buttonClass}>
         {exporting ? 'Exporting…' : label}
       </button>
+      {exporting && <ExportProgress percent={progress} />}
       {error && (
         <span role="alert" className="text-xs text-rose-600">
           {error}
@@ -418,21 +488,29 @@ export function ExportReportButton({
   params: AnalyticsRangeParams;
 }) {
   const [exporting, setExporting] = useState<'csv' | 'json' | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const handleExport = async (format: 'csv' | 'json') => {
+    if (!confirmLargeExport(params)) {
+      if (!isValidAnalyticsRange(params)) setError('End date must be on or after start date.');
+      return;
+    }
     setExporting(format);
+    setProgress(null);
     setError(null);
     try {
-      const { blob, filename } = await analyticsService.exportReport(eventId, params, format);
+      const { blob, filename } = await analyticsService.exportReport(eventId, params, format, setProgress);
       downloadCsvFile(blob, filename);
       track('Analytics Report Exported', { event_id: eventId, format });
       showToast?.('Report exported successfully', filename, 'success');
     } catch (err) {
+      captureUnexpected(err, { area: 'analytics', action: 'export-report' });
       setError('Failed to export report, please try again');
       showToast?.('Failed to export report, please try again', analyticsErrorMessage(err), 'error');
     } finally {
       setExporting(null);
+      setProgress(null);
     }
   };
 
@@ -447,6 +525,7 @@ export function ExportReportButton({
           {exporting === 'json' ? 'Exporting…' : 'JSON'}
         </button>
       </span>
+      {exporting !== null && <ExportProgress percent={progress} />}
       {error && (
         <span role="alert" className="text-xs text-rose-600">
           {error}

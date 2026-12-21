@@ -6,13 +6,13 @@ import { eventsCalendarService } from '../services/eventsCalendarService';
  * (no push channel exists for inventory; 30s matches the critical
  * React Query profile). Pass the event's start date to scope the query.
  */
-export function useRealTimeInventory(eventId, eventDate, intervalMs = 30_000) {
+export function useRealTimeInventory(eventId, eventDate, intervalMs = 30_000, { enabled = true } = {}) {
   const [inventory, setInventory] = useState(null);
   const [loading, setLoading] = useState(Boolean(eventId));
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    if (!eventId || !eventDate) {
+    if (!enabled || !eventId || !eventDate) {
       setInventory(null);
       setLoading(false);
       return undefined;
@@ -45,12 +45,38 @@ export function useRealTimeInventory(eventId, eventDate, intervalMs = 30_000) {
       }
     };
     load();
-    const timer = setInterval(load, intervalMs);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      load();
+    }, intervalMs);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [eventId, eventDate, intervalMs]);
+  }, [eventId, eventDate, intervalMs, enabled]);
 
   return { inventory, loading, error };
+}
+
+/**
+ * Step 227 day-modal inventory polling: while `enabled` (modal open)
+ * poll the day endpoint every 30s and hand fresh rows to onUpdate so
+ * the page can merge availability into its events. Closing the modal
+ * (enabled=false / unmount) stops the interval; hidden tabs skip a
+ * tick; a failed poll is silent (last good availability stays).
+ */
+export function useDayInventoryPolling(dateKey, { enabled = true, intervalMs = 30_000, onUpdate } = {}) {
+  useEffect(() => {
+    if (!enabled || !dateKey) return undefined;
+    let cancelled = false;
+    const poll = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      try {
+        const events = await eventsCalendarService.fetchDayEvents(dateKey);
+        if (!cancelled) onUpdate?.(events);
+      } catch { /* silent: keep last good availability */ }
+    };
+    const timer = setInterval(poll, intervalMs);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [dateKey, enabled, intervalMs, onUpdate]);
 }

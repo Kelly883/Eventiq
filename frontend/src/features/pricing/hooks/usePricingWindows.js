@@ -3,8 +3,10 @@ import { pricingService } from '../services/pricingService';
 
 /**
  * Loads all pricing windows for an event (all pages) and exposes the
- * mutations. Fetch failures surface as `error` with a `refetch` retry —
- * callers must not render an empty state when `error` is set.
+ * mutations. PRD 223: create/update/delete/restore are optimistic —
+ * local state updates first, rolls back to the exact snapshot on
+ * backend failure (error rethrown for the page toast), then refetches
+ * to reconcile server ids/fields on success.
  */
 export function usePricingWindows(eventId) {
   const [windows, setWindows] = useState([]);
@@ -39,39 +41,62 @@ export function usePricingWindows(eventId) {
     refetch();
   }, [refetch]);
 
-  const createWindow = useCallback(
-    async (payload) => {
-      const created = await pricingService.createPricingWindow(eventId, payload);
+  const windowsRef = useRef([]);
+  windowsRef.current = windows;
+  const totalRef = useRef(0);
+  totalRef.current = total;
+
+  const optimistic = useCallback(async (apply, request) => {
+    const snapshot = windowsRef.current;
+    const snapshotTotal = totalRef.current;
+    apply(snapshot);
+    try {
+      const result = await request();
       await refetch();
-      return created;
-    },
-    [eventId, refetch],
+      return result;
+    } catch (err) {
+      setWindows(snapshot);
+      setTotal(snapshotTotal);
+      throw err;
+    }
+  }, [refetch]);
+
+  const createWindow = useCallback(
+    (payload) => optimistic(
+      (prev) => {
+        setWindows([...prev, { ...payload, id: `optimistic-${Date.now()}`, optimistic: true }]);
+        setTotal((n) => n + 1);
+      },
+      () => pricingService.createPricingWindow(eventId, payload),
+    ),
+    [eventId, optimistic],
   );
 
   const updateWindow = useCallback(
-    async (windowId, payload) => {
-      const updated = await pricingService.updatePricingWindow(eventId, windowId, payload);
-      await refetch();
-      return updated;
-    },
-    [eventId, refetch],
+    (windowId, payload) => optimistic(
+      (prev) => setWindows(prev.map((w) => (String(w.id) === String(windowId) ? { ...w, ...payload } : w))),
+      () => pricingService.updatePricingWindow(eventId, windowId, payload),
+    ),
+    [eventId, optimistic],
   );
 
   const deleteWindow = useCallback(
-    async (windowId) => {
-      await pricingService.deletePricingWindow(eventId, windowId);
-      await refetch();
-    },
-    [eventId, refetch],
+    (windowId) => optimistic(
+      // Soft delete: mark deleted (restorable UI) rather than vanishing.
+      (prev) => setWindows(prev.map((w) => (String(w.id) === String(windowId)
+        ? { ...w, deleted_at: new Date().toISOString() } : w))),
+      () => pricingService.deletePricingWindow(eventId, windowId),
+    ),
+    [eventId, optimistic],
   );
 
   const restoreWindow = useCallback(
-    async (windowId) => {
-      const restored = await pricingService.restorePricingWindow(eventId, windowId);
-      await refetch();
-      return restored;
-    },
-    [eventId, refetch],
+    (windowId) => optimistic(
+      (prev) => setWindows(prev.map((w) => (String(w.id) === String(windowId)
+        ? { ...w, deleted_at: null } : w))),
+      () => pricingService.restorePricingWindow(eventId, windowId),
+    ),
+    [eventId, optimistic],
   );
 
   return {

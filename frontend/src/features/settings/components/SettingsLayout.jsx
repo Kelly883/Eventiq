@@ -7,15 +7,15 @@ import { useAuthContext } from '../../auth/context/AuthContext';
 // this nav used to be defined but never rendered, leaving every
 // subpage reachable only by direct URL.
 export const settingsNavItems = [
-  { to: '/settings/account', labelKey: 'settings.account', label: 'Account', description: 'Profile, email, password, sessions and data' },
-  { to: '/settings/notifications', labelKey: 'settings.notifications', label: 'Notifications', description: 'Email and push notification preferences' },
-  { to: '/settings/delivery-preferences', labelKey: 'settings.deliveryPreferences', label: 'Delivery Preferences', description: 'How tickets and updates are delivered to you' },
-  { to: '/settings/accessibility', labelKey: 'settings.accessibility', label: 'Accessibility', description: 'Accessibility preferences' },
-  { to: '/settings/language', labelKey: 'settings.language', label: 'Language & region', description: 'Language, date and time formats' },
-  { to: '/settings/payment-methods', labelKey: 'settings.paymentMethods', label: 'Payment Methods', description: 'Saved cards and payment preferences' },
-  { to: '/settings/permissions', labelKey: 'settings.permissions', label: 'Permissions', description: 'View and request access roles' },
-  { to: '/settings/offline-sync', label: 'Offline Tickets', description: 'Cached tickets and offline sync for this device' },
-  { to: '/settings/device-localization', labelKey: 'settings.deviceSync', label: 'Device Sync', description: 'Offline ticket sync and device token' },
+  { to: '/settings/account', labelKey: 'settings.account', label: 'Account', descriptionKey: 'settings.accountDescription', description: 'Profile, email, password, sessions and data' },
+  { to: '/settings/notifications', labelKey: 'settings.notifications', label: 'Notifications', descriptionKey: 'settings.notificationsDescription', description: 'Email and push notification preferences' },
+  { to: '/settings/delivery-settings', labelKey: 'settings.deliveryPreferences', label: 'Delivery Settings', descriptionKey: 'settings.deliveryDescription', description: 'How and when tickets are delivered to you' },
+  { to: '/settings/accessibility', labelKey: 'settings.accessibility', label: 'Accessibility', descriptionKey: 'settings.accessibilityDescription', description: 'Accessibility preferences' },
+  { to: '/settings/language', labelKey: 'settings.language', label: 'Language & region', descriptionKey: 'settings.languageDescription', description: 'Language, date and time formats' },
+  { to: '/settings/payment-methods', labelKey: 'settings.paymentMethods', label: 'Payment Methods', descriptionKey: 'settings.paymentMethodsDescription', description: 'Saved cards and payment preferences' },
+  { to: '/settings/permissions', labelKey: 'settings.permissions', label: 'Permissions', descriptionKey: 'settings.permissionsDescription', description: 'View and request access roles' },
+  { to: '/settings/offline-sync', labelKey: 'settings.offlineTickets', label: 'Offline Tickets', descriptionKey: 'settings.offlineTicketsDescription', description: 'Cached tickets and offline sync for this device' },
+  { to: '/settings/device-localization', labelKey: 'settings.deviceSync', label: 'Device Sync', descriptionKey: 'settings.deviceSyncDescription', description: 'Offline ticket sync and device token' },
 ];
 
 const SettingsLayout = () => {
@@ -74,7 +74,7 @@ const SettingsLayout = () => {
                   >
                     {t(item.labelKey, { defaultValue: item.label })}
                     <span className="hidden md:block text-xs font-normal opacity-75">
-                      {item.description}
+                      {t(item.descriptionKey, { defaultValue: item.description })}
                     </span>
                   </NavLink>
                 </li>
@@ -109,12 +109,12 @@ const SettingsLayout = () => {
             {/* PRD step 133: explicit way back to the settings menu from
                 the preference pages (browser back alone dead-ends on a
                 deep link opened in a fresh tab). */}
-            {['/settings/accessibility', '/settings/language', '/settings/device-localization', '/settings/delivery-preferences', '/settings/notifications', '/settings/offline-sync'].includes(location.pathname) && (
+            {['/settings/accessibility', '/settings/language', '/settings/device-localization', '/settings/delivery-preferences', '/settings/delivery-settings', '/settings/notifications', '/settings/offline-sync'].includes(location.pathname) && (
               <Link
                 to="/settings"
                 className="mb-4 inline-block rounded-lg px-3 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
-                ← Back to Settings
+                ← {t('settings.backToSettings', { defaultValue: 'Back to Settings' })}
               </Link>
             )}
             <Outlet />

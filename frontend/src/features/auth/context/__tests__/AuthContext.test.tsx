@@ -12,8 +12,12 @@ vi.mock('../../../../lib/authRoles', () => ({
   isAdminUser: (user: any) => (user?.roles || []).some((r: any) => r.name === 'admin'),
 }));
 vi.mock('../../../../lib/userPreferences', () => ({
-  loadAndApplyUserPreferences: vi.fn(async () => {}),
   clearUserPreferencesCache: vi.fn(),
+}));
+// Step 241: startup prefs load through the preference stores.
+vi.mock('../../../accessibility-localization/store/preferencesStores', () => ({
+  useAccessibilityPreferencesStore: { getState: () => ({ loadAccessibilityPreferences: vi.fn(async () => {}) }) },
+  useLocalizationPreferencesStore: { getState: () => ({ loadLocalizationPreferences: vi.fn(async () => {}) }) },
 }));
 vi.mock('../../../offline/services/deviceToken', () => ({
   clearStoredDeviceToken: vi.fn(async () => {}),

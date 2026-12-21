@@ -80,6 +80,16 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
+        // PRD 302/309: report unhandled exceptions to monitoring when
+        // configured (SENTRY_DSN + sentry/sentry-laravel); a strict
+        // no-op otherwise. Expected client errors are not reported.
+        $exceptions->report(function (\Throwable $e) {
+            $status = method_exists($e, 'getStatusCode') ? $e->getStatusCode() : 500;
+            if ($status >= 500) {
+                \App\Support\Monitoring::captureException($e);
+            }
+        });
+
         $exceptions->render(function (\Illuminate\Auth\AuthenticationException $e, $request) {
             if ($request->expectsJson() || $request->is('api/*')) {
                 return response()->json(['message' => $e->getMessage()], 401);

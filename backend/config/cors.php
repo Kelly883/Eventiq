@@ -18,7 +18,15 @@ return [
 
     // Comma-separated list in CORS_ALLOWED_ORIGINS, e.g.
     // "http://localhost:3000,https://app.eventiq.example"
-    'allowed_origins' => array_filter(explode(',', env('CORS_ALLOWED_ORIGINS', 'http://localhost:3000'))),
+    // PRD 274: env-driven explicit origins only. '*' is stripped
+    // unconditionally — with supports_credentials=true a wildcard
+    // would let any site make credentialed calls (and browsers
+    // reject the combination anyway, breaking the real frontend).
+    // Production values remain an owner/deploy setting.
+    'allowed_origins' => array_values(array_filter(
+        array_map('trim', explode(',', (string) env('CORS_ALLOWED_ORIGINS', 'http://localhost:3000'))),
+        fn ($origin) => $origin !== '' && $origin !== '*'
+    )),
 
     'allowed_origins_patterns' => [],
 

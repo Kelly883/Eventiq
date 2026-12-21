@@ -7,6 +7,7 @@ import { showToast } from '../../../lib/api';
 import { downloadCsv, datedFilename } from '../utils/csv';
 import { formatMoney, periodLabel } from '../utils/metrics';
 import '../../../styles/shared-pages.css';
+import { AdminAccessDenied } from '../components/common/AdminAccessDenied';
 
 const PERIODS = [
   { value: '24h', label: 'Last 24 hours' },
@@ -24,8 +25,10 @@ const AdminDashboardPage = () => {
   const rangeEnd = searchParams.get('end') ?? '';
   const customRange = /^\d{4}-\d{2}-\d{2}$/.test(rangeStart) && /^\d{4}-\d{2}-\d{2}$/.test(rangeEnd) && rangeEnd >= rangeStart
     ? { start: rangeStart, end: rangeEnd } : undefined;
-  const { loading, isRefetching, error, refreshError, metrics, activity, alerts, lastUpdatedAt, refetch } =
-    useAdminDashboard(period, customRange);
+  const [activityLimit, setActivityLimit] = useState(20);
+  const [severity, setSeverity] = useState('');
+  const { loading, isRefetching, error, errorStatus, refreshError, metrics, activity, alerts, lastUpdatedAt, refetch } =
+    useAdminDashboard(period, customRange, { activityLimit, severity: severity || undefined });
   const [notificationStatus, setNotificationStatus] = useState(() => {
     if (typeof Notification === 'undefined') return 'unsupported';
     return Notification.permission;
@@ -114,6 +117,13 @@ const AdminDashboardPage = () => {
     );
   };
 
+  if (errorStatus === 403) {
+    return (
+      <div className="spa-page"><div className="spa-container">
+        <AdminAccessDenied pageName="the admin dashboard" />
+      </div></div>
+    );
+  }
   if (error && !metrics) {
     // PRD 320: skeleton placeholders stay up behind the error banner —
     // no stale metrics are presented as current.
@@ -228,9 +238,28 @@ const AdminDashboardPage = () => {
             {isRefetching ? 'Refreshing…' : 'Refresh'}
           </button>
           <button type="button" className="spa-btn" onClick={exportActivities}>Export activity CSV</button>
+          <label className="text-xs text-gray-600">
+            Activity items{' '}
+            <select aria-label="Activity items" value={activityLimit}
+              onChange={(e) => setActivityLimit(Number(e.target.value))}
+              className="rounded border border-gray-300 px-2 py-1 text-sm">
+              {[10, 20, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+          <label className="text-xs text-gray-600">
+            Alert severity{' '}
+            <select aria-label="Alert severity" value={severity}
+              onChange={(e) => setSeverity(e.target.value)}
+              className="rounded border border-gray-300 px-2 py-1 text-sm">
+              <option value="">All severities</option>
+              <option value="critical">Critical</option>
+              <option value="warning">Warning</option>
+              <option value="info">Info</option>
+            </select>
+          </label>
           {lastUpdatedAt && (
             <span className="text-xs text-gray-500" aria-live="polite">
-              Updated {lastUpdatedAt.toLocaleTimeString()} · auto-refreshes every 30 seconds
+              Updated {lastUpdatedAt.toLocaleTimeString()} · auto-refreshes every 60 seconds
             </span>
           )}
         </div>

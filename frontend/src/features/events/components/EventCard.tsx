@@ -33,6 +33,8 @@ export interface EventCardProps {
   event: Event;
   onClick?: (event: Event) => void;
   onFavoriteToggle?: (eventId: number) => void;
+  /** PRD 301: wishlist 401 (guest/expired) — caller shows sign-in modal. */
+  onWishlistAuthRequired?: (event: Event) => void;
   isFavorite?: boolean;
   loading?: boolean;
   onCheckFavorite?: (eventId: number) => Promise<boolean>;
@@ -55,6 +57,7 @@ const EventCard = ({
   event,
   onClick,
   onFavoriteToggle,
+  onWishlistAuthRequired,
   isFavorite,
   loading = false,
   onCheckFavorite,
@@ -68,10 +71,11 @@ const EventCard = ({
   const previewTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   // The favorite button only renders when the caller opts in (handler or
-  // known state): POST/DELETE /favorites requires auth, so anonymous browse
-  // pages must not fire it.
+  // known state). PRD 301: guests may see it too when the caller handles
+  // the 401 with a sign-in modal + retry-after-login.
   const showFavorite =
-    onFavoriteToggle !== undefined || isFavorite !== undefined || onCheckFavorite !== undefined;
+    onFavoriteToggle !== undefined || isFavorite !== undefined || onCheckFavorite !== undefined
+    || onWishlistAuthRequired !== undefined;
 
   React.useEffect(() => {
     if (onCheckFavorite && !isFavorite) {
@@ -92,15 +96,23 @@ const EventCard = ({
     setFavoriteState(newState); // Optimistic update
     setIsToggling(true);
     try {
+      // skipSessionExpired: a wishlist 401 is handled here with the
+      // sign-in modal (PRD 301), not the global session-expired redirect.
+      const config = { skipSessionExpired: true } as Record<string, unknown>;
       if (newState) {
-        await api.post('/favorites', { event_id: event.id });
+        await api.post('/favorites', { event_id: event.id }, config);
       } else {
-        await api.delete(`/favorites/${event.id}`);
+        await api.delete(`/favorites/${event.id}`, config);
       }
       onFavoriteToggle?.(event.id);
     } catch (error) {
       setFavoriteState(previous); // Revert on error
-      showToast?.('Could not update your favorites', 'Please try again.', 'error');
+      const status = (error as { response?: { status?: number } })?.response?.status;
+      if (status === 401 && onWishlistAuthRequired) {
+        onWishlistAuthRequired(event);
+      } else {
+        showToast?.('Could not update your favorites', 'Please try again.', 'error');
+      }
     } finally {
       setIsToggling(false);
     }

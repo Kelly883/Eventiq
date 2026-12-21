@@ -11,6 +11,7 @@ Route::middleware('bearer')->prefix('organizer')->group(function () {
     Route::get('/payouts/summary', [OrganizerPayoutController::class, 'summary'])->middleware('throttle:payouts-list');
     Route::get('/payouts/{payout}', [OrganizerPayoutController::class, 'show'])->whereUuid('payout')->middleware('throttle:payouts-list');
     Route::get('/payouts/{payout}/calculation', [OrganizerPayoutController::class, 'calculation'])->whereUuid('payout')->middleware('throttle:payouts-list');
+    Route::post('/payouts/{payout}/retry', [OrganizerPayoutController::class, 'retry'])->whereUuid('payout')->middleware('throttle:admin-settlements-write');
 });
 
 // Admin routes

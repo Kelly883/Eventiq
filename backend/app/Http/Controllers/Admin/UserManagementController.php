@@ -61,6 +61,9 @@ class UserManagementController extends Controller
             'search' => ['nullable', 'string', 'max:255'],
             'page' => ['nullable', 'integer', 'min:1', 'max:100000'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
+            // PRD 219: direct-permission status + sort filters.
+            'permission_status' => ['nullable', 'string', 'in:direct,none'],
+            'sort' => ['nullable', 'string', 'in:asc,desc'],
         ]);
 
         if ($validator->fails()) {
@@ -100,7 +103,12 @@ class UserManagementController extends Controller
                             ->orWhereRaw(LikeSearch::clause('LOWER(name)'), [$like]);
                     });
                 })
-                ->orderByDesc('created_at')->orderByDesc('id');
+                ->when(($validated['permission_status'] ?? null) === 'direct',
+                    fn ($q) => $q->whereHas('permissions'))
+                ->when(($validated['permission_status'] ?? null) === 'none',
+                    fn ($q) => $q->whereDoesntHave('permissions'))
+                ->orderBy('created_at', ($validated['sort'] ?? 'desc') === 'asc' ? 'asc' : 'desc')
+                ->orderBy('id', ($validated['sort'] ?? 'desc') === 'asc' ? 'asc' : 'desc');
 
             $total = (clone $query)->count();
             $users = $query->forPage($page, $limit)->get();

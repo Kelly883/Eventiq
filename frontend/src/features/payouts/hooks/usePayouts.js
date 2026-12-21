@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { payoutService } from '../services';
+import { mergeById } from '../../../lib/mergeList';
 import { payoutErrorMessage, withTransientRetry } from '../utils/payoutErrors';
 
 // Summary failures keep a meaningful non-HTTP message (e.g. a service
@@ -49,7 +50,11 @@ export const usePayouts = (filters = {}) => {
       const load = () => payoutService.getOrganizerPayouts(JSON.parse(filtersKey));
       const response = silent ? await withTransientRetry(load) : await load();
       if (seq !== requestSeq.current) return;
-      setPayouts(response.data || []);
+      if (silent || (JSON.parse(filtersKey).page ?? 1) > 1) {
+        setPayouts((prev) => mergeById(prev, response.data || []));
+      } else {
+        setPayouts(response.data || []);
+      }
       setMeta(response.meta || null);
       hasDataRef.current = true;
     } catch (err) {

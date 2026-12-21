@@ -94,6 +94,7 @@ Route::post('/auth/register', [AuthController::class, 'register'])->middleware('
 Route::post('/auth/login', [AuthController::class, 'login']);
 Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:forgot-password');
 Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:auth');
+Route::post('/auth/reset-password/validate', [AuthController::class, 'validateResetToken'])->middleware('throttle:auth');
 Route::post('/auth/admin-setup', [App\Http\Controllers\AdminSetupController::class, 'store'])->middleware('throttle:admin-setup');
 Route::get('/auth/admin-setup', [App\Http\Controllers\AdminSetupController::class, 'index'])->middleware('throttle:admin-setup-check');
 
@@ -113,18 +114,18 @@ Route::middleware('bearer')->group(function () {
         Route::get('/', [FavoriteController::class, 'index']);
         Route::get('/ids', [FavoriteController::class, 'ids']);
         Route::post('/', [FavoriteController::class, 'store']);
-        Route::delete('/{eventId}', [FavoriteController::class, 'destroy'])->whereNumber('eventId');
-        Route::get('/{eventId}/check', [FavoriteController::class, 'check'])->whereNumber('eventId');
+        Route::delete('/{eventId}', [FavoriteController::class, 'destroy'])->where('eventId', '[0-9]{1,18}');
+        Route::get('/{eventId}/check', [FavoriteController::class, 'check'])->where('eventId', '[0-9]{1,18}');
     });
 
     // Venue door-staff routes (assigned/own/admin scoped; staff
     // assignment managed by the event organizer or an admin).
     Route::prefix('venue')->group(function () {
         Route::get('/events', [\App\Http\Controllers\Venue\VenueStaffController::class, 'events']);
-        Route::get('/events/{eventId}', [\App\Http\Controllers\Venue\VenueStaffController::class, 'event'])->whereNumber('eventId');
-        Route::get('/events/{eventId}/staff', [\App\Http\Controllers\Venue\VenueStaffController::class, 'staff'])->whereNumber('eventId');
-        Route::post('/events/{eventId}/staff', [\App\Http\Controllers\Venue\VenueStaffController::class, 'assign'])->whereNumber('eventId');
-        Route::delete('/events/{eventId}/staff/{userId}', [\App\Http\Controllers\Venue\VenueStaffController::class, 'unassign'])->whereNumber('eventId');
+        Route::get('/events/{eventId}', [\App\Http\Controllers\Venue\VenueStaffController::class, 'event'])->where('eventId', '[0-9]{1,18}');
+        Route::get('/events/{eventId}/staff', [\App\Http\Controllers\Venue\VenueStaffController::class, 'staff'])->where('eventId', '[0-9]{1,18}');
+        Route::post('/events/{eventId}/staff', [\App\Http\Controllers\Venue\VenueStaffController::class, 'assign'])->where('eventId', '[0-9]{1,18}');
+        Route::delete('/events/{eventId}/staff/{userId}', [\App\Http\Controllers\Venue\VenueStaffController::class, 'unassign'])->where('eventId', '[0-9]{1,18}')->whereUuid('userId');
     });
 
     // Organizer routes
@@ -155,13 +156,13 @@ Route::middleware('bearer')->group(function () {
             // Event pricing (organizer)
             Route::middleware('throttle:organizer-pricing')->group(function () {
                 Route::get('pricing-windows', [PricingWindowController::class, 'index']);
-                Route::get('pricing-windows/{pricing_window}', [PricingWindowController::class, 'show']);
+                Route::get('pricing-windows/{pricing_window}', [PricingWindowController::class, 'show'])->whereUuid('pricing_window');
             });
             Route::middleware('throttle:organizer-pricing-write')->group(function () {
                 Route::post('pricing-windows', [PricingWindowController::class, 'store']);
-                Route::match(['put', 'patch'], 'pricing-windows/{pricing_window}', [PricingWindowController::class, 'update']);
-                Route::delete('pricing-windows/{pricing_window}', [PricingWindowController::class, 'destroy']);
-                Route::post('pricing-windows/{pricing_window}/restore', [PricingWindowController::class, 'restore']);
+                Route::match(['put', 'patch'], 'pricing-windows/{pricing_window}', [PricingWindowController::class, 'update'])->whereUuid('pricing_window');
+                Route::delete('pricing-windows/{pricing_window}', [PricingWindowController::class, 'destroy'])->whereUuid('pricing_window');
+                Route::post('pricing-windows/{pricing_window}/restore', [PricingWindowController::class, 'restore'])->whereUuid('pricing_window');
             });
             Route::get('pricing/preview', [PricingWindowController::class, 'preview'])->middleware('throttle:organizer-pricing-preview');
         });
@@ -171,7 +172,7 @@ Route::middleware('bearer')->group(function () {
 // Public event pricing (attendee). whereNumber: a non-numeric id is a
 // routing 404, never a 500 from a typed controller parameter.
 Route::get('/events/{event}/pricing', [PricingController::class, 'show'])
-    ->whereNumber('event')
+    ->where('event', '[0-9]{1,18}')
     ->middleware('throttle:discovery');
 
 // Public event discovery (homepage, anonymous browsing) -- was entirely
@@ -183,10 +184,10 @@ Route::get('/events/{event}/pricing', [PricingController::class, 'show'])
 Route::middleware('throttle:discovery')->group(function () {
     Route::get('/events', [PublicEventController::class, 'index']);
     Route::get('/categories', [PublicEventController::class, 'categories']);
-    Route::get('/events/{event}', [PublicEventController::class, 'show'])->whereNumber('event');
+    Route::get('/events/{event}', [PublicEventController::class, 'show'])->where('event', '[0-9]{1,18}');
     // Canonical related-events endpoint (Features /api/public/events/{id}/related
     // remains as a legacy alias with the same published/upcoming rules).
-    Route::get('/events/{event}/related', [PublicEventController::class, 'related'])->whereNumber('event');
+    Route::get('/events/{event}/related', [PublicEventController::class, 'related'])->where('event', '[0-9]{1,18}');
     Route::post('/newsletter/subscribe', [NewsletterController::class, 'subscribe']);
 });
 
@@ -229,6 +230,14 @@ Route::middleware('bearer')->group(function () {
         Route::get('/export', [AttendeeAccountController::class, 'export']);
         Route::get('/notification-preferences', [AttendeeAccountController::class, 'notificationPreferences']);
         Route::patch('/notification-preferences', [AttendeeAccountController::class, 'updateNotificationPreferences']);
+        // PRD 203 DeliverySettingsPage: methods/timing/notifications/backup.
+        Route::get('/delivery-settings', [\App\Features\Delivery\Controllers\DeliverySettingsController::class, 'show']);
+        Route::patch('/delivery-settings', [\App\Features\Delivery\Controllers\DeliverySettingsController::class, 'update']);
+        // PRD 259: delivery email/phone verification codes.
+        Route::post('/delivery-settings/email-verification', [\App\Features\Delivery\Controllers\DeliverySettingsController::class, 'requestEmailVerification'])->middleware('throttle:delivery-verification');
+        Route::post('/delivery-settings/email-verification/confirm', [\App\Features\Delivery\Controllers\DeliverySettingsController::class, 'confirmEmailVerification'])->middleware('throttle:delivery-verification');
+        Route::post('/delivery-settings/phone-verification', [\App\Features\Delivery\Controllers\DeliverySettingsController::class, 'requestPhoneVerification'])->middleware('throttle:delivery-verification');
+        Route::post('/delivery-settings/phone-verification/confirm', [\App\Features\Delivery\Controllers\DeliverySettingsController::class, 'confirmPhoneVerification'])->middleware('throttle:delivery-verification');
         // Unregister ONLY this device's push token (logout path);
         // other devices keep receiving pushes.
         Route::delete('/push-tokens', [App\Features\PushNotifications\Controllers\DeviceTokenManagementController::class, 'destroy']);
@@ -267,16 +276,16 @@ Route::middleware('bearer')->group(function () {
 Route::middleware(['bearer', 'role:admin', 'throttle:admin'])->prefix('admin')->group(function () {
     // whereNumber: a non-numeric id is a routing 404, never a
     // Postgres invalid-input 500 from implicit binding.
-    Route::apiResource('roles', RoleController::class)->whereNumber('role')->middleware('throttle:admin-write');
-    Route::post('roles/{role}/assign', [RoleController::class, 'assignRole'])->whereNumber('role')->middleware('throttle:admin-write');
-    Route::post('roles/{role}/remove', [RoleController::class, 'removeRole'])->whereNumber('role')->middleware('throttle:admin-write');
+    Route::apiResource('roles', RoleController::class)->where(['role' => '[0-9]{1,18}'])->middleware('throttle:admin-write');
+    Route::post('roles/{role}/assign', [RoleController::class, 'assignRole'])->where('role', '[0-9]{1,18}')->middleware('throttle:admin-write');
+    Route::post('roles/{role}/remove', [RoleController::class, 'removeRole'])->where('role', '[0-9]{1,18}')->middleware('throttle:admin-write');
 
     Route::get('permissions', [PermissionController::class, 'index']);
-    Route::put('roles/{roleId}/permissions', [PermissionController::class, 'updateRolePermissions'])->whereNumber('roleId')->middleware('throttle:admin-write');
+    Route::put('roles/{roleId}/permissions', [PermissionController::class, 'updateRolePermissions'])->where('roleId', '[0-9]{1,18}')->middleware('throttle:admin-write');
     Route::get('audit-log', [PermissionController::class, 'auditLog']);
     Route::get('permission-requests', [PermissionController::class, 'getPermissionRequests']);
-    Route::post('permission-requests/{request}/approve', [PermissionController::class, 'approvePermissionRequest'])->whereNumber('request')->middleware('throttle:admin-write');
-    Route::post('permission-requests/{request}/reject', [PermissionController::class, 'rejectPermissionRequest'])->whereNumber('request')->middleware('throttle:admin-write');
+    Route::post('permission-requests/{request}/approve', [PermissionController::class, 'approvePermissionRequest'])->where('request', '[0-9]{1,18}')->middleware('throttle:admin-write');
+    Route::post('permission-requests/{request}/reject', [PermissionController::class, 'rejectPermissionRequest'])->where('request', '[0-9]{1,18}')->middleware('throttle:admin-write');
 });
 
 // Offline sync routes
@@ -290,6 +299,10 @@ Route::middleware('bearer')->group(function () {
 Route::middleware(['bearer', 'throttle:push-device-token'])->group(function () {
     Route::post('/notifications/device-tokens', [App\Features\PushNotifications\Controllers\DeviceTokenManagementController::class, 'register']);
     Route::delete('/notifications/device-tokens', [App\Features\PushNotifications\Controllers\DeviceTokenManagementController::class, 'destroy']);
+    // PRD 214 device page: list/edit/remove own registered devices.
+    Route::get('/notifications/device-tokens', [App\Features\PushNotifications\Controllers\DeviceTokenController::class, 'index']);
+    Route::patch('/notifications/device-tokens/{id}', [App\Features\PushNotifications\Controllers\DeviceTokenController::class, 'updateDevice'])->whereUuid('id');
+    Route::delete('/notifications/device-tokens/{id}', [App\Features\PushNotifications\Controllers\DeviceTokenController::class, 'destroyDevice'])->whereUuid('id');
 });
 
 // Push template routes live in app/Features/PushNotifications/Routes/api.php

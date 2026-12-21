@@ -248,7 +248,9 @@ class TicketResendService
             return false;
         }
         if (! app(InboxNotificationService::class)->emailAllowed((string) $order->user_id, 'ticket_updates')) {
-            return false;
+            // PRD 203 backup method: email is off, so fall back to the
+            // configured backup channel instead of dropping delivery.
+            return $this->dispatchBackupDelivery($order);
         }
 
         $eventIds = Schema::hasTable('delivery_events')
@@ -259,14 +261,120 @@ class TicketResendService
                 ->all()
             : [];
 
-        SendTicketDeliveryJob::dispatch('email', [
-            'to' => $order->user->email,
+        $job = SendTicketDeliveryJob::dispatch('email', [
+            'to' => $this->deliveryEmailAddress($order) ?? $order->user->email,
             'subject' => 'Your tickets for ' . ($order->event->title ?? 'your event'),
             'body' => 'Thanks for your purchase! Your tickets are ready - view them in your dashboard.',
             'delivery_event_ids' => $eventIds,
         ]);
 
+        // PRD 203 delivery timing: scheduled delivery delays the job
+        // until 1h/24h before the event starts (immediate when that
+        // moment has already passed).
+        $delayUntil = $this->scheduledDeliveryAt($order);
+        if ($delayUntil !== null) {
+            $job->delay($delayUntil);
+        }
+
+        // SMS as an additional enabled method sends alongside email.
+        $this->dispatchSmsIfEnabled($order);
+
         return true;
+    }
+
+    /** Delivery-settings row for the order's user, or null. */
+    private function deliverySettings(\App\Features\Checkout\Models\Order $order): ?object
+    {
+        if (! $order->user_id || ! Schema::hasTable('delivery_preferences')) {
+            return null;
+        }
+
+        return DB::table('delivery_preferences')->where('user_id', $order->user_id)->first();
+    }
+
+    private function deliveryEmailAddress(\App\Features\Checkout\Models\Order $order): ?string
+    {
+        $settings = $this->deliverySettings($order);
+        $stored = $settings->email_address ?? null;
+        if (! $stored) {
+            return null;
+        }
+        try {
+            return \Illuminate\Support\Facades\Crypt::decryptString($stored);
+        } catch (\Throwable) {
+            return $stored; // legacy plaintext row
+        }
+    }
+
+    private function deliveryPhone(\App\Features\Checkout\Models\Order $order): ?string
+    {
+        $settings = $this->deliverySettings($order);
+        $stored = $settings->phone_number ?? null;
+        if ($stored) {
+            try {
+                return \Illuminate\Support\Facades\Crypt::decryptString($stored);
+            } catch (\Throwable) {
+                return $stored;
+            }
+        }
+
+        return $order->user?->phone ?? null;
+    }
+
+    private function scheduledDeliveryAt(\App\Features\Checkout\Models\Order $order): ?\Illuminate\Support\Carbon
+    {
+        $settings = $this->deliverySettings($order);
+        $timing = $settings->delivery_timing ?? 'immediate';
+        $hours = match ($timing) {
+            'scheduled_1h_before' => 1,
+            'scheduled_24h_before' => 24,
+            default => null,
+        };
+        $start = $order->event?->start_datetime ?? null;
+        if ($hours === null || ! $start) {
+            return null;
+        }
+        $at = \Illuminate\Support\Carbon::parse($start)->subHours($hours);
+
+        return $at->isFuture() ? $at : null;
+    }
+
+    private function dispatchSmsIfEnabled(\App\Features\Checkout\Models\Order $order): bool
+    {
+        $settings = $this->deliverySettings($order);
+        if (! $settings || empty($settings->sms_enabled)) {
+            return false;
+        }
+        $phone = $this->deliveryPhone($order);
+        if (! $phone || ! preg_match('/^\+[1-9]\d{7,14}$/', $phone)) {
+            return false;
+        }
+        SendTicketDeliveryJob::dispatch('sms', [
+            'to' => $phone,
+            'message' => 'Your tickets for ' . ($order->event->title ?? 'your event') . ' are ready - view them in your dashboard.',
+        ]);
+
+        return true;
+    }
+
+    private function dispatchBackupDelivery(\App\Features\Checkout\Models\Order $order): bool
+    {
+        $settings = $this->deliverySettings($order);
+        $backup = $settings->backup_method ?? null;
+        if ($backup === 'sms') {
+            $phone = $this->deliveryPhone($order);
+            if ($phone && preg_match('/^\+[1-9]\d{7,14}$/', $phone)) {
+                SendTicketDeliveryJob::dispatch('sms', [
+                    'to' => $phone,
+                    'message' => 'Your tickets for ' . ($order->event->title ?? 'your event') . ' are ready - view them in your dashboard.',
+                ]);
+
+                return true;
+            }
+        }
+        // Dashboard backup needs no dispatch: tickets are already in
+        // the account and the dashboard DeliveryEvent records that.
+        return $backup === 'dashboard';
     }
 
     public function jobPayload(Ticket $ticket, string $channel, ?string $recipient, ?DeliveryEvent $event = null): array

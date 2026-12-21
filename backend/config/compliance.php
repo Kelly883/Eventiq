@@ -18,6 +18,24 @@ return [
                 'name' => 'Order Summary Report',
                 'description' => 'Orders with status, total amount and gateway as CSV.',
             ],
+            // PRD 212: six pre-built templates, each with a real writer
+            // in ComplianceReportService (no definition without data).
+            'payment_audit' => [
+                'name' => 'Payment Audit Trail',
+                'description' => 'Payments with status, amount, gateway and order reference as CSV.',
+            ],
+            'refund_summary' => [
+                'name' => 'Refund Summary Report',
+                'description' => 'Refund requests with status, amounts, reason and method as CSV (explanations and guest emails excluded).',
+            ],
+            'payout_summary' => [
+                'name' => 'Payout Summary Report',
+                'description' => 'Organizer payouts with status, gross revenue and net amount as CSV.',
+            ],
+            'user_access' => [
+                'name' => 'User Access Report',
+                'description' => 'User accounts with role, status and registration date as CSV (emails excluded).',
+            ],
         ],
     ],
 ];

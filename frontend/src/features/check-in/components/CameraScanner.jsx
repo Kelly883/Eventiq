@@ -20,6 +20,30 @@ const CameraScanner = forwardRef(({ onScan, debounceMs = 1500 }, ref) => {
   const [hasPermission, setHasPermission] = useState(null);
   const [initializing, setInitializing] = useState(false);
   const [cameraError, setCameraError] = useState(null);
+  // PRD 315: 'denied' only for permission blocks (settings help applies);
+  // other failures (in use / no camera) get their own message.
+  const [permissionDenied, setPermissionDenied] = useState(false);
+  const [permissionState, setPermissionState] = useState(null); // granted|denied|prompt|null
+
+  // Reflect the browser's own camera permission state when the
+  // Permissions API supports it, and react if staff fix it in settings.
+  useEffect(() => {
+    let status = null;
+    let cancelled = false;
+    const onChange = () => { if (!cancelled && status) setPermissionState(status.state); };
+    try {
+      navigator.permissions?.query({ name: 'camera' }).then((result) => {
+        if (cancelled) return;
+        status = result;
+        setPermissionState(result.state);
+        result.addEventListener?.('change', onChange);
+      }).catch(() => { /* Permissions API camera query unsupported */ });
+    } catch { /* unsupported browser */ }
+    return () => {
+      cancelled = true;
+      status?.removeEventListener?.('change', onChange);
+    };
+  }, []);
   const lastScanRef = useRef({ data: null, at: 0 });
 
   const videoRef = useRef(null);
@@ -84,6 +108,7 @@ const CameraScanner = forwardRef(({ onScan, debounceMs = 1500 }, ref) => {
 
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraError(cameraErrorMessage({ name: 'NotFoundError' }));
+      setPermissionDenied(false);
       setHasPermission(false);
       return;
     }
@@ -109,6 +134,7 @@ const CameraScanner = forwardRef(({ onScan, debounceMs = 1500 }, ref) => {
         setInitializing(false);
         if (!cancelled) {
           setCameraError(cameraErrorMessage(err));
+          setPermissionDenied(err?.name === 'NotAllowedError' || err?.name === 'SecurityError');
           setHasPermission(false);
         }
       });
@@ -172,17 +198,34 @@ const CameraScanner = forwardRef(({ onScan, debounceMs = 1500 }, ref) => {
 
         {/* Denied / unavailable: point staff at manual entry instead of a dead end */}
         {hasPermission === false && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
+          <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto p-6 text-center">
             <span className="text-4xl opacity-70 select-none">🚫</span>
             <p className="text-xs text-amber-300 font-medium leading-relaxed">
               {cameraError || cameraErrorMessage(null)}
             </p>
+            {(permissionDenied || permissionState === 'denied') && (
+              <div className="max-w-sm text-left text-[11px] leading-relaxed text-slate-300">
+                <p className="font-semibold text-slate-100">How to allow camera access</p>
+                {/* Browsers do not let websites deep-link into site
+                    settings, so give the exact taps instead of a dead
+                    link (PRD 315). */}
+                <ol className="mt-1 list-decimal space-y-0.5 pl-4">
+                  <li>Tap the lock / site-settings icon in the address bar.</li>
+                  <li>Open <strong>Site settings</strong> (or <strong>Permissions</strong>).</li>
+                  <li>Set <strong>Camera</strong> to <strong>Allow</strong> for this site.</li>
+                  <li>Come back here and tap <strong>Try again</strong>.</li>
+                </ol>
+                {permissionState && (
+                  <p className="mt-1 text-slate-400">Browser camera permission: {permissionState}</p>
+                )}
+              </div>
+            )}
             <p className="text-[10px] text-slate-400">
               Use manual ticket entry below — it works exactly the same.
             </p>
             <button
               type="button"
-              onClick={() => { setHasPermission(null); setActiveCamera(true); }}
+              onClick={() => { setHasPermission(null); setPermissionDenied(false); setActiveCamera(true); }}
               className="mt-1 min-h-[48px] px-5 py-3 bg-slate-800 hover:bg-slate-700 text-slate-100 text-base font-bold rounded-lg border border-slate-600 transition-colors"
             >
               Try again

@@ -33,9 +33,14 @@ export const organizerService = {
    * Returns the pagination envelope {events, total, limit, offset} so
    * callers can load more (append) instead of capping at the first 20.
    */
-  getPublicEvents: async (organizerId, status = 'upcoming', offset = 0, limit = 20) => {
+  getPublicEvents: async (organizerId, status = 'upcoming', offset = 0, limit = 20, filters = {}) => {
     const res = await api.get(`/organizers/${encodeURIComponent(String(organizerId))}/events`, {
-      params: { status, limit, offset },
+      params: {
+        status, limit, offset,
+        ...(filters.category ? { category: filters.category } : {}),
+        ...(filters.from ? { from: filters.from } : {}),
+        ...(filters.to ? { to: filters.to } : {}),
+      },
     });
     return {
       events: res.data?.events ?? [],
@@ -43,6 +48,26 @@ export const organizerService = {
       limit: res.data?.limit ?? limit,
       offset: res.data?.offset ?? offset,
     };
+  },
+
+  /** Step 192: follow/unfollow (authenticated, idempotent server-side). */
+  followOrganizer: async (organizerId) => {
+    const res = await api.post(`/organizers/${encodeURIComponent(String(organizerId))}/follow`);
+    return res.data?.data ?? res.data;
+  },
+
+  unfollowOrganizer: async (organizerId) => {
+    const res = await api.delete(`/organizers/${encodeURIComponent(String(organizerId))}/follow`);
+    return res.data?.data ?? res.data;
+  },
+
+  /** Step 192: contact form; server mails the organizer, address stays private. */
+  contactOrganizer: async (organizerId, { subject, message }) => {
+    const res = await api.post(
+      `/organizers/${encodeURIComponent(String(organizerId))}/contact`,
+      { subject, message },
+    );
+    return res.data;
   },
 
   /** Avatar upload (jpeg/png/webp, 5MB; server resizes to 400px). */
@@ -53,6 +78,16 @@ export const organizerService = {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
     return res.data?.avatarUrl ?? res.data?.data?.avatarUrl ?? null;
+  },
+
+  /**
+   * PRD 306: delete the organizer profile only (account stays).
+   * Server refuses with 409 + blockers while published upcoming
+   * events or pending payouts exist; typed confirmation required.
+   */
+  deleteProfile: async (confirmation) => {
+    const res = await api.delete('/organizers/me/profile', { data: { confirmation } });
+    return res.data;
   },
 
   /** Own profile change history. */

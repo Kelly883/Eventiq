@@ -20,6 +20,7 @@ import { api } from '../../../lib/api';
 import UserRoleTable from '../components/UserRoleTable';
 // @ts-ignore
 import UserPermissionsPage from '../pages/UserPermissionsPage';
+import { resetRolesStores } from '../store/rolesStores';
 
 const mockedApi = api as unknown as Record<string, ReturnType<typeof vi.fn>>;
 
@@ -41,6 +42,7 @@ const usersPayload = {
 describe('step191 UserRoleTable', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetRolesStores();
     authState.user = { id: 'admin-1', role: 'superadmin', roles: [{ name: 'superadmin' }] };
     mockedApi.get.mockImplementation((url: string) => {
       if (url === '/admin/users/list') return Promise.resolve({ data: usersPayload });
@@ -116,6 +118,7 @@ describe('step191 UserRoleTable', () => {
 describe('step191 UserPermissionsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetRolesStores();
     authState.user = { id: 'u-9', role: 'organizer', roles: [{ name: 'organizer' }] } as any;
     mockedApi.get.mockImplementation((url: string) => {
       if (url === '/users/me/permissions') {
@@ -159,6 +162,7 @@ describe('step191 UserPermissionsPage', () => {
 describe('step219 roles state', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetRolesStores();
     mockedApi.get.mockImplementation((url: string, opts?: { params?: { page?: number } }) => {
       if (url === '/admin/users/list') return Promise.resolve({ data: usersPayload });
       if (url === '/admin/audit-log/list') {

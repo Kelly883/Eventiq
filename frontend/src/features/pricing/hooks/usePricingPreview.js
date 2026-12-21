@@ -36,7 +36,16 @@ export function usePricingPreview(eventId) {
     refetch();
   }, [refetch]);
 
-  return { preview, loading, error, refetch };
+  const groupedByCategory = {};
+  for (const tier of preview?.tiers ?? []) {
+    groupedByCategory[tier.id] = {
+      tier,
+      windows: (preview?.windows ?? []).filter(
+        (w) => String(w.ticket_category_id) === String(tier.id),
+      ),
+    };
+  }
+  return { preview, groupedByCategory, loading, error, refetch };
 }
 
 export default usePricingPreview;

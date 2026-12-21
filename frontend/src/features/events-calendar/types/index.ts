@@ -61,6 +61,9 @@ export interface CalendarApiEvent {
   readonly popularity: number;
   readonly availability_status: CalendarAvailabilityStatus;
   readonly organizer: CalendarOrganizer | null;
+  /** Banner thumbnail (CalendarEventResource); null when no banner. */
+  readonly banner_image_url?: string | null;
+  readonly image_url?: string | null;
 }
 
 /** Back-compat alias; the calendar API event is the only event shape here. */
@@ -82,6 +85,16 @@ export interface CalendarSummaryDay {
   readonly published_events: number;
   readonly published_capacity: number;
   readonly last_refreshed_at: string | null;
+}
+
+/** PRD step 92: one calendar day cell (date + its events + availability). */
+export interface CalendarDate {
+  readonly date: string;
+  readonly events: readonly CalendarApiEvent[];
+  readonly totalEvents: number;
+  readonly availability: 'available' | 'limited' | 'sold_out' | 'none';
+  readonly isToday: boolean;
+  readonly isCurrentMonth: boolean;
 }
 
 export interface CalendarFiltersEcho {

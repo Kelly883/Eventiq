@@ -50,6 +50,18 @@ class ComplianceReportService
             match ($reportCode) {
                 'access_audit' => $this->writeAccessAudit($handle, $filters, $batchSize, $summary, $viewer),
                 'order_summary' => $this->writeOrderSummary($handle, $filters, $batchSize, $summary),
+                'payment_audit' => $this->writeTableReport($handle, $filters, $batchSize, $summary, 'payments',
+                    ['id', 'status', 'amount', 'currency', 'gateway', 'payment_gateway', 'order_id', 'user_id', 'reference', 'created_at'],
+                    amountColumn: 'amount'),
+                'refund_summary' => $this->writeTableReport($handle, $filters, $batchSize, $summary, 'refund_requests',
+                    ['id', 'status', 'original_amount', 'refund_amount', 'currency', 'reason', 'refund_method', 'event_id', 'reference_number', 'created_at'],
+                    amountColumn: 'refund_amount'),
+                'payout_summary' => $this->writeTableReport($handle, $filters, $batchSize, $summary, 'payouts',
+                    ['id', 'status', 'gross_revenue', 'payout_amount', 'currency', 'organizer_id', 'created_at'],
+                    amountColumn: 'payout_amount'),
+                'user_access' => $this->writeTableReport($handle, $filters, $batchSize, $summary, 'users',
+                    ['id', 'role', 'status', 'created_at'],
+                    amountColumn: null),
                 default => throw new InvalidArgumentException("Unsupported compliance report code: {$reportCode}"),
             };
 
@@ -161,6 +173,55 @@ class ComplianceReportService
                 $total = bcadd($total, number_format((float) $order->total_amount, 2, '.', ''), 2);
                 $status = (string) $order->status;
                 $summary['status_counts'][$status] = ($summary['status_counts'][$status] ?? 0) + 1;
+            }
+        });
+        $summary['total_amount'] = $total;
+    }
+
+    /**
+     * Generic CSV writer for the PRD 212 templates. Only columns that
+     * exist on the table are selected (schema varies across migration
+     * generations), PII columns are never in the candidate lists, and
+     * status/date filters apply when the columns exist.
+     */
+    private function writeTableReport($handle, array $filters, int $batchSize, array &$summary, string $table, array $candidates, ?string $amountColumn): void
+    {
+        $columns = array_values(array_filter(
+            $candidates,
+            fn ($c) => \Illuminate\Support\Facades\Schema::hasColumn($table, $c)
+        ));
+        if ($columns === []) {
+            throw new InvalidArgumentException("Report table {$table} has none of the expected columns.");
+        }
+        fputcsv($handle, $columns);
+
+        $query = \Illuminate\Support\Facades\DB::table($table)->select($columns);
+        if (! empty($filters['status']) && in_array('status', $columns, true)) {
+            $query->where('status', $filters['status']);
+        }
+        if (in_array('created_at', $columns, true)) {
+            $this->applyDateFilters($query, $filters);
+            $query->orderBy('created_at');
+        }
+        if (in_array('id', $columns, true)) {
+            $query->orderBy('id');
+        }
+
+        $total = '0';
+        $query->chunk($batchSize, function ($rows) use ($handle, &$summary, &$total, $columns, $amountColumn) {
+            foreach ($rows as $row) {
+                fputcsv($handle, array_map(
+                    $this->escapeCell(...),
+                    array_map(fn ($c) => $row->{$c} ?? null, $columns)
+                ));
+                $summary['processed']++;
+                if (in_array('status', $columns, true)) {
+                    $status = (string) ($row->status ?? '');
+                    $summary['status_counts'][$status] = ($summary['status_counts'][$status] ?? 0) + 1;
+                }
+                if ($amountColumn !== null && isset($row->{$amountColumn}) && is_numeric($row->{$amountColumn})) {
+                    $total = bcadd($total, number_format((float) $row->{$amountColumn}, 2, '.', ''), 2);
+                }
             }
         });
         $summary['total_amount'] = $total;

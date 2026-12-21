@@ -80,7 +80,7 @@ class SecurityStep290Test extends TestCase
     {
         $a = $this->actingAs($this->admin, 'sanctum');
         $a->postJson('/api/admin/push-templates/send-test',
-            ['user_id' => '00000000-0000-4000-8000-000000000000'])->assertStatus(422);
+            ['user_id' => '00000000-0000-4000-8000-000000000000'])->assertStatus(404);
         $a->postJson('/api/admin/push-templates/send-test',
             ['user_id' => $this->user->id, 'title' => str_repeat('x', 66)])->assertStatus(422);
         $a->postJson('/api/admin/push-templates/send-test',

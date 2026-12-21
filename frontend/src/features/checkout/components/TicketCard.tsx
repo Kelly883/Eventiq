@@ -5,6 +5,7 @@ import { DeliveryStatusBadge } from '../../delivery/components/DeliveryStatusBad
 import {
   addToWallet,
   downloadTicketPdf,
+  downloadTicketIcs,
 } from '../services/ticketDeliveryService';
 
 interface Ticket {
@@ -202,6 +203,14 @@ const TicketCard: React.FC<TicketCardProps> = ({
             aria-busy={walletLoading}
           >
             {walletLoading ? 'Adding…' : 'Add to Wallet'}
+          </button>
+          <button
+            type="button"
+            onClick={() => downloadTicketIcs({ ticket, event, ticketTier })}
+            disabled={ticket.fraudHeld}
+            className="flex-1 px-4 py-2 rounded-md font-medium text-sm transition-colors bg-white border border-indigo-600 text-indigo-600 hover:bg-indigo-600 hover:text-white disabled:opacity-50"
+          >
+            Add to Calendar
           </button>
         </div>
       </div>

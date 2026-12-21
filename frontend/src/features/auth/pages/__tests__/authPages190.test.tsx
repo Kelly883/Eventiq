@@ -8,7 +8,7 @@ const auth = {
   sessionExpired: false, setSessionExpired: vi.fn(),
 };
 vi.mock('../../context/AuthContext', () => ({ useAuthContext: () => auth }));
-vi.mock('../../../../lib/api', () => ({ showToast: vi.fn(), showToastWithAction: vi.fn(), clearToasts: vi.fn() }));
+vi.mock('../../../../lib/api', () => ({ showToast: vi.fn(), showToastWithAction: vi.fn(), clearToasts: vi.fn(), api: { post: vi.fn().mockResolvedValue({ data: { valid: true } }) } }));
 vi.mock('../../../common/components/BrandLogo', () => ({ default: () => <div>logo</div> }));
 
 import { showToast } from '../../../../lib/api';

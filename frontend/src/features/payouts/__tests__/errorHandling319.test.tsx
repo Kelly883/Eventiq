@@ -69,3 +69,46 @@ describe('PRD 319 payout error handling', () => {
     expect(result.current.payouts).toHaveLength(1);
   });
 });
+
+import React from 'react';
+import { render, screen, fireEvent, act as rtlAct } from '@testing-library/react';
+// @ts-ignore JS module
+import PayoutFailureDialog, { payoutRetryBackoffSeconds } from '../components/PayoutFailureDialog';
+
+describe('PRD 319 payout failure dialog + retry backoff', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('backoff doubles and caps at 30s', () => {
+    expect(payoutRetryBackoffSeconds(1)).toBe(2);
+    expect(payoutRetryBackoffSeconds(2)).toBe(4);
+    expect(payoutRetryBackoffSeconds(3)).toBe(8);
+    expect(payoutRetryBackoffSeconds(10)).toBe(30);
+  });
+
+  it('shows reason, gates Retry behind backoff, then retries on confirm', () => {
+    vi.useFakeTimers();
+    const onRetry = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <PayoutFailureDialog
+        failure={{ title: 'Payout action failed', message: 'Something went wrong — our team has been notified.', attempt: 1 }}
+        onRetry={onRetry}
+        onClose={onClose}
+      />,
+    );
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+    expect(screen.getByText(/Something went wrong/)).toBeInTheDocument();
+    expect(screen.getByText(/Nothing was charged or paid/)).toBeInTheDocument();
+    const retry = screen.getByRole('button', { name: /Retry in 2s/ });
+    expect(retry).toBeDisabled();
+    fireEvent.click(retry);
+    expect(onRetry).not.toHaveBeenCalled();
+    rtlAct(() => { vi.advanceTimersByTime(2000); });
+    const ready = screen.getByRole('button', { name: 'Retry' });
+    expect(ready).not.toBeDisabled();
+    fireEvent.click(ready);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

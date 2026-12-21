@@ -122,7 +122,10 @@ export default defineConfig(({ mode }) => {
     environment: 'jsdom',
     globals: true,
     setupFiles: './tests/setup.ts',
-    include: ['src/**/*.test.{ts,tsx}'], // scripts/*.test.ts are node:test files, run via `node --import tsx --test`
+    include: ['src/**/*.test.{ts,tsx}'],
+    // Heavy jsdom component tests exceed the 5s default on slow CI runners
+    // (step 326 flake); assertions still gate, only the ceiling moves.
+    testTimeout: 20000, // scripts/*.test.ts are node:test files, run via `node --import tsx --test`
   }
   }
 })

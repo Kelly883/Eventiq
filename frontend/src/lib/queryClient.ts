@@ -18,7 +18,9 @@ export const queryCacheProfiles = {
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: queryCacheProfiles.standard.staleTime,
+      // PRD step 42: default staleTime is 30s (real-time requirement).
+      // Longer tiered profiles remain opt-in per query/key below.
+      staleTime: queryCacheProfiles.critical.staleTime,
       gcTime: 5 * 60 * 1000, // 5 minutes
       retry: 3,
       retryDelay: (attemptIndex) => Math.min(1000 * Math.pow(2, attemptIndex), 30000), // Exponential backoff starting at 1s, maxing out at 30s
@@ -27,6 +29,11 @@ export const queryClient = new QueryClient({
   },
 });
 
+// Step 238: admin dashboard queries cache 60s and refetch every 60s.
+queryClient.setQueryDefaults(['admin', 'dashboard'], {
+  staleTime: 60 * 1000,
+  refetchInterval: 60 * 1000,
+});
 queryClient.setQueryDefaults(['analytics'], queryCacheProfiles.analytics);
 queryClient.setQueryDefaults(['payouts'], queryCacheProfiles.analytics);
 queryClient.setQueryDefaults(['checkout'], queryCacheProfiles.critical);

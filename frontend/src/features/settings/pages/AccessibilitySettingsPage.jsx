@@ -127,11 +127,23 @@ const AccessibilitySettingsPage = () => {
   // Leaving without saving discards the preview.
   useEffect(() => revertPreview, [revertPreview]);
 
+  // PRD 214: settings save automatically (debounced) to the real
+  // preferences endpoint; the Save button remains as an explicit
+  // retry. A failed auto-save leaves isDirty set and the error
+  // banner offers Retry — never a silent loss.
+  useEffect(() => {
+    if (!isDirty || saving) return undefined;
+    const timer = setTimeout(() => { void save(); }, 800);
+    return () => clearTimeout(timer);
+    // save is recreated each render; key on the dirty/saving state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDirty, saving, preferences]);
+
   const updatePreference = (key, value) => updateAccessibilitySetting(key, value);
 
   const resetToDefaults = () => {
     resetStoreToDefaults();
-    showToast('Preview reset to defaults — Save to keep', '', 'info');
+    showToast('Reset to defaults — saving automatically', '', 'info');
   };
 
   const save = async () => {
@@ -197,12 +209,16 @@ const AccessibilitySettingsPage = () => {
           <h2 className="text-2xl font-bold text-[#333333]">Accessibility</h2>
           <p className="text-sm text-[#666666] mt-1">
             Customize how Eventiq looks and behaves to match your accessibility needs.
-            Changes preview live and only apply permanently when you save.
-            {isDirty && (
+            Changes preview live and save automatically.
+            {saving ? (
+              <span role="status" className="ml-2 font-semibold text-slate-600">Saving…</span>
+            ) : isDirty ? (
               <span role="status" className="ml-2 font-semibold text-amber-700">
                 Unsaved changes
               </span>
-            )}
+            ) : loaded ? (
+              <span role="status" className="ml-2 font-semibold text-emerald-700">Saved automatically</span>
+            ) : null}
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -247,12 +263,12 @@ const AccessibilitySettingsPage = () => {
         </div>
       )}
 
-      {/* Display Preferences */}
+      {/* Text */}
       <div className="bg-white border border-[#E3E4E6] rounded-xl shadow-sm">
         <div className="p-4 sm:p-6">
-          <h3 className="text-base font-semibold text-[#333333]">Display Preferences</h3>
+          <h3 className="text-base font-semibold text-[#333333]">Text</h3>
           <p className="text-xs text-[#999999] mt-1">
-            Adjust text size, spacing, and color settings for better readability.
+            Adjust text size and spacing for better readability.
           </p>
         </div>
         <div className="divide-y divide-[#E3E4E6]">
@@ -302,6 +318,18 @@ const AccessibilitySettingsPage = () => {
               unit="em"
             />
           </div>
+        </div>
+      </div>
+
+      {/* Colors */}
+      <div className="bg-white border border-[#E3E4E6] rounded-xl shadow-sm">
+        <div className="p-4 sm:p-6">
+          <h3 className="text-base font-semibold text-[#333333]">Colors</h3>
+          <p className="text-xs text-[#999999] mt-1">
+            Contrast and color perception settings.
+          </p>
+        </div>
+        <div className="divide-y divide-[#E3E4E6]">
           <div className="px-4 sm:px-6">
             <SelectField
               id="color-blindness-mode"
@@ -312,18 +340,6 @@ const AccessibilitySettingsPage = () => {
               options={COLOR_BLINDNESS_OPTIONS}
             />
           </div>
-        </div>
-      </div>
-
-      {/* Interaction Preferences */}
-      <div className="bg-white border border-[#E3E4E6] rounded-xl shadow-sm">
-        <div className="p-4 sm:p-6">
-          <h3 className="text-base font-semibold text-[#333333]">Interaction Preferences</h3>
-          <p className="text-xs text-[#999999] mt-1">
-            Control how you interact with Eventiq using keyboard and motion preferences.
-          </p>
-        </div>
-        <div className="divide-y divide-[#E3E4E6]">
           <div className="flex items-center justify-between gap-4 px-4 sm:px-6 py-4">
             <div>
               <label htmlFor="high-contrast" className="text-sm font-semibold text-[#333333]">
@@ -339,21 +355,18 @@ const AccessibilitySettingsPage = () => {
               label="High contrast"
             />
           </div>
-          <div className="flex items-center justify-between gap-4 px-4 sm:px-6 py-4">
-            <div>
-              <label htmlFor="enhanced-focus" className="text-sm font-semibold text-[#333333]">
-                Enhanced focus indicator
-              </label>
-              <p className="text-xs text-[#999999] mt-0.5">Make keyboard focus easier to see.</p>
-            </div>
-            <Toggle
-              id="enhanced-focus"
-              checked={preferences.focusIndicatorEnhanced}
-              onChange={(value) => updatePreference('focusIndicatorEnhanced', value)}
-              disabled={saving}
-              label="Enhanced focus indicator"
-            />
-          </div>
+        </div>
+      </div>
+
+      {/* Motion */}
+      <div className="bg-white border border-[#E3E4E6] rounded-xl shadow-sm">
+        <div className="p-4 sm:p-6">
+          <h3 className="text-base font-semibold text-[#333333]">Motion</h3>
+          <p className="text-xs text-[#999999] mt-1">
+            Animation and transition preferences.
+          </p>
+        </div>
+        <div className="divide-y divide-[#E3E4E6]">
           <div className="flex items-center justify-between gap-4 px-4 sm:px-6 py-4">
             <div>
               <label htmlFor="reduced-motion" className="text-sm font-semibold text-[#333333]">
@@ -371,7 +384,33 @@ const AccessibilitySettingsPage = () => {
           </div>
         </div>
       </div>
-      <details className="bg-white border border-[#E3E4E6] rounded-xl shadow-sm p-4 sm:p-6">
+
+      {/* Navigation */}
+      <div className="bg-white border border-[#E3E4E6] rounded-xl shadow-sm">
+        <div className="p-4 sm:p-6">
+          <h3 className="text-base font-semibold text-[#333333]">Navigation</h3>
+          <p className="text-xs text-[#999999] mt-1">
+            Keyboard navigation and focus visibility.
+          </p>
+        </div>
+        <div className="divide-y divide-[#E3E4E6]">
+          <div className="flex items-center justify-between gap-4 px-4 sm:px-6 py-4">
+            <div>
+              <label htmlFor="enhanced-focus" className="text-sm font-semibold text-[#333333]">
+                Enhanced focus indicator
+              </label>
+              <p className="text-xs text-[#999999] mt-0.5">Make keyboard focus easier to see.</p>
+            </div>
+            <Toggle
+              id="enhanced-focus"
+              checked={preferences.focusIndicatorEnhanced}
+              onChange={(value) => updatePreference('focusIndicatorEnhanced', value)}
+              disabled={saving}
+              label="Enhanced focus indicator"
+            />
+          </div>
+          <div className="px-4 sm:px-6 py-4">
+      <details>
         <summary className="min-h-[44px] cursor-pointer text-base font-semibold text-[#333333]">Keyboard shortcuts</summary>
         <ul className="mt-2 space-y-1 text-sm text-[#666666]">
           <li><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd> — move between controls</li>
@@ -380,6 +419,9 @@ const AccessibilitySettingsPage = () => {
           <li><kbd>Arrow keys</kbd> — adjust sliders and move within lists</li>
         </ul>
       </details>
+          </div>
+        </div>
+      </div>
       <AccessibilityPreview {...preferences} />
     </div>
   );

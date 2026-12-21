@@ -29,6 +29,8 @@ import type {
  */
 
 export interface AdminListFilters {
+  sort_by?: string;
+  sort_order?: string;
   search?: string;
   role?: string;
   status?: string;
@@ -74,17 +76,28 @@ export const adminApi = {
       })),
     };
   },
-  getAlerts: async (limit = 20): Promise<DashboardAlert[]> => {
+  getAlerts: async (limit = 20, severity?: string, offset = 0): Promise<DashboardAlert[]> => {
     const response = await api.get<{ data: DashboardAlert[] }>('/admin/dashboard/alerts', {
-      params: { limit },
+      params: { limit, offset, ...(severity ? { severity } : {}) },
     });
     return response.data.data ?? [];
   },
-  getActivityFeed: async (limit = 20): Promise<AuditLog[]> => {
-    const response = await api.get<AuditLogsResponse>('/admin/audit-logs', {
-      params: { perPage: limit },
+  getActivityFeed: async (limit = 20, offset = 0): Promise<AuditLog[]> => {
+    // Step 238: real activity-feed endpoint with limit/offset
+    // pagination (was audit-logs with a fixed page size).
+    const response = await api.get<AuditLogsResponse>('/admin/dashboard/activity-feed', {
+      params: { limit, offset },
     });
-    return response.data.data ?? [];
+    const rows = (response.data.data ?? []) as unknown as Array<Record<string, any>>;
+    return rows.map((row) => ({
+      ...row,
+      userId: row.user?.id ?? row.userId ?? null,
+      performedByName: row.performedBy ?? row.user?.name ?? row.performedByName ?? null,
+      targetName: row.targetName ?? null,
+      complianceClassification: row.complianceClassification ?? null,
+      metadata: row.metadata ?? {},
+      changedFields: row.changedFields ?? null,
+    })) as AuditLog[];
   },
 
   // Users
@@ -107,6 +120,13 @@ export const adminApi = {
   unsuspendUser: async (id: string): Promise<AdminUser> => {
     const response = await api.post<ApiResponse<AdminUser>>(`/admin/users/${id}/unsuspend`);
     return response.data.data;
+  },
+  bulkUsers: async (payload: { action: 'suspend' | 'unsuspend'; ids: string[]; reason?: string }) => {
+    const response = await api.post('/admin/users/bulk', payload);
+    return response.data.data as {
+      action: string; succeeded: number; failed: number;
+      results: Array<{ id: string; ok: boolean; status: number; message?: string | null }>;
+    };
   },
 
   // Events
@@ -152,10 +172,31 @@ export const adminApi = {
     return response.data.data;
   },
 
+  bulkEvents: async (payload: { action: 'approve' | 'flag' | 'cancel'; ids: number[]; reason?: string }) => {
+    const response = await api.post('/admin/events/bulk', payload);
+    return response.data.data as {
+      action: string; succeeded: number; failed: number;
+      results: Array<{ id: number; ok: boolean; pending_approval: boolean; status: number; message?: string | null }>;
+    };
+  },
+
   // Payments
   listPayments: async (filters: AdminListFilters = {}): Promise<AdminPaymentsResponse> => {
     const response = await api.get<AdminPaymentsResponse>('/admin/payments', { params: cleanParams(filters) });
     return response.data;
+  },
+  /**
+   * Step 238 payment-refund mutation: approves the payment's real
+   * pending refund request via PUT /admin/refunds/{id}/approve.
+   * Maker-checker (requester cannot approve) is enforced server-side
+   * in RefundService and surfaces as an error here.
+   */
+  refundPayment: async (pendingRefundRequestId: string, adminNotes?: string) => {
+    const response = await api.put(
+      `/admin/refunds/${encodeURIComponent(pendingRefundRequestId)}/approve`,
+      adminNotes?.trim() ? { admin_notes: adminNotes.trim() } : {},
+    );
+    return response.data?.data ?? response.data;
   },
   getReconciliation: async (filters: AdminListFilters = {}): Promise<AdminReconciliationResponse> => {
     const response = await api.get<AdminReconciliationResponse>('/admin/payments/reconciliation', {

@@ -113,7 +113,9 @@ class ListPayoutsRequest extends FormRequest
             'per_page'   => ['nullable', 'integer', 'min:1', 'max:100'],
             'page'       => ['nullable', 'integer', 'min:1'],
             // Sorting (validated to avoid arbitrary column injection).
-            'sort_by'    => ['nullable', 'in:createdAt,payoutAmount'],
+            'sort_by'    => ['nullable', 'in:createdAt,payoutAmount,grossRevenue,status'],
+            'min_revenue' => ['nullable', 'numeric', 'min:0'],
+            'max_revenue' => ['nullable', 'numeric', 'min:0', 'gte:min_revenue'],
             'sort_dir'   => ['nullable', 'in:asc,desc'],
             'currency'   => ['nullable', 'string', 'size:3'],
             'event_id'   => ['nullable', 'integer', 'min:1'],
@@ -127,7 +129,7 @@ class ListPayoutsRequest extends FormRequest
         return [
             'limit.max'      => 'The limit may not be greater than 100.',
             'per_page.max'   => 'The per_page may not be greater than 100.',
-            'sort_by.in'     => 'The sort_by must be one of: createdAt, payoutAmount.',
+            'sort_by.in'     => 'The sort_by must be one of: createdAt, payoutAmount, grossRevenue, status.',
             'sort_dir.in'    => 'The sort_dir must be one of: asc, desc.',
             'status.in'      => 'The status must be one of: pending, calculated, approved, processing, completed, failed, cancelled.',
             'start_date.date_format' => 'start_date must use the YYYY-MM-DD format.',

@@ -483,6 +483,23 @@ class AuthControllerTest extends TestCase
         ])->assertOk();
     }
 
+    public function test_validate_reset_token_without_consuming_it(): void
+    {
+        $user = $this->makeUser(['email' => 'validate-reset@example.test']);
+        $this->createResetToken($user, 'validate-plain-token-123');
+
+        $this->postJson('/api/auth/reset-password/validate', ['token' => 'validate-plain-token-123'])
+            ->assertOk()->assertJsonPath('valid', true);
+        $this->postJson('/api/auth/reset-password/validate', ['token' => 'bogus-token'])
+            ->assertOk()->assertJsonPath('valid', false);
+
+        // Validation must not consume the token.
+        $this->postJson('/api/auth/reset-password', [
+            'token' => 'validate-plain-token-123',
+            'newPassword' => 'brand-new-password-789',
+        ])->assertOk();
+    }
+
     public function test_reset_password_rejects_expired_token(): void
     {
         $user = $this->makeUser(['email' => 'reset@example.test']);

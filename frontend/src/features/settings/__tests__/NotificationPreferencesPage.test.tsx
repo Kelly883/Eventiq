@@ -84,7 +84,7 @@ describe('NotificationPreferencesPage', () => {
     await waitFor(() =>
       expect(showToast).toHaveBeenCalledWith(
         'Could not save preference',
-        'Server exploded',
+        'Something went wrong. Please try again.',
         'error',
       ),
     );
@@ -96,7 +96,7 @@ describe('NotificationPreferencesPage', () => {
       response: { status: 500, data: { message: 'Prefs unavailable' } },
     });
     renderPage();
-    expect(await screen.findByRole('alert')).toHaveTextContent('Prefs unavailable');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong. Please try again.');
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findAllByRole('switch')).toHaveLength(8);

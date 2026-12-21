@@ -1,19 +1,34 @@
 import React from 'react';
 import { StatusBadge } from '../common/StatusBadge';
 
-export const PaymentTable = ({ loading, payments, onRowClick }) => {
+const SORTABLE = [
+  { label: 'Reference', sortKey: null },
+  { label: 'Buyer', sortKey: null },
+  { label: 'Amount', sortKey: 'amount' },
+  { label: 'Method', sortKey: null },
+  { label: 'Gateway', sortKey: null },
+  { label: 'Status', sortKey: 'status' },
+  { label: 'Date', sortKey: 'created_at' },
+];
+
+export const PaymentTable = ({ loading, payments, onRowClick, sortBy = '', sortOrder = '', onSort = null, onRefund = null, refundingId = null }) => {
   if (loading && !(payments || []).length) return <div className="animate-pulse h-48 bg-gray-100 rounded" role="status" aria-label="Loading payments" />;
   return (
     <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-sm" aria-label="Payments">
       <thead>
         <tr className="text-left text-gray-500 border-b">
-          <th scope="col" className="py-2 px-2">Reference</th>
-          <th scope="col" className="py-2 px-2">Buyer</th>
-          <th scope="col" className="py-2 px-2">Amount</th>
-          <th scope="col" className="py-2 px-2">Method</th>
-          <th scope="col" className="py-2 px-2">Gateway</th>
-          <th scope="col" className="py-2 px-2">Status</th>
-          <th scope="col" className="py-2 px-2">Date</th>
+          {SORTABLE.map((col) => (
+            <th key={col.label} scope="col" className="py-2 px-2"
+              aria-sort={col.sortKey && sortBy === col.sortKey ? (sortOrder === 'asc' ? 'ascending' : 'descending') : undefined}>
+              {col.sortKey && onSort ? (
+                <button type="button" aria-label={`Sort by ${col.label}`}
+                  className="min-h-[44px] hover:text-gray-900 sm:min-h-0"
+                  onClick={() => onSort(col.sortKey, sortBy === col.sortKey && sortOrder !== 'asc' ? 'asc' : 'desc')}>
+                  {col.label}{sortBy === col.sortKey ? (sortOrder === 'asc' ? ' ↑' : ' ↓') : ''}
+                </button>
+              ) : col.label}
+            </th>
+          ))}
           <th scope="col" className="py-2 px-2"><span className="sr-only">Actions</span></th>
         </tr>
       </thead>
@@ -30,7 +45,16 @@ export const PaymentTable = ({ loading, payments, onRowClick }) => {
               <td className="py-2 px-2 text-gray-600">{p.gateway ?? '—'}</td>
               <td className="py-2 px-2"><StatusBadge status={p.status} /></td>
               <td className="py-2 px-2 text-gray-600">{p.timestamp ? new Date(p.timestamp).toLocaleString() : '—'}</td>
-            <td className="py-2 px-2"><button type="button" className="min-h-[44px] underline" onClick={(e) => { e.stopPropagation(); onRowClick?.(p); }}>View Order</button></td>
+            <td className="py-2 px-2">
+              <button type="button" className="min-h-[44px] underline" onClick={(e) => { e.stopPropagation(); onRowClick?.(p); }}>View Order</button>
+              {p.pendingRefundRequestId && onRefund && (
+                <button type="button" disabled={refundingId === p.id}
+                  className="ml-2 min-h-[44px] rounded bg-red-600 px-2 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                  onClick={(e) => { e.stopPropagation(); onRefund(p); }}>
+                  {refundingId === p.id ? 'Refunding…' : 'Refund Payment'}
+                </button>
+              )}
+            </td>
             </tr>
           ))
         )}

@@ -259,10 +259,9 @@ export const LOCALIZATION_DEFAULTS: LocalizationPreferences = {
 };
 
 // RTL is derived from the language by the backend; mirror that here so
-// the saved payload reflects what will actually be stored. Only 'ar'
-// among the bundled languages is RTL (applyLanguagePreference also
-// handles he/ur if they are ever bundled).
-const RTL_LANGUAGES = new Set(['ar']);
+// the saved payload reflects what will actually be stored. 'ar' and
+// 'he' among the bundled languages are RTL.
+const RTL_LANGUAGES = new Set(['ar', 'he']);
 
 interface LocalizationStore {
   preferences: LocalizationPreferences;
@@ -324,6 +323,10 @@ export const useLocalizationPreferencesStore = create<LocalizationStore>()((set,
           loaded: true,
           loadError: null,
         });
+        // Step 241 startup load applies immediately (i18next, RTL,
+        // date/time formats), not only when the settings page opens.
+        cacheDateTimeFormats(loadedPrefs.dateFormat, loadedPrefs.timeFormat);
+        await applyLanguagePreference(loadedPrefs.language, loadedPrefs.region);
       } catch (err) {
         // Do not present defaults as if they were the saved values.
         set({ loaded: false, loadError: languageLoadError(err) });

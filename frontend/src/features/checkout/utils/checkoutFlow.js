@@ -251,6 +251,12 @@ export function normalizeOrder(body) {
     requiresAdditionalVerification:
       root.requires_additional_verification === true ||
       root.requiresAdditionalVerification === true,
+    // PRD 270: true only when backend capture actually saved a
+    // method for this order (not merely consent).
+    paymentMethodSaved:
+      root.payment_method_saved === true || root.paymentMethodSaved === true,
+    savedPaymentMethodId:
+      root.saved_payment_method_id ?? root.savedPaymentMethodId ?? null,
   };
 }
 

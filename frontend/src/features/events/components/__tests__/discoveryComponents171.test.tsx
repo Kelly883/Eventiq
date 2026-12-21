@@ -15,6 +15,9 @@ import EventGrid from '../EventGrid';
 import FilterSidebar from '../FilterSidebar';
 import SearchBar from '../SearchBar';
 import TicketTierCard from '../TicketTierCard';
+vi.mock('../../../auth/context/AuthContext', () => ({
+  useAuthContext: () => ({ user: null, logout: vi.fn() }),
+}));
 import { CartProvider } from '../../../checkout/context/CartContext';
 
 const mockedGet = (api as unknown as { get: ReturnType<typeof vi.fn> }).get;

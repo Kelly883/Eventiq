@@ -39,6 +39,29 @@ class AdminPaymentResource extends JsonResource
             'paidAt' => $payment->paid_at?->toIso8601String(),
             'fees' => $payment->fees !== null ? (string) $payment->fees : null,
             'netAmount' => $payment->net_amount !== null ? (string) $payment->net_amount : null,
+            // Step 238: real pending refund request for this payment,
+            // so the reconciliation refund action approves that
+            // request (maker-checker in RefundService). Null when no
+            // refund awaits review.
+            'pendingRefundRequestId' => $this->pendingRefundRequestId($payment),
         ];
+    }
+
+    private function pendingRefundRequestId(Payment $payment): ?string
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('refund_requests')
+            || ! \Illuminate\Support\Facades\Schema::hasColumn('refund_requests', 'payment_id')) {
+            return null;
+        }
+        $query = \Illuminate\Support\Facades\DB::table('refund_requests')
+            ->where('payment_id', $payment->id)
+            ->where('status', 'pending')
+            ->orderByDesc('created_at');
+        if (\Illuminate\Support\Facades\Schema::hasColumn('refund_requests', 'deleted_at')) {
+            $query->whereNull('deleted_at');
+        }
+        $id = $query->value('id');
+
+        return $id !== null ? (string) $id : null;
     }
 }

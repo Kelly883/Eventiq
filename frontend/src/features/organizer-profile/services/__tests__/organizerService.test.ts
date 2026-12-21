@@ -49,6 +49,7 @@ describe('organizerService', () => {
   it('surfaces Laravel validation errors as a readable message', () => {
     const err = {
       response: {
+        status: 422,
         data: {
           message: 'The given data was invalid.',
           errors: { website: ['The website must be a valid URL.'] },

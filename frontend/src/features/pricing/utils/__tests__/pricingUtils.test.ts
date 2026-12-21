@@ -114,7 +114,7 @@ describe('validateWindowForm', () => {
       quantity_limit: '0',
       priority: '-1',
     });
-    expect(errors.end_date_time).toMatch(/after start/);
+    expect(errors.end_date_time).toMatch(/before end date/);
     expect(errors.quantity_limit).toBeTruthy();
     expect(errors.priority).toBeTruthy();
   });

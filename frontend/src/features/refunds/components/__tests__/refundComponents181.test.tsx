@@ -90,14 +90,15 @@ describe('181 refund components', () => {
       { refundRequestId: 'r1', referenceNumber: 'REF-1', ticketId: 't1', status: 'pending', currency: 'NGN', refundAmount: '50', reason: 'other', refundMethod: 'store_credit', createdAt: '2026-12-01T00:00:00Z', user: { name: 'A', email: 'a@x.test' }, ticket: { event: { title: 'Bravo' } }, explanation: 'why' },
       { refundRequestId: 'r2', referenceNumber: 'REF-2', ticketId: 't2', status: 'completed', currency: 'NGN', refundAmount: '900', reason: 'other', refundMethod: 'original_payment_method', createdAt: '2026-12-03T00:00:00Z', user: { name: 'B', email: 'b@x.test' }, ticket: { event: { title: 'Alpha' } } },
     ];
-    render(<AdminRefundTable refunds={rows} onApprove={vi.fn()} onReject={vi.fn()} onView={vi.fn()} />);
+    const onSort = vi.fn();
+    render(<AdminRefundTable refunds={rows} onApprove={vi.fn()} onReject={vi.fn()} onView={vi.fn()} onSort={onSort} />);
     expect(screen.getByText('a@x.test')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Approve' })).toHaveLength(1);
+    // PRD 236: sorting is server-side; header click reports the
+    // whitelisted column + direction, rows render as supplied.
     fireEvent.click(screen.getByRole('button', { name: /Sort by Refund amount/ }));
-    const cells = screen.getAllByText(/REF-/).map((e) => e.textContent);
-    expect(cells).toEqual(['REF-1', 'REF-2']);
-    fireEvent.click(screen.getByRole('button', { name: /Sort by Refund amount/ }));
-    expect(screen.getAllByText(/REF-/).map((e) => e.textContent)).toEqual(['REF-2', 'REF-1']);
+    expect(onSort).toHaveBeenCalledWith('refund_amount', 'desc');
+    expect(screen.getAllByText(/REF-/).map((e) => e.textContent)).toEqual(['REF-1', 'REF-2']);
     fireEvent.click(screen.getByRole('button', { name: /Expand refund REF-1/ }));
     expect(screen.getByText('why')).toBeInTheDocument();
     expect(screen.getByText('Store Credit')).toBeInTheDocument();

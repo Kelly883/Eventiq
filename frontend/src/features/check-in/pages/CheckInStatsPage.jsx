@@ -1,57 +1,21 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import EventSelector from '../../analytics/components/EventSelector';
 import { useAuthContext } from '../../auth/context/AuthContext';
-import { api } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
 import { CheckInNavigation, VenueDeskHeader, EventContextBanner } from '../components';
 import { useVenueEvent } from '../hooks/useVenueEvent';
+import { useCheckInStats } from '../hooks/useCheckInStats';
 
 const CheckInStatsPage = () => {
   const { user } = useAuthContext();
   const [searchParams, setSearchParams] = useSearchParams();
   const eventId = searchParams.get('eventId');
   const venue = useVenueEvent(eventId);
-  const [stats, setStats] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  const isAuthed = Boolean(user);
-  const requestSeq = useRef(0);
-  const hasStatsRef = useRef(false);
-  useEffect(() => {
-    if (!isAuthed || venue.notFound) return undefined;
-    // PRD 233: 5s auto-refresh, silent after first load (no skeleton
-    // flicker), race-guarded, last good stats kept on poll failure;
-    // 429 gets a friendly back-off message. 401 is handled globally
-    // by the api interceptor (session-expired redirect).
-    const fetchStats = async (silent = false) => {
-      const seq = ++requestSeq.current;
-      if (!silent) setLoading(true);
-      try {
-        const response = await api.get(`/venue/check-ins/stats`, {
-          params: { event_id: eventId },
-        });
-        if (requestSeq.current !== seq) return;
-        setStats(response.data?.data || response.data);
-        hasStatsRef.current = true;
-        setError('');
-      } catch (err) {
-        if (requestSeq.current !== seq) return;
-        if (!hasStatsRef.current || !silent) {
-          setError(err?.response?.status === 429
-            ? 'Too many requests — stats will refresh automatically in a few seconds.'
-            : err?.response?.data?.message || 'Failed to load statistics.');
-        }
-      } finally {
-        if (requestSeq.current === seq && !silent) setLoading(false);
-      }
-    };
-    hasStatsRef.current = false;
-    fetchStats();
-    const timer = setInterval(() => fetchStats(true), 5000);
-    return () => { clearInterval(timer); requestSeq.current += 1; };
-  }, [isAuthed, eventId, venue.notFound]); // stable deps: user object identity must not restart polling
+  // Step 233: delta-polling stats state (since=lastUpdateAt).
+  const { stats, loading, error } = useCheckInStats(eventId, {
+    enabled: Boolean(user) && !venue.notFound,
+  });
 
   const handleEventChange = (newEventId) => {
     if (newEventId) {

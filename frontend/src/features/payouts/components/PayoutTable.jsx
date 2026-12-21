@@ -17,7 +17,7 @@ const DEFAULT_COLUMNS = [
  * Props: payouts, columns?, isLoading|loading, onSort, onRowExpand,
  * onRowClick, onAction (admin, status-gated, maker-checker + cooling-off).
  */
-const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowExpand, onRowClick, onAction, actingId, currentUserId, selectedIds = null, onToggleSelect = null, initialExpandedId = null }) => {
+const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowExpand, onRowClick, onAction, actingId, currentUserId, selectedIds = null, onToggleSelect = null, initialExpandedId = null, allowedActions = null }) => {
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined'
     && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches);
   useEffect(() => {
@@ -86,17 +86,18 @@ const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowE
         onClick={(e) => { e.stopPropagation(); onAction(action, payout); }}
         className={`min-h-[44px] rounded px-2 py-1 text-xs font-medium disabled:opacity-50 sm:min-h-0 ${cls}`}>
         {actingId === payout.id ? 'Working…' : label}</button>);
+    const allowed = (action) => !allowedActions || allowedActions.includes(action);
     return (
       <div className="flex flex-wrap gap-1">
-        {['calculated', 'pending'].includes(payout.status) && (<>
+        {allowed('approve') && ['calculated', 'pending'].includes(payout.status) && (<>
           {btn('approve', 'Approve', 'bg-green-600 text-white hover:bg-green-700', own || coolingOff,
             own ? 'Maker-checker: you cannot approve your own payout' : coolingOff ? cooling : undefined)}
           {btn('reject', 'Reject', 'bg-red-600 text-white hover:bg-red-700')}
           {btn('cancel', 'Cancel', 'bg-gray-100 text-gray-700 hover:bg-gray-200')}</>)}
-        {payout.status === 'approved' && (<>
+        {allowed('process') && payout.status === 'approved' && (<>
           {btn('process', 'Process', 'bg-indigo-600 text-white hover:bg-indigo-700', coolingOff, coolingOff ? cooling : undefined)}
           {btn('cancel', 'Cancel', 'bg-gray-100 text-gray-700 hover:bg-gray-200')}</>)}
-        {payout.status === 'failed' && btn('retry', 'Retry', 'bg-indigo-600 text-white hover:bg-indigo-700',
+        {allowed('retry') && payout.status === 'failed' && btn('retry', 'Retry', 'bg-indigo-600 text-white hover:bg-indigo-700',
           retryBlocked, retryBlocked ? (cooling || 'Retry limit reached') : undefined)}
         {own && ['calculated', 'pending'].includes(payout.status) && (
           <span className="w-full text-xs text-slate-500">You initiated this payout — another admin must approve it (maker-checker).</span>)}

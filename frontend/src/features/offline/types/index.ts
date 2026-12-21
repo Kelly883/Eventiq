@@ -108,4 +108,8 @@ export interface OfflineSyncState {
   readonly nextCursor: string | null;
   /** True when the cache is older than maxCacheAgeHours. */
   readonly isStale: boolean;
+  /** PRD 322: corrupted cached rows were cleared; sync again to rebuild. */
+  readonly cacheError?: string | null;
+  /** PRD 322: auto-retry attempt in progress (0 = first try). */
+  readonly syncRetryAttempt?: number;
 }

@@ -71,6 +71,10 @@ class OrderResource extends JsonResource
                     \App\Features\Fraud\Models\FraudEvent::storedStatusesFor('pending'),
                     \App\Features\Fraud\Models\FraudEvent::storedStatusesFor('escalated'),
                 ))->exists(),
+            // PRD 270: true only when capture actually produced a
+            // saved method for this order (see capture service).
+            'payment_method_saved' => ! empty($this->captured_payment_method_id ?? null),
+            'saved_payment_method_id' => $this->captured_payment_method_id ?? null,
             'created_at' => $this->created_at,
             'updated_at' => $this->updated_at,
         ];

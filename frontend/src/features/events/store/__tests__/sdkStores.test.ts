@@ -24,8 +24,9 @@ describe('SDK stores (PRD steps 36-37, 42)', () => {
     expect(raw).toContain('expandedEventId');
   });
 
-  it('query client: 5min gc, exponential retry, 30s critical profile', () => {
+  it('query client: 30s default staleTime (step 42), 5min gc, exponential retry', () => {
     const opts = queryClient.getDefaultOptions().queries!;
+    expect(opts.staleTime).toBe(30 * 1000);
     expect(opts.gcTime).toBe(5 * 60 * 1000);
     expect(queryCacheProfiles.critical.staleTime).toBe(30 * 1000);
     const delay = opts.retryDelay as (n: number) => number;

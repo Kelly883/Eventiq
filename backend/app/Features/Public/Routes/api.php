@@ -14,16 +14,16 @@ Route::middleware('throttle:discovery')->prefix('public')->group(function () {
     Route::get('/events/search', [EventController::class, 'search']);
     Route::get('/events/filters', [EventController::class, 'filters']);
     Route::get('/events/category/{category}', [EventController::class, 'byCategory']);
-    Route::get('/events/{event}', [EventController::class, 'show'])->whereNumber('event');
-    Route::get('/events/{event}/pricing', [EventController::class, 'pricing'])->whereNumber('event');
-    Route::get('/events/{event}/related', [EventController::class, 'related'])->whereNumber('event');
+    Route::get('/events/{event}', [EventController::class, 'show'])->where('event', '[0-9]{1,18}');
+    Route::get('/events/{event}/pricing', [EventController::class, 'pricing'])->where('event', '[0-9]{1,18}');
+    Route::get('/events/{event}/related', [EventController::class, 'related'])->where('event', '[0-9]{1,18}');
 
     // Legacy endpoints (kept for backward compatibility)
     Route::get('/categories', [EventController::class, 'categories']);
-    Route::get('/events/{event}/ticket-tiers', [EventController::class, 'ticketTiers'])->whereNumber('event');
-    Route::get('/events/{event}/pricing-windows', [EventController::class, 'pricingWindows'])->whereNumber('event');
-    Route::get('/events/{event}/analytics', [EventController::class, 'analytics'])->whereNumber('event');
-    Route::get('/events/{event}/availability', [EventController::class, 'availability'])->whereNumber('event');
+    Route::get('/events/{event}/ticket-tiers', [EventController::class, 'ticketTiers'])->where('event', '[0-9]{1,18}');
+    Route::get('/events/{event}/pricing-windows', [EventController::class, 'pricingWindows'])->where('event', '[0-9]{1,18}');
+    Route::get('/events/{event}/analytics', [EventController::class, 'analytics'])->where('event', '[0-9]{1,18}');
+    Route::get('/events/{event}/availability', [EventController::class, 'availability'])->where('event', '[0-9]{1,18}');
 });
 
 // PRD step 145 literal paths, aliasing the same controller/actions as
@@ -36,7 +36,7 @@ Route::middleware('throttle:discovery')->prefix('events/public')->group(function
     Route::get('/search', [EventController::class, 'search']);
     Route::get('/filters', [EventController::class, 'filters']);
     Route::get('/category/{category}', [EventController::class, 'byCategory']);
-    Route::get('/{event}', [EventController::class, 'show'])->whereNumber('event');
-    Route::get('/{event}/pricing', [EventController::class, 'pricing'])->whereNumber('event');
-    Route::get('/{event}/related', [EventController::class, 'related'])->whereNumber('event');
+    Route::get('/{event}', [EventController::class, 'show'])->where('event', '[0-9]{1,18}');
+    Route::get('/{event}/pricing', [EventController::class, 'pricing'])->where('event', '[0-9]{1,18}');
+    Route::get('/{event}/related', [EventController::class, 'related'])->where('event', '[0-9]{1,18}');
 });

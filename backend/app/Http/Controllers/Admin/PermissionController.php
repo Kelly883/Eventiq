@@ -246,10 +246,26 @@ class PermissionController extends Controller
             $roles = [$user->role];
         }
 
+        // Step 191: the full permission catalog with a granted flag, so
+        // the page can show ungranted permissions grayed out per
+        // category instead of only what the user already holds.
+        $grantedSources = $permissions->pluck('source', 'id');
+        $availablePermissions = Permission::query()->orderBy('name')->get()
+            ->map(fn (Permission $perm) => [
+                'id' => $perm->id,
+                'name' => $perm->name,
+                'description' => $perm->description,
+                'group' => $perm->group ?? $perm->category ?? 'general',
+                'riskLevel' => $perm->riskLevel,
+                'granted' => $grantedSources->has($perm->id),
+                'source' => $grantedSources->get($perm->id),
+            ])->values();
+
         return response()->json(['data' => [
             'roles' => array_values(array_unique($roles)),
             'permissions' => $permissions,
             'permissionCount' => $permissions->count(),
+            'availablePermissions' => $availablePermissions,
         ]]);
     }
 

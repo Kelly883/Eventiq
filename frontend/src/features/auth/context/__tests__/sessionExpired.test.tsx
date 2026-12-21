@@ -11,6 +11,11 @@ vi.mock('../../../../lib/authRoles', () => ({ getUserRoles: () => [], isAdminUse
 vi.mock('../../../../lib/userPreferences', () => ({
   loadAndApplyUserPreferences: vi.fn(async () => {}),
   clearUserPreferencesCache: vi.fn(),
+  ACCESSIBILITY_DEFAULTS: {
+    fontSize: 16, highContrast: false, screenReaderOptimized: false,
+    focusIndicatorEnhanced: false, motionReduced: false, lineHeight: 1.5,
+    letterSpacing: 0, wordSpacing: 0, colorBlindnessMode: 'none',
+  },
 }));
 vi.mock('../../../offline/services/deviceToken', () => ({
   clearStoredDeviceToken: vi.fn(async () => {}),

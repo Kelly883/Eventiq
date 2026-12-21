@@ -135,6 +135,8 @@ class AnalyticsOrdersBasedTest extends TestCase
         $this->assertSame(4, $totals['tickets_sold']);
         $this->assertSame(1, $totals['tickets_refunded']);
         $this->assertSame(3, $totals['net_tickets']);
+        // PRD step 143: averageTicketPrice = gross / tickets_sold, per currency.
+        $this->assertEquals(50.0, $totals['averageTicketPrice']);
 
         $tier = collect($response->json('data.tiers'))->firstWhere('tier_id', $this->tier->id);
         $this->assertNotNull($tier);

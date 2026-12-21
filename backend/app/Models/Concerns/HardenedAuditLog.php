@@ -34,6 +34,12 @@ trait HardenedAuditLog
                 }
             }
 
+            // user_agent is varchar(500); a long UA must truncate, not
+            // fail the audit insert on Postgres (22001).
+            if (! empty($model->user_agent) && is_string($model->user_agent)) {
+                $model->user_agent = mb_substr($model->user_agent, 0, 500);
+            }
+
             foreach (['description', 'error_message'] as $field) {
                 if (! empty($model->{$field}) && is_string($model->{$field})) {
                     $model->{$field} = AuditSanitizer::sanitizeString($model->{$field});

@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import { Link, NavLink, useParams } from 'react-router-dom';
-import { usePayouts } from '../hooks';
+import { usePayouts, useDeepLinkPayout, withDeepLinkPayout } from '../hooks';
 import { SummaryCards, PayoutTable, FilterBar, PayoutMethodDisplay } from '../components';
 import { payoutService } from '../services';
 import { formatCurrency } from '../utils';
 import { showToast } from '../../../lib/api';
 import { PaginationControls } from '../../admin/components/common/PaginationControls';
 import { normalizePagination } from '../../admin/utils/pagination';
+import { payoutErrorMessage } from '../utils/payoutErrors';
+import PayoutFailureDialog from '../components/PayoutFailureDialog';
 
 const PER_PAGE = 20;
 
@@ -35,9 +37,43 @@ const OrganizerPayoutDashboardPage = () => {
   const { payouts, meta, summary, loading, isRefetching, error, summaryError, refetch } =
     usePayouts({ ...filters, page, per_page: perPage });
   const pagination = normalizePagination({ meta }, { page, perPage });
+  // PRD 265: deep link fetches the payout by id (own payouts only;
+  // foreign/missing ids 404 server-side) and expands it even when
+  // it is not on the current list page.
+  const { deepLinkPayout, deepLinkError, deepLinkLoading } =
+    useDeepLinkPayout(deepLinkPayoutId, payoutService.getPayoutDetails);
+  const displayPayouts = withDeepLinkPayout(payouts, deepLinkPayout);
   // Changing any filter resets to page 1 (PRD 237).
   const handleFiltersChange = (next) => { setFilters(next); setPage(1); };
   const [downloading, setDownloading] = useState(false);
+  const [retryingId, setRetryingId] = useState(null);
+  const [failure, setFailure] = useState(null);
+
+  // PRD 210: retry own failed payout; server enforces ownership,
+  // retry budget/backoff, and the job claim prevents double-pay.
+  const attemptRetry = async (payout, attempt = 1) => {
+    setRetryingId(payout.id);
+    try {
+      await payoutService.retryOrganizerPayout(payout.id);
+      setFailure(null);
+      showToast('Retry dispatched', 'Your payout retry has been queued.', 'success');
+      refetch();
+    } catch (err) {
+      // PRD 319: failure dialog with reason + backoff-gated retry.
+      setFailure({
+        title: 'Payout retry failed',
+        message: payoutErrorMessage(err, 'Could not retry this payout.'),
+        payout, attempt,
+      });
+    } finally {
+      setRetryingId(null);
+    }
+  };
+  const handleRetry = async (action, payout) => {
+    if (action !== 'retry' || retryingId) return;
+    if (!window.confirm(`Retry payout #${String(payout.id).slice(0, 8)} (${formatCurrency(payout.amount, payout.currency)})?`)) return;
+    await attemptRetry(payout);
+  };
 
   const navClass = ({ isActive }) =>
     `rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
@@ -53,12 +89,18 @@ const OrganizerPayoutDashboardPage = () => {
     try {
       await payoutService.exportPayouts(filters, { format: 'pdf', filename: 'payout-statement', payouts });
     } catch (err) {
-      showToast('Statement failed', err?.message || 'Could not generate statement.', 'error');
+      showToast('Statement failed', payoutErrorMessage(err, 'Could not generate statement.'), 'error');
     } finally { setDownloading(false); }
   };
 
   return (
     <div className="space-y-6">
+      <PayoutFailureDialog
+        failure={failure}
+        busy={Boolean(retryingId)}
+        onRetry={() => failure && attemptRetry(failure.payout, failure.attempt + 1)}
+        onClose={() => setFailure(null)}
+      />
       <nav aria-label="Organizer" className="flex flex-wrap items-center gap-1 border-b border-slate-200 pb-4">
         <NavLink to="/dashboard" end className={navClass}>Dashboard</NavLink>
         <NavLink to="/dashboard/organizer" className={navClass}>Organizer Dashboard</NavLink>
@@ -100,12 +142,36 @@ const OrganizerPayoutDashboardPage = () => {
       <SummaryCards summary={summary} />
 
       <FilterBar filters={filters} onFiltersChange={handleFiltersChange} />
+      <div className="flex flex-wrap items-center gap-3">
+        <label htmlFor="payout-sort" className="text-sm font-medium text-slate-700">Sort payouts by</label>
+        <select id="payout-sort" className="min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          value={filters.sort_by ? `${filters.sort_by}:${filters.sort_dir || 'desc'}` : ''}
+          onChange={(e) => {
+            const [sort_by, sort_dir] = e.target.value.split(':');
+            handleFiltersChange({ ...filters, sort_by: sort_by || undefined, sort_dir: sort_dir || undefined });
+          }}>
+          <option value="">Newest first (default)</option>
+          <option value="createdAt:desc">Date, newest first</option>
+          <option value="createdAt:asc">Date, oldest first</option>
+          <option value="payoutAmount:desc">Payout amount, high to low</option>
+          <option value="payoutAmount:asc">Payout amount, low to high</option>
+          <option value="grossRevenue:desc">Gross revenue, high to low</option>
+          <option value="grossRevenue:asc">Gross revenue, low to high</option>
+          <option value="status:asc">Status A–Z</option>
+        </select>
+        {pagination.currentPage < pagination.lastPage && (
+          <button type="button" disabled={isRefetching} onClick={() => setPage((p) => p + 1)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+            Load more ({payouts.length} of {pagination.total})
+          </button>
+        )}
+      </div>
 
       {failed.length > 0 && (
         <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert">
           {failed.map((p) => (
             <p key={p.id}>Payout #{String(p.id).slice(0, 8)} failed{p.failure_reason ? `: ${p.failure_reason}` : ''}.
-              Retries are dispatched by an admin after review — contact support if this persists.</p>
+              Use the Retry action in the table below, or contact support if it keeps failing.</p>
           ))}
         </div>
       )}
@@ -120,17 +186,21 @@ const OrganizerPayoutDashboardPage = () => {
         </div>
       )}
 
-      {deepLinkPayoutId && !loading && !error
-        && !payouts.some((p) => String(p.id) === String(deepLinkPayoutId)) && (
+      {deepLinkPayoutId && deepLinkLoading && (
+        <p role="status" className="text-sm text-slate-500">Loading linked payout…</p>
+      )}
+      {deepLinkPayoutId && deepLinkError && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="alert">
-          Payout {deepLinkPayoutId} is not in the current view — it may be on another page,
-          filtered out, or no longer exist.{' '}
+          {deepLinkError === 'not-found'
+            ? <>Payout {deepLinkPayoutId} was not found — it may not exist or may belong to another organizer.</>
+            : <>Could not load payout {deepLinkPayoutId}. Please try again.</>}{' '}
           <Link to="/organizer/payouts" className="font-semibold underline">View all payouts</Link>
         </div>
       )}
 
       <div className="bg-white shadow rounded-lg overflow-hidden">
-        <PayoutTable payouts={payouts} columns={COLUMNS} loading={loading} initialExpandedId={deepLinkPayoutId ?? null} />
+        <PayoutTable payouts={displayPayouts} columns={COLUMNS} loading={loading} initialExpandedId={deepLinkPayoutId ?? null}
+          onAction={handleRetry} allowedActions={['retry']} actingId={retryingId} />
         <div className="px-4">
           <PaginationControls
             page={pagination.currentPage}

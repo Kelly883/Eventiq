@@ -140,7 +140,7 @@ describe('EventCalendarPage', () => {
     expect(screen.queryByText(/no events scheduled/i)).not.toBeInTheDocument();
   });
 
-  it('shows Create to guests (via login with return) and organizers, not to admins', async () => {
+  it('shows Create only to organizers, not to guests or admins (step 200)', async () => {
     mockedGet.mockResolvedValue(envelope([]));
     const LocationProbe = () => {
       const location = useLocation();
@@ -160,11 +160,11 @@ describe('EventCalendarPage', () => {
       </MemoryRouter>
     );
 
-    // Guest: button exists and routes through login, returning to create.
+    // Guest: no Create Event button (checklist: organizer-only).
     const guest = render(tree);
-    fireEvent.click(await screen.findByRole('button', { name: /create event/i }));
-    expect(await screen.findByTestId('location')).toHaveTextContent('/login');
-    expect(screen.getByTestId('location')).toHaveTextContent('/organizer/events/create');
+    await screen.findByText(/no events scheduled this month/i);
+    expect(screen.queryByRole('button', { name: /create event/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /create event/i })).not.toBeInTheDocument();
     guest.unmount();
 
     // Admin: no button (the create route is organizer-only).

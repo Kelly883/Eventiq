@@ -5,8 +5,7 @@ import AvailabilityIndicator from './AvailabilityIndicator';
 
 /**
  * Calendar event card, bound to the real CalendarEventResource shape
- * (GET /events/public/calendar). That resource has no banner image or
- * ticket tiers; price is the effective min/max across valid pricing
+ * (GET /events/public/calendar). Price is the effective min/max across valid pricing
  * windows, null when none exists (not "Free"). Currency and the free
  * flag come from the API (`currency`, `is_free`) — never hardcoded:
  * a 0 min_price without is_free is not labelled Free.
@@ -71,6 +70,14 @@ const EventCard = ({ event, onClick }: EventCardProps) => {
       onClick={onClick}
       aria-label={`${event.title} event by ${organizerName}${when ? `, ${when}` : ''}`}
     >
+      {(event.banner_image_url || event.image_url) && (
+        <img
+          src={(event.banner_image_url || event.image_url) as string}
+          alt=""
+          loading="lazy"
+          className="-mx-4 -mt-4 mb-1 h-32 w-[calc(100%+2rem)] max-w-none rounded-t-lg object-cover"
+        />
+      )}
       <div className="flex items-start justify-between gap-2">
         {event.category ? (
           <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">

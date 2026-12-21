@@ -113,4 +113,29 @@ class SecurityStep288Test extends TestCase
         }
         $u->postJson('/api/tickets/generate-qr', ['ticket_id' => $this->ticket->id])->assertStatus(429);
     }
+
+    public function test_rapid_rescans_flag_fraud_and_secret_is_bcrypt(): void
+    {
+        // Minting stores only a bcrypt hash of the QR secret (step 288).
+        $url = "/api/organizer/events/{$this->event->id}/tickets/{$this->ticket->id}/qr";
+        $this->actingAs($this->orgUser, 'sanctum')->postJson($url)->assertOk();
+        $secret = $this->ticket->fresh()->qr_code_secret;
+        $this->assertNotEmpty($secret);
+        $this->assertStringStartsWith('$2y$', $secret);
+        $this->assertArrayNotHasKey('qr_code_secret', $this->ticket->fresh()->toArray());
+        $this->assertArrayNotHasKey('qr_nonce', $this->ticket->fresh()->toArray());
+
+        // Check in, then 3 rapid duplicate scans flag a fraud event.
+        $checkIn = "/api/tickets/{$this->ticket->id}/check-in";
+        $this->actingAs($this->staff, 'sanctum')->postJson($checkIn, [])->assertOk();
+        for ($i = 0; $i < 3; $i++) {
+            $this->actingAs($this->staff, 'sanctum')->postJson($checkIn, []);
+        }
+        $this->assertDatabaseHas('fraud_events', [
+            'ticket_id' => $this->ticket->id,
+            'fraud_type' => 'duplicate_ticket',
+            'status' => 'pending',
+        ]);
+        $this->assertGreaterThanOrEqual(3, (int) $this->ticket->fresh()->qr_code_scanned_count);
+    }
 }

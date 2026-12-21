@@ -5,10 +5,13 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
-/** PRD 293: admin panel RBAC. Read bucket 120/min + write bucket
- * 30/min (PRD 20/5 breaks dashboard fan-out/bulk moderation; noted
- * deviation), maker-checker covers destructive actions, admin user
- * email stays visible to admins (operational need; PII views audited). */
+/** PRD 293: admin panel RBAC. Batch F: write bucket tightened to
+ * the checklist 5/min; shared console reads 60/min (ACCEPTED-
+ * DEVIATION from 20 — dashboard polls 3 GETs/min and the bucket is
+ * shared across all console sections; per-section buckets are
+ * 20/min or below). Maker-checker covers destructive actions, admin
+ * user email stays visible to admins (operational need; PII views
+ * audited). */
 class SecurityStep293Test extends TestCase
 {
     use RefreshDatabase;
@@ -58,7 +61,7 @@ class SecurityStep293Test extends TestCase
     public function test_admin_write_rate_limit(): void
     {
         $a = $this->actingAs($this->admin, 'sanctum');
-        for ($i = 0; $i < 30; $i++) {
+        for ($i = 0; $i < 5; $i++) {
             $a->postJson('/api/admin/events/999999/flag', ['reason' => 'x'])->assertNotFound();
         }
         $a->postJson('/api/admin/events/999999/flag', ['reason' => 'x'])->assertStatus(429);

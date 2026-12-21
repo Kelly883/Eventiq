@@ -65,6 +65,8 @@ export interface AnalyticsSummary {
   totals_by_currency: AnalyticsMetrics[];
   timeline: SalesTimelineEntry[];
   tiers: TierPerformance[];
+  available_tiers: Array<{ tier_id: number | string; name: string }>;
+  tier_id: number | null;
   trends_by_currency: CurrencyTrend[];
   lastUpdatedAt: string | null;
 }
@@ -79,6 +81,35 @@ export interface DetailedAnalytics extends AnalyticsSummary {
   breakdowns: {
     by_status: Array<BreakdownRow & { status: string }>;
     by_payment_method: Array<BreakdownRow & { method: string }>;
+  };
+  /** Step 197 tabs, all computed server-side from real orders. */
+  tabs: {
+    transactions: Array<{
+      id: number | string;
+      created_at: string;
+      status: string;
+      currency: string;
+      total: number;
+      gateway: string;
+      tickets: number;
+    }>;
+    transactions_total: number;
+    transactions_page: number;
+    transactions_per_page: number;
+    transactions_last_page: number;
+    funnel: Array<{ stage: string; count: number }>;
+    cohorts: { buyers: number; repeat_buyers: number; first_time_buyers: number };
+    pricing: Array<{
+      tier_id: number | string;
+      name: string;
+      price: number;
+      capacity: number | null;
+      sold_count: number;
+      tickets_sold: number;
+      revenue: number;
+      sell_through: number | null;
+    }>;
+    channels: Array<BreakdownRow & { channel: string }>;
   };
 }
 

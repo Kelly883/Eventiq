@@ -11,6 +11,8 @@ vi.mock('../features/auth/context/AuthContext', () => ({
 }));
 vi.mock('../features/payouts/hooks', () => ({
   usePayouts: () => ({ payouts: [], summary: null, loading: false, error: null }),
+  useDeepLinkPayout: () => ({ deepLinkPayout: null, deepLinkError: null, deepLinkLoading: false }),
+  withDeepLinkPayout: (rows: unknown[]) => rows,
 }));
 vi.mock('../lib/api', () => ({
   api: { get: vi.fn(() => Promise.resolve({ data: { data: [] } })), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },

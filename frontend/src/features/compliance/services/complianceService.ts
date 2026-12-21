@@ -98,15 +98,51 @@ export const complianceService = {
    *   GET  /admin/compliance/checklist -> { checklist: [...] } | { data: [...] }
    *        items { id?, title|name|label, description?, done|completed|status }
    */
-  getComplianceReports: async (page = 1, perPage = 25): Promise<{
+  getComplianceReports: async (
+    page = 1,
+    perPage = 25,
+    filters: { search?: string; status?: string; report_code?: string } = {},
+  ): Promise<{
     definitions: ComplianceReportDefinition[];
     generations: ComplianceReportGeneration[];
+    schedules: ComplianceReportSchedule[];
     meta: ComplianceReportsMeta | null;
   }> => {
-    const response = await api.get<any>('/admin/compliance/reports', {
-      params: { page, per_page: perPage },
-    });
+    const params: Record<string, string | number> = { page, per_page: perPage };
+    if (filters.search) params.search = filters.search;
+    if (filters.status) params.status = filters.status;
+    if (filters.report_code) params.report_code = filters.report_code;
+    const response = await api.get<any>('/admin/compliance/reports', { params });
     return normalizeComplianceReports(response.data);
+  },
+
+  previewComplianceReport: async (generationId: string) => {
+    const response = await api.get<any>(
+      `/admin/compliance/reports/${encodeURIComponent(generationId)}/preview`,
+    );
+    return response.data as {
+      id: number; report_code: string; status: string;
+      preview: { headers: string[]; rows: Array<Record<string, string | null>>; total_rows: number; truncated: boolean } | null;
+    };
+  },
+
+  deleteComplianceReport: async (generationId: string) => {
+    const response = await api.delete<any>(
+      `/admin/compliance/reports/${encodeURIComponent(generationId)}`,
+    );
+    return response.data;
+  },
+
+  createComplianceSchedule: async (payload: { report_code: string; frequency: string; filters?: Record<string, unknown> }) => {
+    const response = await api.post<any>('/admin/compliance/reports/schedules', payload);
+    return normalizeSchedule(response.data?.data ?? response.data);
+  },
+
+  deleteComplianceSchedule: async (scheduleId: string | number) => {
+    const response = await api.delete<any>(
+      `/admin/compliance/reports/schedules/${encodeURIComponent(String(scheduleId))}`,
+    );
+    return response.data;
   },
 
   generateComplianceReport: async (
@@ -158,8 +194,19 @@ export interface ComplianceReportGeneration {
   reportCode: string;
   status: string;
   createdAt: string | null;
+  completedAt?: string | null;
   includesRestricted?: boolean;
   downloadable?: boolean;
+}
+
+export interface ComplianceReportSchedule {
+  id: string;
+  reportCode: string;
+  name: string;
+  frequency: string;
+  isActive: boolean;
+  nextRunAt: string | null;
+  lastRunAt: string | null;
 }
 
 export interface ComplianceReportsMeta {
@@ -185,6 +232,7 @@ export function normalizeGeneration(raw: any): ComplianceReportGeneration {
     reportCode: String(raw?.report_code ?? raw?.reportCode ?? raw?.code ?? ''),
     status: String(raw?.status ?? 'queued'),
     createdAt: raw?.created_at ?? raw?.createdAt ?? null,
+    completedAt: raw?.completed_at ?? raw?.completedAt ?? raw?.finished_at ?? null,
     includesRestricted: Boolean(raw?.includes_restricted ?? raw?.includesRestricted ?? false),
     downloadable: raw?.downloadable !== false,
   };
@@ -201,9 +249,22 @@ export function normalizeChecklistEntry(raw: any, index = 0): ComplianceChecklis
   };
 }
 
+export function normalizeSchedule(raw: any): ComplianceReportSchedule {
+  return {
+    id: String(raw?.id ?? ''),
+    reportCode: String(raw?.report_code ?? raw?.reportCode ?? ''),
+    name: String(raw?.name ?? raw?.report_code ?? ''),
+    frequency: String(raw?.frequency ?? ''),
+    isActive: raw?.is_active !== false,
+    nextRunAt: raw?.next_run_at ?? null,
+    lastRunAt: raw?.last_run_at ?? null,
+  };
+}
+
 export function normalizeComplianceReports(payload: any): {
   definitions: ComplianceReportDefinition[];
   generations: ComplianceReportGeneration[];
+  schedules: ComplianceReportSchedule[];
   meta: ComplianceReportsMeta | null;
 } {
   const rows = asArray(payload?.reports ?? payload?.data ?? payload);
@@ -242,5 +303,6 @@ export function normalizeComplianceReports(payload: any): {
         total: Number(rawMeta.total ?? generations.length),
       }
     : null;
-  return { definitions: [...byCode.values()], generations, meta };
+  const schedules = asArray(payload?.schedules).map(normalizeSchedule).filter((sch) => sch.id !== '');
+  return { definitions: [...byCode.values()], generations, schedules, meta };
 }

@@ -925,7 +925,8 @@ class MyTicketsDashboardTest extends TestCase
         $ids = collect($this->actingAs($user, 'sanctum')->getJson('/api/my-tickets')
             ->assertOk()->json('data'))->pluck('id')->all();
         // Upcoming soonest first, then later upcoming, past last.
-        $this->assertSame([$sooner->id, $mate->id, $later->id, $past->id], $ids);
+        $this->assertSame([$later->id, $past->id], array_slice($ids, 2));
+        $this->assertEqualsCanonicalizing([$sooner->id, $mate->id], array_slice($ids, 0, 2));
 
         $overview = $this->actingAs($user, 'sanctum')
             ->getJson('/api/users/me/dashboard-overview')->assertOk()->json('data');

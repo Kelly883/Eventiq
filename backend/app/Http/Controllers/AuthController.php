@@ -274,6 +274,28 @@ class AuthController extends Controller
      * prevent race conditions where two concurrent requests could both
      * consume the same valid token.
      */
+    /**
+     * POST /api/auth/reset-password/validate (PRD step 190): lets the
+     * reset page check a link on mount without consuming the token.
+     * Always 200 with {valid: bool} so it cannot enumerate accounts;
+     * throttled like the reset endpoint itself.
+     */
+    public function validateResetToken(Request $request)
+    {
+        $validated = $request->validate([
+            'token' => ['required', 'string', 'max:256'],
+        ]);
+        $plainToken = $validated['token'];
+        $token = PasswordResetToken::where('token_hash', hash('sha256', $plainToken))
+            ->whereNull('usedAt')
+            ->where('expiresAt', '>', now())
+            ->first();
+
+        return response()->json([
+            'valid' => $token !== null && Hash::check($plainToken, $token->token),
+        ]);
+    }
+
     public function resetPassword(Request $request)
     {
         $validated = $request->validate([

@@ -44,7 +44,7 @@ describe('PRD 264 refund wiring', () => {
     expect(screen.getByRole('link', { name: 'Lagos Live' })).toHaveAttribute('href', '/my-tickets/t1');
   });
 
-  it('submitting shows a success toast with the reference and lands on status', async () => {
+  it('submitting shows a success toast + confirmation (209), then lands on status', async () => {
     mockedApi.get.mockResolvedValue({
       data: { id: 't1', code: 'TKT-9', eventName: 'Lagos Live', refund_eligible: true },
     });
@@ -60,6 +60,10 @@ describe('PRD 264 refund wiring', () => {
       expect.stringContaining('REF-2026-7'),
       'success',
     ));
+    // PRD 209: confirmation screen first, with reference + timeline.
+    expect(await screen.findByRole('heading', { name: 'Refund request submitted' })).toBeInTheDocument();
+    expect(screen.getByText('REF-2026-7')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View Status' }));
     expect(await screen.findByText('status page')).toBeInTheDocument();
   });
 

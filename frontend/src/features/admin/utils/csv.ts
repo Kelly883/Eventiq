@@ -93,3 +93,19 @@ export async function downloadBlobResponse(
 }
 
 export const datedFilename = (base: string, ext = 'csv'): string => `${base}-${new Date().toISOString().slice(0, 10)}.${ext}`;
+
+/**
+ * PRD 211: mask an email for CSV export (sensitive data masked).
+ * "jane.doe@example.com" -> "ja***@example.com". Non-emails pass
+ * through unchanged; empty stays empty.
+ */
+export function maskEmail(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '';
+  const text = String(value);
+  const at = text.indexOf('@');
+  if (at <= 0) return text;
+  const local = text.slice(0, at);
+  const domain = text.slice(at + 1);
+  const visible = local.slice(0, Math.min(2, local.length));
+  return `${visible}***@${domain}`;
+}

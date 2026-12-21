@@ -10,14 +10,13 @@ import RefundFilterBar from '../components/RefundFilterBar';
 import AdminRefundTable from '../components/AdminRefundTable';
 import AdminMetricCard from '../components/AdminMetricCard';
 import { ConfirmDialog } from '../../admin/components/common/ConfirmDialog';
-import { PaginationControls } from '../../admin/components/common/PaginationControls';
 import { useUrlListState } from '../../admin/hooks/useUrlListState';
-import { normalizePagination } from '../../admin/utils/pagination';
+import { BreakdownChart } from '../../../components/BreakdownChart';
 
 const AdminRefundDashboardPage = () => {
   const { loading: authLoading, checkAdminAccess } = useAuthContext();
   const isAdmin = checkAdminAccess();
-  const { values: filters, setValues, setPage, setPerPage } = useUrlListState({
+  const { values: filters, setValues } = useUrlListState({
     page: 1,
     perPage: 20,
     status: '',
@@ -28,6 +27,8 @@ const AdminRefundDashboardPage = () => {
     dateTo: '',
     amountMin: '',
     amountMax: '',
+    sortBy: '',
+    sortOrder: '',
   });
   const [selected, setSelected] = useState(null);
   const filterErrors = validateAdminRefundFilters(filters);
@@ -41,7 +42,7 @@ const AdminRefundDashboardPage = () => {
   const [bulkResult, setBulkResult] = useState('');
   const [exporting, setExporting] = useState(false);
 
-  const { refunds, meta, summary, loading, isRefetching, error, actingId, refetch, approve, reject, retry } = useRefunds({
+  const { refunds, meta, summary, loading, isRefetching, error, actingId, refetch, approve, reject, retry, loadMore, hasMore, isLoadingMore } = useRefunds({
     status: filters.status,
     eventId: filters.eventId,
     search: filters.search,
@@ -50,8 +51,9 @@ const AdminRefundDashboardPage = () => {
     dateTo: filters.dateTo,
     amountMin: filters.amountMin,
     amountMax: filters.amountMax,
-    page: filters.page,
     perPage: filters.perPage,
+    sortBy: filters.sortBy,
+    sortOrder: filters.sortOrder,
     enabled: isAdmin && !authLoading && filtersValid,
   });
 
@@ -183,10 +185,6 @@ const AdminRefundDashboardPage = () => {
     return <div className="p-6 text-center"><h3>Access Denied - Only administrators can view the refund dashboard</h3></div>;
   }
 
-  const pagination = normalizePagination(
-    { meta },
-    { page: filters.page, perPage: filters.perPage },
-  );
 
   return (
     <div className="mx-auto max-w-7xl p-6">
@@ -262,12 +260,11 @@ const AdminRefundDashboardPage = () => {
               Bulk reject
             </button>
             {metrics.byMethod && Object.keys(metrics.byMethod).length > 0 && (
-              <span className="text-xs text-slate-500" aria-label="Refund method breakdown">
-                Methods: {Object.entries(metrics.byMethod).map(([m, c]) => {
-                  const total = Object.values(metrics.byMethod).reduce((a, b) => a + b, 0);
-                  return `${formatRefundReason(m)} ${total ? Math.round((c / total) * 100) : 0}% (${c})`;
-                }).join(' · ')}
-              </span>
+              <BreakdownChart
+                title="Refund method breakdown"
+                entries={Object.entries(metrics.byMethod)}
+                formatLabel={formatRefundReason}
+              />
             )}
           </div>
           {bulkResult && <p role="status" className="mb-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">{bulkResult}</p>}
@@ -281,6 +278,9 @@ const AdminRefundDashboardPage = () => {
             onApprove={(r) => { setActionError(''); setPendingAction({ kind: 'approve', refund: r }); }}
             onReject={(r) => { setActionError(''); setPendingAction({ kind: 'reject', refund: r }); }}
             onRetry={(r) => { setActionError(''); setPendingAction({ kind: 'retry', refund: r }); }}
+            sortBy={filters.sortBy}
+            sortOrder={filters.sortOrder}
+            onSort={(sortBy, sortOrder) => setValues({ sortBy, sortOrder })}
           />
           {selected && (
             <section aria-label="Refund detail" className="mt-4 rounded-lg border border-slate-200 p-5">
@@ -319,16 +319,17 @@ const AdminRefundDashboardPage = () => {
               </dl>
             </section>
           )}
-          <PaginationControls
-            page={pagination.currentPage}
-            lastPage={pagination.lastPage}
-            perPage={pagination.perPage}
-            total={pagination.total}
-            disabled={isRefetching}
-            onPageChange={setPage}
-            onPerPageChange={setPerPage}
-            label="Refunds pagination"
-          />
+          <div className="mt-4 flex items-center gap-3">
+            <span className="text-xs text-slate-500">
+              Showing {refunds.length} of {meta?.total ?? refunds.length} refund requests
+            </span>
+            {hasMore && (
+              <button type="button" disabled={isLoadingMore || isRefetching} onClick={loadMore}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                {isLoadingMore ? 'Loading more…' : 'Load more'}
+              </button>
+            )}
+          </div>
         </>
       )}
       <ConfirmDialog

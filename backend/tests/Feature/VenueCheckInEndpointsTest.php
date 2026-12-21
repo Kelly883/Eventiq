@@ -1341,7 +1341,7 @@ class VenueCheckInEndpointsTest extends TestCase
             ->assertJsonPath('data.total_processed', 3)
             ->assertJsonPath('data.success_count', 2)
             ->assertJsonPath('data.failure_count', 0);
-        $this->assertSame(1, $seed['tickets'][0]->fresh()->qr_code_scanned_count);
+        $this->assertSame(2, $seed['tickets'][0]->fresh()->qr_code_scanned_count); // duplicate scan counted (step 288)
     }
 
     public function test_bulk_check_in_100_tickets(): void
@@ -1412,7 +1412,7 @@ class VenueCheckInEndpointsTest extends TestCase
             ->postJson('/api/venue/check-in/bulk', ['event_id' => $eventId, 'ticket_ids' => $bulkIds])
             ->assertOk()
             ->assertJsonPath('data.success_count', 5);
-        $this->assertSame(1, $seed['tickets'][0]->fresh()->qr_code_scanned_count);
+        $this->assertSame(2, $seed['tickets'][0]->fresh()->qr_code_scanned_count); // duplicate scan counted (step 288)
 
         // 4. Stats increased; incremental watermark reports the 5 new check-ins.
         $this->actingAs($staff, 'sanctum')

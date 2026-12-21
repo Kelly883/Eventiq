@@ -41,18 +41,8 @@ async function deviceHeaders(): Promise<Record<string, string>> {
   };
 }
 
-/** Parse a Retry-After header (delta-seconds or HTTP-date) to ms. */
-export function parseRetryAfterMs(
-  headers: Record<string, unknown> | undefined,
-  now: number = Date.now(),
-): number | null {
-  const raw = headers?.['retry-after'] ?? headers?.['Retry-After'];
-  if (raw === undefined || raw === null) return null;
-  const seconds = Number(raw);
-  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
-  const at = Date.parse(String(raw));
-  return Number.isNaN(at) ? null : Math.max(0, at - now);
-}
+export { parseRetryAfterMs } from './syncRetry';
+import { parseRetryAfterMs } from './syncRetry';
 
 const MAX_429_RETRIES = 3;
 const MAX_RETRY_WAIT_MS = 60_000;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fraudApi, fraudErrorMessage } from '../services/fraudApi';
+import { mergeById } from '../../../lib/mergeList';
 
 /**
  * Admin fraud alert list with filters/pagination state. Loading and
@@ -13,6 +14,8 @@ export function useFraudAlerts(initialParams = {}, { realtime = false, pollMs = 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [nonce, setNonce] = useState(0);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const pollRef = useRef(false);
   const paramsKey = JSON.stringify(params);
   const paramsRef = useRef(params);
   paramsRef.current = params;
@@ -25,7 +28,16 @@ export function useFraudAlerts(initialParams = {}, { realtime = false, pollMs = 
       .listAlerts(paramsRef.current)
       .then((result) => {
         if (cancelled) return;
-        setAlerts(result.data);
+        // Step 229: page>1 appends, realtime poll merges new rows
+        // on top; only a page-1 (filter/sort) load replaces.
+        if (pollRef.current) {
+          setAlerts((prev) => mergeById(prev, result.data, { prependNew: true }));
+        } else if ((paramsRef.current.page ?? 1) > 1) {
+          setAlerts((prev) => mergeById(prev, result.data));
+        } else {
+          setAlerts(result.data);
+        }
+        pollRef.current = false;
         setMeta(result.meta);
       })
       .catch((err) => {
@@ -35,7 +47,7 @@ export function useFraudAlerts(initialParams = {}, { realtime = false, pollMs = 
         }
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) { setLoading(false); setIsLoadingMore(false); }
       });
     return () => {
       cancelled = true;
@@ -53,9 +65,21 @@ export function useFraudAlerts(initialParams = {}, { realtime = false, pollMs = 
   // error handling) and the interval is cleaned up on unmount/toggle.
   useEffect(() => {
     if (!realtime) return undefined;
-    const timer = setInterval(() => setNonce((n) => n + 1), pollMs);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      pollRef.current = true;
+      // Poll newest page and merge, whatever page is appended to.
+      setParams((prev) => ({ ...prev, page: 1 }));
+      setNonce((n) => n + 1);
+    }, pollMs);
     return () => clearInterval(timer);
   }, [realtime, pollMs]);
 
-  return { alerts, meta, params, updateParams, loading, error, refetch };
+  const loadMore = useCallback(() => {
+    if (isLoadingMore || (meta && (params.page ?? 1) >= (meta.last_page ?? 1))) return;
+    setIsLoadingMore(true);
+    setParams((prev) => ({ ...prev, page: (prev.page ?? 1) + 1 }));
+  }, [isLoadingMore, meta, params.page]);
+
+  return { alerts, meta, params, updateParams, loading, isLoadingMore, loadMore, error, refetch };
 }

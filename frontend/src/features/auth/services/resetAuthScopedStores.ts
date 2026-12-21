@@ -20,6 +20,12 @@ export async function resetAuthScopedStores(): Promise<void> {
       m.usePaymentMethodsStore.getState().resetStore();
       m.useOrganizerPayoutStore.getState().resetStore();
     }),
+    import('../../roles/store/rolesStores').then((m) => {
+      m.resetRolesStores();
+    }),
+    import('../../admin/hooks/useAdminDashboard').then((m) => {
+      m.clearAdminDashboardCache();
+    }),
     import('../../accessibility-localization/store/preferencesStores').then((m) => {
       m.useAccessibilityPreferencesStore.getState().resetStore();
       m.useLocalizationPreferencesStore.getState().resetStore();

@@ -137,7 +137,8 @@ describe('EventDetailPage (public detail contract)', () => {
     // Effective price in the API currency, not the base price or a hardcoded $.
     expect(screen.getByText('₦4,000.00')).toBeInTheDocument();
     expect(screen.queryByText(/\$5000/)).not.toBeInTheDocument();
-    expect(screen.getByText(/10 tickets remaining/)).toBeInTheDocument();
+    // Step 199 capacity line + tier card both report remaining tickets.
+    expect(screen.getAllByText(/10 tickets remaining/).length).toBeGreaterThan(0);
     expect(screen.getByText(/Max 3 per customer/)).toBeInTheDocument();
 
     // Sold-out tier is explicit and has no buy controls.
@@ -234,7 +235,7 @@ describe('EventDetailPage (public detail contract)', () => {
     const button = await screen.findByRole('button', { name: /save to favorites/i });
     fireEvent.click(button);
     await waitFor(() =>
-      expect(mockedApi.post).toHaveBeenCalledWith('/favorites', { event_id: 5 }),
+      expect(mockedApi.post).toHaveBeenCalledWith('/favorites', { event_id: 5 }, { skipSessionExpired: true }),
     );
     expect(
       await screen.findByRole('button', { name: /saved to favorites/i }),
@@ -300,8 +301,8 @@ describe('EventBrowsePage (search/sort/pagination URL state)', () => {
     expect(screen.getByText(/30 results/)).toBeInTheDocument();
     expect(screen.getByText(/Page 2 of 3/)).toBeInTheDocument();
 
-    // Pagination writes back to the URL.
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    // PRD 217: Load-more append pagination writes back to the URL.
+    fireEvent.click(screen.getByRole('button', { name: /Load more events/ }));
     await waitFor(() =>
       expect(screen.getByTestId('location')).toHaveTextContent('page=3'),
     );

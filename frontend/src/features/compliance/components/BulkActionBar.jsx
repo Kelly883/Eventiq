@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { complianceErrorMessage } from '../utils/complianceErrors';
 export const ALLOWED_AUDIT_TAGS = ['reviewed', 'flagged', 'resolved', 'false_positive', 'needs_investigation'];
 /**
  * Bulk toolbar: Tag for Review (modal: allowed tag + notes ≤500,
@@ -26,7 +27,7 @@ const BulkActionBar = ({ loading, selectedCount = 0, onTag, onClearSelection, on
       if (onTag) await onTag(tag, notes.trim() || undefined);
       else await onAction?.('tag', { tag, notes: notes.trim() || undefined });
       setOpen(false); setTag(''); setNotes('');
-    } catch (e) { setError(e?.response?.data?.message ?? e?.message ?? 'Tagging failed.'); }
+    } catch (e) { setError(complianceErrorMessage(e, 'Tagging failed.')); }
   };
   return (
     <div className="flex flex-wrap items-center gap-3" role="toolbar" aria-label="Bulk actions">

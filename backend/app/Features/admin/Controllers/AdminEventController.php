@@ -265,6 +265,75 @@ class AdminEventController extends Controller
      * (payments.event_id is a legacy uuid column that never matches the
      * bigint events.id, so orders is the reliable path).
      */
+    /**
+     * POST /api/admin/events/bulk {action: approve|flag|cancel, ids[], reason?}
+     * PRD 211. Each id runs the exact single-event path — including
+     * maker-checker for cancelling events with paid sales, reported
+     * per item as pending_approval (202) instead of cancelled.
+     */
+    public function bulk(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'action' => ['required', 'string', 'in:approve,flag,cancel'],
+            'ids' => ['required', 'array', 'min:1', 'max:100'],
+            'ids.*' => ['integer', 'min:1'],
+            'reason' => ['nullable', 'string', 'max:1000'],
+        ]);
+        if (in_array($validated['action'], ['flag', 'cancel'], true)
+            && empty(trim((string) ($validated['reason'] ?? '')))) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'reason' => ['A reason is required to ' . $validated['action'] . ' events.'],
+            ]);
+        }
+
+        $results = [];
+        foreach (array_unique($validated['ids']) as $id) {
+            $sub = Request::create('/', 'POST', ['reason' => $validated['reason'] ?? null]);
+            $sub->setUserResolver(fn () => $request->user());
+            try {
+                $response = match ($validated['action']) {
+                    'approve' => $this->approve($sub, (int) $id),
+                    'flag' => $this->flag($sub, (int) $id),
+                    'cancel' => $this->cancel($sub, (int) $id),
+                };
+                $payload = $response->getData(true);
+                $pending = $response->getStatusCode() === 202;
+                $results[] = [
+                    'id' => (int) $id,
+                    'ok' => $response->getStatusCode() < 300,
+                    'pending_approval' => $pending,
+                    'status' => $response->getStatusCode(),
+                    'message' => $pending
+                        ? 'Requires second admin approval.'
+                        : ($payload['message'] ?? null),
+                ];
+            } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+                $results[] = ['id' => (int) $id, 'ok' => false, 'pending_approval' => false,
+                    'status' => 404, 'message' => 'Event not found.'];
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                $results[] = ['id' => (int) $id, 'ok' => false, 'pending_approval' => false,
+                    'status' => 422, 'message' => collect($e->errors())->flatten()->first()];
+            }
+        }
+
+        $succeeded = collect($results)->where('ok', true)->count();
+        $this->auditLogService->log('event_bulk_' . $validated['action'], 'event', $request->user()->id, [
+            'ids' => array_column($results, 'id'),
+            'succeeded' => $succeeded,
+            'failed' => count($results) - $succeeded,
+            'reason' => $validated['reason'] ?? null,
+        ], $request->user()->id);
+
+        return response()->json([
+            'data' => [
+                'action' => $validated['action'],
+                'succeeded' => $succeeded,
+                'failed' => count($results) - $succeeded,
+                'results' => $results,
+            ],
+        ]);
+    }
+
     private function moderationQuery()
     {
         $tickets = DB::table('tickets')

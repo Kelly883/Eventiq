@@ -8,6 +8,8 @@ import { PaginationControls } from '../components/common/PaginationControls';
 import { ConfirmDialog } from '../components/common/ConfirmDialog';
 import { validateSetting, validateFraudThresholdPair, settingHint } from '../utils/settingValidation';
 import { normalizePagination } from '../utils/pagination';
+import { adminErrorMessage, adminErrorStatus, reportAdminError } from '../utils/adminErrors';
+import { AdminAccessDenied } from '../components/common/AdminAccessDenied';
 
 const CATEGORIES = ['platform', 'fraud', 'payments', 'notifications', 'system'];
 
@@ -56,7 +58,8 @@ const SettingRow = ({ setting, allSettings, onSaved }) => {
       setSaved(true);
       onSaved?.(updated);
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Could not save setting.');
+      reportAdminError(e, 'settings-save');
+      setError(adminErrorMessage(e, 'Could not save setting.'));
     } finally {
       setSaving(false);
     }
@@ -183,6 +186,7 @@ const PlatformSettings = () => {
   const [loading, setLoading] = React.useState(true);
   const [isRefetching, setIsRefetching] = React.useState(false);
   const [error, setError] = React.useState('');
+  const [errorStatus, setErrorStatus] = React.useState(null);
   const hasDataRef = React.useRef(false);
   const { page, perPage, category } = values;
 
@@ -200,7 +204,9 @@ const PlatformSettings = () => {
       setPagination(normalizePagination(response, { page, perPage }));
       hasDataRef.current = true;
     } catch (e) {
-      setError(e?.response?.data?.message || e?.message || 'Failed to load settings.');
+      reportAdminError(e, 'settings');
+      setErrorStatus(adminErrorStatus(e));
+      setError(adminErrorMessage(e, 'Failed to load settings.'));
     } finally {
       setLoading(false);
       setIsRefetching(false);
@@ -230,7 +236,9 @@ const PlatformSettings = () => {
         </select>
       </div>
       {loading && <div className="animate-pulse h-32 bg-gray-100 rounded mt-4" aria-busy="true" />}
-      {error && <p className="mt-4 text-sm text-red-700" role="alert">{error}</p>}
+      {errorStatus === 403
+        ? <div className="mt-4"><AdminAccessDenied pageName="platform settings" /></div>
+        : error && <p className="mt-4 text-sm text-red-700" role="alert">{error}</p>}
       {!loading && !error && settings.length === 0 && (
         <p className="mt-4 text-sm text-slate-500">
           No settings found. Seed defaults with{' '}

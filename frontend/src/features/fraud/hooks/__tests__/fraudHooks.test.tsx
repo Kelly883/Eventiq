@@ -31,7 +31,7 @@ describe('fraud hooks (PRD step 13)', () => {
       params: { status: 'pending' },
     });
 
-    get.mockRejectedValue({ response: { data: { message: 'boom' } } });
+    get.mockRejectedValue({ response: { status: 422, data: { message: 'boom' } } });
     act(() => result.current.refetch());
     await waitFor(() => expect(result.current.error).toBe('boom'));
     expect(result.current.alerts).toEqual([]);
@@ -47,7 +47,7 @@ describe('fraud hooks (PRD step 13)', () => {
     expect(updated?.status).toBe('approved');
     expect(result.current.submitting).toBe(false);
 
-    patch.mockRejectedValue({ response: { data: { message: 'nope' } } });
+    patch.mockRejectedValue({ response: { status: 422, data: { message: 'nope' } } });
     await act(async () => {
       await expect(result.current.reviewAlert('a1', 'reject')).rejects.toBeTruthy();
     });

@@ -125,7 +125,9 @@ class CheckInService
             }
 
             if ($locked->checked_in || $locked->status === 'checked_in' || $locked->checked_in_at !== null) {
-                return $this->result('duplicate', $locked, 'Ticket already checked in.');
+                $this->recordDuplicateScan($locked, $actor, $method, $scannedAt);
+
+                return $this->result('duplicate', $locked->fresh(), 'Ticket already checked in.');
             }
 
             if ($locked->status !== 'valid') {
@@ -223,6 +225,48 @@ class CheckInService
     private function result(string $outcome, ?Ticket $ticket = null, ?string $reason = null): array
     {
         return ['outcome' => $outcome, 'ticket' => $ticket, 'check_in' => null, 'reason' => $reason];
+    }
+
+    /**
+     * PRD step 288: rapid re-scans (3+ duplicate scans of one ticket
+     * inside 10 seconds) are flagged as a fraud event for review.
+     * Every duplicate scan is counted/audited; the fraud flag fires
+     * once per window so a stuck scanner cannot flood the queue.
+     */
+    private function recordDuplicateScan(Ticket $ticket, User $actor, string $method, Carbon $scannedAt): void
+    {
+        DB::table('tickets')->where('id', $ticket->id)->update([
+            'qr_code_scanned_count' => DB::raw('COALESCE(qr_code_scanned_count, 0) + 1'),
+            'last_qr_scan_at' => $scannedAt,
+        ]);
+
+        $windowKey = 'qr-rapid-rescan:' . $ticket->id;
+        $count = \Illuminate\Support\Facades\Cache::get($windowKey, 0) + 1;
+        \Illuminate\Support\Facades\Cache::put($windowKey, $count, now()->addSeconds(10));
+
+        $this->audit($ticket, $actor, 'check_in_duplicate_scan', $method, [
+            'reason' => 'already_checked_in',
+            'rapid_rescan_count_10s' => $count,
+        ]);
+
+        if ($count >= 3 && \Illuminate\Support\Facades\Cache::add($windowKey . ':flagged', true, now()->addSeconds(10))) {
+            \App\Features\Fraud\Models\FraudEvent::create([
+                'order_id' => $ticket->order_id,
+                'user_id' => $ticket->user_id,
+                'ticket_id' => $ticket->id,
+                'event_id' => $ticket->event_id,
+                'fraud_type' => 'duplicate_ticket',
+                'risk_score' => 50,
+                'risk_level' => \App\Features\Fraud\Models\FraudEvent::riskLevelForScore(50),
+                'detection_method' => 'rule_based',
+                'fraud_factors' => [['code' => 'rapid_qr_rescan', 'label' => 'Rapid QR re-scans (3+ in 10s)', 'points' => null]],
+                'duplicate_ticket_info' => ['duplicate' => true, 'rapid_rescan_count_10s' => $count],
+                'status' => 'pending',
+                'source' => 'api',
+                'automated_action_taken' => 'review',
+                'detected_at' => now(),
+            ]);
+        }
     }
 
     private function audit(Ticket $ticket, User $actor, string $action, string $method, array $extra = []): void

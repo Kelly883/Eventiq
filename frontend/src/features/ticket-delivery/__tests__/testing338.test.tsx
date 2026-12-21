@@ -130,6 +130,9 @@ describe('step 338 delivery testing gaps', () => {
     // Unmapped errors return null so the caller uses its own copy —
     // raw server text is never returned by this mapper.
     expect(deliverySettingsErrorMessage(err(500, 'SQLSTATE raw'), 'fb')).toBeNull();
-    expect(deliverySettingsErrorMessage(new Error('Network Error'), 'fb')).toBeNull();
+    // PRD 313: offline/network failures get an actionable message
+    // instead of the generic caller fallback.
+    expect(deliverySettingsErrorMessage(new Error('Network Error'), 'fb'))
+      .toMatch(/could not reach the server/i);
   });
 });

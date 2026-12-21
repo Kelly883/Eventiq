@@ -133,7 +133,7 @@ export function validateAdminRefundFilters({ status = '', eventId = '', search =
   return errors;
 }
 
-export async function listAdminRefunds({ status, eventId, search, reason, dateFrom, dateTo, amountMin, amountMax, page, perPage } = {}) {
+export async function listAdminRefunds({ status, eventId, search, reason, dateFrom, dateTo, amountMin, amountMax, page, perPage, sortBy, sortOrder, cursor, pagination } = {}) {
   const errors = validateAdminRefundFilters({ status, eventId, search, reason, dateFrom, dateTo, amountMin, amountMax, page });
   if (Object.keys(errors).length) {
     const err = new Error(Object.values(errors)[0]);
@@ -151,6 +151,11 @@ export async function listAdminRefunds({ status, eventId, search, reason, dateFr
   if (amountMax !== '' && amountMax != null) params.amount_max = Number(amountMax);
   if (page) params.page = page;
   if (perPage) params.per_page = perPage;
+  // Step 236 server sort + keyset cursor (backend 422s unknowns).
+  if (sortBy) params.sort_by = sortBy;
+  if (sortOrder) params.sort_order = sortOrder;
+  if (pagination) params.pagination = pagination;
+  if (cursor) params.cursor = cursor;
   const res = await api.get('/admin/refunds', { params });
   return {
     refunds: Array.isArray(res?.data?.data) ? res.data.data : [],

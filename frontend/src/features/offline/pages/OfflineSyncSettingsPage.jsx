@@ -13,7 +13,7 @@ import { OfflineSyncStatus } from '../components/OfflineSyncStatus';
  * it does not invent a device list.
  */
 const OfflineSyncSettingsPage = () => {
-  const { tickets, lastSyncedAt, isSyncing, syncError, sync, clearCached, clearSyncError } = useOfflineSync();
+  const { tickets, lastSyncedAt, isSyncing, syncError, cacheError, syncRetryAttempt, sync, clearCached, clearSyncError } = useOfflineSync();
   const [clearing, setClearing] = useState(false);
   const [enabled, setEnabled] = useState(() => Boolean(getDeviceSecret()));
   const [searchParams] = useSearchParams();
@@ -41,7 +41,7 @@ const OfflineSyncSettingsPage = () => {
         </p>
       </header>
       <div className="flex flex-wrap items-center gap-3">
-        <OfflineSyncStatus isSyncing={isSyncing} lastSyncedAt={lastSyncedAt} syncError={syncError} onSync={() => void handleSync()} onDismissError={clearSyncError} />
+        <OfflineSyncStatus isSyncing={isSyncing} lastSyncedAt={lastSyncedAt} syncError={syncError} cacheError={cacheError} syncRetryAttempt={syncRetryAttempt} onSync={() => void handleSync()} onDismissError={clearSyncError} />
         <Link to="/offline-tickets" className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-300 px-4 text-sm font-medium text-slate-700 hover:bg-slate-50">
           View cached tickets ({tickets.length})
         </Link>

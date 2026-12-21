@@ -443,6 +443,15 @@ class EventController extends Controller
             'sortOrder' => ['sometimes', 'nullable', 'string', 'in:asc,desc'],
         ]);
 
+        // PRD 274 ACCEPTED-DEVIATION: categories are free-form
+        // organizer strings (events.category, validated only as
+        // string/max:100 on write; no categories table or config
+        // closed set exists, and /categories derives its list from
+        // distinct values in the DB). An unknown category is
+        // therefore "no such collection" (404 here, empty 200 on
+        // the list filter), not a 400 validation failure — a 400
+        // would require inventing a closed set and would break
+        // existing organizer categories outside it.
         $exists = Event::query()
             ->publiclyVisible()
             ->notEnded()

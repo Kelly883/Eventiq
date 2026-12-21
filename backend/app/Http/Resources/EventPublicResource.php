@@ -63,6 +63,8 @@ class EventPublicResource extends JsonResource
             'venue' => $this->venue_name,
             'venue_name' => $this->venue_name,
             'venue_address' => $this->venue_address,
+            'latitude' => $this->latitude !== null ? (float) $this->latitude : null,
+            'longitude' => $this->longitude !== null ? (float) $this->longitude : null,
             'location' => $this->venue_address,
             'category' => $this->category,
             'image_url' => $this->banner_image_url,

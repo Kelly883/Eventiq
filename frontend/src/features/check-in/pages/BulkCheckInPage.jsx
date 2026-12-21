@@ -4,6 +4,7 @@ import { api, showToast } from '../../../lib/api';
 import { CheckInNavigation, VenueDeskHeader, EventContextBanner, OfflineIndicator } from '../components';
 import { useVenueEvent } from '../hooks/useVenueEvent';
 import { useOfflineSyncStore } from '../../offline/services/offlineSyncStore';
+import { SyncConflictDialog } from '../../offline/components/SyncConflictDialog';
 import EventSelector from '../../analytics/components/EventSelector';
 import { isValidScanPayload, normalizeManualCode } from '../utils/scanCode';
 import { checkInVerdict } from '../utils/checkInErrors';
@@ -58,6 +59,8 @@ const BulkCheckInPage = () => {
   const isOnline = useOfflineSyncStore((s) => s.isOnline);
   const queue = useOfflineSyncStore((s) => s.queue);
   const syncQueue = useOfflineSyncStore((s) => s.syncQueue);
+  const conflicts = useOfflineSyncStore((s) => s.conflicts) ?? [];
+  const resolveConflict = useOfflineSyncStore((s) => s.resolveConflict);
   const isSyncing = useOfflineSyncStore((s) => s.isSyncing);
   const lastSyncAt = useOfflineSyncStore((s) => s.lastSyncAt);
 
@@ -134,7 +137,7 @@ const BulkCheckInPage = () => {
 
   const summary = results && {
     admitted: results.filter((r) => r.status === 'admitted').length,
-    already: results.filter((r) => ['already-checked-in', 'duplicate'].includes(r.status)).length,
+    already: results.filter((r) => ['already-checked-in', 'duplicate', 'conflict'].includes(r.status)).length,
     queued: results.filter((r) => r.status === 'queued').length,
     failed: results.filter((r) => r.status === 'failed').length,
   };
@@ -165,6 +168,12 @@ const BulkCheckInPage = () => {
         </div>
         <CheckInNavigation eventId={eventId} />
         <OfflineIndicator isOnline={isOnline} lastSyncAt={lastSyncAt} queueCount={queue.length} isSyncing={isSyncing} onSync={syncQueue} />
+        <SyncConflictDialog
+          conflict={conflicts[0] ?? null}
+          remaining={Math.max(0, conflicts.length - 1)}
+          onContinue={(id) => resolveConflict?.(id, 'continue')}
+          onCancel={(id) => resolveConflict?.(id, 'cancel')}
+        />
 
         {error && <div role="alert" className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">{error}</div>}
         {exportError && (
@@ -217,7 +226,7 @@ const BulkCheckInPage = () => {
                       : r.status === 'queued' ? 'bg-amber-100 text-amber-800'
                         : r.status === 'failed' ? 'bg-red-100 text-red-800' : 'bg-slate-100 text-slate-700'}`}>
                     {r.status === 'admitted' ? 'Admitted' : r.status === 'queued' ? 'Queued — not admitted'
-                      : ['already-checked-in', 'duplicate'].includes(r.status) ? 'Already checked in' : 'Failed'}
+                      : ['already-checked-in', 'duplicate', 'conflict'].includes(r.status) ? 'Already checked in' : 'Failed'}
                   </span>
                   <span className="text-slate-500">{r.message}</span>
                 </li>

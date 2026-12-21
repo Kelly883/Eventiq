@@ -17,6 +17,10 @@ Route::middleware(['bearer', 'role:admin', 'throttle:compliance-list'])->prefix(
     Route::post('/reports/generate', [ComplianceReportController::class, 'generate'])->middleware('throttle:compliance-report-generate');
     # Generation ids are bigints, not UUIDs — whereUuid made every
     # real download 404.
-    Route::get('/reports/{reportId}/download', [ComplianceReportController::class, 'download'])->whereNumber('reportId');
+    Route::get('/reports/{reportId}/download', [ComplianceReportController::class, 'download'])->where('reportId', '[0-9]{1,18}');
+    Route::get('/reports/{reportId}/preview', [ComplianceReportController::class, 'preview'])->where('reportId', '[0-9]{1,18}');
+    Route::delete('/reports/{reportId}', [ComplianceReportController::class, 'destroy'])->where('reportId', '[0-9]{1,18}')->middleware('throttle:compliance-report-generate');
+    Route::post('/reports/schedules', [ComplianceReportController::class, 'storeSchedule'])->middleware('throttle:compliance-report-generate');
+    Route::delete('/reports/schedules/{scheduleId}', [ComplianceReportController::class, 'destroySchedule'])->where('scheduleId', '[0-9]{1,18}')->middleware('throttle:compliance-report-generate');
     Route::get('/checklist', [ComplianceReportController::class, 'checklist']);
 });

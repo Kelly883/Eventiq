@@ -95,6 +95,7 @@ class MyTicketsController extends Controller
             ->orderByRaw('CASE WHEN COALESCE(events.end_datetime, events.start_datetime) > ? THEN 0 ELSE 1 END', [$now])
             ->orderByRaw('CASE WHEN COALESCE(events.end_datetime, events.start_datetime) > ? THEN events.start_datetime END ASC', [$now])
             ->orderByDesc('events.start_datetime')
+            ->orderBy('tickets.created_at')
             ->orderBy('tickets.id');
 
         $tickets = $query->paginate($perPage);

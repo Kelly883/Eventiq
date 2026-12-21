@@ -1,5 +1,6 @@
 import React from 'react';
-import { buildTimelineData, formatDateRange, formatPrice } from '../utils';
+import { formatDateRange, formatPrice } from '../utils';
+import { useTimelineData } from '../hooks/usePricingForm';
 
 const COLORS = { live: '#1F7A72', scheduled: '#2B6CB0', ended: '#999999', inactive: '#B3B3B3', sold_out: '#D94545', deleted: '#D1D2D4', unknown: '#999999' };
 
@@ -9,9 +10,9 @@ const COLORS = { live: '#1F7A72', scheduled: '#2B6CB0', ended: '#999999', inacti
  * (keyboard users get the same details hover shows via title/aria-label).
  */
 const TimelineVisualization = ({ windows = [], eventDate, loading = false, error = null, now = new Date() }) => {
+  const { items, min, max, eventPct } = useTimelineData(windows, eventDate, now);
   if (loading) return <div role="status" aria-label="Loading pricing timeline">Loading timeline…</div>;
   if (error) return <div role="alert">{typeof error === 'string' ? error : 'Could not load timeline.'}</div>;
-  const { items, min, max, eventPct } = buildTimelineData(windows, eventDate, now);
   if (!items.length) return <p className="text-xs text-[#999999]">No pricing windows to plot yet.</p>;
   return (
     <div className="timeline-visualization" role="group" aria-label="Pricing window timeline">

@@ -35,6 +35,8 @@ describe('PRD 322 offline sync error handling', () => {
   });
 
   it('tickets page: >7 day stale banner with Sync Now; empty state wording', () => {
+    // Cached tickets render offline; online the page links to live tickets.
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false });
     state.current = {
       tickets: [{ id: 't1', eventId: 'e1', status: 'valid' }],
       events: [{ id: 'e1', name: 'Gala' }], tiers: [],
@@ -47,6 +49,7 @@ describe('PRD 322 offline sync error handling', () => {
     state.current = { tickets: [], events: [], tiers: [], lastSyncedAt: null, isStale: true };
     render(<MemoryRouter><OfflineTicketsPage /></MemoryRouter>);
     expect(screen.getByText(/No offline tickets available\. Please sync first\./)).toBeInTheDocument();
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: true });
   });
 
   it('sync status: error keeps last-synced visible, dismissible, support link on server error', () => {

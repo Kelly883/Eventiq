@@ -208,7 +208,7 @@ describe('useAdminDashboard polling', () => {
 
     // Next poll hangs: data must stay, loading must stay false.
     mockedApi.get.mockImplementation(() => new Promise(() => {}));
-    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); }); // step 238: 60s poll
     expect(result.current.loading).toBe(false);
     expect(result.current.isRefetching).toBe(true);
     expect(result.current.metrics?.activeEvents).toBe(1);

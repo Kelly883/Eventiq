@@ -31,7 +31,7 @@ describe('App route guards', () => {
   it('admin dashboard alias and admin catch-all are inside the guarded admin subtree', () => {
     const src = appSource as string;
     const adminStart = src.indexOf('<Route path="/admin"');
-    const alias = src.indexOf('<Route path="dashboard" element={<Navigate to="/admin" replace />} />');
+    const alias = src.indexOf('<Route path="dashboard" element={<AdminDashboardPage />} />');
     const catchAll = src.indexOf('<Route path="*" element={<AdminNotFoundPage />} />');
     const globalCatchAll = src.indexOf('<Route path="*" element={<NotFoundPage />} />');
     expect(adminStart).toBeGreaterThan(-1);
@@ -99,7 +99,9 @@ describe('PRD steps 121-130 routing & navigation', () => {
     expect(src).toContain('path=":ticketId/status" element={<TicketStatusPage />}');
     expect(src).toContain('path="delivery/dashboard" element={<AdminDeliveryDashboardPage />}');
     expect(src).toContain('path="delivery-preferences" element={<NotificationPreferencesPage />}');
-    expect(settingsLayoutSource).toContain("to: '/settings/delivery-preferences'");
+    // Batch A: settings nav targets the DeliverySettingsPage route;
+    // delivery-preferences deep link still renders in place above.
+    expect(settingsLayoutSource).toContain("to: '/settings/delivery-settings'");
   });
 
   it('123 dashboard/tickets routes are protected with ticket detail nested', () => {
@@ -203,7 +205,7 @@ describe('PRD steps 131-135 routing & navigation', () => {
     expect(src).toContain(
       'path="/developer" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access the developer portal." />}><DeveloperPortalPage /></ProtectedRoute>}',
     );
-    expect(src).toContain("to: '/developer',\n    label: 'Developer',\n    visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer')");
+    expect(src).toContain("to: '/developer',\n    label: 'Developer', labelKey: 'nav.developer',\n    visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer')");
     expect(dashboardLayoutSource).toContain("to: '/developer',\n      label: 'Developer'");
   });
 

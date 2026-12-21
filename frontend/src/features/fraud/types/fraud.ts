@@ -136,6 +136,8 @@ export interface FraudAlert {
   risk_score: number | string | null;
   factors?: FraudFactor[] | null;
   user?: FraudAlertUser | null;
+  user_email?: string | null;
+  order_id?: string | number | null;
   order?: FraudAlertOrder | null;
   amount?: number | string | null;
   currency?: string | null;
@@ -275,10 +277,18 @@ export interface DuplicateTicketInfo {
   matchingEventIds?: string[];
 }
 
+/**
+ * Every field FraudEventResource serializes (63 keys, same order).
+ * Datetimes arrive as ISO strings; decimal money/score fields are
+ * cast to float server-side; JSON columns are objects/arrays or null.
+ */
 export interface FraudEvent {
   id: string;
   orderId: string | null;
   userId: string | null;
+  userEmail: string | null;
+  ticketId: string | null;
+  eventId: string | number | null;
   eventType: EventType | null;
   riskScore: number;
   riskLevel: RiskLevel | null;
@@ -288,10 +298,52 @@ export interface FraudEvent {
   velocityMetrics: VelocityMetrics | null;
   deviceInfo: DeviceInfo | null;
   duplicateTicketInfo: DuplicateTicketInfo | null;
+  detectedAt: string | null;
+  firstCheckInAt: string | null;
+  firstCheckInBy: string | null;
+  secondCheckInAt: string | null;
+  secondCheckInBy: string | null;
   status: FraudEventStatus;
   reviewedBy: string | null;
   reviewNotes: string | null;
   reviewedAt: string | null;
+  notes: string | null;
+  sessionId: string | null;
+  ipAddress: string | null;
+  cardFingerprint: string | null;
+  amount: number | null;
+  currency: string | null;
+  gatewayResponseCode: string | null;
+  automatedActionTaken: string | null;
+  source: string | null;
+  paymentIntentId: string | null;
+  chargebackFlag: boolean;
+  authenticationMethod: string | null;
+  cardCountry: string | null;
+  deviceFingerprint: string | null;
+  paymentMethod: string | null;
+  paymentGateway: string | null;
+  userOrdersLast24h: number | null;
+  userSpendLast24h: number | null;
+  userAgent: string | null;
+  referrer: string | null;
+  promoCode: string | null;
+  escalatedTo: string | null;
+  escalatedAt: string | null;
+  resolution: string | null;
+  evidenceSnapshot: Record<string, unknown> | unknown[] | null;
+  isArchived: boolean;
+  archivedAt: string | null;
+  orderTotal: number | null;
+  ticketQuantity: number | null;
+  billingCountry: string | null;
+  billingZip: string | null;
+  shippingBillingMatch: boolean;
+  orderStatus: string | null;
+  deviceType: string | null;
+  proxyVpnDetected: boolean;
+  ipReputationScore: number | null;
+  accountAgeDays: number | null;
   createdAt: string | null;
   updatedAt: string | null;
 }

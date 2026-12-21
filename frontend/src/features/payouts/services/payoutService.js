@@ -126,8 +126,17 @@ export const settlementParams = (filters = {}) => {
   put('event_id', filters.event_id ?? filters.eventId);
   put('organizer_id', filters.organizer_id ?? filters.organizerId);
   put('search', filters.search?.trim?.() ?? filters.search);
+  put('min_revenue', filters.min_revenue ?? filters.minRevenue);
+  put('max_revenue', filters.max_revenue ?? filters.maxRevenue);
   put('start_date', filters.start_date ?? filters.startDate);
   put('end_date', filters.end_date ?? filters.endDate);
+  // Step 237 server sort: organizer whitelist is camelCase
+  // (createdAt/payoutAmount/grossRevenue/status, sort_dir), admin is
+  // snake_case (sort_order); send both direction spellings, each
+  // endpoint validates its own.
+  put('sort_by', filters.sort_by ?? filters.sortBy);
+  put('sort_order', filters.sort_order ?? filters.sortOrder ?? filters.sort_dir);
+  put('sort_dir', filters.sort_dir ?? filters.sortOrder ?? filters.sort_order);
   put('page', filters.page);
   put('per_page', filters.per_page ?? filters.perPage);
   return params;
@@ -221,6 +230,13 @@ export const payoutService = {
 
   getAdminSettlementSummary: async () => mapSummary((await api.get('/admin/settlements/summary')).data),
 
+  // PRD 265 deep link: fetch one settlement by id (admin-only;
+  // backend 404s unknown ids).
+  getAdminSettlement: async (settlementId) => {
+    const response = await api.get(`/admin/settlements/${encodeURIComponent(settlementId)}`);
+    return mapPayout(response.data?.data ?? response.data);
+  },
+
   approvePayout: async (payoutId) => {
     const response = await api.post(`/admin/settlements/${encodeURIComponent(payoutId)}/approve`);
     return mapPayout(response.data?.data ?? response.data);
@@ -239,6 +255,13 @@ export const payoutService = {
 
   retryPayout: async (payoutId) => {
     const response = await api.post(`/admin/settlements/${encodeURIComponent(payoutId)}/retry`);
+    return response.data;
+  },
+
+  // PRD 210: organizer retries their own failed payout (server
+  // enforces ownership + canRetry; job claim prevents double-pay).
+  retryOrganizerPayout: async (payoutId) => {
+    const response = await api.post(`/organizer/payouts/${encodeURIComponent(payoutId)}/retry`);
     return response.data;
   },
 

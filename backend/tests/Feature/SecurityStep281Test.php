@@ -34,8 +34,9 @@ class SecurityStep281Test extends TestCase
         $base="/api/organizer/events/{$this->event->id}";
         $this->getJson("$base/pricing-windows")->assertUnauthorized();
         $this->postJson("$base/pricing-windows",$this->payload())->assertUnauthorized();
-        $this->patchJson("$base/pricing-windows/1",$this->payload())->assertUnauthorized();
-        $this->deleteJson("$base/pricing-windows/1")->assertUnauthorized();
+        $this->patchJson("$base/pricing-windows/1",$this->payload())->assertNotFound(); // whereUuid guard (CI #763)
+        $this->deleteJson("$base/pricing-windows/1")->assertNotFound();
+        $this->patchJson("$base/pricing-windows/00000000-0000-4000-8000-000000000000",$this->payload())->assertUnauthorized();
         $this->getJson("$base/pricing/preview")->assertUnauthorized();
         $this->actingAs($this->other,'sanctum')->getJson("$base/pricing-windows")->assertForbidden();
         $this->actingAs($this->other,'sanctum')->postJson("$base/pricing-windows",$this->payload())->assertForbidden();

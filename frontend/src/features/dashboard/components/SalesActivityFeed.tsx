@@ -156,6 +156,30 @@ export const SalesActivityFeed = ({
     return { event: true, quantity: true, price: true, time: true };
   });
   const [showColumnMenu, setShowColumnMenu] = useState(false);
+  // Step 198: clicking a row expands full transaction details.
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const toggleExpanded = (id: string) =>
+    setExpandedId((prev) => (prev === id ? null : id));
+  const renderDetail = (activity: SalesActivityItem) => (
+    <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 rounded-lg bg-slate-50 p-3 text-xs text-slate-600 sm:grid-cols-3">
+      <div><dt className="font-semibold text-slate-500">Event</dt><dd>{activity.eventName || 'Unknown Event'}</dd></div>
+      <div><dt className="font-semibold text-slate-500">Tier</dt><dd>{activity.tier || 'All Tiers'}</dd></div>
+      <div><dt className="font-semibold text-slate-500">Quantity</dt><dd>{activity.quantity}</dd></div>
+      <div><dt className="font-semibold text-slate-500">Unit price</dt><dd>{formatAmount(activity)}</dd></div>
+      <div>
+        <dt className="font-semibold text-slate-500">Total</dt>
+        <dd>{formatAmount({ ...activity, price: activity.totalAmount ?? activity.price * activity.quantity })}</dd>
+      </div>
+      <div>
+        <dt className="font-semibold text-slate-500">Time</dt>
+        <dd>{new Date(activity.timestamp).toLocaleString()}</dd>
+      </div>
+      {activity.buyerEmail && (
+        <div><dt className="font-semibold text-slate-500">Buyer</dt><dd>{activity.buyerEmail}</dd></div>
+      )}
+      <div><dt className="font-semibold text-slate-500">Transaction</dt><dd>#{activity.id}</dd></div>
+    </dl>
+  );
   const filterEventRef = useRef<HTMLSelectElement>(null);
   const reducedMotion = useReducedMotion();
 
@@ -405,9 +429,12 @@ export const SalesActivityFeed = ({
     if (sortedActivities.length > 100) {
       const RowComponent = ({ index, style }: { index: number; style: React.CSSProperties }) => {
         const activity = sortedActivities[index];
+        const expanded = expandedId === String(activity.id);
         return (
           <li style={style} className="py-2 px-0 border-b border-slate-100 last:border-0 overflow-hidden">
-            <div className="grid grid-cols-[2rem_1fr] sm:grid-cols-[2rem_1fr_5.5rem_6.5rem_7rem] items-start gap-x-3 gap-y-1.5">
+            <button type="button" aria-expanded={expanded}
+              onClick={() => toggleExpanded(String(activity.id))}
+              className="grid w-full grid-cols-[2rem_1fr] text-left sm:grid-cols-[2rem_1fr_5.5rem_6.5rem_7rem] items-start gap-x-3 gap-y-1.5">
               <span
                 className="w-8 h-8 rounded-md flex items-center justify-center bg-indigo-100 text-indigo-700 text-xs font-bold flex-shrink-0"
                 aria-hidden="true"
@@ -444,7 +471,8 @@ export const SalesActivityFeed = ({
                   </span>
                 )}
               </p>
-            </div>
+            </button>
+            {expanded && renderDetail(activity)}
           </li>
         );
       };
@@ -452,7 +480,7 @@ export const SalesActivityFeed = ({
         <List
           rowComponent={({ index, style }: any) => <RowComponent index={index} style={style} />}
           rowCount={sortedActivities.length}
-          rowHeight={72}
+          rowHeight={(index: number) => (expandedId === String(sortedActivities[index]?.id) ? 190 : 72)}
           overscanCount={5}
           style={{ height: 432, width: '100%' }}
           rowProps={{}}
@@ -465,7 +493,9 @@ export const SalesActivityFeed = ({
         key={activity.id}
         className="py-3 border-b border-slate-100 last:border-0 last:pb-0 first:pt-0 overflow-hidden"
       >
-        <div className="grid grid-cols-[2rem_1fr] sm:grid-cols-[2rem_1fr_5.5rem_6.5rem_7rem] items-start gap-x-3 gap-y-1.5">
+        <button type="button" aria-expanded={expandedId === String(activity.id)}
+          onClick={() => toggleExpanded(String(activity.id))}
+          className="grid w-full grid-cols-[2rem_1fr] text-left sm:grid-cols-[2rem_1fr_5.5rem_6.5rem_7rem] items-start gap-x-3 gap-y-1.5">
           <span
             className="w-8 h-8 rounded-md flex items-center justify-center bg-indigo-100 text-indigo-700 text-xs font-bold flex-shrink-0"
             aria-hidden="true"
@@ -502,7 +532,8 @@ export const SalesActivityFeed = ({
               </span>
             )}
           </p>
-        </div>
+        </button>
+        {expandedId === String(activity.id) && renderDetail(activity)}
       </li>
     ));
   };

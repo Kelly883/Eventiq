@@ -204,9 +204,9 @@ export const roleService = {
 
 
   /** Step 191 user table: GET /admin/users/list?search&role&page&limit */
-  listUsers: async ({ search, role, page = 1, limit = 20 }: any = {}) => {
+  listUsers: async ({ search, role, permissionStatus, sort, page = 1, limit = 20 }: any = {}) => {
     const res = await api.get('/admin/users/list', {
-      params: { search: search || undefined, role: role || undefined, page, limit },
+      params: { search: search || undefined, role: role || undefined, permission_status: permissionStatus || undefined, sort: sort || undefined, page, limit },
     });
     return {
       users: res.data?.users ?? [],

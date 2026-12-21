@@ -53,8 +53,9 @@ class SecurityStep292Test extends TestCase
         $this->assertStringNotContainsString('0123456789', $resp->getContent());
         $this->assertStringNotContainsString('12345678901', $resp->getContent());
         $resp->assertJsonPath('data.payoutMethodDetails.account_number', '****6789');
-        $o->getJson("/api/organizer/payouts/{$other->id}")->assertForbidden();
-        $o->getJson("/api/organizer/payouts/{$other->id}/calculation")->assertForbidden();
+        // PRD 265: foreign payout is 404 anti-enumeration, not 403.
+        $o->getJson("/api/organizer/payouts/{$other->id}")->assertNotFound();
+        $o->getJson("/api/organizer/payouts/{$other->id}/calculation")->assertNotFound();
     }
     public function test_validation(): void
     {

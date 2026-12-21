@@ -3,6 +3,9 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useCartContext } from '../context/CartContext';
 import { checkoutService } from '../services/checkoutService';
 import { normalizeOrder } from '../utils/checkoutFlow';
+import {
+  showPaymentMethodAddedToast, claimPaymentMethodToast,
+} from '../../payment/paymentMethodToast';
 
 const POLL_INTERVAL_MS = 3000;
 const POLL_TIMEOUT_MS = 120000;
@@ -64,6 +67,11 @@ const CheckoutCallbackPage = () => {
 
   useEffect(() => {
     if (order?.normalizedStatus !== 'success') return;
+    // PRD 270: capture succeeded server-side -> added toast with
+    // View Payment Methods action (once per order).
+    if (order.paymentMethodSaved && claimPaymentMethodToast(order.id, order.savedPaymentMethodId)) {
+      showPaymentMethodAddedToast(navigate, order.savedPaymentMethodId);
+    }
     void clearCart();
     navigate(`/order/${encodeURIComponent(order.id)}/confirmation`, { replace: true });
   }, [clearCart, navigate, order]);
