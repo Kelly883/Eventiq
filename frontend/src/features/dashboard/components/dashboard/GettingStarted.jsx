@@ -1,10 +1,13 @@
-import React from 'react';
+import React, { useState } from 'react';
 import Icon from './Icon';
 
 const GettingStarted = ({ steps = [], onDismiss }) => {
   const completedCount = steps.filter((s) => s.completed).length;
   const totalCount = steps.length;
   const progressPercent = totalCount > 0 ? (completedCount / totalCount) * 100 : 0;
+  // Mobile: steps collapsed behind a toggle so the card does not dominate
+  // the dashboard; desktop (sm+) always shows them.
+  const [expanded, setExpanded] = useState(false);
 
   return (
     <section className="dashboard-section" aria-label="Getting started">
@@ -33,7 +36,10 @@ const GettingStarted = ({ steps = [], onDismiss }) => {
             {completedCount} of {totalCount} completed
             </span>
         </div>
-        <ul className="onboarding-steps">
+        <button type="button" className="onboarding-toggle" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+          {expanded ? 'Hide steps' : 'Show steps'}
+        </button>
+        <ul data-testid="getting-started-steps" className={`onboarding-steps ${expanded ? 'flex' : 'hidden'} sm:flex`}>
           {steps.map((step, index) => (
             <li
               key={index}

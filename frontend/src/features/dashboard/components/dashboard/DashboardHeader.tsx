@@ -146,13 +146,19 @@ export const DashboardHeader = ({
         </div>
       )}
     >
-      <header className="sticky top-0 z-10 bg-white rounded-xl border border-slate-200 shadow-sm p-4 md:p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <header className={isAttendee
+        ? 'relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 p-5 text-white shadow-lg shadow-indigo-200 md:sticky md:top-0 md:z-10 md:p-6'
+        : 'rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:sticky md:top-0 md:z-10 md:p-6'}>
+        {isAttendee && (<>
+          <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/15" />
+          <div aria-hidden="true" className="pointer-events-none absolute -bottom-20 right-24 h-40 w-40 rounded-full bg-rose-300/25" />
+        </>)}
+        <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
-            <h1 className="text-xl md:text-2xl font-extrabold text-slate-900 truncate">
+            <h1 className={`break-words text-2xl font-extrabold leading-tight md:text-3xl ${isAttendee ? 'text-white' : 'text-slate-900'}`}>
               {greeting}, {firstName}
             </h1>
-            <p className="mt-1 text-sm text-slate-500 truncate">
+            <p className={`mt-1 max-w-md whitespace-normal break-words text-sm leading-relaxed ${isAttendee ? 'text-indigo-100' : 'text-slate-500'}`}>
               {isAttendee
                 ? t('dashboard.attendeeSubtitle', {
                     defaultValue: 'Your tickets, upcoming events, and account in one place.',
@@ -161,18 +167,19 @@ export const DashboardHeader = ({
             </p>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center gap-3 w-full sm:w-auto">
-            <LiveIndicator isLive={isLive} lastUpdatedAt={lastUpdatedAt} />
+          <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
+            <div data-testid="dashboard-status-badges" className="flex flex-row flex-wrap items-center gap-2">
+            <span className="w-fit self-start [&>span]:w-fit"><LiveIndicator isLive={isLive} lastUpdatedAt={lastUpdatedAt} /></span>
 
             {isOnline ? (
-              <span className="inline-flex items-center gap-1 px-2 rounded-md bg-emerald-100 text-emerald-700 text-xs font-medium">
+              <span className="inline-flex w-fit self-start items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1.5 text-xs font-medium text-emerald-700">
                 <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 0012 20.944a12.02 12.02 0 008.382-5.944z" />
                 </svg>
                 Online
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 px-2 rounded-md bg-rose-100 text-rose-700 text-xs font-medium">
+              <span className="inline-flex w-fit self-start items-center gap-1 rounded-full bg-rose-100 px-2.5 py-1.5 text-xs font-medium text-rose-700">
                 <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18M6 6l12 12" />
                 </svg>
@@ -180,21 +187,22 @@ export const DashboardHeader = ({
               </span>
             )}
 
+            </div>
             {isAttendee ? (
-              <>
+              <div data-testid="dashboard-hero-actions" className="grid grid-cols-2 gap-2 sm:flex sm:flex-row">
                 <Link
                   to="/events"
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-indigo-700 shadow-sm transition-colors hover:bg-indigo-50 focus:outline-none focus:ring-2 focus:ring-white/70"
                 >
                   {t('nav.browseEvents', { defaultValue: 'Browse Events' })}
                 </Link>
                 <Link
                   to="/my-tickets"
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/50 bg-white/10 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-white/20 focus:outline-none focus:ring-2 focus:ring-white/70"
                 >
                   {t('nav.myTickets', { defaultValue: 'My Tickets' })}
                 </Link>
-              </>
+              </div>
             ) : (
               <>
             <button

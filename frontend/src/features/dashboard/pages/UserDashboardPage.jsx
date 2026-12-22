@@ -221,7 +221,7 @@ const UserDashboardPage = () => {
   ];
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-7xl p-4 sm:p-6 md:p-10">
+    <div className="mx-auto w-full min-w-0 max-w-7xl p-3 sm:p-6 md:p-10">
       <DashboardHeader user={user} variant="attendee" />
 
       {isOrganizer && (
@@ -339,11 +339,11 @@ const UserDashboardPage = () => {
             </div>
           )}
 
-          <div className="dashboard-controls" style={{ display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div className="dashboard-controls mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-slate-600">
             <button type="button" className="btn-ghost" onClick={handleRefresh} disabled={overviewQuery.isFetching}>
               {overviewQuery.isFetching && !overviewQuery.isLoading ? 'Refreshing…' : 'Refresh'}
             </button>
-            <label style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <label className="flex items-center gap-2">
               <input
                 type="checkbox"
                 checked={Boolean(preferences.autoRefreshEnabled)}

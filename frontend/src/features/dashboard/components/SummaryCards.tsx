@@ -22,11 +22,11 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({ totalTickets=0, upco
   return (<section aria-label="Ticket summary" aria-busy={loading} className="min-w-0">
     <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
       {cards.map(c=> loading
-        ? <div key={c.key} role="status" aria-label={`Loading ${c.label}`} className="h-28 animate-pulse rounded-2xl bg-slate-100" />
-        : <article key={c.key} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-            <span aria-hidden="true" className={`mb-3 block h-1.5 w-8 rounded-full ${c.accent}`} />
+        ? <div key={c.key} role="status" aria-label={`Loading ${c.label}`} className="h-24 animate-pulse sm:h-28 rounded-2xl bg-slate-100" />
+        : <article key={c.key} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-5">
+            <span aria-hidden="true" className={`mb-2 block h-1.5 w-8 sm:mb-3 rounded-full ${c.accent}`} />
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 sm:text-sm sm:normal-case sm:tracking-normal">{c.label}</p>
-            <p className="stat-value mt-1 break-words text-2xl font-bold text-slate-900 sm:text-3xl">{c.value}</p>
+            <p className="stat-value mt-0.5 break-words text-xl sm:mt-1 sm:text-3xl font-bold text-slate-900">{c.value}</p>
             {trends?.[c.key] && <p className="mt-1 text-xs text-slate-500">{trends[c.key]}</p>}
           </article>)}
     </div></section>);
