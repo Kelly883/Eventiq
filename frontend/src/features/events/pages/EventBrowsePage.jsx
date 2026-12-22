@@ -373,24 +373,23 @@ const EventBrowsePage = () => {
           )}
         </div>
 
-        {/* Breadcrumb Navigation */}
-        <nav className="bg-white rounded-xl border border-slate-200 p-4 mb-6 shadow-sm">
-          <ol className="flex flex-wrap items-center gap-2">
-            <li className="flex items-center gap-1.5 text-sm text-slate-500">
-              <Link to="/events" className="underline cursor-pointer text-indigo-600">
-                Events
-              </Link>
-            </li>
-            {category && (
-              <>
-                <li className="text-slate-400">/</li>
-                <li className="flex min-w-0 items-center gap-1.5 break-words text-sm text-slate-900">
-                  {activeCategory?.name || category}
-                </li>
-              </>
-            )}
-          </ol>
-        </nav>
+        {/* Breadcrumb — only with a category; a lone "Events" card
+            above the search was empty chrome on the default view. */}
+        {category && (
+          <nav aria-label="Breadcrumb" className="bg-white rounded-xl border border-slate-200 p-4 mb-6 shadow-sm">
+            <ol className="flex flex-wrap items-center gap-2">
+              <li className="flex items-center gap-1.5 text-sm text-slate-500">
+                <Link to="/events" className="underline cursor-pointer text-indigo-600">
+                  Events
+                </Link>
+              </li>
+              <li className="text-slate-400">/</li>
+              <li className="flex min-w-0 items-center gap-1.5 break-words text-sm text-slate-900">
+                {activeCategory?.name || category}
+              </li>
+            </ol>
+          </nav>
+        )}
 
         {/* Search + sort */}
         <div className="mb-6 flex flex-wrap items-end gap-3">

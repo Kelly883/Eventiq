@@ -15,11 +15,15 @@ const src = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8');
  * widths, and no forced body min-width.
  */
 describe('public/attendee mobile responsiveness', () => {
-  it('attendee header nav can shrink and scroll instead of pushing actions off-screen', () => {
+  it('attendee header link row is desktop-only instead of clipping on phones', () => {
     const layout = src('src/features/dashboard/components/AttendeeLayout.jsx');
-    expect(layout).toContain('flex min-w-0 flex-1 items-center gap-1 overflow-x-auto');
-    expect(layout).toContain('flex shrink-0 items-center gap-1');
-    expect(layout).not.toContain('overflow-y-auto');
+    // Screenshot regression: the scrollable row clipped to
+    // "Dashboard / Browse Events / C…" beside Log in. Mobile section
+    // navigation is the bottom nav; /events* also has the app header.
+    expect(layout).toContain('hidden min-w-0 flex-1 items-center gap-1 md:flex');
+    expect(layout).toContain("hasAppHeader ? 'hidden md:block '");
+    expect(layout).toContain('ml-auto flex shrink-0 items-center gap-1');
+    expect(layout).not.toContain('overflow-x-auto');
   });
 
   it('dashboard.css does not re-impose a 320px body min-width', () => {

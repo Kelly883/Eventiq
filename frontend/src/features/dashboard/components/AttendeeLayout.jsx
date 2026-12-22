@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AttendeeBottomNav } from './AttendeeBottomNav';
 import AccountDropdown from './dashboard/AccountDropdown';
@@ -19,10 +19,19 @@ import '../dashboard.css';
  *   and previously /dashboard and /settings had no sign-out at all.
  * - Bottom navigation on mobile.
  * - Bottom padding so content is not hidden behind the fixed nav.
+ *
+ * Mobile: the section-link row is desktop-only (it clipped to
+ * "Dashboard / Browse Events / C…" on phones); the bottom nav plus
+ * the account menu cover those destinations. On /events* the app
+ * header (logo + Cart + hamburger) also renders, so this top bar is
+ * hidden entirely on mobile there instead of stacking a third nav.
  */
 const AttendeeLayout = ({ children }) => {
   const { t } = useTranslation();
   const { user } = useAuthContext();
+  const { pathname } = useLocation();
+  // Routes where App.jsx also renders its header above this layout.
+  const hasAppHeader = pathname === '/events' || pathname.startsWith('/events/');
 
   const roles = getUserRoles(user);
   const links = [
@@ -54,9 +63,9 @@ const AttendeeLayout = ({ children }) => {
 
   return (
     <div className="attendee-layout min-h-screen max-w-full overflow-x-clip flex flex-col bg-[#F7F8FA]">
-      <header className="bg-white border-b border-slate-200">
+      <header className={`${hasAppHeader ? 'hidden md:block ' : ''}bg-white border-b border-slate-200`}>
         <div className="mx-auto max-w-7xl flex items-center justify-between gap-4 px-4 sm:px-6 py-3">
-          <nav aria-label={t('nav.dashboard', { defaultValue: 'Dashboard' })} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          <nav aria-label={t('nav.dashboard', { defaultValue: 'Dashboard' })} className="hidden min-w-0 flex-1 items-center gap-1 md:flex">
             {links.map((link) => link.to === '/cart' ? (
               <CartNavLink
                 key={link.to}
@@ -82,14 +91,14 @@ const AttendeeLayout = ({ children }) => {
             ))}
           </nav>
           {user ? (
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="ml-auto flex shrink-0 items-center gap-1">
               <NotificationBell />
               <AccountDropdown />
             </div>
           ) : (
             <Link
               to="/login"
-              className="shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold text-indigo-600 hover:bg-indigo-50"
+              className="ml-auto shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold text-indigo-600 hover:bg-indigo-50"
             >
               {t('common.login', { defaultValue: 'Sign in' })}
             </Link>
