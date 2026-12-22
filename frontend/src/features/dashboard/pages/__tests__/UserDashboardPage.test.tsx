@@ -85,7 +85,8 @@ describe('UserDashboardPage (attendee)', () => {
     const statValues = Array.from(document.querySelectorAll('.stat-value')).map(
       (el) => el.textContent,
     );
-    expect(statValues.slice(0,3)).toEqual(['4', '2', '3']);
+    // Upgrade stats: Total Tickets, Upcoming Tickets, Upcoming Events.
+    expect(statValues.slice(0,3)).toEqual(['4', '2', '2']);
     expect(statValues[3]).toMatch(/25,000/);
     expect(screen.getByText('Recommended Show')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'View Event' })).toHaveAttribute('href', '/events/31');

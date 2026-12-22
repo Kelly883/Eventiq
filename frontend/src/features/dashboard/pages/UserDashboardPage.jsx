@@ -195,12 +195,6 @@ const UserDashboardPage = () => {
       description: 'How tickets and updates are delivered to you',
     },
     {
-      to: '/settings/account',
-      icon: 'user',
-      title: 'Account Settings',
-      description: 'Profile, password, sessions and data',
-    },
-    {
       to: '/help',
       icon: 'browse',
       title: 'Help',
@@ -269,37 +263,79 @@ const UserDashboardPage = () => {
         </section>
       ) : (
         <>
-          {showWelcome && !overviewQuery.isLoading && !hasTickets && (
-            <div className="welcome-banner">
-              <div className="welcome-banner-content">
-                <h2 className="welcome-title">
-                  Welcome to EventIQ{user?.name ? `, ${user.name.split(' ')[0]}` : ''}!
-                </h2>
-                <p className="welcome-text">
-                  Start your event journey — your personal dashboard helps you manage tickets, discover events, and stay organized.
-                </p>
-                <div className="welcome-actions">
-                  <Link to="/events" className="btn-primary">
-                    <Icon name="browse" size={18} />
-                    Explore Events
-                  </Link>
+          {/* Upgrade: welcome hero for all users, beside the next-event
+              card on desktop, stacked on mobile. */}
+          {!overviewQuery.isLoading && (showWelcome || overview?.upcomingEvents?.length > 0) && (
+            <div
+              data-testid="dashboard-hero"
+              className={`mb-6 grid min-w-0 grid-cols-1 gap-4 ${showWelcome && overview?.upcomingEvents?.length > 0 ? 'lg:grid-cols-2' : ''}`}
+            >
+              {showWelcome && (
+                <div className="welcome-banner !mb-0 min-w-0">
+                  <div className="welcome-banner-content">
+                    <h2 className="welcome-title">
+                      {hasTickets
+                        ? `Welcome back${user?.name ? `, ${user.name.split(' ')[0]}` : ''}!`
+                        : `Welcome to EventIQ${user?.name ? `, ${user.name.split(' ')[0]}` : ''}!`}
+                    </h2>
+                    <p className="welcome-text">
+                      {hasTickets
+                        ? 'Your tickets, upcoming events and recent purchases — all in one place.'
+                        : 'Start your event journey — your personal dashboard helps you manage tickets, discover events, and stay organized.'}
+                    </p>
+                    <div className="welcome-actions">
+                      <Link to="/events" className="btn-primary">
+                        <Icon name="browse" size={18} />
+                        Explore Events
+                      </Link>
+                      {hasTickets ? (
+                        <Link to="/my-tickets" className="btn-ghost">My Tickets</Link>
+                      ) : (
+                        <button type="button" className="btn-ghost" onClick={() => setShowWelcome(false)}>
+                          Maybe Later
+                        </button>
+                      )}
+                    </div>
+                  </div>
                   <button
                     type="button"
-                    className="btn-ghost"
+                    className="welcome-dismiss"
                     onClick={() => setShowWelcome(false)}
+                    aria-label="Dismiss welcome banner"
                   >
-                    Maybe Later
+                    <Icon name="close" size={20} />
                   </button>
                 </div>
-              </div>
-              <button
-                type="button"
-                className="welcome-dismiss"
-                onClick={() => setShowWelcome(false)}
-                aria-label="Dismiss welcome banner"
-              >
-                <Icon name="close" size={20} />
-              </button>
+              )}
+
+              {overview?.upcomingEvents?.length > 0 && (
+                <section className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-label="Next upcoming event">
+                  {overview.upcomingEvents[0].image ? (
+                    <img
+                      src={overview.upcomingEvents[0].image}
+                      alt=""
+                      className="h-36 w-full object-cover sm:h-44"
+                      loading="lazy"
+                    />
+                  ) : (
+                    <div aria-hidden="true" className="h-24 w-full bg-gradient-to-r from-indigo-600 to-rose-500 sm:h-28" />
+                  )}
+                  <div className="p-4 sm:p-5">
+                    <p className="text-xs font-bold uppercase tracking-wider text-indigo-600">Next upcoming event</p>
+                    <h3 className="mt-1 break-words text-lg font-bold text-slate-900">{overview.upcomingEvents[0].title}</h3>
+                    <p className="mt-1 break-words text-sm text-slate-500">
+                      {overview.upcomingEvents[0].start_datetime
+                        ? new Date(overview.upcomingEvents[0].start_datetime).toLocaleString()
+                        : ''}
+                      {overview.upcomingEvents[0].location ? ` · ${overview.upcomingEvents[0].location}` : ''}
+                      {overview.upcomingEvents[0].ticketCount != null
+                        ? ` · ${overview.upcomingEvents[0].ticketCount} ticket${overview.upcomingEvents[0].ticketCount === 1 ? '' : 's'}`
+                        : ''}
+                    </p>
+                    <Link to="/my-tickets" className="btn-primary mt-4">View Tickets</Link>
+                  </div>
+                </section>
+              )}
             </div>
           )}
 
@@ -321,8 +357,8 @@ const UserDashboardPage = () => {
 
           <SummaryCards
             totalTickets={overview?.totalTickets ?? 0}
+            upcomingTickets={overview?.upcomingTickets ?? 0}
             upcomingEventsCount={overview?.upcomingEventsCount ?? 0}
-            pastEventsCount={overview?.pastEventsCount ?? 0}
             totalSpent={overview?.totalSpent ?? 0}
             currency={overview?.currency ?? 'NGN'}
             loading={overviewQuery.isLoading}
@@ -330,35 +366,24 @@ const UserDashboardPage = () => {
 
           <QuickActions actions={quickActions} />
 
-          {!overviewQuery.isLoading && overview?.upcomingEvents?.length > 0 && (
-            <section className="dashboard-section" aria-label="Next upcoming event">
-              <h2 className="section-heading">Next upcoming event</h2>
-              <article className="event-card">
-                <div className="event-card-content">
-                  <h3 className="event-card-title">{overview.upcomingEvents[0].title}</h3>
-                  <p className="event-card-location">
-                    {overview.upcomingEvents[0].start_datetime
-                      ? new Date(overview.upcomingEvents[0].start_datetime).toLocaleString()
-                      : ''}
-                    {overview.upcomingEvents[0].location ? ` · ${overview.upcomingEvents[0].location}` : ''}
-                    {overview.upcomingEvents[0].ticketCount != null
-                      ? ` · ${overview.upcomingEvents[0].ticketCount} ticket${overview.upcomingEvents[0].ticketCount === 1 ? '' : 's'}`
-                      : ''}
-                  </p>
-                </div>
-                <Link to="/my-tickets" className="btn-primary event-card-cta">View Tickets</Link>
-              </article>
-            </section>
-          )}
-
-          <UpcomingEvents
-            events={overview?.upcomingEvents ?? []}
-            loading={overviewQuery.isLoading}
-          />
-
-          {preferences.showActivityFeed && (
-            <ActivityFeed items={overview?.recentTickets ?? []} loading={overviewQuery.isLoading} />
-          )}
+          {/* Upgrade: upcoming + recent activity side by side on
+              desktop, stacked on mobile. */}
+          <div
+            data-testid="dashboard-split"
+            className={`grid min-w-0 grid-cols-1 gap-6 ${preferences.showActivityFeed ? 'lg:grid-cols-2' : ''}`}
+          >
+            <div className="min-w-0">
+              <UpcomingEvents
+                events={overview?.upcomingEvents ?? []}
+                loading={overviewQuery.isLoading}
+              />
+            </div>
+            {preferences.showActivityFeed && (
+              <div className="min-w-0">
+                <ActivityFeed items={overview?.recentTickets ?? []} loading={overviewQuery.isLoading} />
+              </div>
+            )}
+          </div>
           {preferences.showRecommendations && (
             <RecommendationsCarousel events={overview?.recommendations ?? []} loading={overviewQuery.isLoading} />
           )}
