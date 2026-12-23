@@ -378,7 +378,7 @@ class Steps144To146EndpointsTest extends TestCase
             'currency' => 'NGN', 'quantity' => 10, 'sold_count' => 0,
             'status' => 'published', 'is_active' => true, 'is_visible' => false,
         ]);
-        PricingWindow::factory()->create([
+        $hiddenWindow = PricingWindow::factory()->create([
             'event_id' => $this->upcoming->id, 'ticket_category_id' => $hiddenTier->id,
             'window_name' => 'SecretWindow',
             'start_date_time' => now()->subDay(), 'end_date_time' => now()->addDay(),
@@ -406,11 +406,40 @@ class Steps144To146EndpointsTest extends TestCase
         $tier = collect($res->json('data.ticket_tiers'))->firstWhere('id', $this->tier->id);
         $this->assertArrayHasKey('current_price', $tier);
         $this->assertSame(60.0, (float) $tier['next_price_change']['price']);
-        // Hidden tier and its window never surface.
+        // Hidden tier and its window never surface. Check structured values,
+        // not raw substrings: '777' legitimately appears inside countdown
+        // floats and UUIDs, which false-positived in CI #777.
         $this->assertStringNotContainsString('Secret', $res->getContent());
-        $this->assertStringNotContainsString('777', $res->getContent());
+        // Key-aware: ids only compared in id fields and prices only in price
+        // fields, so unrelated numbers (countdowns, quantities) cannot collide.
+        $collectByKey = function ($value, array $keys) use (&$collectByKey): array {
+            if (! is_array($value)) {
+                return [];
+            }
+            $found = [];
+            foreach ($value as $key => $item) {
+                if (in_array($key, $keys, true) && ! is_array($item)) {
+                    $found[] = $item;
+                }
+                $found = array_merge($found, $collectByKey($item, $keys));
+            }
+
+            return $found;
+        };
+        $assertNoHiddenLeak = function (array $payload) use ($collectByKey, $hiddenTier, $hiddenWindow): void {
+            $ids = $collectByKey($payload, ['id', 'window_id', 'ticket_category_id', 'ticket_tier_id', 'tier_id']);
+            $this->assertNotContains($hiddenTier->id, $ids, 'Hidden tier id leaked');
+            $this->assertNotContains($hiddenWindow->id, $ids, 'Hidden window id leaked');
+            foreach ($collectByKey($payload, ['price', 'effective_price', 'current_price']) as $price) {
+                $this->assertNotSame(777.0, (float) $price, 'Hidden window price leaked');
+                $this->assertNotSame(999.0, (float) $price, 'Hidden tier price leaked');
+            }
+        };
+        $assertNoHiddenLeak($res->json());
+        $this->assertNull(collect($res->json('data.ticket_tiers'))->firstWhere('id', $hiddenTier->id));
         $windows = $this->getJson('/api/public/events/' . $this->upcoming->id . '/pricing-windows')->assertOk();
         $this->assertStringNotContainsString('SecretWindow', $windows->getContent());
+        $assertNoHiddenLeak($windows->json());
 
         // No live window: most recent is fallback, not current.
         $stale = Event::factory()->create([
