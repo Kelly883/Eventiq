@@ -5,6 +5,7 @@ const MyTicketsLayout = () => {
   const location = useLocation();
   const { ticketId } = useParams();
 
+  const isListView = location.pathname === '/my-tickets';
   const isDetailView = location.pathname.includes('/my-tickets/') && ticketId;
   const isRefundRequestView = location.pathname.endsWith('/refund-request');
   const isRefundStatusView = location.pathname.endsWith('/refund-status');
@@ -49,8 +50,8 @@ const MyTicketsLayout = () => {
   const breadcrumbs = getBreadcrumbs();
 
   return (
-    <div className="p-4 sm:p-6 md:p-10">
-      <div className="mx-auto max-w-4xl">
+    <div className="min-w-0 p-3 sm:p-6 md:p-10">
+      <div className="mx-auto w-full min-w-0 max-w-5xl">
         {/* Breadcrumbs */}
         <nav className="mb-4 flex flex-wrap items-center gap-2 text-sm" aria-label="Breadcrumb">
           {breadcrumbs.map((crumb, index) => (
@@ -70,7 +71,8 @@ const MyTicketsLayout = () => {
           ))}
         </nav>
 
-        {/* Page Header */}
+        {/* Page Header (list view carries its own gradient hero) */}
+        {!isListView && (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">
             {getPageTitle()}
@@ -92,6 +94,7 @@ const MyTicketsLayout = () => {
             </Link>
           )}
         </div>
+        )}
 
         {/* Quick Actions for Detail Views */}
         {isDetailView && !isStatusView && !isDeliveryView && (

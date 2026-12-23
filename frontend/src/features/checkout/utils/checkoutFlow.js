@@ -302,6 +302,7 @@ export function normalizeTicket(raw) {
     eventTitle: t.event_name ?? t.eventName ?? event.title ?? event.name ?? null,
     eventStart,
     eventVenue: t.event_venue ?? t.venue_name ?? t.venue ?? event.venue_name ?? event.venue ?? null,
+    eventImage: t.event_image ?? t.eventImage ?? event.banner_image_url ?? event.image ?? null,
     tierName: t.tier_name ?? t.tierName ?? t.type ?? t.tier ?? t.ticket_tier ?? null,
     attendeeName: t.attendee_name ?? t.attendeeName ?? t.holderName ?? t.holder_name ?? null,
     attendeeEmail: t.attendee_email ?? t.attendeeEmail ?? null,

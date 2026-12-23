@@ -54,7 +54,7 @@ class MyTicketsController extends Controller
                 'tickets.created_at',
             ])
             ->with([
-                'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'deleted_at']),
+                'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'banner_image_url', 'deleted_at']),
                 'ticketTier' => fn ($q) => $q->select(['id', 'name', 'price', 'currency']),
                 'deliveryEvents' => fn ($q) => $q->select(['id', 'ticket_id', 'status', 'channel', 'created_at'])->orderByDesc('created_at')->orderByDesc('id'),
                 // Fraud hold + refund payload without per-ticket queries.
@@ -124,6 +124,7 @@ class MyTicketsController extends Controller
                 'event_start' => $t->event->start_datetime?->toDateTimeString(),
                 'event_end' => $t->event->end_datetime?->toDateTimeString(),
                 'event_venue' => $t->event->venue_name ?? null,
+                'event_image' => $t->event->banner_image_url ?? null,
                 'attendee_name' => $t->attendee_name,
                 'attendee_email' => $t->attendee_email,
                 // QR withheld server-side while fraud-held (the
@@ -226,7 +227,7 @@ class MyTicketsController extends Controller
             $recentQuery = Ticket::select(['id', 'event_id', 'ticket_id', 'ticket_tier_id', 'status', 'created_at'])
                 ->where('user_id', $user->id)
                 ->with([
-                    'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'deleted_at']),
+                    'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'banner_image_url', 'deleted_at']),
                     'ticketTier' => fn ($q) => $q->select(['id', 'name']),
                     'deliveryEvents' => fn ($q) => $q->select(['id', 'ticket_id', 'status', 'created_at'])->orderByDesc('created_at')->orderByDesc('id'),
                 ])

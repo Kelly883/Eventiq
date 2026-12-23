@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { ticketKeys } from '../../../lib/queryKeys';
 import { api } from '../../../lib/api';
 import { toast } from '../../../lib/toast';
 import { pageErrorMessage } from '../../../lib/pageError';
 import { normalizeTicket } from '../../checkout/utils/checkoutFlow';
-import TicketCard from '../../checkout/components/TicketCard';
 import EventSection from '../components/EventSection';
+import MyTicketCard from '../components/MyTicketCard';
 import { OfflineTicketsPanel } from '../../offline/components/OfflineTicketsPanel';
 
 const PER_PAGE = 20; // PRD 231 limit=20
@@ -56,6 +56,19 @@ const UserTicketsDashboardPage = () => {
       .catch(() => {});
     return () => { cancelled = true; };
   }, []);
+
+  // Hero stats from the same overview contract as the dashboard
+  // (total/upcoming/past ticket counts). Failure falls back to the
+  // loaded list below; stats are never invented.
+  const overviewQuery = useQuery({
+    queryKey: ['users', 'me', 'dashboard-overview'],
+    queryFn: async () => {
+      const res = await api.get('/users/me/dashboard-overview');
+      return res.data?.data ?? res.data ?? {};
+    },
+    staleTime: 30 * 1000,
+    retry: false,
+  });
 
   // Debounce search; any search/filter change returns to page 1.
   useEffect(() => {
@@ -108,6 +121,55 @@ const UserTicketsDashboardPage = () => {
     }
     return [...map.values()];
   }, [tickets]);
+  const overview = overviewQuery.data ?? {};
+  const now = Date.now();
+  const loadedUpcoming = tickets.filter((tk) => {
+    const end = new Date(tk.eventEnd || tk.eventStart || 0).getTime();
+    return Number.isFinite(end) && end > now;
+  });
+  const stats = {
+    total: overview.totalTickets ?? overview.total_tickets ?? total,
+    upcoming: overview.upcomingTickets ?? overview.upcoming_tickets ?? loadedUpcoming.length,
+    past: overview.pastTickets ?? overview.past_tickets
+      ?? Math.max(tickets.length - loadedUpcoming.length, 0),
+  };
+  // Next up: earliest upcoming ticket in the loaded list (the list
+  // is already upcoming-first from the backend). It is featured
+  // once and removed from the grouped grid below.
+  const nextUp = [...loadedUpcoming].sort((a, b) =>
+    new Date(a.eventStart || 0) - new Date(b.eventStart || 0))[0] ?? null;
+  const gridGroups = groups
+    .map((g) => ({ ...g, tickets: g.tickets.filter((tk) => !nextUp || tk.id !== nextUp.id) }))
+    .filter((g) => g.tickets.length > 0);
+
+  const hero = (
+    <section className="relative mb-4 overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 p-5 text-white shadow-lg shadow-indigo-200 sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="break-words text-2xl font-extrabold tracking-tight sm:text-3xl">My Tickets</h1>
+          <p className="mt-1 max-w-md text-sm text-indigo-100">
+            Your tickets, QR-ready for the door — and available offline once synced.
+          </p>
+        </div>
+        <Link to="/dashboard" className="shrink-0 rounded-full bg-white/15 px-3 py-1.5 text-sm font-semibold text-white hover:bg-white/25">
+          ← Dashboard
+        </Link>
+      </div>
+      <dl className="mt-5 grid grid-cols-3 gap-2 sm:gap-3" aria-label="Ticket summary">
+        {[
+          ['Total', stats.total],
+          ['Upcoming', stats.upcoming],
+          ['Past', stats.past],
+        ].map(([label, value]) => (
+          <div key={label} className="min-w-0 rounded-2xl bg-white/15 px-3 py-2.5 backdrop-blur-sm">
+            <dd className="truncate text-xl font-extrabold sm:text-2xl">{value}</dd>
+            <dt className="truncate text-xs font-medium text-indigo-100">{label}</dt>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+
   // PRD 314: expired session -> toast + login.
   useEffect(() => {
     if (!isError || error?.response?.status !== 401 || handled401Ref.current === error) return;
@@ -160,7 +222,6 @@ const UserTicketsDashboardPage = () => {
 
   const controls = (
     <div className="space-y-3 mb-4">
-      <OfflineTicketsPanel />
       <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
         <label className="sr-only" htmlFor="my-tickets-search">Search tickets</label>
         <input
@@ -213,7 +274,8 @@ const UserTicketsDashboardPage = () => {
 
   if (isLoading) {
     return (
-      <div>
+      <div className="min-w-0">
+        {hero}
         {controls}
         <div className="space-y-4" aria-busy="true" aria-label="Loading tickets">
           {[1, 2, 3].map((i) => (
@@ -235,9 +297,10 @@ const UserTicketsDashboardPage = () => {
 
   if (isError && tickets.length === 0) {
     return (
-      <div>
+      <div className="min-w-0">
+        {hero}
         {controls}
-        <div className="text-center py-12 px-4 bg-white rounded-xl border border-slate-200" role="alert">
+        <div className="text-center py-12 px-4 bg-white rounded-2xl border border-slate-200" role="alert">
           <div className="text-5xl mb-4">⚠️</div>
           <h2 className="text-xl font-bold text-slate-900 mb-2">Unable to Load Tickets</h2>
           <p className="text-slate-500 mb-6 max-w-sm mx-auto">
@@ -256,25 +319,28 @@ const UserTicketsDashboardPage = () => {
 
   if (tickets.length === 0) {
     return (
-      <div>
+      <div className="min-w-0">
+        {hero}
         {controls}
-        <div className="text-center py-12 px-4">
+        <div className="rounded-3xl border border-slate-200 bg-white px-4 py-12 text-center shadow-sm">
           <div className="mx-auto max-w-md">
-            <div className="text-6xl mb-4">🎫</div>
-            <h2 className="text-xl font-bold text-slate-900 mb-2">
+            <div aria-hidden="true" className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-3xl bg-gradient-to-br from-indigo-600 via-violet-600 to-rose-500 text-4xl shadow-lg shadow-indigo-200">
+              🎫
+            </div>
+            <h2 className="mb-2 break-words text-xl font-bold text-slate-900">
               {isFiltered ? 'No matching tickets' : 'You have no tickets yet'}
             </h2>
-            <p className="text-slate-500 mb-4">
+            <p className="mb-6 text-slate-500">
               {isFiltered
                 ? 'No tickets match your search or filter. Try a different search, or clear them to see all your tickets.'
-                : 'Purchase tickets for events to see them here.'}
+                : 'Purchase tickets for events to see them here — QR-ready and available offline at the door once synced.'}
             </p>
-            <div className="flex flex-col sm:flex-row gap-3 justify-center">
+            <div className="flex flex-col justify-center gap-3 sm:flex-row">
               {isFiltered ? (
                 <button
                   type="button"
                   onClick={() => { setSearchInput(''); setSearch(''); setFilter('all'); setDateRange('all'); }}
-                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition-colors"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-90"
                 >
                   Clear search &amp; filter
                 </button>
@@ -282,13 +348,13 @@ const UserTicketsDashboardPage = () => {
                 <>
                   <Link
                     to="/events"
-                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition-colors"
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-90"
                   >
                     📋 Browse Events
                   </Link>
                   <Link
                     to="/my-tickets/status"
-                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-white border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50"
                   >
                     🔍 Check Existing Ticket
                   </Link>
@@ -297,42 +363,43 @@ const UserTicketsDashboardPage = () => {
             </div>
           </div>
         </div>
+        <OfflineTicketsPanel compact />
       </div>
     );
   }
 
   return (
-    <div>
+    <div className="min-w-0">
+      {hero}
       {controls}
       <div className="space-y-4" aria-busy={isFetching}>
         <p className="text-sm text-slate-500">
           {total} ticket{total !== 1 ? 's' : ''}
           {isFetching ? ' · updating…' : ''}
         </p>
-        {groups.map((group) => (
+        {nextUp && (
+          <section aria-label="Next up">
+            <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-slate-500">Next up</h2>
+            <MyTicketCard
+              ticket={nextUp}
+              featured
+              onResend={() => resendTicket(nextUp)}
+              onViewDetails={() => navigate(`/my-tickets/${nextUp.id}`)}
+            />
+          </section>
+        )}
+        {gridGroups.map((group) => (
           <EventSection key={String(group.event.id ?? group.event.title)} event={group.event} tickets={group.tickets}>
-            {group.tickets.map((ticket) => (
-              <div key={ticket.id}>
-                <TicketCard
-                  ticket={{ id: String(ticket.id), eventId: String(ticket.eventId ?? ''), eventTitle: ticket.eventTitle || 'Event', eventDate: ticket.eventStart || '', eventVenue: ticket.eventVenue || '', qrCodeData: ticket.qrValue || '', status: ticket.fraudHeld ? 'Held' : ticket.checkedIn ? 'Checked in' : ticket.status || 'unknown', fraudHeld: ticket.fraudHeld, code: ticket.code, deliveryStatus: ticket.deliveryStatus }}
-                  ticketTier={{ id: 0, name: ticket.tierName || 'Ticket', price: Number(ticket.tierPrice) || 0, currency: ticket.tierCurrency || 'NGN' }}
+            <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+              {group.tickets.map((ticket) => (
+                <MyTicketCard
+                  key={ticket.id}
+                  ticket={ticket}
                   onResend={() => resendTicket(ticket)}
                   onViewDetails={() => navigate(`/my-tickets/${ticket.id}`)}
                 />
-                <p className="mt-1 text-xs text-slate-500">
-                  {[ticket.attendeeName, ticket.fraudHeld ? 'Held for review — QR disabled' : null, !ticket.fraudHeld && ticket.refundEligible ? 'Refund available' : null, ticket.refundStatus ? `Refund: ${ticket.refundStatus}` : null].filter(Boolean).join(' · ')}
-                </p>
-                <p className="mt-1 flex flex-wrap items-center gap-3 text-sm">
-                  <Link to={`/my-tickets/${ticket.id}/status`}
-                    className="font-medium text-indigo-600 hover:text-indigo-800">
-                    View Status
-                  </Link>
-                  {ticket.deliveryStatus && (
-                    <span className="text-xs text-slate-500">Delivery: {String(ticket.deliveryStatus)}</span>
-                  )}
-                </p>
-              </div>
-            ))}
+              ))}
+            </div>
           </EventSection>
         ))}
 
@@ -342,12 +409,13 @@ const UserTicketsDashboardPage = () => {
               type="button"
               disabled={isFetchingNextPage}
               onClick={handleLoadMore}
-              className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
               {isFetchingNextPage ? 'Loading more…' : 'Load more tickets'}
             </button>
           </div>
         )}
+        <OfflineTicketsPanel compact />
       </div>
     </div>
   );
