@@ -90,13 +90,25 @@ describe('public/attendee mobile responsiveness', () => {
     expect(page).toContain('grid grid-cols-3 gap-2');
     expect(page).toContain('min-w-0 rounded-2xl bg-white/15');
     expect(page).toContain('truncate text-xl font-extrabold');
-    // Search stacks above its actions and can shrink; filter row wraps.
-    expect(page).toContain('flex flex-col sm:flex-row gap-3 sm:items-center');
+    // Search stacks above a side-by-side 44px pill action row on
+    // phones (Look up / Refresh), inline beside search on desktop.
+    expect(page).toContain('flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3');
     expect(page).toContain('min-h-[48px] min-w-0 flex-1');
-    expect(page).toContain('flex flex-wrap items-center gap-2');
+    expect(page).toContain('grid grid-cols-2 gap-2 sm:flex sm:shrink-0');
+    expect(page).toContain('inline-flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-xl border border-indigo-100 bg-indigo-50');
+    // Date range: label left, 44px select fills the row on phones.
+    expect(page).toContain('flex items-center justify-between gap-3 sm:justify-start');
+    expect(page).toContain('min-h-[44px] min-w-0 flex-1 rounded-xl border border-slate-300 bg-white');
     // Segmented tabs fit the phone width with 44px touch targets.
-    expect(page).toContain('grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1 sm:inline-grid');
-    expect(page).toContain('min-h-[44px] rounded-xl px-3');
+    expect(page).toContain('grid w-full grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1 sm:inline-grid sm:w-auto');
+    expect(page).toContain('min-h-[44px] min-w-0 truncate rounded-xl px-2');
+    // Offline strip stacks cleanly on phones; status is one full-width
+    // row with the message flexing and Sync Now pinned right.
+    const panel = src('src/features/offline/components/OfflineTicketsPanel.tsx');
+    expect(panel).toContain('flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between');
+    const status = src('src/features/offline/components/OfflineSyncStatus.tsx');
+    expect(status).toContain('flex w-full min-w-0 flex-wrap items-center gap-2 rounded-2xl');
+    expect(status).toContain('min-w-0 flex-1 break-words');
     // Ticket grid is single-column on phones inside a shrinkable root.
     expect(page).toContain('grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2');
     expect(page).toContain('<div className="min-w-0">');

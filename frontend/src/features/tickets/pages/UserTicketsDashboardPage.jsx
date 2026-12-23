@@ -127,8 +127,16 @@ const UserTicketsDashboardPage = () => {
     const end = new Date(tk.eventEnd || tk.eventStart || 0).getTime();
     return Number.isFinite(end) && end > now;
   });
+  // True-empty vs filtered-empty: overview total counts every ticket
+  // the account owns, while list total is search/filter/date-scoped.
+  // A 0-ticket account must get Browse/Check even when a default
+  // date-range preference (e.g. 30 days) makes isFiltered true.
+  // Only an overview-confirmed zero counts; if overview failed, the
+  // filtered variant stays (list total alone cannot prove true-empty).
+  const overviewTotal = overview.totalTickets ?? overview.total_tickets;
+  const showFilteredEmpty = isFiltered && overviewTotal !== 0;
   const stats = {
-    total: overview.totalTickets ?? overview.total_tickets ?? total,
+    total: overviewTotal ?? total,
     upcoming: overview.upcomingTickets ?? overview.upcoming_tickets ?? loadedUpcoming.length,
     past: overview.pastTickets ?? overview.past_tickets
       ?? Math.max(tickets.length - loadedUpcoming.length, 0),
@@ -221,8 +229,8 @@ const UserTicketsDashboardPage = () => {
   };
 
   const controls = (
-    <div className="space-y-3 mb-4">
-      <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
+    <div className="mb-4 space-y-2.5 sm:space-y-3">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
         <label className="sr-only" htmlFor="my-tickets-search">Search tickets</label>
         <input
           id="my-tickets-search"
@@ -232,26 +240,28 @@ const UserTicketsDashboardPage = () => {
           placeholder="Search by event, code or attendee…"
           className="min-h-[48px] min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
-        <Link to="/my-tickets/status" className="text-sm text-indigo-600 hover:text-indigo-800 font-medium whitespace-nowrap">
-          Look up by code
-        </Link>
-        <button type="button" onClick={handleRefresh} disabled={isFetching}
-          className="text-sm text-indigo-600 hover:text-indigo-800 font-medium whitespace-nowrap disabled:opacity-50">
-          {isFetching && !isFetchingNextPage ? 'Refreshing…' : 'Refresh'}
-        </button>
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0 sm:items-center sm:gap-3">
+          <Link to="/my-tickets/status" className="inline-flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-xl border border-indigo-100 bg-indigo-50 px-3 text-sm font-semibold text-indigo-700 hover:bg-indigo-100 sm:border-transparent sm:bg-transparent sm:px-1 sm:font-medium sm:text-indigo-600 sm:hover:bg-transparent sm:hover:text-indigo-800">
+            Look up by code
+          </Link>
+          <button type="button" onClick={handleRefresh} disabled={isFetching}
+            className="inline-flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-xl border border-indigo-100 bg-indigo-50 px-3 text-sm font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 sm:border-transparent sm:bg-transparent sm:px-1 sm:font-medium sm:text-indigo-600 sm:hover:bg-transparent sm:hover:text-indigo-800">
+            {isFetching && !isFetchingNextPage ? 'Refreshing…' : 'Refresh'}
+          </button>
+        </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="text-sm text-slate-600" htmlFor="my-tickets-date-range">Date range</label>
+      <div className="flex items-center justify-between gap-3 sm:justify-start sm:gap-2">
+        <label className="shrink-0 text-sm font-medium text-slate-600 sm:font-normal" htmlFor="my-tickets-date-range">Date range</label>
         <select
           id="my-tickets-date-range"
           value={dateRange}
           onChange={(e) => applyDateRange(e.target.value)}
-          className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:min-h-0 sm:flex-none sm:rounded-lg sm:py-1.5"
         >
           {DATE_RANGES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
         </select>
       </div>
-      <div className="grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1 sm:inline-grid" role="tablist" aria-label="Ticket filter">
+      <div className="grid w-full grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1 sm:inline-grid sm:w-auto" role="tablist" aria-label="Ticket filter">
         {FILTERS.map((f) => (
           <button
             key={f.value}
@@ -259,7 +269,7 @@ const UserTicketsDashboardPage = () => {
             role="tab"
             aria-selected={filter === f.value}
             onClick={() => applyFilter(f.value)}
-            className={`min-h-[44px] rounded-xl px-3 text-sm font-semibold transition-colors ${
+            className={`min-h-[44px] min-w-0 truncate rounded-xl px-2 text-sm font-semibold transition-colors sm:px-3 ${
               filter === f.value
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
@@ -328,15 +338,15 @@ const UserTicketsDashboardPage = () => {
               🎫
             </div>
             <h2 className="mb-2 break-words text-xl font-bold text-slate-900">
-              {isFiltered ? 'No matching tickets' : 'You have no tickets yet'}
+              {showFilteredEmpty ? 'No matching tickets' : 'You have no tickets yet'}
             </h2>
             <p className="mb-6 text-slate-500">
-              {isFiltered
+              {showFilteredEmpty
                 ? 'No tickets match your search or filter. Try a different search, or clear them to see all your tickets.'
                 : 'Purchase tickets for events to see them here — QR-ready and available offline at the door once synced.'}
             </p>
             <div className="flex flex-col justify-center gap-3 sm:flex-row">
-              {isFiltered ? (
+              {showFilteredEmpty ? (
                 <button
                   type="button"
                   onClick={() => { setSearchInput(''); setSearch(''); setFilter('all'); setDateRange('all'); }}

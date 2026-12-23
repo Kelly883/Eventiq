@@ -11,13 +11,15 @@ export interface OfflineSyncStatusProps {
   syncRetryAttempt?: number;
   onSync?: () => void;
   onDismissError?: () => void;
+  /** Compact strip (My Tickets): full-width single row on mobile. */
+  compact?: boolean;
 }
 /**
  * Sync status: compact badge on mobile, small panel on desktop.
  * Sync Now touch target ≥44px.
  */
 export const OfflineSyncStatus: React.FC<OfflineSyncStatusProps> = ({
-  isSyncing = false, lastSyncedAt, syncError, cacheError, syncRetryAttempt = 0, onSync, onDismissError,
+  isSyncing = false, lastSyncedAt, syncError, cacheError, syncRetryAttempt = 0, onSync, onDismissError, compact = false,
 }) => {
   const synced = relativeTime(lastSyncedAt);
   const message = isSyncing
@@ -33,10 +35,12 @@ export const OfflineSyncStatus: React.FC<OfflineSyncStatusProps> = ({
       ? 'border-blue-200 bg-blue-50 text-blue-800'
       : 'border-slate-200 bg-white text-slate-700';
   return (
-    <div className={`inline-flex max-w-full flex-wrap items-center gap-2 rounded-full border px-3 py-1.5 text-sm md:rounded-lg md:px-4 md:py-3 ${tone}`}
+    <div className={`${compact
+        ? 'flex w-full min-w-0 flex-wrap items-center gap-2 rounded-2xl border px-3 py-2 text-sm sm:w-auto sm:rounded-full sm:py-1.5'
+        : 'inline-flex max-w-full flex-wrap items-center gap-2 rounded-full border px-3 py-1.5 text-sm md:rounded-lg md:px-4 md:py-3'} ${tone}`}
       role="status" aria-live="polite" aria-busy={isSyncing}>
       <span aria-hidden className={`h-2.5 w-2.5 shrink-0 rounded-full ${isSyncing ? 'animate-pulse bg-blue-500' : syncError ? 'bg-red-500' : synced ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-      <span className="min-w-0 break-words">{message}</span>
+      <span className={compact ? "min-w-0 flex-1 break-words" : "min-w-0 break-words"}>{message}</span>
       {cacheError && !isSyncing && (
         <span role="alert" className="w-full break-words text-xs">{cacheError}</span>
       )}

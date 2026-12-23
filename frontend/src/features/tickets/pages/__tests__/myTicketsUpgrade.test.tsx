@@ -37,10 +37,14 @@ const ticket = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-function mockApi(tickets: unknown[], overview = { totalTickets: 3, upcomingTickets: 2, pastTickets: 1 }) {
+function mockApi(
+  tickets: unknown[],
+  overview = { totalTickets: 3, upcomingTickets: 2, pastTickets: 1 },
+  prefs: Record<string, unknown> = {},
+) {
   mockedApi.get.mockImplementation((url: string) => {
     if (url === '/users/me/dashboard-overview') return Promise.resolve({ data: { data: overview } });
-    if (url === '/users/me/dashboard-preferences') return Promise.resolve({ data: { data: {} } });
+    if (url === '/users/me/dashboard-preferences') return Promise.resolve({ data: { data: prefs } });
     return Promise.resolve({
       data: { data: tickets, meta: { current_page: 1, last_page: 1, total: tickets.length, per_page: 20 } },
     });
@@ -90,5 +94,34 @@ describe('My Tickets upgrade', () => {
     expect(screen.getByRole('link', { name: /Check Existing Ticket/i }))
       .toHaveAttribute('href', '/my-tickets/status');
     expect(screen.queryByText('Next up')).not.toBeInTheDocument();
+  });
+
+  it('true-empty with default 30-day preference shows Browse/Check, not filtered variant', async () => {
+    mockApi(
+      [],
+      { totalTickets: 0, upcomingTickets: 0, pastTickets: 0 },
+      { defaultDateRange: '30days' },
+    );
+    wrap(<UserTicketsDashboardPage />);
+    expect(await screen.findByText('You have no tickets yet')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Date range/i)).toHaveValue('30days');
+    expect(screen.getByRole('link', { name: /Browse Events/i })).toHaveAttribute('href', '/events');
+    expect(screen.getByRole('link', { name: /Check Existing Ticket/i }))
+      .toHaveAttribute('href', '/my-tickets/status');
+    expect(screen.queryByText('No matching tickets')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Clear search/i })).not.toBeInTheDocument();
+  });
+
+  it('filtered-empty (has tickets, date range excludes them) keeps Clear variant', async () => {
+    mockApi(
+      [],
+      { totalTickets: 3, upcomingTickets: 2, pastTickets: 1 },
+      { defaultDateRange: '30days' },
+    );
+    wrap(<UserTicketsDashboardPage />);
+    expect(await screen.findByText('No matching tickets')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Clear search/i })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Browse Events/i })).not.toBeInTheDocument();
+    expect(screen.queryByText('You have no tickets yet')).not.toBeInTheDocument();
   });
 });

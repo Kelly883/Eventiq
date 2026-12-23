@@ -16,11 +16,13 @@ export const OfflineTicketsPanel: React.FC<{ compact?: boolean }> = ({ compact =
   const tierById = useMemo(() => new Map(tiers.map((t) => [String(t.id), t])), [tiers]);
   return (
     <section aria-label="Offline tickets" className={compact ? "mt-4 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2.5" : "mb-4 rounded-xl border border-slate-200 bg-slate-50 p-4"}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className={compact
+        ? "flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3"
+        : "flex flex-wrap items-center justify-between gap-3"}>
         <DeviceOfflineToggle initialEnabled={enabled} lastSyncAt={lastSyncedAt}
           onChange={(next) => { setEnabled(next); if (next) void sync(); }} />
         <OfflineSyncStatus isSyncing={isSyncing} lastSyncedAt={lastSyncedAt} syncError={syncError} cacheError={cacheError} syncRetryAttempt={syncRetryAttempt}
-          onSync={() => void sync()} onDismissError={clearSyncError} />
+          onSync={() => void sync()} onDismissError={clearSyncError} compact={compact} />
       </div>
       {tickets.length > 0 ? (
         <div className="mt-4 space-y-3">
