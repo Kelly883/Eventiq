@@ -104,9 +104,39 @@ describe('CalendarGrid react-big-calendar wiring', () => {
     expect(onNavigate).toHaveBeenCalledWith(next);
   });
 
-  it('shows an empty-period note without removing the calendar', () => {
+  it('shows no duplicate empty note or legend when empty; page owns empty state', () => {
     render(<CalendarGrid events={[]} />);
-    expect(screen.getByText(/no published events in this period/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no published events in this period/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/availability legend/i)).not.toBeInTheDocument();
     expect(screen.getByTestId('rbc')).toBeInTheDocument();
+  });
+
+  it('single toolbar switcher: Today/Back/Next, label, one Month/Week/Day group', () => {
+    const onNavigate = vi.fn();
+    const onView = vi.fn();
+    render(<CalendarGrid events={toCalendarGridEvents([apiEvent()])} />);
+    expect(screen.getByLabelText(/availability legend/i)).toBeInTheDocument();
+    const Toolbar = captured.props!.components.toolbar;
+    render(<Toolbar label="December 2026" view="month" onNavigate={onNavigate} onView={onView} />);
+    expect(screen.getByText('December 2026')).toBeInTheDocument();
+    expect(screen.getAllByRole('radio', { name: 'Month' })).toHaveLength(1);
+    expect(screen.getAllByRole('radio', { name: 'Week' })).toHaveLength(1);
+    expect(screen.getByRole('radio', { name: 'Month' })).toHaveAttribute('aria-checked', 'true');
+    screen.getByRole('button', { name: 'Today' }).click();
+    expect(onNavigate).toHaveBeenCalledWith('TODAY');
+    screen.getByRole('button', { name: /previous period/i }).click();
+    expect(onNavigate).toHaveBeenCalledWith('PREV');
+    screen.getByRole('radio', { name: 'Week' }).click();
+    expect(onView).toHaveBeenCalledWith('week');
+  });
+
+  it('marks today in dayPropGetter and month header', () => {
+    render(<CalendarGrid events={[]} />);
+    const today = new Date();
+    const props = captured.props!;
+    expect(props.dayPropGetter(today).className).toContain('calendar-day--today');
+    const Header = props.components.month.dateHeader;
+    render(<Header label={String(today.getDate())} date={today} />);
+    expect(screen.getByText('Today')).toBeInTheDocument();
   });
 });

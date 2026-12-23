@@ -133,13 +133,30 @@ const CalendarGrid = ({
     return map;
   }, [events]);
 
-  // Month cells show the day number plus an event-count badge.
+  // Month cells show the day number plus an event-count badge; today
+  // gets a filled number and a Today pill so it is unmistakable.
   const MonthDateHeader = useCallback(
     ({ label, date: cellDate }: { label: string; date: Date }) => {
       const count = (eventsByDate[localDateKey(cellDate)] ?? []).length;
+      const isToday = localDateKey(cellDate) === localDateKey(new Date());
       return (
-        <span className="flex items-center justify-between px-1">
-          <span>{label}</span>
+        <span className="flex items-center justify-between gap-1 px-1">
+          <span className="flex min-w-0 items-center gap-1">
+            <span
+              className={
+                isToday
+                  ? 'inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-indigo-600 px-1 font-bold text-white ring-2 ring-indigo-200'
+                  : undefined
+              }
+            >
+              {label}
+            </span>
+            {isToday && (
+              <span className="hidden rounded-full bg-indigo-100 px-1.5 text-[10px] font-bold uppercase tracking-wide text-indigo-700 min-[480px]:inline">
+                Today
+              </span>
+            )}
+          </span>
           {count > 0 && (
             <span
               className="rounded-full bg-indigo-100 px-1.5 text-[10px] font-semibold text-indigo-700"
@@ -161,27 +178,85 @@ const CalendarGrid = ({
   const dayPropGetter = useCallback(
     (day: Date) => {
       const availability = dayAvailability(eventsByDate[localDateKey(day)] ?? []);
-      if (!availability) return {};
+      const isToday = localDateKey(day) === localDateKey(new Date());
+      if (!availability && !isToday) return {};
+      const classes = [
+        availability ? `calendar-day--${availability}` : null,
+        isToday ? 'calendar-day--today' : null,
+      ].filter(Boolean);
       return {
-        className: `calendar-day--${availability}`,
-        style: { borderLeft: `3px solid ${AVAILABILITY_COLORS[availability]}` },
+        className: classes.join(' '),
+        style: {
+          ...(availability
+            ? { borderLeft: `3px solid ${AVAILABILITY_COLORS[availability]}` }
+            : {}),
+          ...(isToday ? { backgroundColor: '#eef2ff' } : {}),
+        },
       };
     },
     [eventsByDate],
   );
 
   const eventPropGetter = useCallback((event: CalendarGridEvent) => {
+    const chip = { border: 'none', borderRadius: '8px', padding: '2px 6px', fontSize: '12px', fontWeight: 600 };
     switch (event.availability_status) {
       case 'sold_out':
-        return { style: { color: '#dc2626', textDecoration: 'line-through' } };
+        return { style: { ...chip, backgroundColor: '#fef2f2', color: '#dc2626', textDecoration: 'line-through' } };
       case 'unavailable':
-        return { style: { color: '#64748b', textDecoration: 'line-through' } };
+        return { style: { ...chip, backgroundColor: '#f1f5f9', color: '#64748b', textDecoration: 'line-through' } };
       case 'low_stock':
-        return { style: { color: '#d97706' } };
+        return { style: { ...chip, backgroundColor: '#fffbeb', color: '#d97706' } };
       default:
-        return {};
+        return { style: { ...chip, backgroundColor: '#4f46e5', color: '#ffffff' } };
     }
   }, []);
+
+  // Single toolbar: Today/Back/Next + period label + the one view
+  // switcher. Replaces react-big-calendar's built-in toolbar, which
+  // duplicated Month/Week/Day next to our ViewToggle.
+  const CalendarToolbar = useCallback(
+    (toolbar: {
+      label: string;
+      view: CalendarView;
+      onNavigate: (action: 'TODAY' | 'PREV' | 'NEXT') => void;
+      onView: (view: CalendarView) => void;
+    }) => (
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5" role="group" aria-label="Calendar navigation">
+            <button
+              type="button"
+              onClick={() => toolbar.onNavigate('TODAY')}
+              className="min-h-[44px] rounded-xl border border-indigo-100 bg-indigo-50 px-3 text-sm font-semibold text-indigo-700 hover:bg-indigo-100"
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              aria-label="Previous period"
+              onClick={() => toolbar.onNavigate('PREV')}
+              className="min-h-[44px] min-w-[44px] rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              ← <span className="hidden sm:inline">Back</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Next period"
+              onClick={() => toolbar.onNavigate('NEXT')}
+              className="min-h-[44px] min-w-[44px] rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <span className="hidden sm:inline">Next</span> →
+            </button>
+          </div>
+          <p className="min-w-0 truncate text-base font-extrabold tracking-tight text-slate-900 sm:text-lg">
+            {toolbar.label}
+          </p>
+        </div>
+        <ViewToggle currentView={toolbar.view} onViewChange={toolbar.onView} />
+      </div>
+    ),
+    [],
+  );
 
   return (
     <div className="min-w-0 max-w-full overflow-x-clip">
@@ -192,14 +267,10 @@ const CalendarGrid = ({
           aria-label="Loading events"
         />
       )}
-      {!isLoading && events.length === 0 && (
-        <p className="empty-state py-4 text-center text-gray-600" role="status">
-          No published events in this period.
-        </p>
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <ViewToggle currentView={currentView} onViewChange={handleViewChange} />
-        <ul className="mb-4 flex flex-wrap gap-3 text-xs text-slate-600" aria-label="Availability legend">
+      {/* No empty note here: the page owns the single empty state.
+          Legend only when there are events to explain. */}
+      {events.length > 0 && (
+        <ul className="mb-2 flex flex-wrap justify-end gap-3 text-xs text-slate-600" aria-label="Availability legend">
           {([['available', 'Available'], ['low_stock', 'Low stock'], ['sold_out', 'Sold out']] as const).map(
             ([status, label]) => (
               <li key={status} className="flex items-center gap-1.5">
@@ -209,9 +280,9 @@ const CalendarGrid = ({
             ),
           )}
         </ul>
-      </div>
+      )}
       <div
-        style={{ height: 600, marginTop: '16px' }}
+        className="mt-2 h-[480px] min-w-0 sm:h-[600px]"
         role="region"
         aria-label="Event calendar"
       >
@@ -231,7 +302,7 @@ const CalendarGrid = ({
           onSelectSlot={handleSlotSelect}
           dayPropGetter={dayPropGetter}
           eventPropGetter={eventPropGetter}
-          components={{ month: { dateHeader: MonthDateHeader } }}
+          components={{ toolbar: CalendarToolbar, month: { dateHeader: MonthDateHeader } }}
           style={{ height: '100%' }}
         />
       </div>

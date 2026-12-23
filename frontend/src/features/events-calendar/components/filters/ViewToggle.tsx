@@ -47,7 +47,7 @@ const ViewToggle = ({ currentView, onViewChange }: ViewToggleProps) => {
 
   return (
     <div
-      className="flex gap-1 mb-4"
+      className="grid w-full grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1 sm:w-auto"
       role="radiogroup"
       aria-label="Calendar view"
     >
@@ -62,10 +62,10 @@ const ViewToggle = ({ currentView, onViewChange }: ViewToggleProps) => {
           tabIndex={focusedIndex === index ? 0 : -1}
           onClick={() => onViewChange(option.value)}
           onKeyDown={(e) => handleKeyDown(e, index)}
-          className={`px-3 py-1.5 rounded-md border text-sm font-medium transition-colors ${
+          className={`min-h-[44px] truncate rounded-xl px-3 text-sm font-semibold transition-colors sm:px-4 ${
             currentView === option.value
-              ? 'bg-primary-600 text-white border-primary-600 shadow-sm'
-              : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50 hover:border-gray-400'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-white hover:text-slate-900'
           }`}
         >
           {option.label}

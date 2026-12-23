@@ -92,6 +92,8 @@ const EventCalendarPage = () => {
   const [error, setError] = useState(null);
   const [retryCount, setRetryCount] = useState(0);
   const [categories, setCategories] = useState([]);
+  const [categoriesLoaded, setCategoriesLoaded] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const lastFetchRef = useRef(null);
   const hasLoadedRef = useRef(false);
   const eventsRef = useRef([]);
@@ -131,6 +133,7 @@ const EventCalendarPage = () => {
         if (!active) return;
         const rows = res.data?.data ?? res.data ?? [];
         setCategories(Array.isArray(rows) ? rows : []);
+        setCategoriesLoaded(true);
       })
       .catch(() => { if (active) setCategories([]); });
     return () => { active = false; };
@@ -269,6 +272,7 @@ const EventCalendarPage = () => {
         } while (page <= lastPage);
         if (!cancelled) {
           hasLoadedRef.current = true;
+          setHasLoaded(true);
           pendingFilterRef.current = null;
           setModalError(null);
           eventsRef.current = collected;
@@ -285,6 +289,8 @@ const EventCalendarPage = () => {
           if (collected.length > 0) {
             // PRD 311: a later page failed; keep what already loaded.
             hasLoadedRef.current = true;
+            setHasLoaded(true);
+          setHasLoaded(true);
             eventsRef.current = collected;
             setEvents(collected);
             toast.error('Failed to load more events. Showing the events already loaded.');
@@ -392,24 +398,59 @@ const EventCalendarPage = () => {
 
   const todayKey = localDateKey(new Date());
 
+  const periodLabel = visibleDate.toLocaleDateString(undefined, {
+    month: 'long',
+    year: 'numeric',
+  });
+
   return (
-    <div className="p-4 sm:p-6 md:p-10">
-      <div className="mx-auto max-w-7xl">
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">
-            {t('calendar.title', { defaultValue: 'Event Calendar' })}
-          </h1>
-          {isOrganizer && (
-            <Link to="/organizer/events/create" className="btn-primary">
-              ✨ Create Event
-            </Link>
-          )}
-        </div>
+    <div className="min-w-0 p-3 sm:p-6 md:p-10">
+      <div className="mx-auto w-full min-w-0 max-w-7xl">
+        <section className="relative mb-4 overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 p-5 text-white shadow-lg shadow-indigo-200 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h1 className="break-words text-2xl font-extrabold tracking-tight sm:text-3xl">
+                {t('calendar.title', { defaultValue: 'Event Calendar' })}
+              </h1>
+              <p className="mt-1 max-w-md text-sm text-indigo-100">
+                See what is on, day by day — tap a date for its events, or browse everything coming up.
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-wrap gap-2">
+              <Link
+                to="/events"
+                className="inline-flex min-h-[44px] items-center rounded-full bg-white/15 px-4 text-sm font-semibold text-white hover:bg-white/25"
+              >
+                Browse events
+              </Link>
+              {isOrganizer && (
+                <Link
+                  to="/organizer/events/create"
+                  className="inline-flex min-h-[44px] items-center rounded-full bg-white px-4 text-sm font-semibold text-indigo-700 hover:bg-indigo-50"
+                >
+                  Create event
+                </Link>
+              )}
+            </div>
+          </div>
+          <dl className="mt-5 grid grid-cols-3 gap-2 sm:gap-3" aria-label="Calendar summary">
+            {[
+              ['Events this period', isLoading && events.length === 0 ? '…' : events.length],
+              ['Categories', categoriesLoaded ? categories.length : '—'],
+              ['Viewing', periodLabel],
+            ].map(([label, value]) => (
+              <div key={label} className="min-w-0 rounded-2xl bg-white/15 px-3 py-2.5 backdrop-blur-sm">
+                <dd className="truncate text-xl font-extrabold sm:text-2xl">{value}</dd>
+                <dt className="truncate text-xs font-medium text-indigo-100">{label}</dt>
+              </div>
+            ))}
+          </dl>
+        </section>
 
         {invalidParams.length > 0 && (
           <div
             role="alert"
-            className="mb-4 rounded border border-amber-200 bg-amber-50 p-4 text-amber-900"
+            className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900"
           >
             <p>
               Some link parameters were ignored: {invalidParams.join('; ')}. Showing the
@@ -417,7 +458,7 @@ const EventCalendarPage = () => {
             </p>
             <button
               type="button"
-              className="mt-2 rounded border border-amber-300 px-3 py-1 text-sm font-medium"
+              className="mt-2 min-h-[44px] rounded-xl border border-amber-300 px-3 text-sm font-medium"
               onClick={clearInvalidParams}
             >
               Clear invalid parameters
@@ -425,13 +466,13 @@ const EventCalendarPage = () => {
           </div>
         )}
 
-        <div className="mb-6 flex max-w-3xl flex-wrap items-end gap-3">
-          <div className="min-w-0 flex-1 basis-full sm:basis-auto sm:min-w-56">
+        <div className="mb-4 flex flex-col gap-3 sm:mb-6 sm:flex-row sm:items-end">
+          <div className="min-w-0 flex-1">
             <SearchBar label="Search events" placeholder="Search by title or keyword" />
           </div>
-          <div>
-            <label htmlFor="calendar-sort" className="mb-1 block text-sm font-medium text-slate-700">{t('calendar.sortBy', { defaultValue: 'Sort events by' })}</label>
-            <select id="calendar-sort" className="min-h-[44px] max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          <div className="w-full shrink-0 sm:w-56">
+            <label htmlFor="calendar-sort" className="mb-1 block text-sm font-medium text-slate-600">{t('calendar.sortBy', { defaultValue: 'Sort events by' })}</label>
+            <select id="calendar-sort" className="min-h-[48px] w-full max-w-full rounded-2xl border border-slate-300 bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
               value={sortBy ? `${sortBy}:${sortOrder || (sortBy === 'popularity' ? 'desc' : 'asc')}` : ''}
               onChange={(e) => {
                 const [nextSortBy, nextSort] = e.target.value.split(':');
@@ -451,11 +492,11 @@ const EventCalendarPage = () => {
         {/* Error, empty and content are mutually exclusive: a failed fetch
             must not also render an empty grid/day panel. */}
         {error ? (
-          <div role="alert" className="mb-4 rounded border border-red-200 bg-red-50 p-4 text-red-800">
+          <div role="alert" className="mb-4 rounded-3xl border border-red-200 bg-red-50 p-5 text-red-800">
             <p>{error}</p>
             <button
               type="button"
-              className="mt-2 rounded border border-red-300 px-3 py-1 text-sm font-medium"
+              className="mt-2 min-h-[44px] rounded-xl border border-red-300 px-3 text-sm font-medium"
               onClick={() => setRetryCount((count) => count + 1)}
             >
               Retry
@@ -466,16 +507,46 @@ const EventCalendarPage = () => {
           </div>
         ) : (
           <>
-            {!isLoading && events.length === 0 && (
-              <p className="mb-4 rounded border border-slate-200 bg-white p-4 text-sm text-slate-600">
-                {hasFilters
-                  ? 'No events match these filters this month. Clear filters or try another month, or '
-                  : 'No events scheduled this month. Try another month or '}{' '}
-                <Link to="/events" className="font-medium text-indigo-600 underline">
-                  browse all events
-                </Link>
-                .
-              </p>
+            {/* Single empty state, only after a completed load — never
+                a transient banner while fetching/filter-restore runs. */}
+            {hasLoaded && !isLoading && events.length === 0 && (
+              <div className="mb-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6" role="status">
+                <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
+                  <div
+                    aria-hidden="true"
+                    className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 via-violet-600 to-rose-500 text-2xl shadow-md shadow-indigo-200"
+                  >
+                    🗓️
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h2 className="break-words text-lg font-extrabold tracking-tight text-slate-900">
+                      {hasFilters ? 'No matching events' : 'No events scheduled this month'}
+                    </h2>
+                    <p className="mt-1 text-sm text-slate-600">
+                      {hasFilters
+                        ? 'No events match your filters this month. Clear them, or try another month below.'
+                        : 'Nothing is on the calendar for this period yet. Try another month below, or browse everything coming up.'}
+                    </p>
+                  </div>
+                  <div className="flex w-full shrink-0 flex-col gap-2 sm:w-auto sm:flex-row">
+                    {hasFilters && (
+                      <button
+                        type="button"
+                        onClick={() => handleFiltersChange({})}
+                        className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Clear all filters
+                      </button>
+                    )}
+                    <Link
+                      to="/events"
+                      className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-90"
+                    >
+                      Browse all events
+                    </Link>
+                  </div>
+                </div>
+              </div>
             )}
 
             <div className="mb-6 flex flex-col gap-6 lg:flex-row lg:items-start">
