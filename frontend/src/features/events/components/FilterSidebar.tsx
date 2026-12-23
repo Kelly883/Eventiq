@@ -122,7 +122,7 @@ export const FilterSidebar = ({
   };
 
   const chipClass = (selected: boolean) =>
-    `inline-flex max-w-full items-center gap-1.5 break-words rounded-md border px-3 py-1.5 text-left text-xs font-medium transition-colors ${
+    `inline-flex min-h-[44px] max-w-full items-center gap-1.5 break-words rounded-xl border px-3 py-2 text-left text-xs font-medium transition-colors ${
       selected
         ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
         : 'border-slate-200 text-slate-600 hover:border-slate-400'
@@ -163,7 +163,9 @@ export const FilterSidebar = ({
           })}
         </div>
         {categories.length === 0 && (
-          <p className="text-xs text-slate-500">Categories unavailable.</p>
+          <p className="mt-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500">
+            Categories unavailable right now — search, date, price and location filters still work.
+          </p>
         )}
       </section>
 
@@ -207,7 +209,7 @@ export const FilterSidebar = ({
                 value={currentFilters.startDate || ''}
                 max={currentFilters.endDate || undefined}
                 onChange={(e) => emit({ startDate: e.target.value || undefined })}
-                className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-slate-300 px-2 text-sm"
               />
             </div>
             <div>
@@ -220,7 +222,7 @@ export const FilterSidebar = ({
                 value={currentFilters.endDate || ''}
                 min={currentFilters.startDate || undefined}
                 onChange={(e) => emit({ endDate: e.target.value || undefined })}
-                className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-slate-300 px-2 text-sm"
               />
             </div>
           </div>
@@ -232,6 +234,7 @@ export const FilterSidebar = ({
         <h4 id="filter-price-heading" className="mb-2 text-sm font-semibold text-slate-800">
           Price
         </h4>
+        <div className="min-w-0 overflow-hidden px-1">
         <PriceRangeSlider
           min={minDefault}
           max={maxDefault}
@@ -240,6 +243,7 @@ export const FilterSidebar = ({
           step={500}
           currency="NGN"
         />
+        </div>
         <div className="mt-2 grid grid-cols-2 gap-2">
           <div>
             <label htmlFor="filter-min-price" className="mb-1 block text-xs text-slate-600">
@@ -255,7 +259,7 @@ export const FilterSidebar = ({
                 const v = Number(e.target.value);
                 if (Number.isFinite(v)) emit({ minPrice: Math.max(minDefault, Math.min(v, maxPrice)) });
               }}
-              className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+              className="min-h-[44px] w-full min-w-0 rounded-xl border border-slate-300 px-2 text-sm"
             />
           </div>
           <div>
@@ -272,7 +276,7 @@ export const FilterSidebar = ({
                 const v = Number(e.target.value);
                 if (Number.isFinite(v)) emit({ maxPrice: Math.min(maxDefault, Math.max(v, minPrice)) });
               }}
-              className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+              className="min-h-[44px] w-full min-w-0 rounded-xl border border-slate-300 px-2 text-sm"
             />
           </div>
         </div>
@@ -288,7 +292,7 @@ export const FilterSidebar = ({
           value={locationDraft}
           onChange={(e) => handleLocation(e.target.value)}
           placeholder="Venue or city"
-          className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+          className="min-h-[44px] w-full min-w-0 rounded-xl border border-slate-300 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
       </section>
 
@@ -297,13 +301,17 @@ export const FilterSidebar = ({
         onClick={() =>
           onChange({ minPrice: minDefault, maxPrice: maxDefault })
         }
-        className="text-sm font-medium text-indigo-600 hover:underline"
+        className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-indigo-100 bg-indigo-50 px-4 text-sm font-semibold text-indigo-700 hover:bg-indigo-100"
       >
         Clear Filters
       </button>
     </div>
   );
 
+  const activeCount = [currentFilters.category, currentFilters.dateRange, currentFilters.location,
+    currentFilters.minPrice != null && currentFilters.minPrice > minDefault ? 'min' : null,
+    currentFilters.maxPrice != null && currentFilters.maxPrice < maxDefault ? 'max' : null,
+  ].filter(Boolean).length;
   if (isMobile) {
     return (
       <>
@@ -312,9 +320,9 @@ export const FilterSidebar = ({
           onClick={() => setDrawerOpen(true)}
           aria-expanded={drawerOpen}
           aria-haspopup="dialog"
-          className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
+          className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 shadow-sm"
         >
-          Filters
+          Filters{activeCount > 0 ? ` (${activeCount} active)` : ''}
         </button>
         {drawerOpen && (
           <div
@@ -335,7 +343,7 @@ export const FilterSidebar = ({
                   type="button"
                   onClick={() => setDrawerOpen(false)}
                   aria-label="Close filters"
-                  className="rounded border border-slate-300 px-2 py-1 text-sm"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-300 text-sm"
                 >
                   ✕
                 </button>
@@ -349,7 +357,7 @@ export const FilterSidebar = ({
   }
 
   return (
-    <aside aria-label="Event filters" className="sticky top-6 rounded-xl border border-slate-200 bg-white p-5">
+    <aside aria-label="Event filters" className="sticky top-6 min-w-0 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
       <h3 className="mb-4 text-base font-bold text-slate-900">Filters</h3>
       {body}
     </aside>

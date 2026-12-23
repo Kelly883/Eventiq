@@ -98,7 +98,7 @@ const SearchBar = ({ onSearch, value, onQueryChange, placeholder, label, id }: S
           setTimeout(() => setOpen(false), 150);
         }}
         placeholder={placeholder || t('search.placeholder', 'Search events…')}
-        className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+        className="min-h-[48px] w-full min-w-0 rounded-2xl border border-slate-300 bg-white px-4 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
       />
       {query.trim().length === 1 && (
         <p className="mt-1 text-xs text-slate-500">Type at least 2 characters to search.</p>

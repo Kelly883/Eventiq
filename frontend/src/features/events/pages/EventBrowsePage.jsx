@@ -358,20 +358,40 @@ const EventBrowsePage = () => {
 
   const activeCategory = categories.find((cat) => cat.slug === category);
   const hasFilters = Boolean(q || category || filter || dateRange || location || minPriceParam || maxPriceParam || sort !== DEFAULT_SORT);
+  const isFilteredEmpty = hasFilters;
   return (
-    <div className="p-4 sm:p-6 md:p-10">
-      <div className="mx-auto max-w-7xl">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="min-w-0 break-words text-3xl font-extrabold tracking-tight text-slate-900">
-            {activeCategory ? `${activeCategory.name} events` : 'Discover events'}
-          </h1>
-          {isOrganizer && (
-            <Link to="/organizer/events/create"
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
-              Create event
-            </Link>
-          )}
-        </div>
+    <div className="min-w-0 p-3 sm:p-6 md:p-10">
+      <div className="mx-auto w-full min-w-0 max-w-7xl">
+        <section className="relative mb-4 overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 p-5 text-white shadow-lg shadow-indigo-200 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h1 className="break-words text-2xl font-extrabold tracking-tight sm:text-3xl">
+                {activeCategory ? `${activeCategory.name} events` : 'Discover events'}
+              </h1>
+              <p className="mt-1 max-w-md text-sm text-indigo-100">
+                Find your next night out — search, filter by date, price and place, and grab tickets before they sell out.
+              </p>
+            </div>
+            {isOrganizer && (
+              <Link to="/organizer/events/create"
+                className="inline-flex min-h-[44px] shrink-0 items-center rounded-full bg-white/15 px-4 text-sm font-semibold text-white hover:bg-white/25">
+                Create event
+              </Link>
+            )}
+          </div>
+          <dl className="mt-5 grid grid-cols-3 gap-2 sm:gap-3" aria-label="Event summary">
+            {[
+              ['Events found', loading && events.length === 0 ? '…' : meta.total],
+              ['Showing', events.length],
+              ['Categories', categoriesLoaded ? categories.length : '—'],
+            ].map(([label, value]) => (
+              <div key={label} className="min-w-0 rounded-2xl bg-white/15 px-3 py-2.5 backdrop-blur-sm">
+                <dd className="truncate text-xl font-extrabold sm:text-2xl">{value}</dd>
+                <dt className="truncate text-xs font-medium text-indigo-100">{label}</dt>
+              </div>
+            ))}
+          </dl>
+        </section>
 
         {/* Breadcrumb — only with a category; a lone "Events" card
             above the search was empty chrome on the default view. */}
@@ -392,8 +412,8 @@ const EventBrowsePage = () => {
         )}
 
         {/* Search + sort */}
-        <div className="mb-6 flex flex-wrap items-end gap-3">
-          <div className="min-w-0 flex-1 basis-full sm:basis-auto sm:min-w-[220px]">
+        <div className="mb-4 flex flex-col gap-3 sm:mb-6 sm:flex-row sm:items-end">
+          <div className="min-w-0 flex-1">
             <SearchBar
               id="event-search"
               label="Search events"
@@ -402,7 +422,7 @@ const EventBrowsePage = () => {
               placeholder="Search by title, venue or keyword"
             />
           </div>
-          <div>
+          <div className="w-full shrink-0 sm:w-56">
             <label htmlFor="event-sort" className="mb-1 block text-sm font-medium text-slate-600">
               Sort by
             </label>
@@ -410,7 +430,7 @@ const EventBrowsePage = () => {
               id="event-sort"
               value={sort}
               onChange={(e) => updateParams({ sort: e.target.value, page: null })}
-              className="max-w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+              className="min-h-[48px] w-full max-w-full rounded-2xl border border-slate-300 bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             >
               {SORT_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -447,7 +467,7 @@ const EventBrowsePage = () => {
               {meta.lastPage > 1 ? ` · Page ${meta.currentPage} of ${meta.lastPage}` : ''}
             </span>
             {hasFilters && (
-              <Link to="/events" onClick={() => clearAllFilters()} className="text-indigo-600 underline hover:text-indigo-800">
+              <Link to="/events" onClick={() => clearAllFilters()} className="inline-flex min-h-[44px] items-center rounded-xl border border-indigo-100 bg-indigo-50 px-3 text-sm font-semibold text-indigo-700 hover:bg-indigo-100">
                 Clear all filters
               </Link>
             )}
@@ -487,14 +507,22 @@ const EventBrowsePage = () => {
             favoriteIds={effectiveFavoriteIds}
             onFavoriteToggle={handleFavoriteToggle}
             onWishlistAuthRequired={handleWishlistAuthRequired}
+            emptyTitle={isFilteredEmpty ? 'No matching events' : 'No events yet'}
+            emptyDescription={isFilteredEmpty
+              ? 'No events match your search or filters. Try a different search, or clear them to see everything.'
+              : 'There are no upcoming events right now. Check the calendar, or check back soon — new events land here first.'}
+            emptyAction={isFilteredEmpty ? (
+              <Link to="/events" onClick={() => clearAllFilters()}
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-90">
+                Clear search &amp; filters
+              </Link>
+            ) : (
+              <Link to="/events/calendar"
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-90">
+                View event calendar
+              </Link>
+            )}
           />
-        )}
-        {!loading && !error && events.length === 0 && !(categoriesLoaded && category && !activeCategory) && (
-          <p className="mt-4 text-center">
-            <Link to="/events" className="font-medium text-indigo-600 hover:text-indigo-800">
-              Browse all events
-            </Link>
-          </p>
         )}
         {!error && events.length > 0 && meta.currentPage < meta.lastPage && (
           <div className="mt-8 text-center">

@@ -5,11 +5,11 @@ import type { Event } from '../types/shared';
 export interface EventGridProps {
   events: Event[]; isLoading?: boolean; hasMore?: boolean; onLoadMore?: () => void;
   onEventClick?: (event: Event) => void; error?: string | null; onRetry?: () => void;
-  emptyMessage?: string; favoriteIds?: Set<number> | null; onFavoriteToggle?: (eventId: number) => void;
+  emptyMessage?: string; emptyTitle?: string; emptyDescription?: string; emptyAction?: React.ReactNode; favoriteIds?: Set<number> | null; onFavoriteToggle?: (eventId: number) => void;
   onWishlistAuthRequired?: (event: Event) => void;
 }
-const gridClass = 'grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3';
-const EventGrid = ({ events, isLoading = false, hasMore = false, onLoadMore, onEventClick, error = null, onRetry, emptyMessage = 'No events found.', favoriteIds, onFavoriteToggle, onWishlistAuthRequired }: EventGridProps) => {
+const gridClass = 'grid min-w-0 grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2 xl:grid-cols-3';
+const EventGrid = ({ events, isLoading = false, hasMore = false, onLoadMore, onEventClick, error = null, onRetry, emptyMessage = 'No events found.', emptyTitle, emptyDescription, emptyAction, favoriteIds, onFavoriteToggle, onWishlistAuthRequired }: EventGridProps) => {
   if (isLoading) return (
     <div className={gridClass} aria-busy="true" role="status" aria-label="Loading events">
       {Array.from({ length: 6 }).map((_, i) => <EventCardSkeleton key={i} />)}
@@ -22,9 +22,13 @@ const EventGrid = ({ events, isLoading = false, hasMore = false, onLoadMore, onE
     </div>
   );
   if (!events?.length) return (
-    <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-slate-500">
-      <p className="mb-1 font-medium text-slate-700">{emptyMessage}</p>
-      <p>Try adjusting your search or filters.</p>
+    <div className="min-w-0 rounded-3xl border border-slate-200 bg-white px-5 py-10 text-center shadow-sm sm:p-10">
+      <div aria-hidden="true" className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-3xl bg-gradient-to-br from-indigo-600 via-violet-600 to-rose-500 text-4xl shadow-lg shadow-indigo-200">
+        🎟️
+      </div>
+      <p className="mb-2 break-words text-xl font-bold text-slate-900">{emptyTitle ?? emptyMessage}</p>
+      <p className="mx-auto max-w-md break-words text-sm text-slate-500">{emptyDescription ?? 'Try adjusting your search or filters.'}</p>
+      {emptyAction && <div className="mt-6 flex flex-wrap items-center justify-center gap-3">{emptyAction}</div>}
     </div>
   );
   return (

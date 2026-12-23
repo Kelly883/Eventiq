@@ -243,7 +243,7 @@ const EventCard = ({
   // still click anywhere on the card.
   return (
     <article
-      className={`event-card group relative rounded-lg overflow-hidden border border-gray-200 bg-white transition-all duration-200 hover:shadow-md hover:shadow-gray-200/20 ${onClick ? 'cursor-pointer' : ''}`}
+      className={`event-card group relative min-w-0 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-indigo-100 ${onClick ? 'cursor-pointer' : ''}`}
       onClick={onClick ? () => onClick(event) : undefined}
       onMouseEnter={showPreviewHandler}
       onMouseLeave={hidePreviewHandler}
@@ -275,10 +275,23 @@ const EventCard = ({
             {venueName}
           </p>
         </div>
-        <div className="absolute top-3 left-3">
+        {parsedDate && !Number.isNaN(parsedDate.getTime()) && (
+          <div aria-hidden="true" className="absolute bottom-14 left-3 rounded-xl bg-white/95 px-2.5 py-1 text-center shadow-sm">
+            <span className="block text-[10px] font-bold uppercase tracking-wide text-indigo-600">
+              {parsedDate.toLocaleDateString(undefined, { month: 'short' })}
+            </span>
+            <span className="block text-base font-extrabold leading-none text-slate-900">{parsedDate.getDate()}</span>
+          </div>
+        )}
+        <div className="absolute top-3 left-3 flex max-w-[calc(100%-4rem)] flex-wrap items-center gap-1.5">
           {(price !== null || isFree) && (
-            <span className="text-xs font-medium text-primary-600">
+            <span className="rounded-full bg-white/95 px-2.5 py-1 text-xs font-bold text-indigo-700 shadow-sm">
               {formatPrice(price ?? 0, currency, isFree)}
+            </span>
+          )}
+          {typeof event.category === 'string' && event.category && (
+            <span className="max-w-full truncate rounded-full bg-indigo-600/90 px-2.5 py-1 text-xs font-semibold capitalize text-white shadow-sm">
+              {event.category}
             </span>
           )}
           {isTrending && (
@@ -305,7 +318,7 @@ const EventCard = ({
                 : `Add ${event.title} to favorites`
             }
             title={favoriteState ? 'Remove from favorites' : 'Add to favorites'}
-            className="absolute top-3 right-3 rounded-full bg-white/90 p-2 text-gray-600 hover:text-red-500 focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:outline-none disabled:opacity-50"
+            className="absolute top-3 right-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-white/95 text-gray-600 shadow-sm hover:text-red-500 focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:outline-none disabled:opacity-50"
           >
             <svg
               className={`w-4 h-4 ${favoriteState ? 'text-red-500' : ''}`}
@@ -324,7 +337,7 @@ const EventCard = ({
           </button>
         )}
       </div>
-      <div className="p-4 flex flex-col gap-2 min-h-[160px]">
+      <div className="flex min-h-[160px] min-w-0 flex-col gap-2 p-4 pb-16">
         <span className="break-words text-sm text-gray-700">{venueName}</span>
         <p className="text-xs text-gray-500">{dateLabel}</p>
         {organizerName && (
@@ -384,7 +397,7 @@ const EventCard = ({
             e.stopPropagation();
             onClick(event);
           }}
-          className="btn-view-event absolute bottom-2 right-2"
+          className="absolute bottom-3 right-3 inline-flex min-h-[44px] items-center rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-90"
           aria-label={`View details for ${event.title}`}
         >
           View Event

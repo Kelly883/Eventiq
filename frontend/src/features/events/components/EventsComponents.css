@@ -1698,6 +1698,9 @@
 /* Price Range Slider */
 .price-range-slider {
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding-inline: 2px;
 }
 .price-range-slider__values {
   display: flex;
@@ -1713,6 +1716,8 @@
 }
 .price-range-slider__track {
   position: relative;
+  /* Inset by half the thumb width so thumbs at 0%/100% stay inside. */
+  margin-inline: 10px;
   height: 6px;
   background: var(--color-bg-tertiary);
   border-radius: 3px;
@@ -1722,7 +1727,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  background: var(--color-primary);
+  background: #4f46e5;
   border-radius: 3px;
 }
 .price-range-slider__thumb {
@@ -1733,7 +1738,7 @@
   margin-top: -10px;
   margin-left: -10px;
   background: var(--color-bg-primary);
-  border: 3px solid var(--color-primary);
+  border: 3px solid #4f46e5;
   border-radius: 50%;
   cursor: grab;
   box-shadow: var(--shadow-sm);

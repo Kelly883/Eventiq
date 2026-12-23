@@ -4,7 +4,7 @@ import { Skeleton } from './Skeletons';
 const skeletonBase = 'bg-slate-200 animate-pulse rounded';
 
 export const EventCardSkeleton = () => (
-  <article className="event-card skeleton-card" aria-hidden="true">
+  <article className="event-card skeleton-card min-w-0 overflow-hidden rounded-3xl border border-slate-200 bg-white p-4 shadow-sm" aria-hidden="true">
     <div className="event-image-container">
       <div className={`${skeletonBase} skeleton-image-lg`} />
       <div className={`${skeletonBase} h-6 w-20`} />
