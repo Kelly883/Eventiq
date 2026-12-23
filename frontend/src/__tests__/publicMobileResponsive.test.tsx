@@ -34,7 +34,7 @@ describe('public/attendee mobile responsiveness', () => {
 
   it('user dashboard has page padding and a max width', () => {
     const page = src('src/features/dashboard/pages/UserDashboardPage.jsx');
-    expect(page).toContain('mx-auto w-full min-w-0 max-w-7xl p-4 sm:p-6 md:p-10');
+    expect(page).toContain('mx-auto w-full min-w-0 max-w-7xl p-3 sm:p-6 md:p-10');
   });
 
   it('homepage categories stack on phones instead of squeezing names', () => {
@@ -77,8 +77,36 @@ describe('public/attendee mobile responsiveness', () => {
   });
 
   it('my-tickets breadcrumb/header/tabs wrap with long ticket ids', () => {
-    expect(src('src/features/tickets/components/MyTicketsLayout.jsx')).toContain('flex flex-wrap items-center gap-2');
-    expect(src('src/features/tickets/pages/UserTicketsDashboardPage.jsx')).toContain('flex max-w-full flex-wrap gap-2');
+    const layout = src('src/features/tickets/components/MyTicketsLayout.jsx');
+    // Breadcrumb wraps and long ids break instead of widening the page.
+    expect(layout).toContain('flex flex-wrap items-center gap-2');
+    expect(layout).toContain('min-w-0 break-all');
+    expect(layout).toContain('mx-auto w-full min-w-0 max-w-5xl');
+
+    const page = src('src/features/tickets/pages/UserTicketsDashboardPage.jsx');
+    // Hero header wraps; title and stats shrink/truncate on phones.
+    expect(page).toContain('flex flex-wrap items-start justify-between gap-3');
+    expect(page).toContain('break-words text-2xl font-extrabold');
+    expect(page).toContain('grid grid-cols-3 gap-2');
+    expect(page).toContain('min-w-0 rounded-2xl bg-white/15');
+    expect(page).toContain('truncate text-xl font-extrabold');
+    // Search stacks above its actions and can shrink; filter row wraps.
+    expect(page).toContain('flex flex-col sm:flex-row gap-3 sm:items-center');
+    expect(page).toContain('min-h-[48px] min-w-0 flex-1');
+    expect(page).toContain('flex flex-wrap items-center gap-2');
+    // Segmented tabs fit the phone width with 44px touch targets.
+    expect(page).toContain('grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1 sm:inline-grid');
+    expect(page).toContain('min-h-[44px] rounded-xl px-3');
+    // Ticket grid is single-column on phones inside a shrinkable root.
+    expect(page).toContain('grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2');
+    expect(page).toContain('<div className="min-w-0">');
+
+    const card = src('src/features/tickets/components/MyTicketCard.jsx');
+    // Card text wraps and its actions keep 44px targets without overflow.
+    expect(card).toContain('min-w-0 overflow-hidden rounded-2xl');
+    expect(card).toContain('break-words text-lg font-bold');
+    expect(card).toContain('inline-flex min-h-[44px] items-center justify-center');
+    expect(card).toContain('grid min-w-0 flex-1 grid-cols-1 gap-2 min-[420px]:grid-cols-2');
   });
 
   it('auth brand rows size the logo and wrap; turnstile is scaled to fit', () => {
