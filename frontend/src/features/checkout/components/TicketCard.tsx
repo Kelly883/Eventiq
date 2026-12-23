@@ -7,6 +7,7 @@ import {
   downloadTicketPdf,
   downloadTicketIcs,
 } from '../services/ticketDeliveryService';
+import '../../tickets/my-tickets.css';
 
 interface Ticket {
   readonly id: string;
@@ -108,7 +109,8 @@ const TicketCard: React.FC<TicketCardProps> = ({
   }, [onResend]);
 
   return (
-    <div className="rounded-lg border border-slate-200 p-4 bg-white shadow-sm hover:shadow-md transition-shadow sm:p-6">
+    <div className="tk">
+      <div className="tk-main">
       {error && (
         <div
           className="mb-4 rounded bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700"
@@ -128,7 +130,7 @@ const TicketCard: React.FC<TicketCardProps> = ({
       )}
 
       {notice && <div className="mb-4 rounded bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-800" role="status">{notice}</div>}
-      <div className="flex flex-col sm:flex-row gap-4 items-start md:items-center">
+      <div className="flex items-start justify-between gap-3">
         <div className="flex-1 min-w-0">
           <h3 className="mb-1 break-words text-lg font-bold text-slate-900">
             {event?.title || ticket.eventTitle}
@@ -154,7 +156,39 @@ const TicketCard: React.FC<TicketCardProps> = ({
         </div>
       </div>
 
-      <div className="mt-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+        <div className="tk-actions">
+          {onViewDetails && (
+            <button type="button" onClick={onViewDetails} className="tk-primary">View Details</button>
+          )}
+          {onResend && (
+            <button type="button" onClick={handleResend} disabled={resendLoading || ticket.fraudHeld} aria-busy={resendLoading}>{resendLoading ? 'Resending…' : 'Resend'}</button>
+          )}
+          <button
+            type="button"
+            onClick={handleDownloadPdf}
+            disabled={pdfLoading || ticket.fraudHeld}
+            aria-busy={pdfLoading}
+          >
+            {pdfLoading ? 'Generating…' : 'Download PDF'}
+          </button>
+          <button
+            type="button"
+            onClick={handleAddToWallet}
+            disabled={walletLoading || ticket.fraudHeld}
+            aria-busy={walletLoading}
+          >
+            {walletLoading ? 'Adding…' : 'Add to Wallet'}
+          </button>
+          <button
+            type="button"
+            onClick={() => downloadTicketIcs({ ticket, event, ticketTier })}
+            disabled={ticket.fraudHeld}
+          >
+            Add to Calendar
+          </button>
+        </div>
+      </div>
+      <div className="tk-stub">
         {ticket.fraudHeld ? (
           <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3" role="status">
             <p className="text-sm font-semibold text-amber-800">Ticket held for review</p>
@@ -171,48 +205,6 @@ const TicketCard: React.FC<TicketCardProps> = ({
           />
         )}
 
-        <div className="flex flex-col gap-3 w-full sm:w-auto">
-          {onViewDetails && (
-            <button type="button" onClick={onViewDetails} className="min-h-[44px] px-4 py-2 rounded-md font-medium text-sm bg-indigo-600 text-white hover:bg-indigo-700">View Details</button>
-          )}
-          {onResend && (
-            <button type="button" onClick={handleResend} disabled={resendLoading || ticket.fraudHeld} aria-busy={resendLoading} className="min-h-[44px] px-4 py-2 rounded-md font-medium text-sm bg-white border border-indigo-600 text-indigo-600 hover:bg-indigo-600 hover:text-white disabled:opacity-50">{resendLoading ? 'Resending…' : 'Resend'}</button>
-          )}
-          <button
-            type="button"
-            onClick={handleDownloadPdf}
-            disabled={pdfLoading || ticket.fraudHeld}
-            className={`flex-1 px-4 py-2 rounded-md font-medium text-sm transition-colors ${
-              pdfLoading
-                ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
-                : 'bg-white border border-indigo-600 text-indigo-600 hover:bg-indigo-600 hover:text-white'
-            }`}
-            aria-busy={pdfLoading}
-          >
-            {pdfLoading ? 'Generating…' : 'Download PDF'}
-          </button>
-          <button
-            type="button"
-            onClick={handleAddToWallet}
-            disabled={walletLoading || ticket.fraudHeld}
-            className={`flex-1 px-4 py-2 rounded-md font-medium text-sm transition-colors ${
-              walletLoading
-                ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
-                : 'bg-white border border-indigo-600 text-indigo-600 hover:bg-indigo-600 hover:text-white'
-            }`}
-            aria-busy={walletLoading}
-          >
-            {walletLoading ? 'Adding…' : 'Add to Wallet'}
-          </button>
-          <button
-            type="button"
-            onClick={() => downloadTicketIcs({ ticket, event, ticketTier })}
-            disabled={ticket.fraudHeld}
-            className="flex-1 px-4 py-2 rounded-md font-medium text-sm transition-colors bg-white border border-indigo-600 text-indigo-600 hover:bg-indigo-600 hover:text-white disabled:opacity-50"
-          >
-            Add to Calendar
-          </button>
-        </div>
       </div>
     </div>
   );

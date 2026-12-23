@@ -169,10 +169,10 @@ const UserTicketsDashboardPage = () => {
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
           placeholder="Search by event, code or attendee…"
-          className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          className="min-h-[48px] min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
         <Link to="/my-tickets/status" className="text-sm text-indigo-600 hover:text-indigo-800 font-medium whitespace-nowrap">
-          🔍 Look up by code
+          Look up by code
         </Link>
         <button type="button" onClick={handleRefresh} disabled={isFetching}
           className="text-sm text-indigo-600 hover:text-indigo-800 font-medium whitespace-nowrap disabled:opacity-50">
@@ -190,7 +190,7 @@ const UserTicketsDashboardPage = () => {
           {DATE_RANGES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
         </select>
       </div>
-      <div className="flex max-w-full flex-wrap gap-2" role="tablist" aria-label="Ticket filter">
+      <div className="grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1 sm:inline-grid" role="tablist" aria-label="Ticket filter">
         {FILTERS.map((f) => (
           <button
             key={f.value}
@@ -198,10 +198,10 @@ const UserTicketsDashboardPage = () => {
             role="tab"
             aria-selected={filter === f.value}
             onClick={() => applyFilter(f.value)}
-            className={`px-3 py-1.5 rounded-full text-sm font-medium border transition-colors ${
+            className={`min-h-[44px] rounded-xl px-3 text-sm font-semibold transition-colors ${
               filter === f.value
-                ? 'bg-indigo-600 text-white border-indigo-600'
-                : 'bg-white text-slate-600 border-slate-200 hover:border-indigo-300'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             {f.label}

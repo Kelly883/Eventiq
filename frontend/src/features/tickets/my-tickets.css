@@ -1,0 +1,15 @@
+/* Ticket look for My Tickets and ticket details. */
+.tk { position:relative; display:flex; flex-direction:column; background:#fff; border:1px solid #e6e6f0; border-radius:22px; overflow:hidden; box-shadow:0 14px 30px -24px rgba(28,24,70,.55); }
+.tk-main { flex:1; min-width:0; padding:1.25rem; border-top:6px solid #1c1846; }
+.tk-stub { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:.5rem; padding:1.25rem; border-top:2px dashed #cfcfe0; background:#fafaff; }
+.tk-actions { display:grid; grid-template-columns:1fr 1fr; gap:.5rem; margin-top:1rem; }
+.tk-actions button { min-height:44px; border-radius:12px; padding:.5rem .75rem; font-size:.875rem; font-weight:600; background:#f0efff; color:#1c1846; }
+.tk-actions button:hover:not(:disabled) { background:#e2e0ff; }
+.tk-actions button:disabled { opacity:.5; cursor:not-allowed; }
+.tk-actions button:focus-visible { outline:3px solid #ff6b6b; outline-offset:2px; }
+.tk-actions .tk-primary { grid-column:1 / -1; background:#1c1846; color:#fff; }
+.tk-actions .tk-primary:hover { background:#322b73; }
+@media (min-width:640px) {
+  .tk { flex-direction:row; }
+  .tk-stub { width:13rem; flex-shrink:0; border-top:0; border-left:2px dashed #cfcfe0; }
+}
