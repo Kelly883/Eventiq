@@ -16,6 +16,7 @@ import RecommendationsCarousel from '../components/RecommendationsCarousel';
 import GettingStarted from '../components/dashboard/GettingStarted';
 import Icon from '../components/dashboard/Icon';
 import '../dashboard.css';
+import '../user-dashboard.css';
 
 /**
  * Attendee dashboard. All numbers and lists come from
@@ -163,6 +164,15 @@ const UserDashboardPage = () => {
   };
   const hasTickets = (overview?.totalTickets ?? 0) > 0;
 
+  // Calendar days until the next event, shown on the ticket.
+  const nextEvent = overview?.upcomingEvents?.[0];
+  const daysAway = nextEvent?.start_datetime
+    ? Math.round((new Date(nextEvent.start_datetime).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000)
+    : null;
+  const countdown = daysAway === null || !(daysAway >= 0)
+    ? null
+    : daysAway === 0 ? 'Today' : daysAway === 1 ? 'Tomorrow' : `In ${daysAway} days`;
+
   const quickActions = [
     {
       to: '/events',
@@ -221,7 +231,7 @@ const UserDashboardPage = () => {
   ];
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-7xl p-3 sm:p-6 md:p-10">
+    <div className="ud mx-auto w-full min-w-0 max-w-7xl p-3 sm:p-6 md:p-10">
       <DashboardHeader user={user} variant="attendee" />
 
       {isOrganizer && (
@@ -309,30 +319,26 @@ const UserDashboardPage = () => {
               )}
 
               {overview?.upcomingEvents?.length > 0 && (
-                <section className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-label="Next upcoming event">
-                  {overview.upcomingEvents[0].image ? (
-                    <img
-                      src={overview.upcomingEvents[0].image}
-                      alt=""
-                      className="h-36 w-full object-cover sm:h-44"
-                      loading="lazy"
-                    />
+                <section className="ud-ticket min-w-0" aria-label="Next upcoming event">
+                  {nextEvent.image ? (
+                    <img src={nextEvent.image} alt="" className="ud-ticket-art" loading="lazy" />
                   ) : (
-                    <div aria-hidden="true" className="h-24 w-full bg-gradient-to-r from-indigo-600 to-rose-500 sm:h-28" />
+                    <div aria-hidden="true" className="ud-ticket-art" />
                   )}
-                  <div className="p-4 sm:p-5">
-                    <p className="text-xs font-bold uppercase tracking-wider text-indigo-600">Next upcoming event</p>
-                    <h3 className="mt-1 break-words text-lg font-bold text-slate-900">{overview.upcomingEvents[0].title}</h3>
-                    <p className="mt-1 break-words text-sm text-slate-500">
-                      {overview.upcomingEvents[0].start_datetime
-                        ? new Date(overview.upcomingEvents[0].start_datetime).toLocaleString()
-                        : ''}
-                      {overview.upcomingEvents[0].location ? ` · ${overview.upcomingEvents[0].location}` : ''}
-                      {overview.upcomingEvents[0].ticketCount != null
-                        ? ` · ${overview.upcomingEvents[0].ticketCount} ticket${overview.upcomingEvents[0].ticketCount === 1 ? '' : 's'}`
+                  <div className="ud-ticket-body">
+                    {countdown && <span className="ud-countdown">{countdown}</span>}
+                    <p className="mt-3 text-sm text-indigo-200">Next upcoming event</p>
+                    <h3 className="mt-1 break-words text-2xl font-extrabold text-white">{nextEvent.title}</h3>
+                    <p className="mt-1 break-words text-sm text-indigo-100">
+                      {nextEvent.start_datetime ? new Date(nextEvent.start_datetime).toLocaleString() : ''}
+                      {nextEvent.location ? ` · ${nextEvent.location}` : ''}
+                      {nextEvent.ticketCount != null
+                        ? ` · ${nextEvent.ticketCount} ticket${nextEvent.ticketCount === 1 ? '' : 's'}`
                         : ''}
                     </p>
-                    <Link to="/my-tickets" className="btn-primary mt-4">View Tickets</Link>
+                  </div>
+                  <div className="ud-ticket-stub">
+                    <Link to="/my-tickets" className="ud-ticket-btn">View Tickets</Link>
                   </div>
                 </section>
               )}
@@ -355,14 +361,16 @@ const UserDashboardPage = () => {
             {prefsError && <span role="alert">{prefsError}</span>}
           </div>
 
-          <SummaryCards
-            totalTickets={overview?.totalTickets ?? 0}
-            upcomingTickets={overview?.upcomingTickets ?? 0}
-            upcomingEventsCount={overview?.upcomingEventsCount ?? 0}
-            totalSpent={overview?.totalSpent ?? 0}
-            currency={overview?.currency ?? 'NGN'}
-            loading={overviewQuery.isLoading}
-          />
+          <div className="ud-stats">
+            <SummaryCards
+              totalTickets={overview?.totalTickets ?? 0}
+              upcomingTickets={overview?.upcomingTickets ?? 0}
+              upcomingEventsCount={overview?.upcomingEventsCount ?? 0}
+              totalSpent={overview?.totalSpent ?? 0}
+              currency={overview?.currency ?? 'NGN'}
+              loading={overviewQuery.isLoading}
+            />
+          </div>
 
           <QuickActions actions={quickActions} />
 

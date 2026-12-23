@@ -1,0 +1,33 @@
+/* Attendee dashboard visual refresh. Scoped to .ud so organizer/admin views are unaffected. */
+.ud { --ud-ink:#1c1846; --ud-coral:#ff6b6b; --ud-line:#e6e6f0; }
+
+/* Next event, styled as a ticket with a tear-off stub */
+.ud-ticket { display:flex; flex-direction:column; background:var(--ud-ink); color:#fff; border-radius:24px; overflow:hidden; box-shadow:0 20px 40px -24px rgba(28,24,70,.7); }
+.ud-ticket-art { height:9rem; width:100%; object-fit:cover; background:radial-gradient(circle at 20% 120%,var(--ud-coral),transparent 60%),radial-gradient(circle at 90% -10%,#7c6cff,transparent 55%),var(--ud-ink); }
+.ud-ticket-body { flex:1; padding:1.25rem; }
+.ud-countdown { display:inline-block; padding:.25rem .75rem; border-radius:99px; background:var(--ud-coral); color:var(--ud-ink); font-size:.75rem; font-weight:700; }
+.ud-ticket-stub { position:relative; padding:1rem 1.25rem; border-top:2px dashed rgba(255,255,255,.3); }
+.ud-ticket-stub::before, .ud-ticket-stub::after { content:''; position:absolute; top:-11px; width:20px; height:20px; border-radius:50%; background:var(--color-background,#f7f8fa); }
+.ud-ticket-stub::before { left:-10px; } .ud-ticket-stub::after { right:-10px; }
+.ud-ticket-btn { display:inline-flex; min-height:44px; align-items:center; padding:0 1.25rem; border-radius:12px; background:#fff; color:var(--ud-ink); font-weight:700; font-size:.875rem; }
+.ud-ticket-btn:focus-visible { outline:3px solid var(--ud-coral); outline-offset:2px; }
+
+/* Stats: one joined panel instead of four boxes */
+.ud-stats { margin-bottom:2rem; }
+.ud-stats .grid { gap:1px; background:var(--ud-line); border:1px solid var(--ud-line); border-radius:20px; overflow:hidden; }
+.ud-stats .grid > div { border:0; border-radius:0; box-shadow:none; background:#fff; }
+.ud-stats .stat-value { color:var(--ud-ink); font-variant-numeric:tabular-nums; letter-spacing:-.02em; }
+
+/* Quick actions: icon tiles */
+.ud .quick-actions-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.75rem; }
+@media (min-width:1024px) { .ud .quick-actions-grid { grid-template-columns:repeat(6,minmax(0,1fr)); } }
+.ud .action-card { display:flex; flex-direction:column; align-items:flex-start; gap:.75rem; padding:1rem; border:1px solid var(--ud-line); border-radius:18px; background:#fff; box-shadow:none; }
+.ud .action-card:hover { border-color:var(--ud-ink); }
+.ud .action-card:focus-visible { outline:3px solid var(--ud-coral); outline-offset:2px; }
+.ud .action-icon { display:grid; place-items:center; width:44px; height:44px; border-radius:14px; background:#eeecff; color:var(--ud-ink); }
+.ud .action-card:nth-child(even) .action-icon { background:#ffecec; }
+.ud .action-description, .ud .action-chevron { display:none; }
+.ud .action-title { font-weight:600; color:var(--ud-ink); }
+
+.ud .section-heading { font-size:1.25rem; font-weight:700; letter-spacing:-.015em; color:var(--ud-ink); }
+.ud .event-card { border-radius:18px; box-shadow:none; }
