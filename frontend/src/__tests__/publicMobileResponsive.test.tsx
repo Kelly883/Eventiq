@@ -19,10 +19,12 @@ describe('public/attendee mobile responsiveness', () => {
     const layout = src('src/features/dashboard/components/AttendeeLayout.jsx');
     // Screenshot regression: the scrollable row clipped to
     // "Dashboard / Browse Events / C…" beside Log in. Mobile section
-    // navigation is the bottom nav; /events* also has the app header.
-    expect(layout).toContain('hidden min-w-0 flex-1 items-center gap-1 md:flex');
-    expect(layout).toContain("hasAppHeader ? 'hidden md:block '");
-    expect(layout).toContain('ml-auto flex shrink-0 items-center gap-1');
+    // navigation is the bottom nav; AttendeeLayout is the single nav
+    // on /events* too (App header hidden there), slim bar below lg.
+    expect(layout).toContain('hidden min-w-0 flex-1 items-center gap-1 lg:flex');
+    expect(layout).not.toContain('hasAppHeader');
+    expect(layout).toContain('BrandLogo');
+    expect(layout).toContain('lg:hidden');
     expect(layout).not.toContain('overflow-x-auto');
   });
 

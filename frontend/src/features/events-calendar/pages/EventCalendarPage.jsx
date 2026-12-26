@@ -93,6 +93,7 @@ const EventCalendarPage = () => {
   const [retryCount, setRetryCount] = useState(0);
   const [categories, setCategories] = useState([]);
   const [categoriesLoaded, setCategoriesLoaded] = useState(false);
+  const [categoriesError, setCategoriesError] = useState(false);
   const [hasLoaded, setHasLoaded] = useState(false);
   const lastFetchRef = useRef(null);
   const hasLoadedRef = useRef(false);
@@ -135,7 +136,7 @@ const EventCalendarPage = () => {
         setCategories(Array.isArray(rows) ? rows : []);
         setCategoriesLoaded(true);
       })
-      .catch(() => { if (active) setCategories([]); });
+      .catch(() => { if (active) { setCategories([]); setCategoriesError(true); } });
     return () => { active = false; };
   }, []);
 
@@ -554,6 +555,7 @@ const EventCalendarPage = () => {
                 <FilterSidebar
                   showDateRange={false}
                   availableCategories={categories}
+                  categoriesState={categoriesLoaded ? 'ready' : categoriesError ? 'error' : 'loading'}
                   currentFilters={{
                     category: category || undefined,
                     location: locationFilter || undefined,

@@ -60,6 +60,7 @@ const EventBrowsePage = () => {
   const [errorStatus, setErrorStatus] = useState(null);
   const [retryDisabled, setRetryDisabled] = useState(false);
   const [categoriesLoaded, setCategoriesLoaded] = useState(false);
+  const [categoriesError, setCategoriesError] = useState(false);
   const [reloadCount, setReloadCount] = useState(0);
   const [favoriteIds, setFavoriteIds] = useState(null); // null = unknown / guest
   const [wishlistModalEvent, setWishlistModalEvent] = useState(null);
@@ -239,7 +240,7 @@ const EventBrowsePage = () => {
           setCategoriesLoaded(true);
         }
       })
-      .catch(() => { /* filter sidebar degrades to no category options */ });
+      .catch(() => { if (isActive) setCategoriesError(true); /* sidebar shows unavailable; event list unaffected */ });
     return () => { isActive = false; };
   }, []);
 
@@ -445,6 +446,7 @@ const EventBrowsePage = () => {
           <div className="w-full shrink-0 lg:w-72">
             <FilterSidebar
               availableCategories={categories}
+              categoriesState={categoriesLoaded ? 'ready' : categoriesError ? 'error' : 'loading'}
               currentFilters={{
                 category: category || undefined,
                 dateRange: dateRange || undefined,

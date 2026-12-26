@@ -19,22 +19,27 @@ import AttendeeLayout from '../features/dashboard/components/AttendeeLayout';
 const src = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8');
 
 /**
- * Discover-events mobile screenshot regression: /events rendered the
- * app header (logo + Cart + hamburger) AND AttendeeLayout's top link
- * row (Dashboard / Browse Events / Calendar clipped to "C" / Log in)
- * AND the bottom nav — triple navigation with the middle row clipped.
+ * Discover-events navigation regression: /events used to render the
+ * App header AND AttendeeLayout's top bar AND the bottom nav, with
+ * every destination duplicated. AttendeeLayout is now the single
+ * nav system on /events* (App header hidden there); its link row is
+ * lg-only so it cannot clip, and the slim bar keeps logo/cart/sign-in.
  * jsdom has no layout, so pin the responsive class invariants.
  */
 describe('discover page mobile navigation', () => {
-  it('hides the attendee top bar on mobile where the app header already renders (/events*)', () => {
+  it('single slim top bar on /events, link row lg-only, bottom nav intact', () => {
     const { container } = render(
       <MemoryRouter initialEntries={['/events']}>
         <AttendeeLayout><div>body</div></AttendeeLayout>
       </MemoryRouter>,
     );
+    expect(container.querySelectorAll('header')).toHaveLength(1);
     const header = container.querySelector('header');
-    expect(header?.className).toContain('hidden');
-    expect(header?.className).toContain('md:block');
+    expect(header?.className).not.toContain('hidden');
+    const nav = screen.getByRole('navigation', { name: 'Dashboard' });
+    expect(nav.className).toContain('hidden');
+    expect(nav.className).toContain('lg:flex');
+    expect(screen.getAllByRole('link', { name: /sign in/i })).toHaveLength(1);
     // Bottom nav remains the mobile section navigation.
     expect(screen.getByRole('navigation', { name: 'Attendee navigation' })).toBeInTheDocument();
   });
@@ -50,7 +55,7 @@ describe('discover page mobile navigation', () => {
     const nav = screen.getByRole('navigation', { name: 'Dashboard' });
     // Link row is desktop-only; mobile uses the bottom nav + account menu.
     expect(nav.className).toContain('hidden');
-    expect(nav.className).toContain('md:flex');
+    expect(nav.className).toContain('lg:flex');
     expect(nav.className).not.toContain('overflow-x-auto');
   });
 

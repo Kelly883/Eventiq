@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
+import { Link, NavLink } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AttendeeBottomNav } from './AttendeeBottomNav';
 import AccountDropdown from './dashboard/AccountDropdown';
@@ -7,6 +7,7 @@ import { useAuthContext } from '../../auth/context/AuthContext';
 import { getUserRoles } from '../../../lib/authRoles';
 import NotificationBell from '../../notifications/components/NotificationBell';
 import CartNavLink from '../../checkout/components/CartNavLink';
+import BrandLogo from '../../common/components/BrandLogo';
 import '../dashboard.css';
 
 /**
@@ -22,24 +23,24 @@ import '../dashboard.css';
  *
  * Mobile: the section-link row is desktop-only (it clipped to
  * "Dashboard / Browse Events / C…" on phones); the bottom nav plus
- * the account menu cover those destinations. On /events* the app
- * header (logo + Cart + hamburger) also renders, so this top bar is
- * hidden entirely on mobile there instead of stacking a third nav.
+ * the account menu cover those destinations, and the slim top bar
+ * keeps logo + cart + account/sign-in. This layout is the single
+ * navigation system on its routes — App.jsx does not render its
+ * header on /events* (or the other attendee routes), so the two
+ * bars no longer stack with every destination duplicated.
+ * Guests only see public destinations in the top row.
  */
 const AttendeeLayout = ({ children }) => {
   const { t } = useTranslation();
   const { user } = useAuthContext();
-  const { pathname } = useLocation();
-  // Routes where App.jsx also renders its header above this layout.
-  const hasAppHeader = pathname === '/events' || pathname.startsWith('/events/');
 
   const roles = getUserRoles(user);
   const links = [
-    { to: '/dashboard', label: t('nav.dashboard', { defaultValue: 'Dashboard' }), end: true },
+    ...(user ? [{ to: '/dashboard', label: t('nav.dashboard', { defaultValue: 'Dashboard' }), end: true }] : []),
     { to: '/events', label: t('nav.browseEvents', { defaultValue: 'Browse Events' }), end: true },
     { to: '/events/calendar', label: t('nav.calendar', { defaultValue: 'Calendar' }), end: true },
     { to: '/cart', label: 'Cart', end: true },
-    { to: '/my-tickets', label: t('nav.myTickets', { defaultValue: 'My Tickets' }), end: false },
+    ...(user ? [{ to: '/my-tickets', label: t('nav.myTickets', { defaultValue: 'My Tickets' }), end: false }] : []),
     ...(user ? [{ to: '/favorites', label: 'Favorites', end: false }] : []),
     ...(user ? [{ to: '/notifications', label: 'Notifications', end: false }] : []),
     // Multi-role users keep every dashboard they own: an organizer who
@@ -58,14 +59,17 @@ const AttendeeLayout = ({ children }) => {
         ]
       : []),
     ...(roles.includes('admin') ? [{ to: '/admin', label: 'Admin', end: false }] : []),
-    { to: '/settings', label: t('settings.title', { defaultValue: 'Settings' }), end: false },
+    ...(user ? [{ to: '/settings', label: t('settings.title', { defaultValue: 'Settings' }), end: false }] : []),
   ];
 
   return (
     <div className="attendee-layout min-h-screen max-w-full overflow-x-clip flex flex-col bg-[#F7F8FA]">
-      <header className={`${hasAppHeader ? 'hidden md:block ' : ''}bg-white border-b border-slate-200`}>
+      <header className="bg-white border-b border-slate-200">
         <div className="mx-auto max-w-7xl flex items-center justify-between gap-4 px-4 sm:px-6 py-3">
-          <nav aria-label={t('nav.dashboard', { defaultValue: 'Dashboard' })} className="hidden min-w-0 flex-1 items-center gap-1 md:flex">
+          <Link to="/" className="shrink-0" aria-label={t('nav.homeLabel', { defaultValue: 'EventIQ home' })}>
+            <BrandLogo className="block h-auto w-[118px] lg:w-[160px]" />
+          </Link>
+          <nav aria-label={t('nav.dashboard', { defaultValue: 'Dashboard' })} className="hidden min-w-0 flex-1 items-center gap-1 lg:flex">
             {links.map((link) => link.to === '/cart' ? (
               <CartNavLink
                 key={link.to}
@@ -90,8 +94,15 @@ const AttendeeLayout = ({ children }) => {
               </NavLink>
             ))}
           </nav>
+          <CartNavLink
+            className={({ isActive }) =>
+              `ml-auto whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors lg:hidden ${
+                isActive ? 'bg-indigo-50 text-indigo-700' : 'text-slate-700 hover:bg-slate-100'
+              }`
+            }
+          />
           {user ? (
-            <div className="ml-auto flex shrink-0 items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1">
               <NotificationBell />
               <AccountDropdown />
             </div>

@@ -16,10 +16,19 @@ export interface FilterSidebarFilters {
   location?: string;
 }
 
+export type CategoriesState = 'loading' | 'error' | 'ready';
+
 export interface FilterSidebarProps {
   currentFilters: FilterSidebarFilters;
   onChange: (next: FilterSidebarFilters) => void;
   availableCategories?: DiscoveryCategory[];
+  /**
+   * Fetch state for availableCategories. 'unavailable' wording is
+   * reserved for a failed fetch; a successful empty response is
+   * "No categories yet", and loading is its own state. Defaults to
+   * 'ready' when the parent supplies categories without a state.
+   */
+  categoriesState?: CategoriesState;
   priceRange?: PriceRange;
   showDateRange?: boolean;
 }
@@ -41,6 +50,7 @@ export const FilterSidebar = ({
   currentFilters,
   onChange,
   availableCategories,
+  categoriesState,
   priceRange,
   showDateRange = true,
 }: FilterSidebarProps) => {
@@ -49,6 +59,7 @@ export const FilterSidebar = ({
     typeof window !== 'undefined' ? window.innerWidth < 768 : false,
   );
   const [fetchedCategories, setFetchedCategories] = useState<DiscoveryCategory[]>([]);
+  const [fetchedState, setFetchedState] = useState<CategoriesState>('loading');
   const [locationDraft, setLocationDraft] = useState(currentFilters.location || '');
   const locationTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const filtersRef = useRef(currentFilters);
@@ -74,9 +85,13 @@ export const FilterSidebar = ({
             typeof c === 'string' ? { id: c, slug: c, name: c } : c,
           ),
         );
+        setFetchedState('ready');
       })
       .catch(() => {
-        if (active) setFetchedCategories([]);
+        if (active) {
+          setFetchedCategories([]);
+          setFetchedState('error');
+        }
       });
     return () => {
       active = false;
@@ -104,6 +119,8 @@ export const FilterSidebar = ({
   }, [drawerOpen]);
 
   const categories = availableCategories ?? fetchedCategories;
+  const resolvedCategoriesState: CategoriesState =
+    categoriesState ?? (availableCategories !== undefined ? 'ready' : fetchedState);
   const minDefault = priceRange?.min ?? 0;
   const maxDefault = priceRange?.max ?? 100000;
   const minPrice = currentFilters.minPrice ?? minDefault;
@@ -163,8 +180,12 @@ export const FilterSidebar = ({
           })}
         </div>
         {categories.length === 0 && (
-          <p className="mt-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500">
-            Categories unavailable right now — search, date, price and location filters still work.
+          <p className="mt-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500" aria-live="polite">
+            {resolvedCategoriesState === 'loading'
+              ? 'Loading categories…'
+              : resolvedCategoriesState === 'error'
+                ? `Categories unavailable right now — search, ${showDateRange ? 'date, ' : ''}price and location filters still work.`
+                : `No categories yet — search, ${showDateRange ? 'date, ' : ''}price and location filters still work.`}
           </p>
         )}
       </section>

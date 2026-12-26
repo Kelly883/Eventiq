@@ -46,7 +46,8 @@ describe('EventBrowsePage upgrade', () => {
     expect(screen.getByRole('link', { name: 'View event calendar' })).toHaveAttribute('href', '/events/calendar');
     expect(screen.queryByText('Browse all events')).not.toBeInTheDocument();
     expect(screen.queryByText(/Clear search/)).not.toBeInTheDocument();
-    expect(await screen.findByText(/Categories unavailable right now/)).toBeInTheDocument();
+    expect(await screen.findByText(/No categories yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/Categories unavailable/)).not.toBeInTheDocument();
   });
 
   it('filtered-empty: clear CTA, no calendar CTA', async () => {
