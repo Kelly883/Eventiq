@@ -146,6 +146,17 @@ describe('notifications UI', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText(/no notifications yet/i)).toBeInTheDocument();
+    // True-empty: Browse Events CTA, no filter tabs, no disabled mark-all,
+    // push card demoted below the empty state with EventIQ branding.
+    expect(screen.getByRole('link', { name: /browse events/i })).toHaveAttribute('href', '/events');
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /mark all read/i })).not.toBeInTheDocument();
+    const emptyText = screen.getByText(/no notifications yet/i);
+    const pushHeading = screen.getByRole('heading', { name: /push notifications/i });
+    expect(
+      emptyText.compareDocumentPosition(pushHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByText(/even when EventIQ is closed/i)).toBeInTheDocument();
     unmount();
 
     apiGet.mockRejectedValue(new Error('down'));
@@ -155,6 +166,66 @@ describe('notifications UI', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not load/i);
+  });
+
+  it('hero shows real total/unread/read counts and segmented filter refetches unread only', async () => {
+    apiGet
+      .mockResolvedValueOnce({
+        data: { data: ITEMS, meta: { unread_count: 2, current_page: 1, last_page: 1, total: 25 } },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: ITEMS.filter((i) => !i.read_at),
+          meta: { unread_count: 2, current_page: 1, last_page: 1, total: 2 },
+        },
+      });
+    render(
+      <MemoryRouter>
+        <NotificationsInboxPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Ticket delivered')).toBeInTheDocument();
+    // Real meta counts: total 25, unread 2, read derived 23.
+    expect(screen.getByText('25')).toBeInTheDocument();
+    expect(screen.getByText('23')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'All (25)' })).toHaveAttribute('aria-selected', 'true');
+    // Type icon chips render per notification.
+    expect(screen.getAllByTestId('notification-type-icon')).toHaveLength(3);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Unread (2)' }));
+    await waitFor(() =>
+      expect(apiGet).toHaveBeenLastCalledWith('/notifications', {
+        params: { page: 1, per_page: 20, unread_only: 1 },
+      }),
+    );
+    expect(await screen.findByText('External lure')).toBeInTheDocument();
+    expect(screen.queryByText('Old reminder')).not.toBeInTheDocument();
+    // Filtered total must not overwrite the inbox total in the hero/tab.
+    expect(screen.getByRole('tab', { name: 'All (25)' })).toBeInTheDocument();
+  });
+
+  it('unread filtered-empty is distinct and offers show-all', async () => {
+    apiGet
+      .mockResolvedValueOnce({
+        data: { data: [ITEMS[2]], meta: { unread_count: 0, current_page: 1, last_page: 1, total: 1 } },
+      })
+      .mockResolvedValueOnce({
+        data: { data: [], meta: { unread_count: 0, current_page: 1, last_page: 1, total: 0 } },
+      })
+      .mockResolvedValueOnce({
+        data: { data: [ITEMS[2]], meta: { unread_count: 0, current_page: 1, last_page: 1, total: 1 } },
+      });
+    render(
+      <MemoryRouter>
+        <NotificationsInboxPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Old reminder')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Unread (0)' }));
+    expect(await screen.findByText(/no unread notifications/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no notifications yet/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /show all notifications/i }));
+    expect(await screen.findByText('Old reminder')).toBeInTheDocument();
   });
 
   it('enable push requests permission only on click and registers the token', async () => {

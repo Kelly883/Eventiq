@@ -35,6 +35,31 @@ describe('PRD 257 checkout wiring', () => {
     expect(screen.queryByTestId('cart-count-badge')).not.toBeInTheDocument();
   });
 
+  it('renders ticket icon + badge with no visible "Cart" word; aria-label carries the name', () => {
+    renderCart([{ quantity: 2 }]);
+    const link = screen.getByRole('link', { name: 'Cart, 2 items' });
+    // Icon present and decorative; the word Cart is not visible text.
+    expect(screen.getByTestId('cart-ticket-icon')).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.queryByText('Cart')).not.toBeInTheDocument();
+    expect(link.textContent).not.toContain('Cart');
+    expect(screen.getByTestId('cart-count-badge')).toHaveTextContent('2');
+    // >=40px tap target invariant.
+    expect(link.className).toContain('min-h-[40px]');
+    expect(link.className).toContain('min-w-[40px]');
+  });
+
+  it('singular item aria-label and label prop override still work', () => {
+    render(
+      <MemoryRouter>
+        <CartContext.Provider value={{ cart: [{ quantity: 1 }] } as any}>
+          <CartNavLink label="Basket" />
+        </CartContext.Provider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: 'Basket, 1 item' })).toHaveAttribute('href', '/cart');
+    expect(screen.queryByText('Basket')).not.toBeInTheDocument();
+  });
+
   it('paid checkout replaces history so Back cannot return to checkout', () => {
     expect(checkoutSource).toContain(
       "navigate(`/order/${encodeURIComponent(orderId)}/confirmation`, { replace: true })",

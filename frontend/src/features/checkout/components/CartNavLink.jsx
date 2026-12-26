@@ -5,10 +5,13 @@ import { useCartContext } from '../context/CartContext';
 import { cartItemQuantity } from '../utils/checkoutFlow';
 
 /**
- * Header cart link with a live item-count badge (PRD 257). Count is
- * total ticket quantity, not distinct lines. Renders without a
- * CartProvider (context default is an empty cart) so marketing
- * headers/tests don't need the provider mounted.
+ * Header cart link: ticket-stub icon + live item-count badge, no
+ * visible word (Kelechi's choice 2026-12-26 — "Cart" as plain text
+ * read as unfinished). Count is total ticket quantity, not distinct
+ * lines (PRD 257). The accessible name stays "Cart" / "Cart, N
+ * items" via aria-label; a `label` prop still overrides that name.
+ * Renders without a CartProvider (context default is an empty cart)
+ * so marketing headers/tests don't need the provider mounted.
  */
 const CartNavLink = ({ className, activeClassName, onClick, label }) => {
   const { t } = useTranslation();
@@ -23,25 +26,45 @@ const CartNavLink = ({ className, activeClassName, onClick, label }) => {
       to="/cart"
       onClick={onClick}
       aria-label={count > 0 ? `${cartLabel}, ${count} item${count === 1 ? '' : 's'}` : cartLabel}
-      className={
-        typeof className === 'function' || activeClassName
-          ? ({ isActive }) =>
-              `${typeof className === 'function' ? className({ isActive }) : className || ''}${
-                isActive && activeClassName ? ` ${activeClassName}` : ''
-              }`
-          : className
-      }
+      className={({ isActive }) => {
+        const caller =
+          typeof className === 'function'
+            ? className({ isActive })
+            : className || '';
+        const active = isActive && activeClassName ? ` ${activeClassName}` : '';
+        // >=40px tap target even where caller classes are text-link sized.
+        return `relative inline-flex min-h-[40px] min-w-[40px] items-center justify-center ${caller}${active}`;
+      }}
     >
-      {cartLabel}
-      {count > 0 && (
-        <span
-          data-testid="cart-count-badge"
+      <span className="relative inline-flex">
+        <svg
+          data-testid="cart-ticket-icon"
           aria-hidden="true"
-          className="ml-1 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-indigo-600 px-1 text-xs font-semibold text-white"
+          focusable="false"
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
         >
-          {count}
-        </span>
-      )}
+          <path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z" />
+          <path d="M13 5v2" />
+          <path d="M13 17v2" />
+          <path d="M13 11v2" />
+        </svg>
+        {count > 0 && (
+          <span
+            data-testid="cart-count-badge"
+            aria-hidden="true"
+            className="absolute -right-2 -top-2 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-indigo-600 px-1 text-xs font-semibold leading-5 text-white"
+          >
+            {count}
+          </span>
+        )}
+      </span>
     </NavLink>
   );
 };
