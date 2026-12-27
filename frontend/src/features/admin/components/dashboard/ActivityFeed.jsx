@@ -41,7 +41,7 @@ export const ActivityFeed = ({ loading, isLoading, data, activities, error, onRe
     !name ? '' : name.length <= maxLength ? name : `${name.substring(0, maxLength - 1)}…`;
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Activity feed">
+    <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4" aria-label="Activity feed">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 font-semibold text-slate-900">
           <span aria-hidden="true" className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-100 text-indigo-600">
@@ -49,7 +49,7 @@ export const ActivityFeed = ({ loading, isLoading, data, activities, error, onRe
           </span>
           Recent admin activity
         </h2>
-        <span className="flex gap-2">
+        <span className="flex flex-wrap gap-2">
           {onRefresh && <button type="button" onClick={onRefresh} className="min-h-[44px] rounded-lg border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Refresh</button>}
           {collapsible && <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="min-h-[44px] rounded-lg border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">{open ? 'Collapse' : 'Expand'}</button>}
         </span>

@@ -58,7 +58,7 @@ export const QuickStatsSection = ({ loading, data, stats }) => {
       {healthRows.length > 0 && (
         <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3" aria-label="Platform health">
           {healthRows.map(({ label, value }) => (
-            <div key={label} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div key={label} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
               <div className="text-xs text-slate-500">{label}</div>
               <div className="mt-1 text-xl font-bold text-slate-900">{value}</div>
             </div>))}
@@ -68,10 +68,10 @@ export const QuickStatsSection = ({ loading, data, stats }) => {
           <Link
             key={label}
             to={to}
-            className="group min-h-[44px] rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            className="group min-h-[44px] min-w-0 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4 transition hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
           >
             <span aria-hidden="true" className={`flex h-10 w-10 items-center justify-center rounded-xl ${chip}`}>{icon}</span>
-            <span className="mt-3 block text-3xl font-extrabold tracking-tight text-slate-900">{value ?? '—'}</span>
+            <span className="mt-3 block break-words text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">{value ?? '—'}</span>
             <span className="mt-1 block text-xs leading-snug text-slate-500">{label}</span>
             {value === 0 && (
               <span className="mt-2 inline-block rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">{zeroNote}</span>

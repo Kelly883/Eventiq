@@ -50,7 +50,9 @@ describe('admin + venue mobile overflow', () => {
     );
     const start = screen.getByLabelText('Start date');
     expect(start.className).toContain('min-w-0');
-    expect(start.parentElement?.className).toContain('flex-wrap');
+    // date field wrapper shrinks inside the wrapping date-range row
+    expect(start.parentElement?.className).toContain('min-w-0');
+    expect(start.parentElement?.parentElement?.className).toContain('flex-wrap');
     const menuButton = screen.getByRole('button', { name: /very\.long\.admin/ });
     expect(menuButton.className).toContain('max-w-full');
     expect(menuButton.className).toContain('truncate');

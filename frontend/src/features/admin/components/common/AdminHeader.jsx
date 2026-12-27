@@ -40,7 +40,7 @@ export const AdminHeader = ({ onSearch, onDateRangeChange, user, onLogout, searc
           <input id="admin-global-search" type="search" value={query} maxLength={100}
             placeholder="Search users, events, orders by ID or email…"
             onChange={(e) => { setQuery(e.target.value); }}
-            className="min-h-[44px] w-full rounded-xl border-0 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-white/70" />
+            className="min-h-[44px] w-full rounded-xl border-0 bg-white px-3 py-2 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-white/70 sm:text-sm" />
         </form>
         <div className="ml-auto flex items-center gap-2 md:ml-0">
           {children}
@@ -64,18 +64,22 @@ export const AdminHeader = ({ onSearch, onDateRangeChange, user, onLogout, searc
           </div>
         </div>
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <span aria-hidden className="text-xs font-bold uppercase tracking-wider text-white/80">Date range</span>
-        <label className="text-xs font-semibold text-white/90" htmlFor="admin-range-start">Start date</label>
-        <input id="admin-range-start" type="date" value={range.start} aria-label="Start date"
-          onChange={(e) => emitRange({ ...range, start: e.target.value })}
-          className="min-h-[44px] min-w-0 max-w-full flex-1 rounded-xl border-0 bg-white px-2 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-white/70 sm:flex-none" />
-        <span aria-hidden className="text-white/70">–</span>
-        <label className="text-xs font-semibold text-white/90" htmlFor="admin-range-end">End date</label>
-        <input id="admin-range-end" type="date" value={range.end} aria-label="End date"
-          aria-invalid={Boolean(range.start && range.end && range.end < range.start)}
-          onChange={(e) => emitRange({ ...range, end: e.target.value })}
-          className="min-h-[44px] min-w-0 max-w-full flex-1 rounded-xl border-0 bg-white px-2 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-white/70 sm:flex-none" />
+      <div className="mt-2 flex flex-wrap items-end gap-2">
+        <span aria-hidden className="w-full text-xs font-bold uppercase tracking-wider text-white/80 sm:w-auto sm:pb-3">Date range</span>
+        <div className="min-w-0 flex-1 sm:flex-none">
+          <label className="mb-1 block text-xs font-semibold text-white/90" htmlFor="admin-range-start">Start date</label>
+          <input id="admin-range-start" type="date" value={range.start} aria-label="Start date"
+            onChange={(e) => emitRange({ ...range, start: e.target.value })}
+            className="min-h-[44px] w-full min-w-0 max-w-full rounded-xl border-0 bg-white px-2 py-2 text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-white/70 sm:w-auto sm:text-sm" />
+        </div>
+        <span aria-hidden className="hidden pb-3 text-white/70 sm:inline">–</span>
+        <div className="min-w-0 flex-1 sm:flex-none">
+          <label className="mb-1 block text-xs font-semibold text-white/90" htmlFor="admin-range-end">End date</label>
+          <input id="admin-range-end" type="date" value={range.end} aria-label="End date"
+            aria-invalid={Boolean(range.start && range.end && range.end < range.start)}
+            onChange={(e) => emitRange({ ...range, end: e.target.value })}
+            className="min-h-[44px] w-full min-w-0 max-w-full rounded-xl border-0 bg-white px-2 py-2 text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-white/70 sm:w-auto sm:text-sm" />
+        </div>
       </div>
     </header>);
 };

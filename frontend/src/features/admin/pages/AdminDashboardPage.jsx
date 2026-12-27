@@ -93,7 +93,7 @@ const AdminDashboardPage = () => {
               You previously dismissed the permission prompt. To re-enable notifications, click the lock icon in your browser's address bar and update the notification permission for this site.
             </p>
           </div>
-          <button onClick={handleEnableNotifications} disabled={enabling} className="spa-btn spa-btn--primary">
+          <button onClick={handleEnableNotifications} disabled={enabling} className="spa-btn spa-btn--primary w-full sm:w-auto">
             {enabling ? 'Checking...' : 'Try Again'}
           </button>
         </div>
@@ -113,7 +113,7 @@ const AdminDashboardPage = () => {
           <h3 style={{ fontSize: '14px', fontWeight: 600, margin: 0 }}>Enable push notifications</h3>
           <p style={{ fontSize: '12px', margin: '4px 0 0' }}>Stay alerted on new events, refunds, and security events.</p>
         </div>
-        <button onClick={handleEnableNotifications} disabled={enabling} className="spa-btn spa-btn--primary">
+        <button onClick={handleEnableNotifications} disabled={enabling} className="spa-btn spa-btn--primary w-full sm:w-auto">
           {enabling ? 'Enabling...' : 'Enable'}
         </button>
       </div>
@@ -122,7 +122,7 @@ const AdminDashboardPage = () => {
 
   if (errorStatus === 403) {
     return (
-      <div className="spa-page"><div className="spa-container">
+      <div className="spa-page admin-dashboard"><div className="spa-container">
         <AdminAccessDenied pageName="the admin dashboard" />
       </div></div>
     );
@@ -131,7 +131,7 @@ const AdminDashboardPage = () => {
     // PRD 320: skeleton placeholders stay up behind the error banner —
     // no stale metrics are presented as current.
     return (
-      <div className="spa-page">
+      <div className="spa-page admin-dashboard">
         <div className="spa-container">
           <div className="spa-alert spa-alert--error" role="alert">
             {error}{' '}
@@ -152,9 +152,9 @@ const AdminDashboardPage = () => {
   const revenueByCurrency = metrics?.revenueByCurrency ?? [];
 
   return (
-    <div className="spa-page">
+    <div className="spa-page admin-dashboard">
       <div className="spa-container">
-        <section className="relative mb-4 overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 p-5 text-white shadow-lg shadow-indigo-200 sm:p-6">
+        <section className="relative mb-4 overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 p-4 text-white shadow-lg shadow-indigo-200 sm:p-6">
           <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-white/10" />
           <div aria-hidden="true" className="pointer-events-none absolute -bottom-16 right-24 h-32 w-32 rounded-full bg-white/10" />
           <div className="relative flex flex-wrap items-start justify-between gap-3">
@@ -167,10 +167,10 @@ const AdminDashboardPage = () => {
                   : 'Platform health, approvals and activity at a glance.'}
               </p>
             </div>
-          <label className="text-sm font-medium text-white/90">
+          <label className="flex w-full items-center justify-between gap-3 text-sm font-medium text-white/90 sm:w-auto sm:justify-start">
             Period{' '}
             <select
-              className="min-h-[44px] rounded-xl border-0 bg-white px-3 py-2 text-sm font-semibold text-indigo-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-white"
+              className="min-h-[44px] min-w-0 flex-1 rounded-xl border-0 bg-white px-3 py-2 text-base font-semibold text-indigo-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-white sm:flex-none sm:text-sm"
               value={period}
               aria-label="Metrics period"
               onChange={(e) => {
@@ -187,20 +187,20 @@ const AdminDashboardPage = () => {
           </label>
           </div>
           <dl className="relative mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Dashboard summary">
-            <div className="col-span-2 rounded-2xl bg-white/15 px-4 py-3">
+            <div className="col-span-2 min-w-0 rounded-2xl bg-white/15 px-4 py-3">
               <dt className="text-xs font-semibold uppercase tracking-wide text-white/80">Revenue ({periodText})</dt>
               {revenueByCurrency.length > 0 ? revenueByCurrency.map((row) => (
-                <dd key={row.currency} className="mt-1 text-3xl font-extrabold">{formatMoney(row.gross, row.currency)}</dd>
+                <dd key={row.currency} className="mt-1 break-words text-2xl font-extrabold sm:text-3xl">{formatMoney(row.gross, row.currency)}</dd>
               )) : (
-                <dd className="mt-1 text-3xl font-extrabold">{metrics?.totalRevenue ?? '—'}</dd>
+                <dd className="mt-1 break-words text-2xl font-extrabold sm:text-3xl">{metrics?.totalRevenue ?? '—'}</dd>
               )}
               {metrics && <dd className="mt-1 text-xs text-white/80">{TREND_TEXT[metrics.revenueTrend]} vs previous period</dd>}
             </div>
-            <div className="rounded-2xl bg-white/15 px-4 py-3">
+            <div className="min-w-0 rounded-2xl bg-white/15 px-3 py-3 sm:px-4">
               <dt className="text-xs font-semibold uppercase tracking-wide text-white/80">Payment volume</dt>
               <dd className="mt-1 text-lg font-bold">{metrics ? TREND_TEXT[metrics.transactionsTrend] : '—'}</dd>
             </div>
-            <div className="rounded-2xl bg-white/15 px-4 py-3">
+            <div className="min-w-0 rounded-2xl bg-white/15 px-3 py-3 sm:px-4">
               <dt className="text-xs font-semibold uppercase tracking-wide text-white/80">Open alerts</dt>
               <dd className="mt-1 text-lg font-bold">{loading && !alerts ? '—' : (alerts ?? []).length}</dd>
             </div>
@@ -224,20 +224,20 @@ const AdminDashboardPage = () => {
         <div className="mb-4"><NavigationTiles /></div>
 
         <div style={{ margin: '12px 0' }} className="flex flex-wrap items-center gap-2">
-          <button type="button" className="spa-btn border border-slate-300 bg-white" onClick={() => refetch()} disabled={isRefetching}>
+          <button type="button" className="spa-btn flex-1 border border-slate-300 bg-white sm:flex-none" onClick={() => refetch()} disabled={isRefetching}>
             {isRefetching ? 'Refreshing…' : 'Refresh'}
           </button>
-          <button type="button" className="spa-btn border border-slate-300 bg-white" onClick={exportActivities}>Export activity CSV</button>
-          <label className="text-xs text-gray-600">
+          <button type="button" className="spa-btn flex-1 border border-slate-300 bg-white sm:flex-none" onClick={exportActivities}>Export activity CSV</button>
+          <label className="flex w-full items-center justify-between gap-3 text-xs text-gray-600 sm:w-auto sm:justify-start">
             Activity items{' '}
             <select aria-label="Activity items" value={activityLimit}
               onChange={(e) => setActivityLimit(Number(e.target.value))}
-              className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:flex-none sm:text-sm">
               {[10, 20, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
           </label>
           {lastUpdatedAt && (
-            <span className="text-xs text-gray-500" aria-live="polite">
+            <span className="w-full text-xs text-gray-500 sm:w-auto" aria-live="polite">
               Updated {lastUpdatedAt.toLocaleTimeString()} · auto-refreshes every 60 seconds
             </span>
           )}

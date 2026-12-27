@@ -19,6 +19,15 @@
   }
 }
 
+/* Admin dashboard sits inside AdminLayout, which already pads the
+   phone viewport — drop the second layer so cards get the width,
+   and keep the last card clear of the home indicator. */
+.spa-page.admin-dashboard {
+  padding: 12px 0 calc(16px + env(safe-area-inset-bottom));
+  min-height: 0;
+  background: transparent;
+}
+
 /* Page header */
 .spa-page__header {
   max-width: 1280px;

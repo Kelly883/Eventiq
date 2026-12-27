@@ -28,9 +28,9 @@ export const NavigationTiles = ({ onTileClick, tiles = TILES }) => (
   <nav aria-label="Admin sections" className="grid grid-cols-2 gap-3 md:grid-cols-4">
     {tiles.map((t) => (
       <Link key={t.id ?? t.to} to={t.to} onClick={() => onTileClick?.(t.id ?? t.to)}
-        className="group min-h-[44px] rounded-2xl border border-slate-200 bg-white p-3 shadow-sm transition hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+        className="group min-h-[44px] min-w-0 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm transition hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
         <span aria-hidden="true" className={`flex h-11 w-11 items-center justify-center rounded-xl ${t.chip ?? 'bg-indigo-100 text-indigo-600'}`}>{t.icon}</span>
-        <span className="mt-2 block text-sm font-semibold text-slate-900 group-hover:text-indigo-700">{t.label}</span>
+        <span className="mt-2 block break-words text-sm font-semibold text-slate-900 group-hover:text-indigo-700">{t.label}</span>
         {t.description && <span className="mt-0.5 hidden sm:block text-xs leading-snug text-slate-500">{t.description}</span>}
       </Link>))}
   </nav>);

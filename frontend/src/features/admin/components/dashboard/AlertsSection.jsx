@@ -33,7 +33,7 @@ export const AlertsSection = ({ loading, isLoading, data, alerts, severity, onSe
   const visible = activeSeverity ? all.filter((a) => a.severity === activeSeverity) : all;
   const setSeverity = (v) => { setInternalSeverity(v); onSeverityChange?.(v); };
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Alerts">
+    <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4" aria-label="Alerts">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 font-semibold text-slate-900">
           <span aria-hidden="true" className="flex h-8 w-8 items-center justify-center rounded-lg bg-rose-100 text-rose-600">
@@ -44,10 +44,10 @@ export const AlertsSection = ({ loading, isLoading, data, alerts, severity, onSe
             <span className="rounded-full bg-rose-100 px-2 py-0.5 text-xs font-bold text-rose-700">{all.length}</span>
           )}
         </h2>
-        <span className="flex items-center gap-2">
+        <span className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <label className="sr-only" htmlFor="alert-severity-filter">Filter by severity</label>
           <select id="alert-severity-filter" value={activeSeverity} onChange={(e) => setSeverity(e.target.value)}
-            className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:flex-none sm:text-sm">
             <option value="">All severities</option>
             <option value="critical">Critical</option><option value="warning">Warning</option><option value="info">Info</option>
           </select>
@@ -71,10 +71,10 @@ export const AlertsSection = ({ loading, isLoading, data, alerts, severity, onSe
               <li key={alert.id} className={`relative overflow-hidden rounded-xl border p-3 pl-4 text-sm ${sev.card}`}>
                 <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-1 ${sev.bar}`} />
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold text-slate-900">{alert.title}</span>
+                  <span className="min-w-0 break-words font-semibold text-slate-900">{alert.title}</span>
                   <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${sev.chip}`}>{alert.severity ?? 'info'}</span>
                 </div>
-                {alert.description && <div className="mt-0.5 text-slate-700">{alert.description}</div>}
+                {alert.description && <div className="mt-0.5 break-words text-slate-700">{alert.description}</div>}
                 <div className="mt-1.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
                   {alert.timestamp && (
                     <time dateTime={alert.timestamp} title={new Date(alert.timestamp).toLocaleString()}>{relativeTime(alert.timestamp)}</time>
