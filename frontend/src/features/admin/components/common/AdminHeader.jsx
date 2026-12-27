@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import BrandLogo from '../../../common/components/BrandLogo';
+import { getUserRoles } from '../../../../lib/authRoles';
 /**
  * Admin chrome in the same header family as the attendee dashboard
  * (AttendeeLayout): a clean white top bar with the real BrandLogo on
@@ -59,7 +60,16 @@ export const AdminHeader = ({ onSearch, onDateRangeChange, user, onLogout, searc
               </button>
               {menuOpen && (
                 <div role="menu" className="absolute right-0 z-30 mt-1 w-48 rounded-xl border border-slate-200 bg-white py-1 text-slate-700 shadow-lg">
-                  <Link role="menuitem" to="/my/profile" className="flex min-h-[44px] items-center px-4 py-2.5 text-sm hover:bg-slate-50" onClick={() => setMenuOpen(false)}>Profile</Link>
+                  {/* My Profile is the account profile every signed-in
+                      user has (/settings/account, same as the attendee
+                      account menu). /my/profile is the organizer-only
+                      public profile — linking admins there 403s anyone
+                      without the organizer role, so it is a separate
+                      item offered only to organizers. */}
+                  <Link role="menuitem" to="/settings/account" className="flex min-h-[44px] items-center px-4 py-2.5 text-sm hover:bg-slate-50" onClick={() => setMenuOpen(false)}>My Profile</Link>
+                  {getUserRoles(user).includes('organizer') && (
+                    <Link role="menuitem" to="/my/profile" className="flex min-h-[44px] items-center px-4 py-2.5 text-sm hover:bg-slate-50" onClick={() => setMenuOpen(false)}>Organizer Profile</Link>
+                  )}
                   <Link role="menuitem" to="/admin/settings" className="flex min-h-[44px] items-center px-4 py-2.5 text-sm hover:bg-slate-50" onClick={() => setMenuOpen(false)}>Settings</Link>
                   {onLogout && (
                     <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); onLogout(); }}

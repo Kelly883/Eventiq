@@ -41,7 +41,11 @@ describe('183 admin components', () => {
     fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-12-10' } });
     expect(onDateRangeChange).toHaveBeenLastCalledWith('2026-12-01', '2026-12-10');
     fireEvent.click(screen.getByRole('button', { name: /Ada Admin/ }));
-    expect(screen.getByRole('menuitem', { name: 'Profile' })).toBeInTheDocument();
+    // My Profile is the account profile, not the organizer-only
+    // /my/profile (403 for admins without the organizer role).
+    expect(screen.getByRole('menuitem', { name: 'My Profile' }))
+      .toHaveAttribute('href', '/settings/account');
+    expect(screen.queryByRole('menuitem', { name: 'Organizer Profile' })).toBeNull();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Log out' }));
     expect(onLogout).toHaveBeenCalled();
   });
