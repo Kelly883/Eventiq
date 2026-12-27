@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import BrandLogo from '../../../common/components/BrandLogo';
 /**
  * Compact gradient admin chrome: EventIQ Admin brand + current
  * section, global search (users/events/orders by ID or email —
@@ -8,7 +9,7 @@ import { Link } from 'react-router-dom';
  * "Admin Panel" heading that dominated phone screens.
  * onDateRangeChange(startDate, endDate) per PRD.
  */
-export const AdminHeader = ({ onSearch, onDateRangeChange, user, onLogout, searchValue, sectionLabel, children }) => {
+export const AdminHeader = ({ onSearch, onDateRangeChange, user, onLogout, searchValue, sectionLabel, mobileMenu, children }) => {
   const [query, setQuery] = useState(searchValue ?? '');
   const [range, setRange] = useState({ start: '', end: '' });
   const [menuOpen, setMenuOpen] = useState(false);
@@ -25,9 +26,18 @@ export const AdminHeader = ({ onSearch, onDateRangeChange, user, onLogout, searc
   const displayName = user?.name ?? user?.email ?? 'Admin';
   return (
     <header className="relative z-20 md:sticky md:top-2 overflow-visible rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 p-3 text-white shadow-lg shadow-indigo-200 sm:p-4">
+      {/* Mobile admin-menu toggle: compact row at the top of the
+          gradient band (md:hidden inside the toggle itself), so the
+          menu is reachable before search/dates instead of sitting
+          as a separate card below the header. */}
+      {mobileMenu}
       <div className="flex flex-wrap items-center gap-2 sm:gap-3">
         <Link to="/admin" className="flex min-h-[44px] min-w-0 items-center gap-2.5 font-extrabold text-white" aria-label="EventIQ admin home">
-          <span aria-hidden className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-white/20 text-base ring-1 ring-white/40">E</span>
+          {/* Real brand logo (light variant on a white pill so its
+              dark wordmark stays readable on the gradient). */}
+          <span className="flex flex-shrink-0 items-center rounded-xl bg-white px-2 py-1 ring-1 ring-white/40">
+            <BrandLogo variant="light" className="block h-7 w-auto sm:h-8" />
+          </span>
           <span className="min-w-0 leading-tight">
             <span className="block truncate">EventIQ Admin</span>
             {sectionLabel ? (

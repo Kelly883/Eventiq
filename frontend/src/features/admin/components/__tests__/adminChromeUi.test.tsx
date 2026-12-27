@@ -80,6 +80,20 @@ describe('admin chrome UI', () => {
     expect(screen.getByRole('link', { name: /EventIQ admin home/ })).toBeInTheDocument();
   });
 
+  it('header uses the real BrandLogo light variant, not the placeholder E tile', () => {
+    render(
+      <MemoryRouter>
+        <AdminHeader user={{ name: 'kelechi' }} sectionLabel="Dashboard" onSearch={() => {}} onDateRangeChange={() => {}} onLogout={() => {}} />
+      </MemoryRouter>,
+    );
+    const logo = screen.getByAltText(/eventIQ — Tickets, Events, Experiences/);
+    expect(logo).toHaveAttribute('src', '/brand/eventiq-logo-light.svg');
+    const home = screen.getByRole('link', { name: /EventIQ admin home/ });
+    expect(home).toContainElement(logo);
+    expect(screen.getByText('EventIQ Admin')).toBeInTheDocument();
+    expect(home.textContent).not.toMatch(/^EEventIQ Admin/);
+  });
+
   it('shared page header renders icon chip, subtitle and actions', () => {
     render(
       <AdminPageHeader

@@ -14,7 +14,6 @@ vi.mock('../../../fraud/services/fraudApi', () => ({
   fraudApi: { getStats: vi.fn().mockResolvedValue({ pending: 0, escalated: 0 }) },
 }));
 vi.mock('../../../notifications/components/NotificationBell', () => ({ default: () => null }));
-vi.mock('../common/AdminHeader', () => ({ AdminHeader: () => null }));
 
 // @ts-ignore plain JSX
 import AdminLayout from '../AdminLayout';
@@ -46,6 +45,20 @@ describe('admin mobile navigation', () => {
     // Toggle is mobile-only; 44px+ tap target.
     expect(toggle.className).toContain('md:hidden');
     expect(toggle.className).toContain('min-h-[44px]');
+    // Toggle lives inside the gradient header band, before search,
+    // not as a separate card below the header.
+    const header = toggle.closest('header');
+    expect(header).not.toBeNull();
+    const search = screen.getByLabelText(/Search users, events or orders/);
+    expect(header).toContainElement(search);
+    expect(toggle.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Current-section icon is inline SVG, never an emoji.
+    expect(toggle.querySelector('svg')).not.toBeNull();
+    expect(toggle.textContent).not.toMatch(/📊|👥|☰/);
+    // Expanded nav drops down below the header band.
+    const navEl = document.getElementById('admin-nav')!;
+    expect(header!.contains(navEl)).toBe(false);
+    expect(header!.compareDocumentPosition(navEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     const nav = document.getElementById('admin-nav');
     expect(nav).not.toBeNull();
