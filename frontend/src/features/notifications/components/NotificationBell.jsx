@@ -10,8 +10,10 @@ const POLL_MS = 60_000;
  * the tab regains focus/visibility, and listens for the in-app
  * notifications-changed event (mark-read, foreground push) so the
  * badge never waits for the next poll. Badge caps at 99+.
+ * `to` lets role chrome (admin/organizer) keep the inbox inside
+ * its own layout instead of dropping into the attendee shell.
  */
-const NotificationBell = ({ className = '' }) => {
+const NotificationBell = ({ className = '', to = '/notifications' }) => {
   const { user } = useAuthContext() || {};
   const [unread, setUnread] = useState(0);
   const inFlight = useRef(false);
@@ -57,7 +59,7 @@ const NotificationBell = ({ className = '' }) => {
 
   return (
     <Link
-      to="/notifications"
+      to={to}
       aria-label={label}
       title="Notifications"
       className={`relative inline-flex items-center justify-center rounded-lg p-2 text-slate-700 hover:bg-slate-100 ${className}`}

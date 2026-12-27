@@ -622,6 +622,8 @@ function App() {
                 <Route path="payments/reconciliation" element={<AdminPaymentReconciliationPage />} />
                 <Route path="refunds" element={<AdminRefundDashboardPage />} />
                 <Route path="refunds/dashboard" element={<AdminRefundDashboardPage />} />
+                {/* Admin bell: inbox inside admin chrome, never attendee shell */}
+                <Route path="notifications" element={<NotificationsInboxPage />} />
                 {/* Admin-scoped 404: stays inside AdminLayout */}
                 <Route path="*" element={<AdminNotFoundPage />} />
               </Route>
@@ -655,6 +657,7 @@ function App() {
             <Route path="/organizer/verification" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access verification." />}><AttendeeLayout><OrganizerVerificationPage /></AttendeeLayout></ProtectedRoute>} />
             <Route path="/dashboard/organizer" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access the organizer dashboard." />}><DashboardLayout /></ProtectedRoute>}>
               <Route index element={<OrganizerDashboardPage />} />
+              <Route path="notifications" element={<NotificationsInboxPage />} />
             </Route>
             <Route path="/organizer/payouts" element={<ProtectedRoute requiredRole="organizer"><OrganizerPayoutDashboardPage /></ProtectedRoute>} />
             <Route path="/organizer/payouts/:payoutId" element={<ProtectedRoute requiredRole="organizer"><OrganizerPayoutDashboardPage /></ProtectedRoute>} />

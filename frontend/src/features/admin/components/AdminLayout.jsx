@@ -180,7 +180,7 @@ const AdminLayout = () => {
         <div className="mb-4">
           <AdminHeader
             user={user}
-            sectionLabel={activeItem ? activeItem.label : 'Admin'}
+            sectionLabel={activeItem ? activeItem.label : location.pathname === '/admin/notifications' ? 'Notifications' : 'Admin'}
             mobileMenu={(
               <button
                 type="button"
@@ -223,7 +223,7 @@ const AdminLayout = () => {
             }}
           >
             <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/30 bg-white/15 [&_a]:text-white [&_a:hover]:bg-white/20">
-              <NotificationBell />
+              <NotificationBell to="/admin/notifications" />
             </span>
           </AdminHeader>
         </div>

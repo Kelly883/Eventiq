@@ -178,7 +178,7 @@ const DashboardLayout = () => {
           <BrandLogo variant="light" />
         </NavLink>
         <div className="dashboard-mobile-header-actions">
-          <NotificationBell />
+          <NotificationBell to="/dashboard/organizer/notifications" />
           <button
             type="button"
             className="dashboard-icon-btn"
@@ -224,7 +224,7 @@ const DashboardLayout = () => {
           </nav>
         </div>
         <div className="dashboard-top-header-right">
-          <NotificationBell />
+          <NotificationBell to="/dashboard/organizer/notifications" />
           <AccountDropdown />
         </div>
       </header>
