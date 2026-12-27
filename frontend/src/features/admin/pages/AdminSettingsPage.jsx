@@ -14,6 +14,39 @@ import { AdminPageHeader } from '../components/common/AdminPageHeader';
 
 const CATEGORIES = ['platform', 'fraud', 'payments', 'notifications', 'system'];
 
+const CATEGORY_LABELS = {
+  platform: 'Platform',
+  fraud: 'Fraud protection',
+  payments: 'Payments',
+  notifications: 'Notifications',
+  system: 'System',
+};
+
+// Friendly names for known keys; unknown keys fall back to a humanized
+// version of the key's last segment. The raw key stays visible as small
+// secondary text and is still exactly what the API receives.
+const SETTING_LABELS = {
+  'platform.name': 'Platform name',
+  'platform.maintenance_mode': 'Maintenance mode',
+  'platform.support_email': 'Support email',
+  'payments.default_currency': 'Default currency',
+  'payments.platform_commission_percentage': 'Platform commission',
+  'fraud.auto_block_threshold': 'Auto-block threshold',
+  'fraud.review_threshold': 'Review threshold',
+  'notifications.push_enabled': 'Push notifications',
+  'notifications.email_enabled': 'Email notifications',
+  'system.audit_retention_days': 'Audit log retention',
+};
+
+const humanizeKey = (key) => {
+  const tail = String(key).split('.').pop() ?? '';
+  const words = tail.replace(/[_-]+/g, ' ').trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : String(key);
+};
+
+const settingLabel = (setting) => SETTING_LABELS[setting.settingKey] ?? humanizeKey(setting.settingKey);
+const categoryLabel = (category) => CATEGORY_LABELS[category] ?? humanizeKey(category);
+
 const draftOf = (setting) =>
   setting.valueType === 'json'
     ? JSON.stringify(setting.settingValue ?? {}, null, 2)
@@ -38,6 +71,7 @@ const SettingRow = ({ setting, allSettings, onSaved }) => {
   const fieldError = error || validation.error || pairError;
   const hint = settingHint(setting);
   const unchanged = draft === draftOf(setting);
+  const label = settingLabel(setting);
   const isMaintenance = setting.settingKey === 'platform.maintenance_mode';
   const enablingMaintenance = isMaintenance && validation.value === true && setting.settingValue !== true;
 
@@ -72,13 +106,18 @@ const SettingRow = ({ setting, allSettings, onSaved }) => {
     .join(' ') || undefined;
 
   return (
-    <div className="py-4 border-b border-slate-100">
-      <div className="flex flex-wrap items-baseline gap-2">
-        <code className="min-w-0 font-semibold text-slate-900 [overflow-wrap:anywhere]">{setting.settingKey}</code>
-        <span className="text-xs text-slate-500">
-          {setting.category} · {setting.valueType}
-          {!setting.isEditable && ' · read-only'}
+    <div className={`rounded-2xl border p-4 ${unchanged ? 'border-slate-100 bg-white' : 'border-indigo-200 bg-indigo-50/40'}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="min-w-0 text-base font-semibold text-slate-900">{label}</h3>
+        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+          {categoryLabel(setting.category)}
         </span>
+        {!setting.isEditable && (
+          <span className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Read-only</span>
+        )}
+        {!unchanged && (
+          <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[11px] font-semibold text-white">Unsaved changes</span>
+        )}
         {isMaintenance && setting.settingValue === true && (
           <span className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded px-2 py-0.5">
             Maintenance mode is ON — non-admin traffic is blocked
@@ -86,41 +125,46 @@ const SettingRow = ({ setting, allSettings, onSaved }) => {
         )}
       </div>
       {setting.description && <p className="mt-1 text-sm text-slate-500">{setting.description}</p>}
+      <p className="mt-0.5 font-mono text-[11px] text-slate-400 [overflow-wrap:anywhere]">{setting.settingKey}</p>
       <div className="mt-2 flex gap-2 items-start">
         {setting.valueType === 'boolean' ? (
-          <select
+          <button
+            type="button"
             id={fieldId}
-            className="min-w-0 max-w-full border rounded px-3 py-2 text-sm"
-            value={draft}
-            disabled={!setting.isEditable || saving}
-            onChange={(e) => { setDraft(e.target.value); setSaved(false); }}
-            aria-label={setting.settingKey}
+            role="switch"
+            aria-checked={draft === 'true'}
+            aria-label={label}
             aria-describedby={describedBy}
+            disabled={!setting.isEditable || saving}
+            onClick={() => { setDraft(draft === 'true' ? 'false' : 'true'); setSaved(false); }}
+            className="flex min-h-[44px] items-center gap-3 rounded-xl px-1 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
           >
-            <option value="true">true</option>
-            <option value="false">false</option>
-          </select>
+            <span aria-hidden="true" className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${draft === 'true' ? 'bg-indigo-600' : 'bg-slate-300'}`}>
+              <span className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${draft === 'true' ? 'left-[22px]' : 'left-0.5'}`} />
+            </span>
+            <span className="text-base font-semibold text-slate-800">{draft === 'true' ? 'On' : 'Off'}</span>
+          </button>
         ) : setting.valueType === 'json' ? (
           <textarea
             id={fieldId}
-            className="min-w-0 flex-1 border rounded px-3 py-2 text-sm font-mono"
+            className="min-w-0 flex-1 min-h-[44px] border border-slate-300 rounded-xl px-3 py-2 text-base sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
             rows={3}
             value={draft}
             disabled={!setting.isEditable || saving}
             onChange={(e) => { setDraft(e.target.value); setSaved(false); }}
-            aria-label={setting.settingKey}
+            aria-label={label}
             aria-invalid={Boolean(fieldError)}
             aria-describedby={describedBy}
           />
         ) : (
           <input
             id={fieldId}
-            className="min-w-0 flex-1 border rounded px-3 py-2 text-sm"
+            className="min-w-0 flex-1 min-h-[44px] border border-slate-300 rounded-xl px-3 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             type={setting.valueType === 'number' ? 'number' : 'text'}
             value={draft}
             disabled={!setting.isEditable || saving}
             onChange={(e) => { setDraft(e.target.value); setSaved(false); }}
-            aria-label={setting.settingKey}
+            aria-label={label}
             aria-invalid={Boolean(fieldError)}
             aria-describedby={describedBy}
           />
@@ -129,7 +173,7 @@ const SettingRow = ({ setting, allSettings, onSaved }) => {
           type="button"
           disabled={!setting.isEditable || saving || unchanged || Boolean(fieldError)}
           onClick={() => setConfirming(true)}
-          className="px-3 py-2 rounded bg-slate-900 text-white text-sm disabled:opacity-50"
+          className={`min-h-[44px] shrink-0 px-4 py-2 rounded-xl text-sm font-semibold ${unchanged || !setting.isEditable ? 'bg-slate-100 text-slate-400' : 'bg-indigo-600 text-white shadow-sm hover:bg-indigo-700'} disabled:cursor-not-allowed`}
         >
           {saving ? 'Saving…' : 'Save'}
         </button>
@@ -158,7 +202,7 @@ const SettingRow = ({ setting, allSettings, onSaved }) => {
       )}
       <ConfirmDialog
         open={confirming}
-        title={enablingMaintenance ? 'Turn maintenance mode ON?' : `Update ${setting.settingKey}?`}
+        title={enablingMaintenance ? 'Turn maintenance mode ON?' : `Update ${label}?`}
         description={
           enablingMaintenance
             ? 'All non-admin traffic will be blocked immediately — organizers and attendees cannot use the platform and ticket sales stop — until an admin turns maintenance mode off. Admins keep access.'
@@ -219,20 +263,20 @@ const PlatformSettings = () => {
   }, [load]);
 
   return (
-    <section className="mt-10 bg-white rounded-xl border border-slate-200 p-6 shadow-sm" aria-labelledby="platform-settings-heading">
+    <section className="mt-10 bg-white rounded-3xl border border-slate-200 p-4 sm:p-6 shadow-sm" aria-labelledby="platform-settings-heading">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="platform-settings-heading" className="text-lg font-semibold text-slate-800">
           Platform settings
         </h2>
         <select
-          className="border rounded px-3 py-2 text-sm"
+          className="min-h-[44px] border border-slate-300 rounded-xl px-3 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
           value={category}
           onChange={(e) => setValues({ category: e.target.value })}
           aria-label="Setting category"
         >
           <option value="">All categories</option>
           {CATEGORIES.map((c) => (
-            <option key={c} value={c}>{c}</option>
+            <option key={c} value={c}>{categoryLabel(c)}</option>
           ))}
         </select>
       </div>
@@ -247,15 +291,24 @@ const PlatformSettings = () => {
         </p>
       )}
       {!loading &&
-        settings.map((setting) => (
-          <SettingRow
-            key={setting.id}
-            setting={setting}
-            allSettings={settings}
-            onSaved={(updated) =>
-              setSettings((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))
-            }
-          />
+        [...new Set(settings.map((setting) => setting.category))].map((cat) => (
+          <div key={cat} className="mt-6">
+            <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">{categoryLabel(cat)}</h3>
+            <div className="mt-2 space-y-3">
+              {settings
+                .filter((setting) => setting.category === cat)
+                .map((setting) => (
+                  <SettingRow
+                    key={setting.id}
+                    setting={setting}
+                    allSettings={settings}
+                    onSaved={(updated) =>
+                      setSettings((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))
+                    }
+                  />
+                ))}
+            </div>
+          </div>
         ))}
       <PaginationControls
         page={pagination.currentPage}

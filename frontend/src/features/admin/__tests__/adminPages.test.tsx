@@ -139,7 +139,7 @@ describe('AdminSettingsPage semantic validation', () => {
         <Routes><Route path="/admin/settings/*" element={<AdminSettingsPage />} /></Routes>
       </MemoryRouter>,
     );
-    const input = await screen.findByLabelText('payments.platform_commission_percentage');
+    const input = await screen.findByLabelText('Platform commission');
     fireEvent.change(input, { target: { value: '-1000' } });
     expect(await screen.findByText(/out of range/i)).toBeInTheDocument();
     const saveButtons = screen.getAllByRole('button', { name: 'Save' });
@@ -156,8 +156,8 @@ describe('AdminSettingsPage semantic validation', () => {
         <Routes><Route path="/admin/settings/*" element={<AdminSettingsPage />} /></Routes>
       </MemoryRouter>,
     );
-    const select = await screen.findByLabelText('platform.maintenance_mode');
-    fireEvent.change(select, { target: { value: 'true' } });
+    const toggle = await screen.findByRole('switch', { name: 'Maintenance mode' });
+    fireEvent.click(toggle);
     expect(await screen.findByText(/blocks all non-admin traffic/i)).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[1]);
     expect(await screen.findByText(/turn maintenance mode on\?/i)).toBeInTheDocument();
