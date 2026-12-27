@@ -21,7 +21,7 @@ export const CheckoutSkeleton = () => (
 
 export const CartSkeleton = () => (
   <div className="spa-page cart-page">
-    <div className="spa-container">
+    <div className="mx-auto w-full max-w-4xl">
       <div className="spa-page__header">
         <div className={`${skeletonBase} h-8 w-32`} />
       </div>
@@ -47,8 +47,8 @@ export const CartSkeleton = () => (
 );
 
 export const OrderConfirmationSkeleton = () => (
-  <div className="min-h-screen bg-slate-50 p-6 md:p-10">
-    <div className="mx-auto max-w-3xl">
+  <div className="p-4 sm:p-6 md:p-10">
+    <div className="mx-auto max-w-2xl">
       <div className={`${skeletonBase} h-8 w-48`} style={{ marginBottom: 16 }} />
       <div className={`${skeletonBase} h-4 w-full`} style={{ marginBottom: 24 }} />
       <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">

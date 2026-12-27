@@ -470,7 +470,7 @@ function App() {
       )}
       {/* Navigation Bar — hidden on auth pages, homepage, and authenticated app layouts
           (DashboardLayout, AdminLayout, MyTicketsLayout, SettingsLayout, etc. have their own headers) */}
-      {!isAuthPage && !isHomepage && !location.pathname.startsWith('/events') && !location.pathname.startsWith('/dashboard') && !location.pathname.startsWith('/admin') && !location.pathname.startsWith('/my-tickets') && !location.pathname.startsWith('/settings') && !location.pathname.startsWith('/organizer') && !location.pathname.startsWith('/venue') && !location.pathname.startsWith('/check-in') && !location.pathname.startsWith('/notifications') && !location.pathname.startsWith('/favorites') && (
+      {!isAuthPage && !isHomepage && !location.pathname.startsWith('/events') && !location.pathname.startsWith('/dashboard') && !location.pathname.startsWith('/admin') && !location.pathname.startsWith('/my-tickets') && !location.pathname.startsWith('/settings') && !location.pathname.startsWith('/organizer') && !location.pathname.startsWith('/venue') && !location.pathname.startsWith('/check-in') && !location.pathname.startsWith('/notifications') && !location.pathname.startsWith('/favorites') && !location.pathname.startsWith('/cart') && !location.pathname.startsWith('/checkout') && !location.pathname.startsWith('/order') && (
         <header className="app-header">
           <div className="app-header-inner">
             {/* Logo */}
@@ -570,10 +570,10 @@ function App() {
               <Route path="/events" element={<AttendeeLayout><EventBrowsePage /></AttendeeLayout>} />
             <Route path="/events/calendar" element={<AttendeeLayout><EventCalendarPage /></AttendeeLayout>} />
             <Route path="/events/calendar/day/:date" element={<CalendarDayRedirect />} />
-            <Route path="/cart" element={<CartPage />} />
-            <Route path="/checkout" element={<ProtectedRoute><CheckoutPage /></ProtectedRoute>} />
-            <Route path="/checkout/callback" element={<ProtectedRoute><CheckoutCallbackPage /></ProtectedRoute>} />
-            <Route path="/order/:orderId/confirmation" element={<ProtectedRoute><OrderConfirmationPage /></ProtectedRoute>} />
+            <Route path="/cart" element={<AttendeeLayout><CartPage /></AttendeeLayout>} />
+            <Route path="/checkout" element={<ProtectedRoute><AttendeeLayout><CheckoutPage /></AttendeeLayout></ProtectedRoute>} />
+            <Route path="/checkout/callback" element={<ProtectedRoute><AttendeeLayout><CheckoutCallbackPage /></AttendeeLayout></ProtectedRoute>} />
+            <Route path="/order/:orderId/confirmation" element={<ProtectedRoute><AttendeeLayout><OrderConfirmationPage /></AttendeeLayout></ProtectedRoute>} />
             <Route path="/my-tickets" element={<ProtectedRoute unauthenticatedToast={true}><AttendeeLayout><MyTicketsLayout /></AttendeeLayout></ProtectedRoute>}>
               <Route index element={<UserTicketsDashboardPage />} />
               <Route path="status" element={<TicketStatusPage />} />

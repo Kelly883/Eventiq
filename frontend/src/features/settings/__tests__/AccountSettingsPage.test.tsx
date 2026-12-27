@@ -106,7 +106,9 @@ describe('AccountSettingsPage', () => {
   it('loads profile, sessions (current marked) and orders', async () => {
     renderPage();
     expect(await screen.findByDisplayValue('Ada Attendee')).toBeInTheDocument();
-    expect(screen.getByText(/ada@example.com \(verified\)/)).toBeInTheDocument();
+    expect(screen.getByText('ada@example.com')).toBeInTheDocument();
+    expect(screen.getByText('Verified')).toBeInTheDocument();
+    expect(screen.getByText('Danger zone')).toBeInTheDocument();
     expect(await screen.findByText('This Browser')).toBeInTheDocument();
     expect(screen.getByText('This device')).toBeInTheDocument();
     expect(await screen.findByText('Lagos Live')).toBeInTheDocument();
@@ -139,7 +141,8 @@ describe('AccountSettingsPage', () => {
       },
     });
     renderPage();
-    await screen.findByLabelText('Name');
+    const nameInput = await screen.findByLabelText('Name');
+    fireEvent.change(nameInput, { target: { value: 'Ada Changed' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
     expect(await screen.findByText('The phone format is invalid.')).toBeInTheDocument();
   });
@@ -252,5 +255,21 @@ describe('AccountSettingsPage', () => {
     mockHappyApi();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByDisplayValue('Ada Attendee')).toBeInTheDocument();
+  });
+  it('Save profile is disabled until dirty, with an unsaved-changes indicator', async () => {
+    renderPage();
+    const nameInput = await screen.findByLabelText('Name');
+    const save = screen.getByRole('button', { name: 'Save profile' });
+    expect(save).toBeDisabled();
+    expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument();
+
+    fireEvent.change(nameInput, { target: { value: 'Ada New' } });
+    expect(save).not.toBeDisabled();
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+
+    // Reverting to the saved value clears the dirty state again.
+    fireEvent.change(nameInput, { target: { value: 'Ada Attendee' } });
+    expect(save).toBeDisabled();
+    expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument();
   });
 });

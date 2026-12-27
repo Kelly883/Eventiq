@@ -64,7 +64,7 @@ const verifyOk = (unitPrice = 5000) => ({
 });
 
 async function goToPaymentStep() {
-  fireEvent.click(await screen.findByRole('button', { name: /Proceed to Checkout/i }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
   fireEvent.click(await screen.findByRole('button', { name: /Continue to Payment/i }));
   return screen.findByRole('button', { name: /Pay .*Complete Order/i });
 }
@@ -93,7 +93,7 @@ describe('CheckoutPage', () => {
     mockCart = [ITEM, { ...ITEM, id: 'x', event_id: 9, ticket_tier_id: 8, eventTitle: 'Abuja Fest' }];
     render(<CheckoutPage />);
     expect(await screen.findByText(/Checkout is one event at a time/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Proceed to Checkout/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
     expect(svc.createPaymentIntent).not.toHaveBeenCalled();
   });
 
@@ -234,8 +234,8 @@ describe('CartPage', () => {
     expect(await screen.findByText(/Checkout is one event at a time/)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Lagos Live' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Abuja Fest' })).toBeInTheDocument();
-    expect(screen.getByText(/Subtotal \(4 tickets\)/)).toBeInTheDocument();
-    expect(screen.getByLabelText('Order summary')).toHaveTextContent('Fees');
+    expect(screen.getByText(/Total \(4 tickets\)/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Order summary')).not.toHaveTextContent('Fees');
     expect(screen.getByLabelText('Order summary')).toHaveTextContent('20,000');
     expect(screen.getByRole('button', { name: /Proceed to Checkout/i })).toBeDisabled();
   });
@@ -280,5 +280,48 @@ describe('OrderConfirmationPage', () => {
     render(<OrderConfirmationPage />);
     expect(await screen.findByText(/Unable to Load Order/)).toBeInTheDocument();
     expect(screen.queryByText(/Order placed/)).not.toBeInTheDocument();
+  });
+});
+
+describe('Cart/checkout upgrade', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+    mockedListMethods.mockResolvedValue([]);
+  });
+
+  it('empty cart: Browse Events only, no disabled Proceed button, no emoji', async () => {
+    mockCart = [];
+    const { container } = render(<CartPage />);
+    expect(await screen.findByRole('heading', { name: 'Your Cart' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Browse Events' })).toHaveAttribute('href', '/events');
+    expect(screen.queryByRole('button', { name: /Proceed to Checkout/i })).not.toBeInTheDocument();
+    expect(container.textContent).not.toContain('🛒');
+  });
+
+  it('hero shows real ticket/event counts and verified total label', async () => {
+    mockCart = [ITEM];
+    svc.verifyCart.mockResolvedValue(verifyOk());
+    render(<CartPage />);
+    expect(await screen.findByText('Prices verified — ready when you are.')).toBeInTheDocument();
+    const stats = screen.getByLabelText('Cart counts');
+    expect(stats).toHaveTextContent('Tickets');
+    expect(stats).toHaveTextContent('Events');
+    expect(screen.getByRole('button', { name: /Clear cart/i })).toBeInTheDocument();
+  });
+
+  it('checkout stepper names Summary/Details/Payment and Back labels are honest', async () => {
+    mockCart = [ITEM];
+    svc.verifyCart.mockResolvedValue(verifyOk());
+    render(<CheckoutPage />);
+    const stepper = await screen.findByLabelText('Checkout progress');
+    expect(stepper).toHaveTextContent('Summary');
+    expect(stepper).toHaveTextContent('Details');
+    expect(stepper).toHaveTextContent('Payment');
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByRole('button', { name: /Back to summary/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Back to Cart/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Continue to Payment/i }));
+    expect(await screen.findByRole('button', { name: /Back to details/i })).toBeInTheDocument();
   });
 });

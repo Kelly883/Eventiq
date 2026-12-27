@@ -42,7 +42,7 @@ const verifyOk = () => ({
 
 async function submitPayment() {
   render(<CheckoutPage />);
-  fireEvent.click(await screen.findByRole('button', { name: /Proceed to Checkout/i }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
   fireEvent.click(await screen.findByRole('button', { name: /Continue to Payment/i }));
   fireEvent.click(await screen.findByRole('button', { name: /Pay .*Complete Order/i }));
 }

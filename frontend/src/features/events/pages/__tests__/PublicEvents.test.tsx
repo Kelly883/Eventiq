@@ -114,7 +114,7 @@ describe('EventDetailPage (public detail contract)', () => {
     vi.clearAllMocks();
     auth.user = null;
     localStorage.clear();
-    document.title = 'Eventiq';
+    document.title = 'EventIQ';
   });
 
   it('renders the full payload: image, category, organizer, venue, timezone, tiers, related, SEO', async () => {
@@ -155,10 +155,10 @@ describe('EventDetailPage (public detail contract)', () => {
     });
 
     // Per-event SEO.
-    expect(document.title).toBe('Lagos Jazz Night | Eventiq');
+    expect(document.title).toBe('Lagos Jazz Night | EventIQ');
     expect(document.head.querySelector('meta[property="og:title"]')).toHaveAttribute(
       'content',
-      'Lagos Jazz Night | Eventiq',
+      'Lagos Jazz Night | EventIQ',
     );
     expect(document.head.querySelector('meta[property="og:image"]')).toHaveAttribute(
       'content',
@@ -220,10 +220,10 @@ describe('EventDetailPage (public detail contract)', () => {
     );
     renderDetail();
     expect(screen.getByRole('status', { name: /loading event/i })).toBeInTheDocument();
-    expect(screen.queryByText('Event Not Found')).not.toBeInTheDocument();
+    expect(screen.queryByText('Event not found')).not.toBeInTheDocument();
 
     rejectDetail({ response: { status: 404 } });
-    expect(await screen.findByText('Event Not Found')).toBeInTheDocument();
+    expect(await screen.findByText('Event not found')).toBeInTheDocument();
   });
 
   it('toggles favorite through the favorites endpoint when signed in', async () => {

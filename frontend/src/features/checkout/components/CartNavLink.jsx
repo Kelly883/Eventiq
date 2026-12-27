@@ -32,8 +32,16 @@ const CartNavLink = ({ className, activeClassName, onClick, label }) => {
             ? className({ isActive })
             : className || '';
         const active = isActive && activeClassName ? ` ${activeClassName}` : '';
-        // >=40px tap target even where caller classes are text-link sized.
-        return `relative inline-flex min-h-[40px] min-w-[40px] items-center justify-center ${caller}${active}`;
+        // Caller display utilities own visibility: a merged Tailwind
+        // inline-flex here used to override lg:hidden /
+        // .app-header-cart-mobile{display:none}, showing two cart
+        // icons on desktop. Only add inline-flex when the caller
+        // sets no display of its own. >=44px tap target regardless.
+        const callerSetsDisplay =
+          /(^|\s)(hidden|inline-flex|flex|block|inline-block|inline|grid|app-header-cart-mobile)(\s|$)/.test(caller) ||
+          /:(hidden|inline-flex|flex|block|inline-block)(\s|$)/.test(caller);
+        const display = callerSetsDisplay ? '' : 'inline-flex ';
+        return `relative ${display}min-h-[44px] min-w-[44px] items-center justify-center ${caller}${active}`;
       }}
     >
       <span className="relative inline-flex">

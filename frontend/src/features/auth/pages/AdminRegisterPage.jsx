@@ -161,7 +161,7 @@ const AdminRegisterPage = () => {
       <div className="admin-register-page">
         <div className="admin-register-page__content">
           <div className="admin-register-page__brand-row">
-            <Link to="/" className="admin-register-page__brand" aria-label="eventIQ home">
+            <Link to="/" className="admin-register-page__brand" aria-label="EventIQ home">
               <BrandLogo />
             </Link>
           </div>
@@ -187,7 +187,7 @@ const AdminRegisterPage = () => {
 
       <section className="admin-register-page__content">
         <div className="admin-register-page__brand-row">
-          <Link to="/" className="admin-register-page__brand" aria-label="eventIQ home">
+          <Link to="/" className="admin-register-page__brand" aria-label="EventIQ home">
             <BrandLogo />
           </Link>
           <span className="admin-register-page__secure-badge">
@@ -197,7 +197,7 @@ const AdminRegisterPage = () => {
 
         <div className="admin-register-page__card">
           <div className="admin-register-page__intro">
-            <p>Eventiq</p>
+            <p>EventIQ</p>
             <h1>Create administrator account</h1>
             <p>This page is only available before the first admin account is created.</p>
           </div>

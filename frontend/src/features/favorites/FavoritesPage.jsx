@@ -1,29 +1,216 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { api, showToast } from '../../lib/api';
 import { favoriteEventIdOf, favoriteEventOf, fetchFavorites } from './favoritesApi';
 
 const PER_PAGE = 12;
 
-const formatWhen = (event) => {
-  const value = event?.starts_at || event?.start_datetime || event?.start_date;
-  if (!value) return 'Date TBA';
+const HEART_PATH =
+  'M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z';
+
+const HeartIcon = ({ className = 'h-5 w-5', filled = false }) => (
+  <svg
+    viewBox="0 0 24 24"
+    className={className}
+    fill={filled ? 'currentColor' : 'none'}
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d={HEART_PATH} />
+  </svg>
+);
+
+const parseDate = (value) => {
+  if (!value) return null;
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+
+const formatWhen = (event) => {
+  const value = event?.start_datetime || event?.starts_at || event?.start_date;
+  if (!value) return 'Date TBA';
+  const date = parseDate(value);
+  return date
+    ? date.toLocaleString(undefined, {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+    : String(value);
+};
+
+/** Ended only from real payload dates: end when present, else start. */
+const hasEnded = (event, now = Date.now()) => {
+  const end = parseDate(event?.end_datetime || event?.ends_at || event?.end_date);
+  const start = parseDate(event?.start_datetime || event?.starts_at || event?.start_date);
+  const reference = end || start;
+  return reference !== null && reference.getTime() < now;
 };
 
 /**
- * Saved-events list (/favorites): paginated, unfavorite in place with
- * rollback + feedback on failure, empty/error states.
+ * Cheapest published tier price from the real payload. Currency comes
+ * from the tier; without one the bare amount renders rather than an
+ * invented currency (same rule as EventCard). No tiers -> no price.
+ */
+const fromPriceLabel = (event) => {
+  const tiers = Array.isArray(event?.ticket_tiers) ? event.ticket_tiers : [];
+  const priced = tiers
+    .map((tier) => ({ amount: Number(tier?.price), currency: tier?.currency }))
+    .filter((tier) => Number.isFinite(tier.amount))
+    .sort((a, b) => a.amount - b.amount);
+  if (priced.length === 0) return null;
+  const { amount, currency } = priced[0];
+  const formatted = amount.toLocaleString(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  if (!currency) return `From ${formatted}`;
+  const symbol =
+    { NGN: '₦', USD: '$', EUR: '€', GBP: '£', GHS: '₵', KES: 'KSh', ZAR: 'R' }[
+      String(currency).toUpperCase()
+    ] ?? `${String(currency).toUpperCase()} `;
+  return `From ${symbol}${formatted}`;
+};
+
+const organizerNameOf = (event) => {
+  const organizer = event?.organizer;
+  if (typeof organizer === 'string') return organizer || null;
+  if (organizer && typeof organizer === 'object') {
+    return organizer.displayName || organizer.name || null;
+  }
+  return null;
+};
+
+const savedLabelOf = (row) => {
+  const saved = parseDate(row?.created_at);
+  if (!saved) return null;
+  return `Saved ${saved.toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  })}`;
+};
+
+const FavoriteCard = ({ row, removing, onRemove }) => {
+  const event = favoriteEventOf(row) || {};
+  const eventId = favoriteEventIdOf(row);
+  const title = event.title || event.name || `Event #${eventId}`;
+  const image = event.banner_image_url || event.image_url || event.image;
+  const [imageFailed, setImageFailed] = useState(false);
+  const category = typeof event.category === 'string' && event.category ? event.category : null;
+  const priceLabel = fromPriceLabel(event);
+  const organizerName = organizerNameOf(event);
+  const organizerAvatar =
+    event.organizer && typeof event.organizer === 'object'
+      ? event.organizer.avatarUrl || event.organizer.avatar || null
+      : null;
+  const savedLabel = savedLabelOf(row);
+  const ended = hasEnded(event);
+  const venue = event.venue_name || event.venue;
+
+  return (
+    <li className="relative flex gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition-shadow hover:shadow-md">
+      {image && !imageFailed ? (
+        <img
+          src={image}
+          alt=""
+          loading="lazy"
+          onError={() => setImageFailed(true)}
+          className="h-24 w-24 flex-shrink-0 rounded-xl object-cover sm:h-28 sm:w-28"
+        />
+      ) : (
+        <span
+          aria-hidden="true"
+          className="flex h-24 w-24 flex-shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-100 via-violet-100 to-rose-100 text-rose-500 sm:h-28 sm:w-28"
+        >
+          <HeartIcon className="h-9 w-9" />
+        </span>
+      )}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {category && (
+            <span className="max-w-full truncate rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold capitalize text-indigo-700">
+              {category}
+            </span>
+          )}
+          {ended && (
+            <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-semibold text-white">
+              Ended
+            </span>
+          )}
+          {priceLabel && (
+            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700">
+              {priceLabel}
+            </span>
+          )}
+        </div>
+        {/* Stretched link: the whole card opens the event, while the
+            Remove button below stays a separate, valid target. */}
+        <Link
+          to={`/events/${eventId}`}
+          aria-label={`View ${title}`}
+          className={`mt-1.5 break-words font-semibold text-slate-900 after:absolute after:inset-0 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+            removing ? 'pointer-events-none' : ''
+          }`}
+        >
+          {title}
+        </Link>
+        <p className="mt-1 text-sm text-slate-600">{formatWhen(event)}</p>
+        {venue && <p className="break-words text-sm text-slate-500">{venue}</p>}
+        {organizerName && (
+          <p className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-600">
+            {organizerAvatar ? (
+              <img src={organizerAvatar} alt="" loading="lazy" className="h-5 w-5 rounded-full object-cover" />
+            ) : (
+              <span
+                aria-hidden="true"
+                className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-100 text-[10px] font-bold text-indigo-700"
+              >
+                {organizerName.charAt(0).toUpperCase()}
+              </span>
+            )}
+            <span className="break-words">{organizerName}</span>
+          </p>
+        )}
+        {savedLabel && <p className="mt-1 text-xs text-slate-500">{savedLabel}</p>}
+        <div className="mt-auto pt-3">
+          <button
+            type="button"
+            onClick={() => onRemove(row)}
+            disabled={removing}
+            aria-label={`Remove ${title} from favorites`}
+            className="relative z-10 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-4 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <HeartIcon className="h-4 w-4" filled />
+            {removing ? 'Removing…' : 'Remove'}
+          </button>
+        </div>
+      </div>
+    </li>
+  );
+};
+
+/**
+ * Saved-events list (/favorites): gradient hero with the real
+ * meta.total, paginated cards, per-item removal that stays visible
+ * (disabled, "Removing…") until the DELETE resolves — no optimistic
+ * disappearance, and the hero total decrements on success so it never
+ * goes stale. Failure keeps the card with feedback.
  */
 const FavoritesPage = () => {
-  const navigate = useNavigate();
   const [items, setItems] = useState([]);
+  const [total, setTotal] = useState(null);
   const [page, setPage] = useState(1);
   const [lastPage, setLastPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [removingId, setRemovingId] = useState(null);
+  const [removingIds, setRemovingIds] = useState(() => new Set());
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -31,6 +218,7 @@ const FavoritesPage = () => {
     try {
       const result = await fetchFavorites({ page, perPage: PER_PAGE });
       setItems(result.items);
+      setTotal(result.total);
       setLastPage(Math.max(1, result.lastPage));
     } catch {
       setError('Could not load your favorites. Please try again.');
@@ -45,136 +233,157 @@ const FavoritesPage = () => {
 
   const unfavorite = async (row) => {
     const eventId = favoriteEventIdOf(row);
-    if (eventId == null || removingId != null) return;
-    const previous = items;
-    setRemovingId(eventId);
-    setItems((prev) => prev.filter((r) => favoriteEventIdOf(r) !== eventId));
+    if (eventId == null || removingIds.has(eventId)) return;
+    setRemovingIds((prev) => new Set(prev).add(eventId));
     try {
       await api.delete(`/favorites/${eventId}`);
+      const remainingOnPage = items.filter((r) => favoriteEventIdOf(r) !== eventId);
+      setItems(remainingOnPage);
+      // Keep the hero total / pagination honest without a refetch.
+      if (total !== null) {
+        const nextTotal = Math.max(0, total - 1);
+        setTotal(nextTotal);
+        setLastPage(Math.max(1, Math.ceil(nextTotal / PER_PAGE)));
+      }
       showToast('Removed from favorites', '', 'success');
       // If this emptied a later page, step back so the user is not
       // stranded on a blank page.
-      if (previous.length === 1 && page > 1) setPage((p) => p - 1);
+      if (remainingOnPage.length === 0 && page > 1) setPage((p) => p - 1);
     } catch {
-      setItems(previous);
       showToast('Could not remove favorite', 'Please try again.', 'error');
     } finally {
-      setRemovingId(null);
+      setRemovingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(eventId);
+        return next;
+      });
     }
   };
 
   return (
-    <div className="mx-auto max-w-5xl p-4 sm:p-6 md:p-10">
-      <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">Favorites</h1>
-      <p className="mt-1 text-sm text-slate-600">Events you have saved for later.</p>
+    <div className="mx-auto w-full max-w-5xl overflow-x-clip p-4 pb-24 sm:p-6 sm:pb-24 md:p-10 md:pb-10">
+      <section className="relative mb-4 overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 p-5 text-white shadow-lg shadow-indigo-200 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">Favorites</h1>
+            <p className="mt-1 text-sm text-white/85">Events you have saved for later.</p>
+          </div>
+          <Link
+            to="/events"
+            className="inline-flex min-h-[44px] shrink-0 items-center rounded-xl bg-white px-4 py-2 text-sm font-semibold text-indigo-700 shadow-sm transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          >
+            Browse Events
+          </Link>
+        </div>
+        <dl className="mt-5" aria-label="Favorite counts">
+          <div className="inline-block min-w-[7.5rem] rounded-2xl bg-white/15 px-3 py-2.5 backdrop-blur-sm">
+            <dd className="text-xl font-extrabold leading-none sm:text-2xl">
+              {total === null ? '—' : total}
+            </dd>
+            <dt className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-white/80">
+              Saved events
+            </dt>
+          </div>
+        </dl>
+      </section>
 
-      <div className="mt-6">
-        {loading ? (
-          <div className="space-y-3" aria-busy="true">
-            <p className="text-sm text-slate-500">Loading favorites…</p>
-            <div className="h-24 animate-pulse rounded-xl bg-slate-100" aria-hidden="true" />
-            <div className="h-24 animate-pulse rounded-xl bg-slate-100" aria-hidden="true" />
-          </div>
-        ) : error ? (
-          <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert">
-            {error}{' '}
-            <button type="button" className="font-semibold underline" onClick={load}>
-              Try again
-            </button>
-          </div>
-        ) : items.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm sm:p-10">
-            <p className="font-semibold text-slate-800">No favorites yet</p>
-            <p className="mt-1 text-sm text-slate-500">
-              Tap the heart on any event to save it here.
-            </p>
-            <Link
-              to="/events"
-              className="mt-4 inline-flex rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+      {loading ? (
+        <div aria-busy="true">
+          <p role="status" className="sr-only">
+            Loading favorites…
+          </p>
+          <ul className="grid gap-4 md:grid-cols-2" aria-hidden="true">
+            {[0, 1, 2, 3].map((i) => (
+              <li
+                key={i}
+                className="flex gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+              >
+                <div className="h-24 w-24 flex-shrink-0 animate-pulse rounded-xl bg-slate-100 sm:h-28 sm:w-28" />
+                <div className="min-w-0 flex-1 space-y-2 py-1">
+                  <div className="h-3.5 w-1/3 animate-pulse rounded bg-slate-100" />
+                  <div className="h-4 w-4/5 animate-pulse rounded bg-slate-100" />
+                  <div className="h-3.5 w-3/5 animate-pulse rounded bg-slate-100" />
+                  <div className="h-3.5 w-2/5 animate-pulse rounded bg-slate-100" />
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : error ? (
+        <div
+          className="rounded-2xl border border-red-200 bg-red-50 p-5 text-center shadow-sm sm:p-8"
+          role="alert"
+        >
+          <p className="font-semibold text-red-800">Favorites unavailable</p>
+          <p className="mx-auto mt-1 max-w-sm text-sm text-red-700">{error}</p>
+          <button
+            type="button"
+            className="mt-4 inline-flex min-h-[44px] items-center rounded-xl bg-red-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+            onClick={load}
+          >
+            Try again
+          </button>
+        </div>
+      ) : items.length === 0 ? (
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm sm:p-10">
+          <span
+            aria-hidden="true"
+            className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-50 text-rose-500"
+          >
+            <HeartIcon className="h-7 w-7" />
+          </span>
+          <p className="mt-4 font-semibold text-slate-800">No favorites yet</p>
+          <p className="mx-auto mt-1 max-w-sm text-sm text-slate-500">
+            Tap the heart on any event to save it here.
+          </p>
+          <Link
+            to="/events"
+            className="mt-4 inline-flex min-h-[44px] items-center rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            Browse Events
+          </Link>
+        </div>
+      ) : (
+        <>
+          <ul className="grid gap-4 md:grid-cols-2">
+            {items.map((row) => (
+              <FavoriteCard
+                key={row.id ?? favoriteEventIdOf(row)}
+                row={row}
+                removing={removingIds.has(favoriteEventIdOf(row))}
+                onRemove={unfavorite}
+              />
+            ))}
+          </ul>
+
+          {lastPage > 1 && (
+            <nav
+              className="mt-4 flex flex-wrap items-center justify-between gap-2"
+              aria-label="Favorites pages"
             >
-              Browse events
-            </Link>
-          </div>
-        ) : (
-          <>
-            <ul className="grid gap-4 md:grid-cols-2">
-              {items.map((row) => {
-                const event = favoriteEventOf(row) || {};
-                const eventId = favoriteEventIdOf(row);
-                const title = event.title || event.name || `Event #${eventId}`;
-                const image = event.banner_image_url || event.image_url || event.image;
-                return (
-                  <li
-                    key={row.id ?? eventId}
-                    className="flex gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
-                  >
-                    {image && (
-                      <img
-                        src={image}
-                        alt=""
-                        className="h-20 w-20 flex-shrink-0 rounded-lg object-cover"
-                      />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/events/${eventId}`)}
-                        className="break-words text-left font-semibold text-slate-900 hover:text-indigo-700"
-                      >
-                        {title}
-                      </button>
-                      <p className="mt-1 text-sm text-slate-500">{formatWhen(event)}</p>
-                      {(event.venue_name || event.venue) && (
-                        <p className="break-words text-sm text-slate-500">{event.venue_name || event.venue}</p>
-                      )}
-                      {event.status && (
-                        <span className="mt-2 inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium capitalize text-slate-700">
-                          {event.status}
-                        </span>
-                      )}
-                      <div className="mt-3">
-                        <button
-                          type="button"
-                          onClick={() => unfavorite(row)}
-                          disabled={removingId === eventId}
-                          aria-label={`Remove ${title} from favorites`}
-                          className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                        >
-                          {removingId === eventId ? 'Removing…' : 'Remove from favorites'}
-                        </button>
-                      </div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-
-            {lastPage > 1 && (
-              <nav className="mt-4 flex flex-wrap items-center justify-between gap-2" aria-label="Favorites pages">
-                <button
-                  type="button"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                >
-                  Previous
-                </button>
-                <span className="text-sm text-slate-500">
-                  Page {page} of {lastPage}
-                </span>
-                <button
-                  type="button"
-                  disabled={page >= lastPage}
-                  onClick={() => setPage((p) => Math.min(lastPage, p + 1))}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                >
-                  Next
-                </button>
-              </nav>
-            )}
-          </>
-        )}
-      </div>
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Previous
+              </button>
+              <span className="text-sm text-slate-500">
+                Page {page} of {lastPage}
+              </span>
+              <button
+                type="button"
+                disabled={page >= lastPage}
+                onClick={() => setPage((p) => Math.min(lastPage, p + 1))}
+                className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Next
+              </button>
+            </nav>
+          )}
+        </>
+      )}
     </div>
   );
 };

@@ -191,7 +191,7 @@ const LoginPage = () => {
 
       <section className="login-page__content">
         <div className="login-page__brand-row">
-          <Link to="/" className="login-page__brand" aria-label="eventIQ home">
+          <Link to="/" className="login-page__brand" aria-label="EventIQ home">
             <BrandLogo />
           </Link>
           <span className="login-page__secure-badge">
@@ -201,9 +201,9 @@ const LoginPage = () => {
 
         <div className="login-page__card">
           <div className="login-page__intro">
-            <p>Your Event Workspace</p>
+            <p>Your EventIQ account</p>
             <h1>Welcome back</h1>
-            <p>Sign in to manage events, tickets, and check-ins.</p>
+            <p>Sign in to find events and manage your tickets, or to host and run your own events.</p>
           </div>
 
           <form onSubmit={handleSubmit} className="login-page__form" aria-busy={loading}>
@@ -295,15 +295,20 @@ const LoginPage = () => {
                     data-callback="onTurnstileCallback"
                     data-expired-callback="onTurnstileExpired"
                   />
-                ) : (
+                ) : import.meta.env.DEV ? (
                   <p style={{ fontSize: 12, color: '#666' }}>
                     Captcha required after 2 fails (dev: set <code>TURNSTILE_ENABLED=false</code> to disable, or set <code>VITE_TURNSTILE_SITE_KEY</code> for prod).
                     <input
+                      aria-label="Dev captcha token"
                       placeholder="dev captcha_token"
                       value={captchaToken}
                       onChange={(e) => setCaptchaToken(e.target.value)}
                       style={{ display: 'block', marginTop: 8, width: '100%' }}
                     />
+                  </p>
+                ) : (
+                  <p role="alert" style={{ fontSize: 12, color: '#666' }}>
+                    Verification is unavailable right now. Please try again later.
                   </p>
                 )}
               </div>
@@ -323,7 +328,7 @@ const LoginPage = () => {
               className="login-page__submit"
             >
               {loading && <span aria-hidden="true" className="login-page__spinner" />}
-              {loading ? 'Signing in…' : 'Sign in to Eventiq'}
+              {loading ? 'Signing in…' : 'Sign in to EventIQ'}
             </button>
           </form>
 

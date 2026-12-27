@@ -1,5 +1,7 @@
 import React from 'react';
+// Never invent a currency: format with the known one, plain otherwise.
 import { formatCurrency } from '../../../lib/currencyUtils';
+import { formatMoney } from '../utils/checkoutFlow';
 
 interface OrderItem {
   readonly id: string;
@@ -22,7 +24,7 @@ interface OrderSummaryProps {
   fees: number;
   tax?: number;
   total: number;
-  currency: string;
+  currency?: string | null;
   feeBreakdown?: FeeBreakdownItem[];
   locale?: string;
   isLoading?: boolean;
@@ -45,8 +47,10 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
   onRetry,
   footer,
 }) => {
-  const formattedSubtotal = formatCurrency(subtotal, currency, locale);
-  const formattedTotal = formatCurrency(total, currency, locale);
+  const money = (amount: number) =>
+    currency ? formatCurrency(amount, currency, locale) : formatMoney(amount, null);
+  const formattedSubtotal = money(subtotal);
+  const formattedTotal = money(total);
 
   const breakdown = (feeBreakdown?.length
     ? feeBreakdown
@@ -98,7 +102,7 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
         <p className="text-sm text-red-700 mb-4">{error}</p>
         {onRetry && (
           <button type="button" onClick={onRetry}
-            className="text-sm text-indigo-600 hover:underline font-medium"
+            className="inline-flex min-h-[44px] items-center text-sm text-indigo-600 hover:underline font-medium"
             aria-label="Retry order summary">
             Retry
           </button>
@@ -122,21 +126,17 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
             >
               <div className="flex-1 min-w-0">
                 <span className="block text-slate-700">
-                  {item.quantity}x {item.tierName || item.ticketTierId}{item.eventTitle ? ` — ${item.eventTitle}` : ''}
+                  {item.quantity}x {item.tierName || item.ticketTierId}{item.eventTitle && item.eventTitle !== item.tierName ? ` — ${item.eventTitle}` : ''}
                 </span>
                 <span className="block text-xs text-slate-500 truncate">
                   {item.unitPrice > 0
-                    ? formatCurrency(item.unitPrice, currency, locale) + ' each'
+                    ? money(item.unitPrice) + ' each'
                     : ''}
                   {item.note ? <span className="block text-red-600">{item.note}</span> : null}
                 </span>
               </div>
               <span className="shrink-0 text-slate-900 font-medium tabular-nums">
-                {formatCurrency(
-                  item.quantity * item.unitPrice,
-                  currency,
-                  locale,
-                )}
+                {money(item.quantity * item.unitPrice)}
               </span>
             </div>
           ))}
@@ -158,7 +158,7 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
             className="flex justify-between gap-3 text-sm text-slate-600"
           >
             <span>{fee.label}</span>
-            <span className="shrink-0 tabular-nums">{formatCurrency(fee.amount, currency, locale)}</span>
+            <span className="shrink-0 tabular-nums">{money(fee.amount)}</span>
           </div>
         ))}
       </div>

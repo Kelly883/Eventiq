@@ -4,7 +4,6 @@ import { api } from '../../../lib/api';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { useCartContext } from '../../../features/checkout/context/CartContext';
 import { toast } from '@/lib/toast';
-import Breadcrumb from '../components/Breadcrumb';
 import OrganizerCard from '../components/OrganizerCard';
 import PricingWindow from '../components/PricingWindow';
 import TicketTierCard from '../components/TicketTierCard';
@@ -87,8 +86,8 @@ function setMetaTag(selector, attributes) {
 function useEventSeo(event) {
   useEffect(() => {
     if (!event) return undefined;
-    const title = `${eventTitle(event)} | Eventiq`;
-    const description = (event.description || `Get tickets for ${eventTitle(event)} on Eventiq.`)
+    const title = `${eventTitle(event)} | EventIQ`;
+    const description = (event.description || `Get tickets for ${eventTitle(event)} on EventIQ.`)
       .replace(/<[^>]*>/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
@@ -284,7 +283,7 @@ const EventDetailPage = () => {
   const handleShare = async () => {
     const shareData = {
       title: eventTitle(event),
-      text: event.description || `Check out ${eventTitle(event)} on Eventiq`,
+      text: event.description || `Check out ${eventTitle(event)} on EventIQ`,
       url: window.location.href,
     };
     try {
@@ -331,51 +330,72 @@ const EventDetailPage = () => {
   const descriptionHtml = event?.description && /<[a-z][\s\S]*>/i.test(event.description)
     ? sanitizeEditorHtml(event.description)
     : null;
+  // Ended only when the dates actually say so: a past end instant, or a
+  // date-only end before today (a date-only end today may still be running).
+  const hasEnded = (() => {
+    const end = event ? eventEnd(event) : null;
+    if (!end) return false;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(end))) {
+      const now = new Date();
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      return String(end) < today;
+    }
+    const endDate = new Date(end);
+    return !Number.isNaN(endDate.getTime()) && endDate.getTime() < Date.now();
+  })();
+  // Cheapest buyable tier drives the from-price chip + sticky bar. Sold-out
+  // tiers never set the advertised price; no tiers means no price claim.
+  const buyableTiers = tiers.filter((tier) => !tierSoldOut(tier));
+  const pricedBuyable = buyableTiers
+    .map((tier) => ({ price: tierUnitPrice(tier), currency: tier.currency ?? event?.currency ?? null }))
+    .filter((entry) => entry.price != null)
+    .sort((a, b) => a.price - b.price);
+  const fromPrice = pricedBuyable[0] ?? null;
+  const fromPriceLabel = fromPrice
+    ? (fromPrice.price === 0 ? 'Free' : `from ${formatMoney(fromPrice.price, fromPrice.currency)}`)
+    : null;
+  const ticketsStateLabel = hasEnded
+    ? 'This event has ended'
+    : tiers.length === 0
+      ? 'No tickets on sale yet'
+      : allSoldOut
+        ? 'Sold out'
+        : fromPriceLabel;
+  const canBuy = !hasEnded && tiers.length > 0 && !allSoldOut;
+  const fromCalendar = typeof location.state?.fromCalendar === 'string' &&
+    /^\/events\/calendar(\?|$)/.test(location.state.fromCalendar)
+    ? location.state.fromCalendar
+    : null;
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <div className="max-w-4xl mx-auto px-4 py-8">
-        <Breadcrumb
-          items={[{ label: 'Events', href: '/events' }]}
-          currentItem={{ label: event ? eventTitle(event) : `Event #${eventId}` }}
-          separator=">"
-        />
-
-        <div className="mb-4 text-sm text-slate-500">
+    <div className="min-h-screen overflow-x-clip bg-slate-50">
+      <div className="mx-auto w-full min-w-0 max-w-4xl px-4 py-6 pb-10 sm:py-8 sm:pb-12">
+        <div className="mb-4">
           <Link
-            to={
-              typeof location.state?.fromCalendar === 'string' &&
-              /^\/events\/calendar(\?|$)/.test(location.state.fromCalendar)
-                ? location.state.fromCalendar
-                : '/events/calendar'
-            }
-            className="font-medium text-indigo-600 underline"
+            to={fromCalendar ?? '/events'}
+            className="inline-flex min-h-[44px] items-center rounded-full px-2 text-sm font-semibold text-indigo-700 underline-offset-2 hover:underline"
           >
-            ← Back to Calendar
-          </Link>
-          <span className="mx-2">|</span>
-          <Link to="/events" className="font-medium text-indigo-600 underline">
-            ← Back to Events
+            {fromCalendar ? '← Back to calendar' : '← Back to events'}
           </Link>
         </div>
 
         {status === 'loading' && <DetailSkeleton />}
 
         {status === 'not-found' && (
-          <div className="text-center py-12">
-            <h1 className="text-xl font-bold text-slate-900">Event Not Found</h1>
-            <p className="text-slate-500">Event no longer available.</p>
+          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+            <h1 className="text-xl font-bold text-slate-900">Event not found</h1>
+            <p className="mt-1 text-sm text-slate-500">Event no longer available.</p>
             <Link
               to="/events"
-              className="mt-4 inline-block px-4 py-2 bg-indigo-600 text-white text-sm rounded hover:bg-indigo-700"
+              className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-90"
             >
-              Go to Event Browse
+              Browse events
             </Link>
           </div>
         )}
 
         {status === 'error' && (
-          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-8 text-center">
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-8 text-center shadow-sm">
             <h1 className="text-xl font-bold text-slate-900">Couldn’t load this event</h1>
             <p className="mt-1 text-sm text-red-600">
               Please check your connection and try again.
@@ -383,7 +403,7 @@ const EventDetailPage = () => {
             <button
               type="button"
               onClick={() => setReloadCount((count) => count + 1)}
-              className="mt-4 px-4 py-2 bg-indigo-600 text-white text-sm rounded hover:bg-indigo-700"
+              className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-90"
             >
               Retry
             </button>
@@ -391,84 +411,108 @@ const EventDetailPage = () => {
         )}
 
         {status === 'ready' && event && (
-          <div>
-            {image && (
-              <img
-                src={image}
-                alt={eventTitle(event)}
-                className="mb-6 h-64 w-full rounded-xl object-cover"
-              />
-            )}
-
-            <div className="mb-2 flex flex-wrap items-center gap-2">
-              {category && (
-                <Link
-                  to={`/events?category=${encodeURIComponent(category.slug)}`}
-                  className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
-                >
-                  {category.name}
-                </Link>
+          <div className="min-w-0">
+            <section className="relative mb-6 overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 text-white shadow-lg shadow-indigo-200">
+              {image && (
+                <img
+                  src={image}
+                  alt={eventTitle(event)}
+                  className="h-56 w-full object-cover sm:h-72"
+                />
               )}
-              {allSoldOut && (
-                <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700">
-                  Sold out
-                </span>
-              )}
-            </div>
-
-            <h1 className="text-3xl font-bold text-slate-900 mb-4 break-words">{eventTitle(event)}</h1>
-
-            <dl className="mb-6 space-y-2 text-sm text-slate-600">
-              {startLabel && (
-                <div className="flex gap-2">
-                  <dt className="shrink-0 font-semibold text-slate-800">When</dt>
-                  <dd className="min-w-0 break-words">
-                    {startLabel}
-                    {endLabel && endLabel !== startLabel ? ` – ${endLabel}` : ''}
-                    {event.timezone ? ` (${event.timezone})` : ''}
-                  </dd>
-                </div>
-              )}
-              {venue && (
-                <div className="flex gap-2">
-                  <dt className="shrink-0 font-semibold text-slate-800">Where</dt>
-                  <dd className="min-w-0 break-words">
-                    {venue}
-                    {venueAddress && venueAddress !== venue ? `, ${venueAddress}` : ''}
-                  </dd>
-                </div>
-              )}
-              {(capacity !== null || ticketsRemaining !== null) && (
-                <div className="flex gap-2">
-                  <dt className="shrink-0 font-semibold text-slate-800">Capacity</dt>
-                  <dd className="min-w-0 break-words">
-                    {capacity !== null ? `${capacity.toLocaleString()} attendees` : ''}
-                    {capacity !== null && ticketsRemaining !== null ? ' · ' : ''}
-                    {ticketsRemaining !== null
-                      ? (ticketsRemaining > 0
-                        ? `${ticketsRemaining.toLocaleString()} tickets remaining`
-                        : 'Sold out')
-                      : ''}
-                  </dd>
-                </div>
-              )}
-            </dl>
-
-            {venue && (
-              <section aria-label="Venue" className="mb-6 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
-                <h2 className="mb-2 text-lg font-bold text-slate-800">Venue</h2>
-                <p className="break-words text-sm font-medium text-slate-800">{venue}</p>
-                {venueAddress && venueAddress !== venue && (
-                  <p className="mt-1 break-words text-sm text-slate-600">{venueAddress}</p>
+              <div className="p-5 sm:p-6">
+                {(category || allSoldOut || hasEnded) && (
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    {category && (
+                      <Link
+                        to={`/events?category=${encodeURIComponent(category.slug)}`}
+                        className="inline-flex min-h-[44px] items-center rounded-full bg-white/15 px-4 text-xs font-semibold text-white backdrop-blur-sm hover:bg-white/25"
+                      >
+                        {category.name}
+                      </Link>
+                    )}
+                    {hasEnded && (
+                      <span className="inline-flex min-h-[44px] items-center rounded-full bg-white px-4 text-xs font-bold text-slate-700">
+                        Event ended
+                      </span>
+                    )}
+                    {allSoldOut && !hasEnded && (
+                      <span className="inline-flex min-h-[44px] items-center rounded-full bg-white px-4 text-xs font-bold text-red-700">
+                        Sold out
+                      </span>
+                    )}
+                  </div>
                 )}
-                {directionsUrl && (
-                  <a href={directionsUrl} target="_blank" rel="noreferrer"
-                    className="mt-3 inline-block rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-700">
-                    Get directions
-                  </a>
-                )}
-              </section>
-            )}
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <h1 className="min-w-0 flex-1 break-words text-2xl font-extrabold tracking-tight sm:text-3xl">
+                    {eventTitle(event)}
+                  </h1>
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={handleShare}
+                      className="inline-flex min-h-[44px] items-center rounded-full bg-white/15 px-4 text-sm font-semibold text-white backdrop-blur-sm hover:bg-white/25"
+                    >
+                      Share
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleFavorite}
+                      disabled={favoriteBusy}
+                      aria-pressed={isFavorite}
+                      className="inline-flex min-h-[44px] items-center rounded-full bg-white/15 px-4 text-sm font-semibold text-white backdrop-blur-sm hover:bg-white/25 disabled:opacity-50"
+                    >
+                      {isFavorite ? '♥ Saved to favorites' : '♡ Save to favorites'}
+                    </button>
+                  </div>
+                </div>
+                <dl className="mt-5 flex flex-wrap gap-2" aria-label="Event facts">
+                  {startLabel && (
+                    <div className="min-w-[160px] flex-1 rounded-2xl bg-white/15 px-3 py-2.5 backdrop-blur-sm">
+                      <dt className="text-xs font-medium text-indigo-100">When</dt>
+                      <dd className="break-words text-sm font-semibold">
+                        {startLabel}
+                        {endLabel && endLabel !== startLabel ? ` – ${endLabel}` : ''}
+                        {event.timezone ? ` (${event.timezone})` : ''}
+                      </dd>
+                    </div>
+                  )}
+                  {venue && (
+                    <div className="min-w-[160px] flex-1 rounded-2xl bg-white/15 px-3 py-2.5 backdrop-blur-sm">
+                      <dt className="text-xs font-medium text-indigo-100">Where</dt>
+                      <dd className="break-words text-sm font-semibold">
+                        {venue}
+                        {venueAddress && venueAddress !== venue ? `, ${venueAddress}` : ''}
+                      </dd>
+                      {directionsUrl && (
+                        <a href={directionsUrl} target="_blank" rel="noreferrer"
+                          className="inline-flex min-h-[44px] items-center text-sm font-semibold text-white underline underline-offset-2 hover:text-indigo-100">
+                          Get directions
+                        </a>
+                      )}
+                    </div>
+                  )}
+                  <div className="min-w-[160px] flex-1 rounded-2xl bg-white/15 px-3 py-2.5 backdrop-blur-sm">
+                    <dt className="text-xs font-medium text-indigo-100">Tickets</dt>
+                    <dd className="break-words text-sm font-semibold">
+                      {ticketsStateLabel ?? 'See ticket options below'}
+                    </dd>
+                  </div>
+                  {(capacity !== null || (ticketsRemaining !== null && ticketsRemaining > 0)) && (
+                    <div className="min-w-[160px] flex-1 rounded-2xl bg-white/15 px-3 py-2.5 backdrop-blur-sm">
+                      <dt className="text-xs font-medium text-indigo-100">Capacity</dt>
+                      <dd className="break-words text-sm font-semibold">
+                        {capacity !== null ? `${capacity.toLocaleString()} attendees` : ''}
+                        {capacity !== null && ticketsRemaining !== null && ticketsRemaining > 0 ? ' · ' : ''}
+                        {ticketsRemaining !== null && ticketsRemaining > 0
+                          ? `${ticketsRemaining.toLocaleString()} tickets remaining`
+                          : ''}
+                      </dd>
+                    </div>
+                  )}
+                </dl>
+              </div>
+            </section>
 
             {organizerName && (
               <div className="mb-6">
@@ -493,37 +537,23 @@ const EventDetailPage = () => {
               </div>
             )}
 
-            {event.description && (descriptionHtml ? (
-              <div
-                className="text-sm text-slate-600 mb-6 break-words [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_a]:text-indigo-600 [&_a]:underline [&_a]:break-all [&_img]:max-w-full [&_img]:h-auto [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_pre]:max-w-full [&_pre]:overflow-x-auto"
-                // Sanitized by the allowlist sanitizer above (no script,
-                // handlers, or unsafe URLs can survive it).
-                dangerouslySetInnerHTML={{ __html: descriptionHtml }}
-              />
-            ) : (
-              <p className="text-sm text-slate-600 mb-6 whitespace-pre-line break-words">
-                {event.description}
-              </p>
-            ))}
-
-            <div className="mb-6 flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleShare}
-                className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition"
-              >
-                Share
-              </button>
-              <button
-                type="button"
-                onClick={handleFavorite}
-                disabled={favoriteBusy}
-                aria-pressed={isFavorite}
-                className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 hover:border-red-300 hover:text-red-600 disabled:opacity-50"
-              >
-                {isFavorite ? '♥ Saved to favorites' : '♡ Save to favorites'}
-              </button>
-            </div>
+            {event.description && (
+              <section aria-label="About this event" className="mb-6 min-w-0">
+                <h2 className="mb-2 text-lg font-bold text-slate-800">About this event</h2>
+                {descriptionHtml ? (
+                  <div
+                    className="text-sm text-slate-600 break-words [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_a]:text-indigo-600 [&_a]:underline [&_a]:break-all [&_img]:max-w-full [&_img]:h-auto [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_pre]:max-w-full [&_pre]:overflow-x-auto"
+                    // Sanitized by the allowlist sanitizer above (no script,
+                    // handlers, or unsafe URLs can survive it).
+                    dangerouslySetInnerHTML={{ __html: descriptionHtml }}
+                  />
+                ) : (
+                  <p className="text-sm text-slate-600 whitespace-pre-line break-words">
+                    {event.description}
+                  </p>
+                )}
+              </section>
+            )}
 
             {/* Ticket tiers + buy path */}
             <section
@@ -534,7 +564,9 @@ const EventDetailPage = () => {
               <h2 className="text-lg font-bold text-slate-800 mb-4">Tickets</h2>
               {tiers.length === 0 ? (
                 <p className="text-sm text-slate-500">
-                  No ticket tiers available for this event.
+                  {hasEnded
+                    ? 'This event has ended and tickets are no longer on sale.'
+                    : 'No tickets are on sale for this event yet.'}
                 </p>
               ) : (
                 <ul className="space-y-4">
@@ -544,7 +576,7 @@ const EventDetailPage = () => {
                     const inCart = cartQuantityForTier(cart, event.id, tier.id);
                     const bounds = tierQuantityBounds(tier, inCart);
                     const quantity = clampQuantity(quantities[tier.id] ?? bounds.min, bounds);
-                    const cannotBuy = soldOut || bounds.max < bounds.min;
+                    const cannotBuy = hasEnded || soldOut || bounds.max < bounds.min;
                     const currency = tier.currency ?? event.currency ?? null;
                     return (
                       <li key={tier.id} className="min-w-0 rounded-lg border border-slate-200 p-3 sm:p-4 [&_.ticket-tier-card]:min-w-0 [&_.ticket-tier-card__name]:break-words">
@@ -560,9 +592,11 @@ const EventDetailPage = () => {
                           inCartCount={inCart}
                           disabledReason={
                             cannotBuy
-                              ? soldOut
-                                ? 'This ticket tier is sold out.'
-                                : inCart > 0 && tier.max_per_customer != null && inCart >= tier.max_per_customer
+                              ? hasEnded
+                                ? 'This event has ended.'
+                                : soldOut
+                                  ? 'This ticket tier is sold out.'
+                                  : inCart > 0 && tier.max_per_customer != null && inCart >= tier.max_per_customer
                                   ? 'You already have the maximum allowed for this tier in your cart.'
                                   : 'Not enough tickets remaining for the minimum purchase.'
                               : null
@@ -575,11 +609,11 @@ const EventDetailPage = () => {
                                 className="mt-3 flex flex-wrap items-center gap-3 rounded-lg bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-800"
                               >
                                 <span>Added to your cart.</span>
-                                <Link to="/cart" className="font-semibold underline">View cart</Link>
+                                <Link to="/cart" className="inline-flex min-h-[44px] items-center font-semibold underline">View cart</Link>
                                 {user ? (
-                                  <Link to="/checkout" className="font-semibold underline">Go to checkout</Link>
+                                  <Link to="/checkout" className="inline-flex min-h-[44px] items-center font-semibold underline">Go to checkout</Link>
                                 ) : (
-                                  <Link to="/login" state={{ from: '/checkout' }} className="font-semibold underline">
+                                  <Link to="/login" state={{ from: '/checkout' }} className="inline-flex min-h-[44px] items-center font-semibold underline">
                                     Sign in to check out
                                   </Link>
                                 )}
@@ -657,28 +691,39 @@ const EventDetailPage = () => {
               </section>
             ) : null}
 
-            {/* Step 199: sticky Buy Tickets bar */}
-            <div className="sticky bottom-0 z-40 -mx-4 mt-8 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-4px_16px_rgba(0,0,0,0.08)] backdrop-blur">
+            {/* Sticky buy bar: only claims availability the tiers support. */}
+            <div className="sticky bottom-0 z-40 -mx-4 mt-8 border-t border-slate-200 bg-white/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] backdrop-blur">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0 text-sm">
                   <p className="truncate font-semibold text-slate-900">{eventTitle(event)}</p>
-                  <p className="text-slate-500">
-                    {allSoldOut
-                      ? 'Sold out'
-                      : ticketsRemaining !== null
-                        ? `${ticketsRemaining.toLocaleString()} tickets remaining`
-                        : 'Tickets available'}
+                  <p className="break-words text-slate-500">
+                    {!canBuy
+                      ? ticketsStateLabel
+                      : [
+                          fromPriceLabel,
+                          ticketsRemaining !== null && ticketsRemaining > 0
+                            ? `${ticketsRemaining.toLocaleString()} tickets remaining`
+                            : null,
+                        ].filter(Boolean).join(' · ') || 'Tickets available'}
                   </p>
                 </div>
-                <a href="#tickets"
-                  aria-disabled={allSoldOut || undefined}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    document.getElementById('tickets')?.scrollIntoView({ behavior: 'smooth' });
-                  }}
-                  className={`shrink-0 rounded-lg px-5 py-2.5 text-sm font-semibold text-white ${allSoldOut ? 'pointer-events-none bg-slate-400' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
-                  {allSoldOut ? 'Sold Out' : 'Buy Tickets'}
-                </a>
+                {canBuy ? (
+                  <a href="#tickets"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      document.getElementById('tickets')?.scrollIntoView({ behavior: 'smooth' });
+                    }}
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-90">
+                    Buy Tickets
+                  </a>
+                ) : (
+                  <span
+                    aria-disabled="true"
+                    className="inline-flex min-h-[44px] shrink-0 cursor-not-allowed items-center justify-center rounded-xl bg-slate-300 px-5 py-2.5 text-sm font-semibold text-slate-600"
+                  >
+                    {hasEnded ? 'Event ended' : tiers.length === 0 ? 'Not on sale yet' : 'Sold out'}
+                  </span>
+                )}
               </div>
             </div>
           </div>

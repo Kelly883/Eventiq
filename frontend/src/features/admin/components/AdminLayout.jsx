@@ -52,6 +52,21 @@ const AdminLayout = () => {
   const { user, sessionExpired, logout, refreshAuth } = useAuthContext();
 
   const isAdmin = isAdminUser(user);
+  // Mobile (<md) admin nav is collapsed behind a menu toggle so page
+  // content comes first instead of the full 16-item sidebar stacking
+  // above it. Desktop keeps the always-visible sidebar (md:block).
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  // Close on navigation (nav-link tap or any route change).
+  useEffect(() => { setMobileNavOpen(false); }, [location.pathname]);
+  // Close on Escape while open.
+  useEffect(() => {
+    if (!mobileNavOpen) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') setMobileNavOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [mobileNavOpen]);
   // PRD 258: flagged-transaction badge on Fraud Detection (pending +
   // escalated = awaiting an admin decision), refreshed every 30s and
   // immediately after a review elsewhere in the admin shell.
@@ -217,9 +232,39 @@ const AdminLayout = () => {
           <NotificationBell />
         </div>
 
-        <div className="flex min-w-0 flex-col md:flex-row gap-8">
-          {/* Sidebar Navigation */}
-          <nav className="w-full md:w-64 flex-shrink-0">
+        <div className="flex min-w-0 flex-col md:flex-row gap-4 md:gap-8">
+          {/* Mobile nav toggle (hidden on desktop, where the sidebar
+              is always visible). Shows the current section. */}
+          <button
+            type="button"
+            aria-expanded={mobileNavOpen}
+            aria-controls="admin-nav"
+            aria-label={`Admin menu${activeItem ? `, current section ${activeItem.label}` : ''}`}
+            onClick={() => setMobileNavOpen((open) => !open)}
+            className="flex min-h-[44px] w-full items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-left shadow-sm md:hidden"
+          >
+            <span aria-hidden="true" className="text-lg leading-none">☰</span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-xs font-semibold uppercase tracking-wider text-slate-500">Admin menu</span>
+              <span className="block truncate text-sm font-semibold text-slate-900">
+                {activeItem ? `${activeItem.icon} ${activeItem.label}` : 'Admin'}
+              </span>
+            </span>
+            <span
+              aria-hidden="true"
+              className={`text-slate-400 transition-transform ${mobileNavOpen ? 'rotate-180' : ''}`}
+            >
+              ▾
+            </span>
+          </button>
+
+          {/* Sidebar Navigation: collapsed on mobile until toggled,
+              always visible on desktop. */}
+          <nav
+            id="admin-nav"
+            aria-label="Admin"
+            className={`${mobileNavOpen ? 'block' : 'hidden'} w-full flex-shrink-0 md:block md:w-64`}
+          >
             <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
               {/* Management Section */}
               <div>
@@ -308,7 +353,7 @@ const AdminLayout = () => {
                         end={item.end}
                         className={({ isActive }) =>
                           item.subItem
-                            ? `flex items-center gap-2 pl-10 pr-4 py-2.5 text-sm transition-colors border-l-4 ${
+                            ? `flex min-h-[44px] items-center gap-2 pl-10 pr-4 py-2.5 text-sm transition-colors border-l-4 md:min-h-0 ${
                                 isActive
                                   ? 'bg-indigo-50 text-indigo-700 border-indigo-600'
                                   : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
@@ -346,13 +391,6 @@ const AdminLayout = () => {
 
           {/* Main Content */}
           <main className="flex-1 min-w-0">
-            {activeItem && (
-              <div className="mb-4 md:hidden">
-                <span className="inline-flex items-center gap-2 px-3 py-1.5 bg-indigo-50 text-indigo-700 rounded-lg text-sm font-medium">
-                  {activeItem.icon} {activeItem.label}
-                </span>
-              </div>
-            )}
             <Outlet />
           </main>
         </div>

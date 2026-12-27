@@ -38,20 +38,51 @@ const SettingsLayout = () => {
     navigate('/login', { replace: true });
   };
 
+  // Compact identity header: initials avatar + real name/email from
+  // the auth user (nothing invented when either is absent). This
+  // replaces the old big title + email-in-subtitle block that stacked
+  // on top of every subpage's own heading.
+  const initials = user?.name
+    ? user.name
+        .trim()
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((part) => part.charAt(0).toUpperCase())
+        .join('')
+    : user?.email
+      ? user.email.trim().charAt(0).toUpperCase()
+      : null;
+
   return (
-    <div className="p-4 sm:p-6 md:p-10">
+    <div className="overflow-x-clip p-4 pb-24 sm:p-6 sm:pb-24 md:p-10 md:pb-10">
       <div className="mx-auto max-w-7xl">
-        <div className="mb-6 md:mb-8">
-          <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">
-            {t('settings.title', { defaultValue: 'Settings' })}
-          </h1>
-          <p className="mt-2 text-sm text-slate-500">
-            {t('settings.subtitle', {
-              defaultValue: 'Manage your account settings and preferences.',
-            })}
-            {user?.email ? ` ${user.email}` : ''}
-          </p>
-        </div>
+        <section className="mb-6 overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 p-5 text-white shadow-lg shadow-indigo-200 md:mb-8 sm:p-6">
+          <div className="flex items-center gap-4">
+            {initials && (
+              <span
+                aria-hidden="true"
+                className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-2xl bg-white/20 text-lg font-extrabold backdrop-blur-sm"
+              >
+                {initials}
+              </span>
+            )}
+            <div className="min-w-0">
+              <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
+                {t('settings.title', { defaultValue: 'Settings' })}
+              </h1>
+              {user?.name && <p className="mt-0.5 break-words text-sm font-semibold">{user.name}</p>}
+              {user?.email ? (
+                <p className="break-all text-sm text-white/85">{user.email}</p>
+              ) : (
+                <p className="mt-0.5 text-sm text-white/85">
+                  {t('settings.subtitle', {
+                    defaultValue: 'Manage your account settings and preferences.',
+                  })}
+                </p>
+              )}
+            </div>
+          </div>
+        </section>
 
         <div className="flex flex-col md:flex-row gap-6 md:gap-8 items-start">
           <nav
@@ -65,7 +96,7 @@ const SettingsLayout = () => {
                   <NavLink
                     to={item.to}
                     className={({ isActive }) =>
-                      `block whitespace-nowrap md:whitespace-normal rounded-lg px-3 py-2 text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
+                      `flex min-h-[44px] flex-col justify-center whitespace-nowrap md:whitespace-normal rounded-lg px-3 py-2 text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
                         isActive
                           ? 'bg-indigo-600 text-white'
                           : 'text-slate-700 hover:bg-slate-100'
@@ -83,14 +114,14 @@ const SettingsLayout = () => {
             <div className="mt-4 hidden md:flex flex-col gap-1 border-t border-slate-200 pt-4">
               <Link
                 to="/dashboard"
-                className="rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                className="flex min-h-[44px] items-center rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
               >
                 {t('nav.dashboard', { defaultValue: 'Dashboard' })}
               </Link>
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="rounded-lg px-3 py-2 text-left text-sm font-medium text-red-600 hover:bg-red-50"
+                className="flex min-h-[44px] items-center rounded-lg px-3 py-2 text-left text-sm font-medium text-red-600 hover:bg-red-50"
               >
                 {t('common.logout', { defaultValue: 'Sign out' })}
               </button>
@@ -99,20 +130,21 @@ const SettingsLayout = () => {
             <button
               type="button"
               onClick={handleSignOut}
-              className="mt-2 md:hidden rounded-lg px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50"
+              className="mt-2 flex min-h-[44px] items-center md:hidden rounded-lg px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50"
             >
               {t('common.logout', { defaultValue: 'Sign out' })}
             </button>
           </nav>
 
           <main className="flex-1 min-w-0 w-full">
-            {/* PRD step 133: explicit way back to the settings menu from
-                the preference pages (browser back alone dead-ends on a
-                deep link opened in a fresh tab). */}
-            {['/settings/accessibility', '/settings/language', '/settings/device-localization', '/settings/delivery-preferences', '/settings/delivery-settings', '/settings/notifications', '/settings/offline-sync'].includes(location.pathname) && (
+            {/* PRD step 133: explicit way back to the settings menu
+                (browser back alone dead-ends on a deep link opened in
+                a fresh tab). Shown on every subpage — it used to
+                appear on only some sections, which read as a bug. */}
+            {location.pathname.startsWith('/settings/') && (
               <Link
                 to="/settings"
-                className="mb-4 inline-block rounded-lg px-3 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="mb-4 inline-flex min-h-[44px] items-center rounded-lg px-3 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
                 ← {t('settings.backToSettings', { defaultValue: 'Back to Settings' })}
               </Link>

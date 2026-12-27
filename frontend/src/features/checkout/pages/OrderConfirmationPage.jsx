@@ -122,39 +122,39 @@ const OrderConfirmationPage = () => {
 
   if (error || !order) {
     return (
-      <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
-        <div className="mx-auto max-w-3xl bg-white rounded-xl border border-slate-200 p-5 shadow-sm sm:p-6">
-          <h2 className="text-xl font-bold text-slate-900 mb-2">Unable to Load Order</h2>
+      <div className="p-4 sm:p-6 md:p-10">
+        <div className="mx-auto max-w-2xl bg-white rounded-xl border border-slate-200 p-5 shadow-sm sm:p-6">
+          <h1 className="text-xl font-bold text-slate-900 mb-2">Unable to Load Order</h1>
           <p className="text-slate-500 mb-4">{error || 'We could not find this order.'}</p>
           <div className="flex flex-wrap gap-3">
             <button
               onClick={() => void handleCheckStatus()}
               disabled={checking}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium shadow-sm hover:bg-indigo-700 transition-colors disabled:opacity-60"
+              className="inline-flex min-h-[44px] items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium shadow-sm hover:bg-indigo-700 transition-colors disabled:opacity-60"
             >
               {checking ? 'Checking…' : 'Check again'}
             </button>
             <Link
               to="/dashboard"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+              className="inline-flex min-h-[44px] items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
             >
               Back to dashboard
             </Link>
             <Link
               to="/my-tickets"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+              className="inline-flex min-h-[44px] items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
             >
               View my tickets
             </Link>
             <Link
               to="/help"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+              className="inline-flex min-h-[44px] items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
             >
               Contact support
             </Link>
             <button
               onClick={() => navigate('/events')}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+              className="inline-flex min-h-[44px] items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
             >
               ← Back to Events
             </button>
@@ -165,12 +165,17 @@ const OrderConfirmationPage = () => {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
+    <div className="p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-2xl">
         <OrderConfirmation
           orderId={String(order.id)}
           total={order.total ?? 0}
-          currency={order.currency || 'NGN'}
+          currency={order.currency}
+          eventTitle={order.eventTitle || order.tickets?.[0]?.eventTitle}
+          eventDate={order.eventDate || order.tickets?.[0]?.eventStart}
+          eventVenue={order.eventVenue || order.tickets?.[0]?.eventVenue}
+          createdAt={order.createdAt}
+          onTryAgain={() => navigate('/cart')}
           status={order.normalizedStatus}
           items={order.items}
           tickets={order.tickets}

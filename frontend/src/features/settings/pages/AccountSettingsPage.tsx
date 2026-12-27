@@ -23,12 +23,12 @@ import {
 } from '../services/accountApi';
 
 const inputClass =
-  'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50';
+  'min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50';
 const labelClass = 'block text-sm font-medium text-slate-900 mb-1';
 const primaryBtn =
-  'px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50 transition-colors';
+  'inline-flex min-h-[44px] items-center justify-center px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold shadow-sm hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 transition-colors';
 const secondaryBtn =
-  'px-4 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors';
+  'inline-flex min-h-[44px] items-center justify-center px-4 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 transition-colors';
 
 function FieldError({ message }: { message?: string }) {
   if (!message) return null;
@@ -52,11 +52,14 @@ function Section({
 }) {
   return (
     <section
-      className={`bg-white rounded-xl border shadow-sm p-6 ${
-        danger ? 'border-red-200' : 'border-slate-200'
+      className={`rounded-2xl border shadow-sm p-5 sm:p-6 ${
+        danger ? 'border-red-300 bg-red-50' : 'border-slate-200 bg-white'
       }`}
     >
-      <h2 className={`text-lg font-semibold ${danger ? 'text-red-700' : 'text-slate-900'}`}>
+      {danger && (
+        <p className="text-[11px] font-bold uppercase tracking-wide text-red-600">Danger zone</p>
+      )}
+      <h2 className={`text-lg font-semibold ${danger ? 'mt-1 text-red-700' : 'text-slate-900'}`}>
         {title}
       </h2>
       {description && <p className="mt-1 text-sm text-slate-500">{description}</p>}
@@ -378,7 +381,23 @@ const AccountSettingsPage: React.FC = () => {
   if (loading) {
     return (
       <div className="space-y-6" aria-busy="true">
-        <p className="text-sm text-slate-500">Loading your account…</p>
+        <p role="status" className="sr-only">
+          Loading your account…
+        </p>
+        {[0, 1, 2].map((i) => (
+          <div
+            key={i}
+            aria-hidden="true"
+            className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
+          >
+            <div className="h-5 w-1/4 animate-pulse rounded bg-slate-100" />
+            <div className="mt-4 space-y-3">
+              <div className="h-11 animate-pulse rounded-lg bg-slate-100" />
+              <div className="h-11 animate-pulse rounded-lg bg-slate-100" />
+              <div className="h-11 w-36 animate-pulse rounded-lg bg-slate-100" />
+            </div>
+          </div>
+        ))}
       </div>
     );
   }
@@ -395,19 +414,19 @@ const AccountSettingsPage: React.FC = () => {
     );
   }
 
+  const profileDirty =
+    name.trim() !== (profile.name ?? '').trim() || phone.trim() !== (profile.phone ?? '').trim();
   const initials = (profile.name || profile.email || 'U').trim().charAt(0).toUpperCase();
   const avatarSrc = avatarPreview ?? profile.avatar_url;
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-slate-900">Account</h2>
-        <p className="text-sm text-slate-500 mt-1">
-          Your profile, sign-in security, orders, and data.
-          {profile.created_at && <> Member since {formatUserDate(profile.created_at)}.</>}
-          {profile.roles.length > 0 && <> Roles: {profile.roles.join(', ')}.</>}
+      {(profile.created_at || profile.roles.length > 0) && (
+        <p className="text-sm text-slate-500">
+          {profile.created_at && <>Member since {formatUserDate(profile.created_at)}. </>}
+          {profile.roles.length > 0 && <>Roles: {profile.roles.join(', ')}.</>}
         </p>
-      </div>
+      )}
 
       {verifyNotice && (
         <p role="status" className="p-4 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">
@@ -420,7 +439,7 @@ const AccountSettingsPage: React.FC = () => {
         </p>
       )}
 
-      <Section title="Profile" description="How your name and photo appear on Eventiq.">
+      <Section title="Profile" description="How your name and photo appear on EventIQ.">
         <div className="mb-6 flex flex-wrap items-center gap-4">
           {avatarSrc ? (
             <img
@@ -465,7 +484,7 @@ const AccountSettingsPage: React.FC = () => {
               id="profile-name"
               className={inputClass}
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => { setName(e.target.value); setProfileSaved(false); }}
               autoComplete="name"
               required
             />
@@ -477,18 +496,27 @@ const AccountSettingsPage: React.FC = () => {
               id="profile-phone"
               className={inputClass}
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              onChange={(e) => { setPhone(e.target.value); setProfileSaved(false); }}
               autoComplete="tel"
               inputMode="tel"
               placeholder="+234 …"
             />
             <FieldError message={profileErrors.phone} />
           </div>
-          <div className="flex items-center gap-3">
-            <button type="submit" className={primaryBtn} disabled={savingProfile}>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              className={primaryBtn}
+              disabled={savingProfile || !profileDirty}
+            >
               {savingProfile ? 'Saving…' : 'Save profile'}
             </button>
-            {profileSaved && (
+            {profileDirty && !savingProfile && (
+              <span role="status" className="text-sm font-medium text-amber-700">
+                Unsaved changes
+              </span>
+            )}
+            {profileSaved && !profileDirty && (
               <span role="status" className="text-sm text-emerald-700">Profile saved.</span>
             )}
           </div>
@@ -497,8 +525,25 @@ const AccountSettingsPage: React.FC = () => {
 
       <Section
         title="Email address"
-        description={`Current: ${profile.email}${profile.email_verified_at ? ' (verified)' : ' (not verified yet)'}`}
+        description="Change the email you sign in with. The new address must be verified before it takes effect."
       >
+        <p className="mb-4 flex flex-wrap items-center gap-2 text-sm text-slate-600">
+          <span>
+            Current: <span className="break-all font-medium text-slate-900">{profile.email}</span>
+          </span>
+          {profile.email_verified_at ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m5 13 4 4L19 7" />
+              </svg>
+              Verified
+            </span>
+          ) : (
+            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+              Not verified yet
+            </span>
+          )}
+        </p>
         <form onSubmit={handleEmailChange} className="space-y-4" noValidate>
           <div>
             <label htmlFor="new-email" className={labelClass}>New email address</label>
@@ -598,7 +643,7 @@ const AccountSettingsPage: React.FC = () => {
         {sessionsError ? (
           <div role="alert" className="text-sm text-red-700">
             {sessionsError}{' '}
-            <button type="button" className="underline font-semibold" onClick={() => void loadSessions()}>
+            <button type="button" className="inline-flex min-h-[44px] items-center font-semibold underline" onClick={() => void loadSessions()}>
               Try again
             </button>
           </div>
@@ -636,7 +681,7 @@ const AccountSettingsPage: React.FC = () => {
                   <span className="flex items-center gap-2">
                     <button
                       type="button"
-                      className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50"
+                      className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
                       disabled={revokingId === String(session.id)}
                       onClick={() => void handleRevokeSession(session)}
                     >
@@ -669,7 +714,7 @@ const AccountSettingsPage: React.FC = () => {
         {ordersError ? (
           <div role="alert" className="text-sm text-red-700">
             {ordersError}{' '}
-            <button type="button" className="underline font-semibold" onClick={() => void loadOrders(ordersPage)}>
+            <button type="button" className="inline-flex min-h-[44px] items-center font-semibold underline" onClick={() => void loadOrders(ordersPage)}>
               Try again
             </button>
           </div>
@@ -677,7 +722,7 @@ const AccountSettingsPage: React.FC = () => {
           <p className="text-sm text-slate-500">Loading orders…</p>
         ) : orders.length === 0 ? (
           <p className="text-sm text-slate-500">
-            No orders yet. <Link to="/events" className="text-indigo-600 font-semibold hover:underline">Browse events</Link>
+            No orders yet. <Link to="/events" className="inline-flex min-h-[44px] items-center text-indigo-600 font-semibold hover:underline">Browse Events</Link>
           </p>
         ) : (
           <>
@@ -704,7 +749,7 @@ const AccountSettingsPage: React.FC = () => {
               ))}
             </ul>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-              <Link to="/my-tickets" className="text-sm font-semibold text-indigo-600 hover:underline">
+              <Link to="/my-tickets" className="inline-flex min-h-[44px] items-center text-sm font-semibold text-indigo-600 hover:underline">
                 View my tickets
               </Link>
               {ordersLastPage > 1 && (
@@ -783,10 +828,10 @@ const AccountSettingsPage: React.FC = () => {
             />
             <FieldError message={deleteErrors.confirmation} />
           </div>
-          <label className="flex items-start gap-2 text-sm text-slate-700">
+          <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm text-slate-700">
             <input
               type="checkbox"
-              className="mt-0.5"
+              className="h-5 w-5 flex-shrink-0"
               checked={deleteAcknowledged}
               onChange={(e) => setDeleteAcknowledged(e.target.checked)}
             />
@@ -795,7 +840,7 @@ const AccountSettingsPage: React.FC = () => {
           <FieldError message={deleteErrors.acknowledgement} />
           <button
             type="submit"
-            className="px-4 py-2 rounded-lg bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50 transition-colors"
+            className="inline-flex min-h-[44px] items-center justify-center px-4 py-2 rounded-lg bg-red-600 text-white text-sm font-semibold shadow-sm hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
             disabled={deleting}
           >
             {deleting ? 'Deleting…' : 'Delete my account'}

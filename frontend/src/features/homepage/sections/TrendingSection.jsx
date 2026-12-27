@@ -49,7 +49,9 @@ const EventCard = ({ event, index }) => {
   const venue = event.venue_name || event.venue?.name || event.venue || 'Venue TBA';
   const city = event.location || event.city || '';
   const start = event.start_datetime || event.start_date || event.date;
-  const price = event.ticket_price != null ? Number(event.ticket_price) : null;
+  const rawPrice = event.ticket_price ?? event.min_price ?? null;
+  const price = rawPrice != null && Number.isFinite(Number(rawPrice)) ? Number(rawPrice) : null;
+  const isFree = event.is_free === true || price === 0;
   const dateLabel = formatDate(start);
   const timeLabel = formatTime(start);
 
@@ -90,9 +92,9 @@ const EventCard = ({ event, index }) => {
           </div>
           <div className="event-footer">
             <div className="event-price">
-              <span className="price-label">From</span>
+              {price != null && price > 0 && <span className="price-label">From</span>}
               <span className="price-value">
-                {price != null ? `₦${price.toLocaleString()}` : 'Free'}
+                {isFree ? 'Free' : price != null ? `₦${price.toLocaleString()}` : 'See tickets'}
               </span>
             </div>
             <span className={`availability ${availability.className}`}>{availability.label}</span>
@@ -110,7 +112,7 @@ const EventCard = ({ event, index }) => {
 };
 
 const TrendingSection = () => {
-  const { data: trendingEvents, isLoading, isError } = useTrendingEvents();
+  const { data: trendingEvents, isLoading, isError, refetch } = useTrendingEvents();
 
   if (isLoading) {
     return (
@@ -140,8 +142,35 @@ const TrendingSection = () => {
     );
   }
 
+  // Error and empty are different truths: an error offers a retry, an
+  // empty catalogue says so instead of vanishing after the skeleton.
   if (isError || !trendingEvents?.length) {
-    return null;
+    return (
+      <section className="trending-section">
+        <div className="section-container">
+          <div className="section-header">
+            <div>
+              <p className="section-eyebrow">Live this week</p>
+              <h2 className="section-title">Trending now</h2>
+              <p className="section-subtitle">Discover the events people are talking about.</p>
+            </div>
+          </div>
+          {isError ? (
+            <div className="section-state" role="alert">
+              <p>Trending events are unavailable right now.</p>
+              <button type="button" className="section-state-retry" onClick={() => refetch()}>
+                Retry
+              </button>
+            </div>
+          ) : (
+            <div className="section-state">
+              <p>No trending events yet. New events will appear here as they are published.</p>
+              <Link to="/events" className="section-state-retry">Browse events</Link>
+            </div>
+          )}
+        </div>
+      </section>
+    );
   }
 
   return (

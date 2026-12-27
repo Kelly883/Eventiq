@@ -26,7 +26,6 @@ import DeliverySettingsPage from '../features/ticket-delivery/pages/DeliverySett
 import { useDeepLinkPayout, withDeepLinkPayout } from '../features/payouts/hooks/useDeepLinkPayout';
 // @ts-expect-error plain JS helper
 import { showPaymentMethodAddedToast, claimPaymentMethodToast } from '../features/payment/paymentMethodToast';
-// @ts-expect-error plain JS util
 import { normalizeOrder } from '../features/checkout/utils/checkoutFlow';
 import {
   applyAccessibilityPreferences, announceToScreenReader,

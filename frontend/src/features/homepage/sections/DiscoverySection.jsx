@@ -134,30 +134,32 @@ const DiscoverySection = () => {
             </div>
           </div>
 
-          <div className="discovery-group" role="group" aria-label="Filter by category">
-            <span className="discovery-label">Category</span>
-            <div className="category-filters">
-              {categories.map((category) => {
-                // categories comes from GET /categories, which returns
-                // {id, slug, name, events_count} objects — not plain strings.
-                const isActive = activeCategory === category.slug;
-                return (
-                  <Link
-                    key={category.id}
-                    to={
-                      isActive
-                        ? '/events'
-                        : `/events?category=${encodeURIComponent(category.slug)}`
-                    }
-                    aria-pressed={isActive}
-                    className={`filter-chip category ${isActive ? 'active' : ''}`}
-                  >
-                    {category.name}
-                  </Link>
-                );
-              })}
+          {categories.length > 0 && (
+            <div className="discovery-group" role="group" aria-label="Filter by category">
+              <span className="discovery-label">Category</span>
+              <div className="category-filters">
+                {categories.map((category) => {
+                  // categories comes from GET /categories, which returns
+                  // {id, slug, name, events_count} objects — not plain strings.
+                  const isActive = activeCategory === category.slug;
+                  return (
+                    <Link
+                      key={category.id}
+                      to={
+                        isActive
+                          ? '/events'
+                          : `/events?category=${encodeURIComponent(category.slug)}`
+                      }
+                      aria-pressed={isActive}
+                      className={`filter-chip category ${isActive ? 'active' : ''}`}
+                    >
+                      {category.name}
+                    </Link>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </section>

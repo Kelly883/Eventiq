@@ -87,4 +87,15 @@ describe('SettingsLayout', () => {
     await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
     expect(await screen.findByText('Login page')).toBeInTheDocument();
   });
+  it('compact identity header shows initials, name and email; back link on every subpage', () => {
+    renderLayout('/settings/account');
+    expect(screen.getByText('AA')).toBeInTheDocument();
+    expect(screen.getByText('Ada Attendee')).toBeInTheDocument();
+    expect(screen.getByText('ada@example.com')).toHaveClass('break-all');
+    expect(screen.getByRole('link', { name: /Back to Settings/ })).toHaveAttribute(
+      'href',
+      '/settings',
+    );
+    expect(screen.getByRole('link', { name: /^Account/ })).toHaveClass('min-h-[44px]');
+  });
 });

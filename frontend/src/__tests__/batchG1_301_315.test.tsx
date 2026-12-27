@@ -273,7 +273,7 @@ describe('315 camera permission + auth redirect-back', () => {
     expect(screen.queryByText('Check-in desk')).not.toBeInTheDocument();
     fireEvent.change(email, { target: { value: 'staff@example.com' } });
     fireEvent.change(screen.getByPlaceholderText(/Enter your password/), { target: { value: 'password123' } });
-    fireEvent.click(screen.getByRole('button', { name: /Sign in to Eventiq/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Sign in to EventIQ/ }));
     expect(await screen.findByText('Check-in desk')).toBeInTheDocument();
   });
 });

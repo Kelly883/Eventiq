@@ -80,7 +80,7 @@ const FALLBACK_ICON = (
 const getCategoryIcon = (slug) => ICONS[(slug || '').toLowerCase()] || FALLBACK_ICON;
 
 const CategorySection = () => {
-  const { data: categories = [], isLoading, isError } = useCategories();
+  const { data: categories = [], isLoading, isError, refetch } = useCategories();
 
   if (isLoading) {
     return (
@@ -107,8 +107,31 @@ const CategorySection = () => {
     );
   }
 
-  if (isError || !categories?.length) {
+  // No categories yet: hide the section cleanly rather than showing an
+  // empty grid. A failed load is different — say so and offer a retry.
+  if (!isError && !categories?.length) {
     return null;
+  }
+  if (isError) {
+    return (
+      <section className="category-section">
+        <div className="section-container">
+          <div className="section-header">
+            <div>
+              <p className="section-eyebrow">Browse by taste</p>
+              <h2 className="section-title">Browse by category</h2>
+              <p className="section-subtitle">Find what you love — from concerts to conferences.</p>
+            </div>
+          </div>
+          <div className="section-state" role="alert">
+            <p>Categories are unavailable right now.</p>
+            <button type="button" className="section-state-retry" onClick={() => refetch()}>
+              Retry
+            </button>
+          </div>
+        </div>
+      </section>
+    );
   }
 
   // GET /categories returns {id, slug, name, events_count} objects (a real

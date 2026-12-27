@@ -97,7 +97,7 @@ export default function CheckoutComponentsGallery() {
     <div className="max-w-5xl mx-auto p-6 space-y-12 font-sans">
       <h1 className="text-3xl font-bold text-slate-900">Checkout Components</h1>
       <p className="text-slate-600">
-        Interactive gallery for the Eventiq checkout components. Every
+        Interactive gallery for the EventIQ checkout components. Every
         interaction is logged to <code>window.__checkoutGalleryLog</code> and
         dispatched as a <code>checkout-gallery:log</code> event.
       </p>

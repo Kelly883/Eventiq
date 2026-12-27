@@ -98,7 +98,7 @@ const RegisterPage = () => {
 
       <section className="register-page__content">
         <div className="register-page__brand-row">
-          <Link to="/" className="register-page__brand" aria-label="eventIQ home">
+          <Link to="/" className="register-page__brand" aria-label="EventIQ home">
             <BrandLogo />
           </Link>
           <span className="register-page__secure-badge">
@@ -108,9 +108,9 @@ const RegisterPage = () => {
 
         <div className="register-page__card">
           <div className="register-page__intro">
-            <p>Join Eventiq</p>
+            <p>Join EventIQ</p>
             <h1>Create your account</h1>
-            <p>Start creating and managing amazing events.</p>
+            <p>Find events and manage your tickets, or host and run your own events.</p>
           </div>
 
           <form onSubmit={handleSubmit} className="register-page__form" aria-busy={loading}>

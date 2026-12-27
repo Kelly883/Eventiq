@@ -244,6 +244,13 @@ export function normalizeOrder(body) {
     currency: root.currency ?? null,
     paymentGateway: root.payment_gateway ?? root.paymentGateway ?? root.payment_method ?? null,
     eventTitle: root.event?.title ?? root.event_title ?? null,
+    eventDate:
+      root.event?.start_datetime ?? root.event?.startDatetime ?? root.event?.start ??
+      root.event?.date ?? root.event_date ?? root.eventDate ??
+      tickets[0]?.eventStart ?? null,
+    eventVenue:
+      root.event?.venue_name ?? root.event?.venue ?? root.event_venue ??
+      root.venue_name ?? tickets[0]?.eventVenue ?? null,
     items,
     tickets,
     ticketCount: num(root.ticket_count ?? root.ticketCount) ?? (tickets.length || null),

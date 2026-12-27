@@ -1,5 +1,7 @@
 import React, { useId } from 'react';
+// Never invent a currency: format with the known one, plain otherwise.
 import { formatCurrency } from '../../../lib/currencyUtils';
+import { formatMoney } from '../utils/checkoutFlow';
 
 interface CartItem {
   readonly ticketTierId: string;
@@ -24,7 +26,7 @@ interface CartItemRowProps {
 }
 
 const buttonBase =
-  'p-2 rounded-md font-medium text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2';
+  'inline-flex min-h-[44px] min-w-[44px] items-center justify-center p-2 rounded-md font-medium text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2';
 
 const getDecrementClass = (quantity: number, isDisabled = false) =>
   quantity <= 1 || isDisabled
@@ -53,23 +55,25 @@ const CartItemRow: React.FC<CartItemRowProps> = ({
   };
 
   const lineTotal = quantity * item.unitPrice;
-  const currency = item.currency || 'USD';
+  const currency = item.currency || null;
+  const money = (amount: number) =>
+    currency ? formatCurrency(amount, currency) : formatMoney(amount, null);
 
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 min-w-0 max-w-full px-3 py-3 sm:px-4 border-b last:border-0 bg-white">
       <div className="flex min-w-0 flex-1 basis-full items-start gap-1 sm:basis-auto sm:items-center sm:gap-4">
-        <span className="min-w-0 break-words text-slate-600 text-sm tier-name">
-          {item.tierName}
-        </span>
         <div className="min-w-0 flex-1">
-          <p className="break-words text-slate-800 text-sm">
-            {item.eventTitle}
+          <p className="break-words text-slate-800 text-sm font-medium tier-name">
+            {item.tierName}
+            {item.eventTitle && item.eventTitle !== item.tierName ? (
+              <span className="font-normal text-slate-500"> — {item.eventTitle}</span>
+            ) : null}
           </p>
           <p className="break-words text-slate-500 text-xs">
             {[item.eventDate, item.eventVenue].filter(Boolean).join(' · ')}
           </p>
           <p className="text-slate-500 text-xs">
-            {formatCurrency(item.unitPrice, currency)} each
+            {money(item.unitPrice)} each
             {note ? <span className="block text-red-600">{note}</span> : null}
           </p>
         </div>
@@ -108,13 +112,13 @@ const CartItemRow: React.FC<CartItemRowProps> = ({
         <span role="status" aria-label={`Updating ${item.tierName} quantity`} className="ml-2 inline-block h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-indigo-600" />
       )}
       <span className="ml-auto min-w-0 break-words text-right text-slate-900 font-medium text-sm tabular-nums sm:ml-0">
-        {formatCurrency(lineTotal, currency)}
+        {money(lineTotal)}
       </span>
 
       <button
         onClick={onRemove}
         disabled={isLoading}
-        className="shrink-0 text-red-600 text-sm hover:text-red-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2 rounded-md p-1"
+        className="inline-flex min-h-[44px] shrink-0 items-center text-red-600 text-sm hover:text-red-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2 rounded-md px-2"
         aria-label={`Remove ${item.tierName} from cart`}
       >
         Remove

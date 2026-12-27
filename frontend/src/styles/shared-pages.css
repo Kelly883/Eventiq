@@ -58,6 +58,7 @@
 
 /* Buttons */
 .spa-btn {
+  min-height: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -124,7 +125,8 @@
   width: 100%;
   height: 44px;
   padding: 0 14px;
-  font-size: 14px;
+  /* 16px: below this iOS Safari auto-zooms on focus. */
+  font-size: 16px;
   font-family: inherit;
   color: #333333;
   background: #fff;
@@ -385,6 +387,77 @@
     white-space: normal;
     text-align: center;
   }
+}
+
+/* Indigo gradient CTA (cart/checkout primary actions) */
+.spa-btn--gradient {
+  background: linear-gradient(90deg, #4f46e5, #7c3aed);
+  color: #fff;
+  box-shadow: 0 1px 3px rgba(79, 70, 229, 0.35);
+}
+
+.spa-btn--gradient:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+/* Inside AttendeeLayout the layout already provides min-height and
+   bottom-nav padding (pb-24 on its <main>); a 100vh spa-page would
+   double that and force pointless scroll. */
+.attendee-layout .spa-page {
+  min-height: 0;
+}
+
+/* Checkout stepper: Summary -> Details -> Payment */
+.checkout-stepper {
+  display: flex;
+  gap: 8px;
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+}
+
+.checkout-stepper li {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.checkout-stepper .checkout-stepper__dot {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 2px solid #e2e8f0;
+  background: #fff;
+  font-size: 12px;
+}
+
+.checkout-stepper li.is-current {
+  color: #4338ca;
+}
+
+.checkout-stepper li.is-current .checkout-stepper__dot {
+  border-color: #4f46e5;
+  background: #4f46e5;
+  color: #fff;
+}
+
+.checkout-stepper li.is-done {
+  color: #475569;
+}
+
+.checkout-stepper li.is-done .checkout-stepper__dot {
+  border-color: #c7d2fe;
+  background: #eef2ff;
+  color: #4338ca;
 }
 
 /* Grid */

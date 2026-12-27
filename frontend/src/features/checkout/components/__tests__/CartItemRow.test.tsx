@@ -37,8 +37,8 @@ describe('CartItemRow', () => {
       />
     );
     
-    expect(screen.getByText('General Admission')).toBeInTheDocument();
-    expect(screen.getByText('Rock Fest 2026')).toBeInTheDocument();
+    expect(screen.getByText(/General Admission/)).toBeInTheDocument();
+    expect(screen.getByText(/Rock Fest 2026/)).toBeInTheDocument();
     expect(screen.getByText('2')).toBeInTheDocument(); // quantity
     expect(screen.getByText('$5,000.00')).toBeInTheDocument(); // line total (2 * 2500)
   });

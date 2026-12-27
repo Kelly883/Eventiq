@@ -2,11 +2,18 @@ import React from 'react';
 import QRCodeDisplay from './QRCodeDisplay';
 import OrderSummary from './OrderSummary';
 import { formatCurrency } from '../../../lib/currencyUtils';
+import { formatMoney, formatEventDate } from '../utils/checkoutFlow';
 
 interface OrderConfirmationProps {
   orderId: string;
   total: number;
-  currency: string;
+  currency?: string | null;
+  eventTitle?: string | null;
+  eventDate?: string | null;
+  eventVenue?: string | null;
+  createdAt?: string | null;
+  /** Failed-payment retry destination (cart, where checkout restarts). */
+  onTryAgain?: () => void;
   status: 'success' | 'failed' | 'pending';
   onContinueShopping: () => void;
   onViewTickets: () => void;
@@ -43,6 +50,11 @@ export default function OrderConfirmation({
   orderId,
   total,
   currency,
+  eventTitle = null,
+  eventDate = null,
+  eventVenue = null,
+  createdAt = null,
+  onTryAgain,
   status = 'success',
   onContinueShopping,
   onViewTickets,
@@ -55,12 +67,13 @@ export default function OrderConfirmation({
   paymentMethod = null,
   requiresAdditionalVerification = false,
 }: OrderConfirmationProps) {
-  const formattedTotal = formatCurrency(total, currency);
+  const formattedTotal = currency ? formatCurrency(total, currency) : formatMoney(total, null);
   const succeeded = status === 'success';
 
+  const eventWhen = formatEventDate(eventDate) || eventDate;
+  const orderedWhen = formatEventDate(createdAt) || createdAt;
+
   return (
-    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
-      <div className="mx-auto max-w-2xl">
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm text-center sm:p-8 md:p-12">
           {succeeded ? (
             <>
@@ -69,12 +82,14 @@ export default function OrderConfirmation({
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                 </svg>
               </div>
-              <h2 className="text-2xl font-bold text-slate-900 mb-2">Thank You</h2>
+              <h1 className="text-2xl font-bold text-slate-900 mb-2">Thank You</h1>
               <p className="text-slate-600 mb-6">
-                Order placed — your payment was successful. Your tickets are ready.
+                Order placed — your payment was successful.
                 {tickets?.some((t) => t.fraudHeld)
                   ? ' Some tickets are held for review; we will email you when the hold is lifted.'
-                  : ' Your tickets have been sent to your email and are available in My Tickets.'}
+                  : tickets && tickets.length > 0
+                    ? ' Your tickets are below and in My Tickets. A copy may also arrive by email.'
+                    : ' Your tickets will appear in My Tickets once issued. A copy may also arrive by email.'}
               </p>
             </>
           ) : status === 'failed' ? (
@@ -84,25 +99,35 @@ export default function OrderConfirmation({
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                 </svg>
               </div>
-              <h2 className="text-2xl font-bold text-slate-900 mb-2">Payment failed</h2>
+              <h1 className="text-2xl font-bold text-slate-900 mb-2">Payment failed</h1>
               <p className="text-slate-600 mb-6">
-                We couldn't complete your payment. Please try again or contact support.
+                We couldn't complete your payment. Your cart is kept — return to it to try again, or contact support.
               </p>
             </>
           ) : (
             <>
               <div className="mx-auto flex items-center justify-center h-16 w-16 rounded-full bg-amber-100 mb-6">
                 <svg className="h-8 w-8 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+                  <circle cx="12" cy="12" r="9" strokeWidth={2} /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 7v5l3 2" />
                 </svg>
               </div>
-              <h2 className="text-2xl font-bold text-slate-900 mb-2">Payment pending</h2>
+              <h1 className="text-2xl font-bold text-slate-900 mb-2">Payment pending</h1>
               <p className="text-slate-600 mb-6">
                 {pollTimedOut
                   ? 'Automatic checking timed out, but your payment may still complete. Check the status below — please do not pay again.'
                   : "We're confirming your payment with the provider. This page updates automatically — please do not pay again while it is pending."}
               </p>
             </>
+          )}
+
+          {(eventTitle || eventWhen || eventVenue || orderedWhen) && (
+            <div className="mb-4 rounded-xl border border-slate-100 bg-slate-50 p-4 text-left text-sm">
+              {eventTitle && <p className="font-semibold text-slate-900">{eventTitle}</p>}
+              {(eventWhen || eventVenue) && (
+                <p className="text-slate-600">{[eventWhen, eventVenue].filter(Boolean).join(' · ')}</p>
+              )}
+              {orderedWhen && <p className="text-slate-500">Ordered {orderedWhen}</p>}
+            </div>
           )}
 
           {requiresAdditionalVerification && status !== 'failed' && (
@@ -168,10 +193,12 @@ export default function OrderConfirmation({
           )}
 
           <div className="bg-slate-50 rounded-xl border border-slate-100 p-4 mb-8">
-            <div className="flex flex-wrap justify-between gap-x-3 mb-2">
-              <span className="text-slate-600 text-sm">Order total</span>
-              <span className="text-slate-900 font-semibold tabular-nums">{formattedTotal}</span>
-            </div>
+            {!(items && items.length > 0) && (
+              <div className="flex flex-wrap justify-between gap-x-3 mb-2">
+                <span className="text-slate-600 text-sm">Order total</span>
+                <span className="text-slate-900 font-semibold tabular-nums">{formattedTotal}</span>
+              </div>
+            )}
             {paymentMethod && (
               <div className="flex flex-wrap justify-between gap-x-3 mb-2">
                 <span className="text-slate-600 text-sm">Payment method</span>
@@ -189,7 +216,7 @@ export default function OrderConfirmation({
               <button
                 type="button"
                 onClick={onViewTickets}
-                className="flex-1 px-5 py-3 rounded-xl font-semibold text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-colors"
+                className="flex-1 min-h-[44px] px-5 py-3 rounded-xl font-semibold text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-colors"
               >
                 View My Tickets
               </button>
@@ -200,23 +227,37 @@ export default function OrderConfirmation({
                   type="button"
                   onClick={onCheckStatus}
                   disabled={checkingStatus}
-                  className="flex-1 px-5 py-3 rounded-xl font-semibold text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-colors disabled:opacity-60"
+                  className="flex-1 min-h-[44px] px-5 py-3 rounded-xl font-semibold text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-colors disabled:opacity-60"
                 >
                   {checkingStatus ? 'Checking…' : 'Check payment status'}
                 </button>
               )
-            ) : (
+            ) : succeeded ? (
               <button
                 type="button"
                 onClick={onContinueShopping}
-                className="flex-1 px-5 py-3 rounded-xl font-semibold text-indigo-600 bg-white border border-indigo-600 hover:bg-indigo-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-colors"
+                className="flex-1 min-h-[44px] px-5 py-3 rounded-xl font-semibold text-indigo-600 bg-white border border-indigo-600 hover:bg-indigo-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-colors"
               >
-                {succeeded ? 'Continue shopping' : 'Try again'}
+                Continue shopping
               </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={onTryAgain ?? onContinueShopping}
+                  className="flex-1 min-h-[44px] px-5 py-3 rounded-xl font-semibold text-white bg-gradient-to-r from-indigo-600 to-violet-600 hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-colors"
+                >
+                  Return to cart to try again
+                </button>
+                <a
+                  href="/help"
+                  className="inline-flex flex-1 min-h-[44px] items-center justify-center px-5 py-3 rounded-xl font-semibold text-indigo-600 bg-white border border-indigo-600 hover:bg-indigo-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-colors"
+                >
+                  Contact support
+                </a>
+              </>
             )}
           </div>
         </div>
-      </div>
-    </div>
   );
 }

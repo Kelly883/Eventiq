@@ -37,4 +37,13 @@ describe('AccessibilitySettingsPage load failure', () => {
     expect(screen.getByLabelText('Font size')).toHaveValue('18');
     await waitFor(() => expect(apiGet).toHaveBeenCalledTimes(2));
   });
+  it('loaded page: indigo theme, EventIQ branding, labelled sample preview (no Lorem ipsum)', async () => {
+    apiGet.mockResolvedValue({ data: { fontSize: 16 } });
+    render(<AccessibilitySettingsPage />);
+    expect(await screen.findByText(/Sample heading: events near you/)).toBeInTheDocument();
+    expect(screen.getByText('Sample content')).toBeInTheDocument();
+    expect(screen.queryByText(/lorem ipsum/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Customize how EventIQ looks/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save preferences' })).toHaveClass('bg-indigo-600');
+  });
 });

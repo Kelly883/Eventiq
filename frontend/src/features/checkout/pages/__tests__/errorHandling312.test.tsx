@@ -49,7 +49,7 @@ const verifyOk = () => ({
 
 async function toPaymentStep() {
   render(<MemoryRouter><CheckoutPage /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: /Proceed to Checkout/i }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
   fireEvent.click(await screen.findByRole('button', { name: /Continue to Payment/i }));
 }
 

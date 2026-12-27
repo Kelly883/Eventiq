@@ -43,9 +43,9 @@ describe('PRD 257 checkout wiring', () => {
     expect(screen.queryByText('Cart')).not.toBeInTheDocument();
     expect(link.textContent).not.toContain('Cart');
     expect(screen.getByTestId('cart-count-badge')).toHaveTextContent('2');
-    // >=40px tap target invariant.
-    expect(link.className).toContain('min-h-[40px]');
-    expect(link.className).toContain('min-w-[40px]');
+    // >=44px tap target invariant.
+    expect(link.className).toContain('min-h-[44px]');
+    expect(link.className).toContain('min-w-[44px]');
   });
 
   it('singular item aria-label and label prop override still work', () => {
@@ -69,7 +69,35 @@ describe('PRD 257 checkout wiring', () => {
   it('cart badge is wired into app and attendee headers; protected routes stay guarded', () => {
     expect(appSource).toContain('<CartNavLink');
     expect(attendeeSource).toContain('<CartNavLink');
-    expect(appSource).toContain('path="/checkout" element={<ProtectedRoute><CheckoutPage /></ProtectedRoute>}');
-    expect(appSource).toContain('path="/order/:orderId/confirmation" element={<ProtectedRoute><OrderConfirmationPage /></ProtectedRoute>}');
+    expect(appSource).toContain('path="/checkout" element={<ProtectedRoute><AttendeeLayout><CheckoutPage /></AttendeeLayout></ProtectedRoute>}');
+    expect(appSource).toContain('path="/order/:orderId/confirmation" element={<ProtectedRoute><AttendeeLayout><OrderConfirmationPage /></AttendeeLayout></ProtectedRoute>}');
+    expect(appSource).toContain('path="/cart" element={<AttendeeLayout><CartPage /></AttendeeLayout>}');
+    expect(appSource).toContain('path="/checkout/callback" element={<ProtectedRoute><AttendeeLayout><CheckoutCallbackPage /></AttendeeLayout></ProtectedRoute>}');
+    // Legacy App header excluded on AttendeeLayout checkout routes.
+    expect(appSource).toContain("!location.pathname.startsWith('/cart')");
+    expect(appSource).toContain("!location.pathname.startsWith('/checkout')");
+    expect(appSource).toContain("!location.pathname.startsWith('/order')");
+  });
+
+  it('caller display utilities are not overridden by merged inline-flex', () => {
+    const { rerender } = render(
+      <MemoryRouter>
+        <CartContext.Provider value={{ cart: [] } as any}>
+          <CartNavLink className="lg:hidden" />
+        </CartContext.Provider>
+      </MemoryRouter>,
+    );
+    let link = screen.getByRole('link', { name: 'Cart' });
+    expect(link.className).toContain('lg:hidden');
+    expect(link.className.split(/\s+/)).not.toContain('inline-flex');
+    rerender(
+      <MemoryRouter>
+        <CartContext.Provider value={{ cart: [] } as any}>
+          <CartNavLink className={({ isActive }: any) => `app-header-link app-header-cart-mobile ${isActive ? 'active' : ''}`} />
+        </CartContext.Provider>
+      </MemoryRouter>,
+    );
+    link = screen.getByRole('link', { name: 'Cart' });
+    expect(link.className.split(/\s+/)).not.toContain('inline-flex');
   });
 });

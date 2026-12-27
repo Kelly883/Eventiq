@@ -21,7 +21,7 @@ const getAvailabilityClass = (tickets) => {
 };
 
 const UpcomingEventsSection = () => {
-  const { data: upcomingEvents, isLoading, isError } = useUpcomingEvents();
+  const { data: upcomingEvents, isLoading, isError, refetch } = useUpcomingEvents();
 
   if (isLoading) {
     return (
@@ -51,7 +51,32 @@ const UpcomingEventsSection = () => {
   }
 
   if (isError || !upcomingEvents?.length) {
-    return null;
+    return (
+      <section className="upcoming-section">
+        <div className="section-container">
+          <div className="section-header">
+            <div>
+              <p className="section-eyebrow">What's coming up</p>
+              <h2 className="section-title">Upcoming events near you</h2>
+              <p className="section-subtitle">Fresh tickets, new dates, live venues.</p>
+            </div>
+          </div>
+          {isError ? (
+            <div className="section-state" role="alert">
+              <p>Upcoming events are unavailable right now.</p>
+              <button type="button" className="section-state-retry" onClick={() => refetch()}>
+                Retry
+              </button>
+            </div>
+          ) : (
+            <div className="section-state">
+              <p>No upcoming events yet. Check back soon — new events will appear here as they are published.</p>
+              <Link to="/events" className="section-state-retry">Browse events</Link>
+            </div>
+          )}
+        </div>
+      </section>
+    );
   }
 
   return (
@@ -72,7 +97,9 @@ const UpcomingEventsSection = () => {
             const isValidDate = startDate && !Number.isNaN(startDate.getTime());
             const venue = event.venue_name || event.venue?.name || event.venue || 'Venue TBA';
             const city = event.location || event.city || '';
-            const price = event.ticket_price != null ? Number(event.ticket_price) : null;
+            const rawPrice = event.ticket_price ?? event.min_price ?? null;
+            const price = rawPrice != null && Number.isFinite(Number(rawPrice)) ? Number(rawPrice) : null;
+            const isFree = event.is_free === true || price === 0;
 
             return (
               <article key={event.id} className="event-list-item">
@@ -96,7 +123,7 @@ const UpcomingEventsSection = () => {
                       {isValidDate ? TIME_FORMATTER.format(startDate) : 'Time TBA'}
                     </span>
                     <span className="event-list-price">
-                      {price != null ? `From ₦${price.toLocaleString()}` : 'Free'}
+                      {isFree ? 'Free' : price != null ? `From ₦${price.toLocaleString()}` : 'See tickets'}
                     </span>
                   </div>
                   <span className={`availability ${getAvailabilityClass(ticketsRemaining)}`}>

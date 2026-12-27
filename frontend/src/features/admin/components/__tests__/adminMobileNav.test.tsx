@@ -1,0 +1,105 @@
+import React from 'react';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, Link } from 'react-router-dom';
+
+vi.mock('../../../auth/context/AuthContext', () => ({
+  useAuthContext: () => ({
+    user: { id: 1, name: 'Admin', roles: [{ name: 'admin' }] },
+    sessionExpired: false,
+    logout: vi.fn(),
+  }),
+}));
+vi.mock('../../../fraud/services/fraudApi', () => ({
+  fraudApi: { getStats: vi.fn().mockResolvedValue({ pending: 0, escalated: 0 }) },
+}));
+vi.mock('../../../notifications/components/NotificationBell', () => ({ default: () => null }));
+vi.mock('../common/AdminHeader', () => ({ AdminHeader: () => null }));
+
+// @ts-ignore plain JSX
+import AdminLayout from '../AdminLayout';
+
+function renderAdmin(initialEntry = '/admin/users') {
+  return render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <Routes>
+        <Route path="/admin" element={<AdminLayout />}>
+          <Route index element={<div>Admin home</div>} />
+          <Route path="users" element={<div>Users page</div>} />
+          <Route path="events" element={<div>Events page</div>} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+describe('admin mobile navigation', () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  it('renders a mobile menu toggle showing the current section, nav hidden by default on mobile', () => {
+    renderAdmin('/admin/users');
+    const toggle = screen.getByRole('button', { name: /admin menu/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveAttribute('aria-controls', 'admin-nav');
+    // Current section is visible on the toggle itself.
+    expect(toggle).toHaveTextContent('Users');
+    // Toggle is mobile-only; 44px+ tap target.
+    expect(toggle.className).toContain('md:hidden');
+    expect(toggle.className).toContain('min-h-[44px]');
+
+    const nav = document.getElementById('admin-nav');
+    expect(nav).not.toBeNull();
+    // Hidden below md by default, always shown as the desktop sidebar.
+    expect(nav!.className).toContain('hidden');
+    expect(nav!.className).toContain('md:block');
+    expect(nav!.className).toContain('md:w-64');
+  });
+
+  it('opens and closes the nav, flipping aria-expanded', () => {
+    renderAdmin('/admin/users');
+    const toggle = screen.getByRole('button', { name: /admin menu/i });
+    const nav = document.getElementById('admin-nav')!;
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(nav.className).toContain('block');
+    expect(nav.className).not.toContain('hidden');
+    expect(nav.className).toContain('md:block');
+    // All groups/items remain available when open.
+    expect(screen.getByRole('link', { name: /Fraud Detection/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Audit Logs/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Email Templates/ })).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(nav.className).toContain('hidden');
+  });
+
+  it('closes on Escape', () => {
+    renderAdmin('/admin/users');
+    const toggle = screen.getByRole('button', { name: /admin menu/i });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(document.getElementById('admin-nav')!.className).toContain('hidden');
+  });
+
+  it('closes when navigating via a nav link', () => {
+    renderAdmin('/admin/users');
+    const toggle = screen.getByRole('button', { name: /admin menu/i });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByRole('link', { name: /Events Platform event moderation/ }));
+    expect(screen.getByText('Events page')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /admin menu/i }))
+      .toHaveAttribute('aria-expanded', 'false');
+    expect(document.getElementById('admin-nav')!.className).toContain('hidden');
+  });
+
+  it('dashboard toggle labels the Dashboard section', () => {
+    renderAdmin('/admin');
+    const toggle = screen.getByRole('button', { name: /admin menu/i });
+    expect(toggle).toHaveTextContent('Dashboard');
+  });
+});

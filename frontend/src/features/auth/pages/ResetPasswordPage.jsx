@@ -140,7 +140,7 @@ const ResetPasswordPage = () => {
         <div className="auth-page__card">
           <div className="auth-page__intro">
             <p>Create New Password</p>
-            <h1>Reset Password</h1>
+            <h1>Reset password</h1>
             <p>Enter your new password below.</p>
           </div>
 

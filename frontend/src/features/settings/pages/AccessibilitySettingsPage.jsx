@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { showToast, showToastWithAction } from '../../../lib/api';
 import Skeleton from '../../../components/Skeleton';
 import { useAccessibilityPreferencesStore } from '../../accessibility-localization/store/preferencesStores';
-import AccessibilityPreview from '../../accessibility-localization/components/AccessibilityPreview';
+import ColorBlindnessSimulator from '../../accessibility-localization/components/ColorBlindnessSimulator';
 
 const FONT_SIZE_OPTIONS = [12, 14, 16, 18, 20, 22, 24];
 const LINE_HEIGHT_OPTIONS = [1.0, 1.15, 1.5, 1.75, 2.0];
@@ -22,15 +22,22 @@ const Toggle = ({ checked, onChange, disabled, id, label }) => (
     aria-label={label}
     disabled={disabled}
     onClick={() => onChange(!checked)}
-    className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-[#FF6B6B] focus:ring-offset-2 ${
-      checked ? 'bg-[#FF6B6B]' : 'bg-[#E3E4E6]'
-    } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
+    className={`relative inline-flex h-11 w-11 flex-shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 ${
+      disabled ? 'opacity-50 cursor-not-allowed' : ''
+    }`}
   >
     <span
-      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-        checked ? 'translate-x-5' : 'translate-x-0'
+      aria-hidden="true"
+      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+        checked ? 'bg-indigo-600' : 'bg-slate-400'
       }`}
-    />
+    >
+      <span
+        className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+          checked ? 'translate-x-[22px]' : 'translate-x-0.5'
+        }`}
+      />
+    </span>
   </button>
 );
 
@@ -38,14 +45,14 @@ const RangeField = ({ label, description, value, onChange, min, max, step, unit,
   <div className="py-4">
     <div className="flex items-center justify-between">
       <div>
-        <label htmlFor={id} className="text-sm font-semibold text-[#333333]">
+        <label htmlFor={id} className="text-sm font-semibold text-slate-900">
           {label}
         </label>
         {description && (
-          <p className="text-xs text-[#999999] mt-0.5">{description}</p>
+          <p className="text-xs text-slate-600 mt-0.5">{description}</p>
         )}
       </div>
-      <span className="text-sm font-medium text-[#666666] tabular-nums min-w-[3rem] text-right">
+      <span className="text-sm font-medium text-slate-600 tabular-nums min-w-[3rem] text-right">
         {value}{unit}
       </span>
     </div>
@@ -61,7 +68,7 @@ const RangeField = ({ label, description, value, onChange, min, max, step, unit,
         aria-valuemin={min}
         aria-valuemax={max}
         aria-valuenow={value}
-        className="w-full h-2 bg-[#E3E4E6] rounded-full appearance-none cursor-pointer accent-[#FF6B6B]"
+        className="h-11 w-full cursor-pointer accent-indigo-600"
       />
     </div>
   </div>
@@ -69,17 +76,17 @@ const RangeField = ({ label, description, value, onChange, min, max, step, unit,
 
 const SelectField = ({ label, description, value, onChange, options, id }) => (
   <div className="py-4">
-    <label htmlFor={id} className="text-sm font-semibold text-[#333333]">
+    <label htmlFor={id} className="text-sm font-semibold text-slate-900">
       {label}
     </label>
     {description && (
-      <p className="text-xs text-[#999999] mt-0.5 mb-2">{description}</p>
+      <p className="text-xs text-slate-600 mt-0.5 mb-2">{description}</p>
     )}
     <select
       id={id}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="w-full rounded-lg border border-[#E3E4E6] bg-white px-3 py-2 text-sm text-[#333333] focus:outline-none focus:ring-2 focus:ring-[#FF6B6B] focus:border-[#FF6B6B]"
+      className="w-full rounded-lg min-h-[44px] border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
     >
       {options.map((option) => (
         <option key={option.value} value={option.value}>
@@ -177,13 +184,13 @@ const AccessibilitySettingsPage = () => {
     // failure instead of rendering defaults that Save would persist
     // over the user's real preferences.
     return (
-      <div className="bg-white border border-red-200 rounded-xl shadow-sm p-6" role="alert">
-        <h2 className="text-2xl font-bold text-[#333333]">Accessibility</h2>
-        <p className="mt-2 text-sm text-[#dc2626]">{error}</p>
+      <div className="bg-white border border-red-200 rounded-2xl shadow-sm p-6" role="alert">
+        <h2 className="text-2xl font-bold text-slate-900">Accessibility</h2>
+        <p className="mt-2 text-sm text-red-700">{error}</p>
         <button
           type="button"
           onClick={load}
-          className="mt-4 px-4 py-2 rounded-lg border border-[#E3E4E6] bg-white text-sm font-semibold text-[#333333] hover:bg-[#F7F8FA]"
+          className="mt-4 inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-slate-900 hover:bg-slate-50"
         >
           Retry
         </button>
@@ -206,9 +213,8 @@ const AccessibilitySettingsPage = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-[#333333]">Accessibility</h2>
-          <p className="text-sm text-[#666666] mt-1">
-            Customize how Eventiq looks and behaves to match your accessibility needs.
+          <p className="text-sm text-slate-600">
+            Customize how EventIQ looks and behaves to match your accessibility needs.
             Changes preview live and save automatically.
             {saving ? (
               <span role="status" className="ml-2 font-semibold text-slate-600">Saving…</span>
@@ -226,7 +232,7 @@ const AccessibilitySettingsPage = () => {
             type="button"
             onClick={resetToDefaults}
             disabled={saving}
-            className="px-4 py-2 rounded-lg border border-[#E3E4E6] bg-white text-[#333333] text-sm font-medium hover:bg-[#F7F8FA] disabled:opacity-50 transition-colors"
+            className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-900 text-sm font-medium hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
           >
             Reset to defaults
           </button>
@@ -235,7 +241,7 @@ const AccessibilitySettingsPage = () => {
               type="button"
               onClick={discardChanges}
               disabled={saving}
-              className="px-4 py-2 rounded-lg border border-[#E3E4E6] bg-white text-[#333333] text-sm font-medium hover:bg-[#F7F8FA] disabled:opacity-50 transition-colors"
+              className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-900 text-sm font-medium hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
             >
               Discard changes
             </button>
@@ -244,7 +250,7 @@ const AccessibilitySettingsPage = () => {
             type="button"
             onClick={save}
             disabled={saving || !isDirty}
-            className="px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545] disabled:opacity-50 transition-colors"
+            className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold shadow-sm hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
           >
             {saving ? 'Saving...' : 'Save preferences'}
           </button>
@@ -252,11 +258,11 @@ const AccessibilitySettingsPage = () => {
       </div>
 
       {error && (
-        <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-[#fef2f2] border border-[#fecaca] rounded-lg text-sm text-[#dc2626]" role="alert">
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700" role="alert">
           <span>{error}</span>
           {/pending/i.test(error) && (
             <button type="button" onClick={save} disabled={saving}
-              className="rounded-lg bg-[#dc2626] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#b91c1c] disabled:opacity-50">
+              className="inline-flex min-h-[44px] items-center rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50">
               Retry
             </button>
           )}
@@ -264,14 +270,14 @@ const AccessibilitySettingsPage = () => {
       )}
 
       {/* Text */}
-      <div className="bg-white border border-[#E3E4E6] rounded-xl shadow-sm">
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-sm">
         <div className="p-4 sm:p-6">
-          <h3 className="text-base font-semibold text-[#333333]">Text</h3>
-          <p className="text-xs text-[#999999] mt-1">
+          <h2 className="text-base font-semibold text-slate-900">Text</h2>
+          <p className="text-xs text-slate-600 mt-1">
             Adjust text size and spacing for better readability.
           </p>
         </div>
-        <div className="divide-y divide-[#E3E4E6]">
+        <div className="divide-y divide-slate-200">
           <div className="px-4 sm:px-6">
             <SelectField
               id="font-size"
@@ -322,14 +328,14 @@ const AccessibilitySettingsPage = () => {
       </div>
 
       {/* Colors */}
-      <div className="bg-white border border-[#E3E4E6] rounded-xl shadow-sm">
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-sm">
         <div className="p-4 sm:p-6">
-          <h3 className="text-base font-semibold text-[#333333]">Colors</h3>
-          <p className="text-xs text-[#999999] mt-1">
+          <h2 className="text-base font-semibold text-slate-900">Colors</h2>
+          <p className="text-xs text-slate-600 mt-1">
             Contrast and color perception settings.
           </p>
         </div>
-        <div className="divide-y divide-[#E3E4E6]">
+        <div className="divide-y divide-slate-200">
           <div className="px-4 sm:px-6">
             <SelectField
               id="color-blindness-mode"
@@ -342,10 +348,10 @@ const AccessibilitySettingsPage = () => {
           </div>
           <div className="flex items-center justify-between gap-4 px-4 sm:px-6 py-4">
             <div>
-              <label htmlFor="high-contrast" className="text-sm font-semibold text-[#333333]">
+              <label htmlFor="high-contrast" className="text-sm font-semibold text-slate-900">
                 High contrast
               </label>
-              <p className="text-xs text-[#999999] mt-0.5">Increase contrast for improved readability.</p>
+              <p className="text-xs text-slate-600 mt-0.5">Increase contrast for improved readability.</p>
             </div>
             <Toggle
               id="high-contrast"
@@ -359,20 +365,20 @@ const AccessibilitySettingsPage = () => {
       </div>
 
       {/* Motion */}
-      <div className="bg-white border border-[#E3E4E6] rounded-xl shadow-sm">
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-sm">
         <div className="p-4 sm:p-6">
-          <h3 className="text-base font-semibold text-[#333333]">Motion</h3>
-          <p className="text-xs text-[#999999] mt-1">
+          <h2 className="text-base font-semibold text-slate-900">Motion</h2>
+          <p className="text-xs text-slate-600 mt-1">
             Animation and transition preferences.
           </p>
         </div>
-        <div className="divide-y divide-[#E3E4E6]">
+        <div className="divide-y divide-slate-200">
           <div className="flex items-center justify-between gap-4 px-4 sm:px-6 py-4">
             <div>
-              <label htmlFor="reduced-motion" className="text-sm font-semibold text-[#333333]">
+              <label htmlFor="reduced-motion" className="text-sm font-semibold text-slate-900">
                 Reduced motion
               </label>
-              <p className="text-xs text-[#999999] mt-0.5">Minimize animations and transitions.</p>
+              <p className="text-xs text-slate-600 mt-0.5">Minimize animations and transitions.</p>
             </div>
             <Toggle
               id="reduced-motion"
@@ -386,20 +392,20 @@ const AccessibilitySettingsPage = () => {
       </div>
 
       {/* Navigation */}
-      <div className="bg-white border border-[#E3E4E6] rounded-xl shadow-sm">
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-sm">
         <div className="p-4 sm:p-6">
-          <h3 className="text-base font-semibold text-[#333333]">Navigation</h3>
-          <p className="text-xs text-[#999999] mt-1">
+          <h2 className="text-base font-semibold text-slate-900">Navigation</h2>
+          <p className="text-xs text-slate-600 mt-1">
             Keyboard navigation and focus visibility.
           </p>
         </div>
-        <div className="divide-y divide-[#E3E4E6]">
+        <div className="divide-y divide-slate-200">
           <div className="flex items-center justify-between gap-4 px-4 sm:px-6 py-4">
             <div>
-              <label htmlFor="enhanced-focus" className="text-sm font-semibold text-[#333333]">
+              <label htmlFor="enhanced-focus" className="text-sm font-semibold text-slate-900">
                 Enhanced focus indicator
               </label>
-              <p className="text-xs text-[#999999] mt-0.5">Make keyboard focus easier to see.</p>
+              <p className="text-xs text-slate-600 mt-0.5">Make keyboard focus easier to see.</p>
             </div>
             <Toggle
               id="enhanced-focus"
@@ -411,8 +417,8 @@ const AccessibilitySettingsPage = () => {
           </div>
           <div className="px-4 sm:px-6 py-4">
       <details>
-        <summary className="min-h-[44px] cursor-pointer text-base font-semibold text-[#333333]">Keyboard shortcuts</summary>
-        <ul className="mt-2 space-y-1 text-sm text-[#666666]">
+        <summary className="min-h-[44px] cursor-pointer text-base font-semibold text-slate-900">Keyboard shortcuts</summary>
+        <ul className="mt-2 space-y-1 text-sm text-slate-600">
           <li><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd> — move between controls</li>
           <li><kbd>Enter</kbd> / <kbd>Space</kbd> — activate the focused button or switch</li>
           <li><kbd>Escape</kbd> — close dialogs and menus</li>
@@ -422,7 +428,46 @@ const AccessibilitySettingsPage = () => {
           </div>
         </div>
       </div>
-      <AccessibilityPreview {...preferences} />
+      <section aria-label="Accessibility preview" className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-base font-semibold text-slate-900">Preview</h2>
+          <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
+            Sample content
+          </span>
+        </div>
+        <ColorBlindnessSimulator mode={preferences.colorBlindnessMode}>
+          <div
+            data-testid="accessibility-preview-body"
+            className={preferences.motionReduced ? 'transition-none' : 'transition-all'}
+            style={{
+              fontSize: `${preferences.fontSize}px`,
+              lineHeight: preferences.lineHeight,
+              letterSpacing: `${preferences.letterSpacing}em`,
+              wordSpacing: `${preferences.wordSpacing}em`,
+              backgroundColor: preferences.highContrast ? '#000000' : '#ffffff',
+              color: preferences.highContrast ? '#ffffff' : '#1e293b',
+              padding: '1rem',
+              borderRadius: '0.5rem',
+              marginTop: '0.75rem',
+            }}
+          >
+            <p style={{ fontWeight: 700, fontSize: '1.25em' }}>Sample heading: events near you</p>
+            <p>
+              Sample text: this paragraph shows how body text reads with your current
+              settings applied. Ticket updates and event reminders will look like this.
+            </p>
+            <ul style={{ listStyle: 'disc', paddingLeft: '1.25em' }}>
+              <li>Sample list item one</li>
+              <li>Sample list item two</li>
+            </ul>
+            <div aria-hidden="true" style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              {['#dc2626', '#16a34a', '#2563eb', '#eab308'].map((c) => (
+                <span key={c} style={{ width: 24, height: 24, borderRadius: 4, backgroundColor: c, display: 'inline-block' }} />
+              ))}
+            </div>
+          </div>
+        </ColorBlindnessSimulator>
+      </section>
     </div>
   );
 };

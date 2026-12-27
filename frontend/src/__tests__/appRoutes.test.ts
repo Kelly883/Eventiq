@@ -71,8 +71,8 @@ describe('App route guards', () => {
       'path="/events/:eventId"',
       'path="/events/category/:categoryId"',
       'path="/events/calendar"',
-      'path="/cart" element={<CartPage />}',
-      'path="/checkout" element={<ProtectedRoute><CheckoutPage /></ProtectedRoute>}',
+      'path="/cart" element={<AttendeeLayout><CartPage /></AttendeeLayout>}',
+      'path="/checkout" element={<ProtectedRoute><AttendeeLayout><CheckoutPage /></AttendeeLayout></ProtectedRoute>}',
       'path="/order/:orderId/confirmation"',
       'path="/my-tickets"',
     ];

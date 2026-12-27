@@ -144,4 +144,21 @@ describe('ticket normalisation (QR + refund eligibility)', () => {
       eventVenue: 'Eko Hall', attendeeName: 'Amina',
     });
   });
+
+  it('normalizeOrder exposes event date/venue for confirmation', () => {
+    const order = normalizeOrder({
+      data: {
+        id: 9, status: 'completed', total_amount: 5000, currency: 'NGN',
+        created_at: '2026-12-26T10:00:00Z',
+        event: { title: 'Lagos Live', start_datetime: '2026-12-30T19:00:00Z', venue_name: 'Eko Hall' },
+        items: [],
+      },
+    });
+    expect(order).toMatchObject({
+      eventTitle: 'Lagos Live',
+      eventDate: '2026-12-30T19:00:00Z',
+      eventVenue: 'Eko Hall',
+      createdAt: '2026-12-26T10:00:00Z',
+    });
+  });
 });

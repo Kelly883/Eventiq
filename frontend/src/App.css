@@ -71,8 +71,13 @@
   flex: 0 0 auto;
 }
 
-.app-header-menu-toggle,
-.app-header-cart-mobile {
+.app-header-menu-toggle {
+  display: none;
+}
+
+/* Mobile-only cart icon: higher specificity than .app-header-link
+   (display:inline-flex, below) so desktop never shows two cart icons. */
+.app-header .app-header-cart-mobile {
   display: none;
 }
 
@@ -131,7 +136,7 @@
   }
 
   /* Cart stays reachable; every other destination lives in the menu. */
-  .app-header-cart-mobile {
+  .app-header .app-header-cart-mobile {
     display: inline-flex;
     margin-left: auto;
     padding: 8px 10px;

@@ -65,7 +65,7 @@ const ForgotPasswordPage = () => {
         <div className="auth-page__card">
           <div className="auth-page__intro">
             <p>Account Recovery</p>
-            <h1>Forgot Password</h1>
+            <h1>Forgot password</h1>
             <p>Enter your email address and we'll send you a link to reset your password.</p>
           </div>
 

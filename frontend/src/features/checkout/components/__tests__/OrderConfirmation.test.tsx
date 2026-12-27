@@ -30,7 +30,8 @@ describe('OrderConfirmation', () => {
     
     expect(screen.getByText('Thank You')).toBeInTheDocument();
     expect(screen.getByText(/Order placed/)).toBeInTheDocument();
-    expect(screen.getByText(/sent to your email/)).toBeInTheDocument();
+    expect(screen.queryByText(/have been sent to your email/)).not.toBeInTheDocument();
+    expect(screen.getByText(/may also arrive by email/)).toBeInTheDocument();
     expect(screen.getByText(/your payment was successful/)).toBeInTheDocument();
     expect(screen.getByText('Order total')).toBeInTheDocument();
     expect(screen.getByText('$11,400.00')).toBeInTheDocument();
@@ -53,8 +54,9 @@ describe('OrderConfirmation', () => {
     );
     
     expect(screen.getByText('Payment failed')).toBeInTheDocument();
-    expect(screen.getByText("We couldn't complete your payment. Please try again or contact support.")).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Try again/i })).toBeInTheDocument();
+    expect(screen.getByText(/Your cart is kept/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Return to cart to try again/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Contact support/i })).toHaveAttribute('href', '/help');
     expect(screen.queryByRole('button', { name: /View My Tickets/i })).not.toBeInTheDocument();
   });
 
@@ -73,7 +75,7 @@ describe('OrderConfirmation', () => {
     expect(screen.getByText('Payment pending')).toBeInTheDocument();
     expect(screen.getByText(/do not pay again while it is pending/i)).toBeInTheDocument();
     // While pending there is no re-buy path — only status checking.
-    expect(screen.queryByRole('button', { name: /Try again/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /try again/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /View My Tickets/i })).not.toBeInTheDocument();
   });
 
@@ -113,7 +115,7 @@ describe('OrderConfirmation', () => {
     expect(mockOnContinueShopping).toHaveBeenCalledTimes(1);
   });
 
-  it('calls onContinueShopping when Try again button is clicked in failed state', () => {
+  it('calls onTryAgain when Return to cart button is clicked in failed state', () => {
     render(
       <OrderConfirmation
         orderId="order_123"
@@ -121,14 +123,16 @@ describe('OrderConfirmation', () => {
         currency="USD"
         status="failed"
         onContinueShopping={mockOnContinueShopping}
+        onTryAgain={mockOnViewTickets}
         onViewTickets={mockOnViewTickets}
       />
     );
-    
-    const tryAgainBtn = screen.getByRole('button', { name: /Try again/i });
+
+    const tryAgainBtn = screen.getByRole('button', { name: /Return to cart to try again/i });
     fireEvent.click(tryAgainBtn);
-    
-    expect(mockOnContinueShopping).toHaveBeenCalledTimes(1);
+
+    expect(mockOnViewTickets).toHaveBeenCalledTimes(1);
+    expect(mockOnContinueShopping).not.toHaveBeenCalled();
   });
 
   it('formats currency correctly', () => {
@@ -230,5 +234,25 @@ describe('OrderConfirmation payment method (PRD 201)', () => {
     expect(screen.getByText('paystack')).toBeInTheDocument();
     rerender(<OrderConfirmation orderId="o1" total={100} currency="NGN" status="success" onContinueShopping={vi.fn()} onViewTickets={vi.fn()} />);
     expect(screen.queryByText('Payment method')).not.toBeInTheDocument();
+  });
+});
+
+describe('OrderConfirmation upgrade', () => {
+  it('h1 heading, event block, and no duplicated total when items render', () => {
+    render(
+      <OrderConfirmation
+        orderId="ord-2" total={10000} currency="NGN" status="success"
+        eventTitle="Lagos Live" eventDate="2026-12-30T19:00:00Z" eventVenue="Eko Hall"
+        createdAt="2026-12-26T10:00:00Z"
+        onContinueShopping={vi.fn()} onViewTickets={vi.fn()}
+        items={[{ id: 1, tierName: 'GA', eventTitle: 'Lagos Live', quantity: 2, unitPrice: 5000, lineTotal: 10000 }]}
+      />,
+    );
+    expect(screen.getByRole('heading', { level: 1, name: 'Thank You' })).toBeInTheDocument();
+    expect(screen.getByText('Eko Hall', { exact: false })).toBeInTheDocument();
+    expect(screen.getByText(/Ordered/)).toBeInTheDocument();
+    // OrderSummary total only; the details box must not repeat it.
+    expect(screen.queryByText('Order total')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Total')).toHaveLength(1);
   });
 });

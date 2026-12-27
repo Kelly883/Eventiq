@@ -13,6 +13,7 @@ import {
   cartItemTierName,
   cartItemTitle,
   cartItemUnitPrice,
+  formatEventDate,
 } from '../utils/checkoutFlow';
 import '../../../styles/shared-pages.css';
 
@@ -79,17 +80,51 @@ const CartPage = () => {
   const serverLine = (item) =>
     verify?.items.find((i) => String(i.ticketTierId) === String(cartItemTierId(item)));
 
+  const stats = [
+    { label: 'Tickets', value: itemCount },
+    { label: 'Events', value: groups.length },
+    {
+      label: verify ? 'Total' : 'Estimated total',
+      value: cart.length === 0 ? '—' : formatMoney(displayTotal, displayCurrency),
+    },
+  ];
+
+  const removeAllForGroup = async (group) => {
+    const results = await Promise.allSettled(group.items.map((item) => removeFromCart(item)));
+    if (results.some((r) => r.status === 'rejected')) setUpdateError(true);
+  };
+
   return (
     <div className="spa-page cart-page">
-      <div className="spa-container">
-        <div className="spa-page__header">
-          <h1 className="spa-page__title">Your Cart</h1>
-        </div>
+      <div className="mx-auto w-full max-w-4xl">
+        {/* Gradient hero, matching NotificationsInboxPage. Stats are
+            real cart counts; the total is labelled estimated until
+            the server verify response lands. */}
+        <section className="relative mb-4 overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 p-5 text-white shadow-lg shadow-indigo-200 sm:p-6">
+          <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">Your Cart</h1>
+          <p className="mt-1 text-sm text-white/85" role={verifying ? 'status' : undefined}>
+            {cart.length === 0
+              ? 'No tickets yet.'
+              : verifying
+                ? 'Verifying prices…'
+                : verify
+                  ? 'Prices verified — ready when you are.'
+                  : 'Prices are re-checked at checkout.'}
+          </p>
+          <dl className="mt-5 grid grid-cols-3 gap-2 sm:gap-3" aria-label="Cart counts">
+            {stats.map((stat) => (
+              <div key={stat.label} className="min-w-0 rounded-2xl bg-white/15 px-3 py-2.5 backdrop-blur-sm">
+                <dd className="truncate text-xl font-extrabold leading-none sm:text-2xl">{stat.value}</dd>
+                <dt className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-white/80">{stat.label}</dt>
+              </div>
+            ))}
+          </dl>
+        </section>
 
         {cartCorrupted && (
           <div className="spa-alert spa-alert--warning" role="alert" style={{ marginBottom: 16 }}>
             We had trouble loading your cart. Your saved cart could not be read — clear it to start again.
-            <button type="button" onClick={() => void clearCart?.()} className="spa-btn spa-btn--secondary" style={{ marginLeft: 12, padding: '4px 12px', fontSize: 12 }}>
+            <button type="button" onClick={() => void clearCart?.()} className="spa-btn spa-btn--secondary" style={{ marginLeft: 12 }}>
               Clear Cart
             </button>
           </div>
@@ -97,7 +132,7 @@ const CartPage = () => {
         {(cartSyncError || updateError) && (
           <div className="spa-alert spa-alert--warning" role="alert" style={{ marginBottom: 16 }}>
             We could not update your cart. Your cart is saved on this device — please retry.
-            <button type="button" onClick={() => { setUpdateError(false); void retryCartSync?.(); }} className="spa-btn spa-btn--secondary" style={{ marginLeft: 12, padding: '4px 12px', fontSize: 12 }}>
+            <button type="button" onClick={() => { setUpdateError(false); void retryCartSync?.(); }} className="spa-btn spa-btn--secondary" style={{ marginLeft: 12 }}>
               Retry
             </button>
           </div>
@@ -105,24 +140,24 @@ const CartPage = () => {
 
         {cart.length === 0 ? (
           <div className="spa-card spa-card--padded spa-empty">
-            <div className="spa-empty__icon" aria-hidden="true">🛒</div>
+            <span aria-hidden="true" className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-500">
+              <svg viewBox="0 0 24 24" className="h-7 w-7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z" />
+                <path d="M13 5v2" /><path d="M13 17v2" /><path d="M13 11v2" />
+              </svg>
+            </span>
             <h2 className="spa-empty__title">Your cart is empty</h2>
             <p className="spa-empty__text">
-              Your cart doesn't have any items yet. Browse events to add tickets to your cart.
+              Find an event you love and add tickets — they will show up here.
             </p>
-            <Link to="/events" className="spa-btn spa-btn--primary">Browse Events</Link>
-            <button type="button" className="spa-btn spa-btn--secondary" disabled style={{ marginLeft: 8 }}>
-              Proceed to Checkout
-            </button>
+            <Link to="/events" className="spa-btn spa-btn--gradient">Browse Events</Link>
           </div>
         ) : (
           <div className="spa-card spa-card--padded">
-            <h2 style={{ margin: '0 0 16px', fontSize: '1.125rem', fontWeight: 700 }}>Cart Items</h2>
-
             {verifyError && (
               <div className="spa-alert spa-alert--warning" role="alert">
                 {verifyError}
-                <button type="button" onClick={() => void runVerify()} className="spa-btn spa-btn--secondary" style={{ marginLeft: 12, padding: '4px 12px', fontSize: 12 }}>
+                <button type="button" onClick={() => void runVerify()} className="spa-btn spa-btn--secondary" style={{ marginLeft: 12 }}>
                   Retry
                 </button>
               </div>
@@ -152,19 +187,14 @@ const CartPage = () => {
               </div>
             )}
 
-            <p style={{ fontSize: 14, color: '#666', marginBottom: 16 }}>
-              <strong>Items: {itemCount}</strong>
-              <span style={{ marginLeft: 8, color: '#999' }}>{itemCount === 1 ? 'item' : 'items'}</span>
-              {verifying && <span style={{ marginLeft: 8 }} role="status">Verifying prices…</span>}
-            </p>
-
             {groups.map((group) => (
               <section key={String(group.eventId ?? group.title)} aria-label={group.title} style={{ marginBottom: 20 }}>
-                <h3 style={{ margin: '0 0 4px', fontSize: '1rem', fontWeight: 700, overflowWrap: 'anywhere' }}>{group.title}</h3>
+                <h2 style={{ margin: '0 0 4px', fontSize: '1rem', fontWeight: 700, overflowWrap: 'anywhere' }}>{group.title}</h2>
                 <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
                   {group.items.map((item, index) => {
                     const line = serverLine(item);
                     const unitPrice = line?.unitPrice ?? cartItemUnitPrice(item) ?? 0;
+                    const rawDate = item.eventDate || item.event_date || '';
                     return (
                       <li key={item.id ?? `${cartItemTierId(item)}-${index}`}>
                         <CartItemRow
@@ -173,9 +203,9 @@ const CartPage = () => {
                             quantity: cartItemQuantity(item),
                             unitPrice,
                             eventTitle: cartItemTitle(item) || group.title,
-                            eventDate: item.eventDate || item.event_date || '',
+                            eventDate: formatEventDate(rawDate) || rawDate,
                             eventVenue: item.eventVenue || item.venue_name || '',
-                            tierName: cartItemTierName(item) || cartItemTitle(item) || 'Ticket',
+                            tierName: cartItemTierName(item) || 'Ticket',
                             currency: displayCurrency || item.currency || undefined,
                           }}
                           quantity={cartItemQuantity(item)}
@@ -195,9 +225,9 @@ const CartPage = () => {
                 {mixedEvents && (
                   <button
                     type="button"
-                    onClick={() => group.items.forEach((item) => void removeFromCart(item))}
+                    onClick={() => void removeAllForGroup(group)}
                     className="spa-btn spa-btn--secondary"
-                    style={{ marginTop: 8, padding: '4px 12px', fontSize: 12 }}
+                    style={{ marginTop: 8 }}
                   >
                     Remove all tickets for {group.title}
                   </button>
@@ -206,28 +236,38 @@ const CartPage = () => {
             ))}
 
             <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid #E3E4E6' }}>
+              {/* No Fees line: backend has no fee/tax line (subtotal ==
+                  total); never invent one. One total, labelled
+                  estimated until verified. */}
               <div aria-label="Order summary" className="cart-summary" style={{ fontSize: 14, color: '#444', marginBottom: 16, maxWidth: 360 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                  <span>Subtotal ({itemCount} ticket{itemCount === 1 ? '' : 's'})</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', fontWeight: 700 }}>
+                  <span>{verify ? 'Total' : 'Estimated total'} ({itemCount} ticket{itemCount === 1 ? '' : 's'})</span>
                   <span>{formatMoney(displayTotal, displayCurrency)}</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                  <span>Fees</span>
-                  {/* Backend price_breakdown has no fee/tax line (subtotal == total); never invent one. */}
-                  <span>{formatMoney(0, displayCurrency)}</span>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', fontWeight: 700, borderTop: '1px solid #E3E4E6', paddingTop: 8, marginTop: 8 }}>
-                  <span>Total</span>
-                  <span>{formatMoney(displayTotal, displayCurrency)}{!verify && ' (estimated — confirmed at checkout)'}</span>
-                </div>
+                {!verify && (
+                  <p style={{ fontSize: 13, color: '#666', margin: '4px 0 0' }}>
+                    Estimated — confirmed at checkout.
+                  </p>
+                )}
               </div>
-              <button
-                onClick={() => navigate('/checkout')}
-                className="spa-btn spa-btn--primary"
-                disabled={verifying || mixedEvents || invalidItems.length > 0}
-              >
-                Proceed to Checkout →
-              </button>
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+                <button
+                  onClick={() => navigate('/checkout')}
+                  className="spa-btn spa-btn--gradient"
+                  disabled={verifying || mixedEvents || invalidItems.length > 0}
+                >
+                  Proceed to Checkout →
+                </button>
+                {clearCart && (
+                  <button
+                    type="button"
+                    onClick={async () => { try { await clearCart(); } catch { setUpdateError(true); } }}
+                    className="spa-btn spa-btn--secondary"
+                  >
+                    Clear cart
+                  </button>
+                )}
+              </div>
               {mixedEvents && (
                 <p style={{ fontSize: 13, color: '#666', marginTop: 8 }}>
                   Remove tickets for all but one event to continue.

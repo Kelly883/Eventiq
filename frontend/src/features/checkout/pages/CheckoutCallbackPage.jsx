@@ -89,7 +89,7 @@ const CheckoutCallbackPage = () => {
 
   if (error) {
     return (
-      <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
+      <div className="p-4 sm:p-6 md:p-10">
         <div className="mx-auto max-w-2xl bg-white rounded-xl border border-slate-200 p-5 shadow-sm sm:p-6">
           <h1 className="text-2xl font-bold text-slate-900 mb-2">Unable to Confirm Payment</h1>
           <p className="text-slate-500 mb-4">{error} Please do not pay again until this order's status is known.</p>
@@ -98,11 +98,11 @@ const CheckoutCallbackPage = () => {
               type="button"
               onClick={() => void handleManualCheck()}
               disabled={checking}
-              className="inline-flex px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium disabled:opacity-60"
+              className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium disabled:opacity-60"
             >
               {checking ? 'Checking…' : 'Check payment status'}
             </button>
-            <Link to="/my-tickets" className="inline-flex px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700">
+            <Link to="/my-tickets" className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700">
               View my tickets
             </Link>
           </div>
@@ -113,7 +113,7 @@ const CheckoutCallbackPage = () => {
 
   if (!order || order.normalizedStatus === 'pending') {
     return (
-      <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
+      <div className="p-4 sm:p-6 md:p-10">
         <div className="mx-auto max-w-2xl bg-white rounded-xl border border-slate-200 p-5 shadow-sm sm:p-6">
           <h1 className="text-2xl font-bold text-slate-900 mb-2">Confirming Your Payment</h1>
           <p className="text-slate-500 mb-4" role="status">
@@ -127,14 +127,14 @@ const CheckoutCallbackPage = () => {
                 type="button"
                 onClick={() => void handleManualCheck()}
                 disabled={checking}
-                className="inline-flex px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium disabled:opacity-60"
+                className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium disabled:opacity-60"
               >
                 {checking ? 'Checking…' : 'Check payment status'}
               </button>
               {orderId && (
                 <Link
                   to={`/order/${encodeURIComponent(orderId)}/confirmation`}
-                  className="inline-flex px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700"
+                  className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700"
                 >
                   View order status
                 </Link>
@@ -147,13 +147,13 @@ const CheckoutCallbackPage = () => {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
+    <div className="p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-2xl bg-white rounded-xl border border-slate-200 p-5 shadow-sm sm:p-6">
         <h1 className="text-2xl font-bold text-slate-900 mb-2">Payment Was Not Completed</h1>
         <p className="text-slate-500 mb-4">
           The payment provider reported that this payment did not complete. Your cart has been kept so you can try again.
         </p>
-        <Link to="/cart" className="inline-flex px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium">
+        <Link to="/cart" className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium">
           Return to Cart
         </Link>
       </div>

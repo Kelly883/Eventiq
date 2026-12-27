@@ -131,3 +131,48 @@ describe('PRD 208 push master switch', () => {
     expect(screen.getByRole('switch', { name: 'Ticket Confirmations' })).toBeDisabled();
   });
 });
+
+describe('save-error placement and profile failure', () => {
+  beforeEach(() => {
+    apiGet.mockReset();
+    apiPatch.mockReset();
+    showToast.mockReset();
+  });
+
+  it('an email toggle failure renders its error in the email section, not push', async () => {
+    apiGet.mockResolvedValue({ data: { data: SERVER_PREFS } });
+    apiPatch.mockRejectedValue({ response: { status: 500, data: { message: 'boom' } } });
+    renderPage();
+    const reminders = await screen.findByRole('switch', { name: 'Event reminders' });
+    fireEvent.click(reminders);
+    const alert = await screen.findByRole('alert');
+    expect(alert.closest('section')).toHaveTextContent('Email notifications');
+    expect(alert.closest('section')).not.toHaveTextContent('Push notifications');
+  });
+
+  it('profile fetch failure does not leave the email row stuck on Loading', async () => {
+    let profileFails = true;
+    apiGet.mockImplementation((url: string) => {
+      if (url.endsWith('/profile')) {
+        return profileFails
+          ? Promise.reject(new Error('down'))
+          : Promise.resolve({
+              data: {
+                data: {
+                  id: 1, name: 'Amina', email: 'amina@example.com', phone: null,
+                  avatar_url: null, email_verified_at: null, created_at: null, roles: [],
+                },
+              },
+            });
+      }
+      return Promise.resolve({ data: { data: SERVER_PREFS } });
+    });
+    renderPage();
+    expect(await screen.findByText(/Could not load your email address/)).toBeInTheDocument();
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+
+    profileFails = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('amina@example.com')).toBeInTheDocument();
+  });
+});

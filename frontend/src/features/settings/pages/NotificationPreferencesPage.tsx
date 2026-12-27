@@ -77,6 +77,7 @@ const NotificationPreferencesPage: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [savingKey, setSavingKey] = useState<keyof NotificationPreferences | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [profileState, setProfileState] = useState<'loading' | 'loaded' | 'error'>('loading');
   const [saveError, setSaveError] = useState<{ key: keyof NotificationPreferences; value: boolean; message: string } | null>(null);
   const [permissionWarning, setPermissionWarning] = useState<string | null>(null);
 
@@ -94,12 +95,24 @@ const NotificationPreferencesPage: React.FC = () => {
     }
   }, []);
 
+  // Delivery-method recipients/verification come from the real
+  // profile; a profile failure must not hide the preferences, but it
+  // also must not leave the email row stuck on "Loading…" forever.
+  const loadProfile = useCallback(async () => {
+    setProfileState('loading');
+    try {
+      setProfile(await fetchProfile());
+      setProfileState('loaded');
+    } catch {
+      setProfile(null);
+      setProfileState('error');
+    }
+  }, []);
+
   useEffect(() => {
     void load();
-    // Delivery-method recipients/verification come from the real
-    // profile; a profile failure must not hide the preferences.
-    fetchProfile().then(setProfile).catch(() => setProfile(null));
-  }, [load]);
+    void loadProfile();
+  }, [load, loadProfile]);
 
   const handleToggle = async (key: keyof NotificationPreferences, value: boolean) => {
     if (!preferences || savingKey) return;
@@ -113,14 +126,14 @@ const NotificationPreferencesPage: React.FC = () => {
       try {
         const permission = await Notification.requestPermission();
         if (permission !== 'granted') {
-          setPermissionWarning('Browser notifications are not allowed for Eventiq on this device, so push notifications stay off. Allow notifications for this site, then turn this on again.');
+          setPermissionWarning('Browser notifications are not allowed for EventIQ on this device, so push notifications stay off. Allow notifications for this site, then turn this on again.');
           return;
         }
         setPermissionWarning(null);
       } catch { /* permission API unavailable; EnablePushButton covers token setup */ }
     } else if (key === 'push_notifications_enabled' && value
       && typeof Notification !== 'undefined' && Notification.permission === 'denied') {
-      setPermissionWarning('Browser notifications are blocked for Eventiq on this device, so push notifications stay off. Allow notifications for this site in browser settings, then turn this on again.');
+      setPermissionWarning('Browser notifications are blocked for EventIQ on this device, so push notifications stay off. Allow notifications for this site in browser settings, then turn this on again.');
       return;
     }
     const previous = preferences;
@@ -144,6 +157,24 @@ const NotificationPreferencesPage: React.FC = () => {
     } finally {
       setSavingKey(null);
     }
+  };
+
+  const renderSaveError = (section: 'email' | 'push') => {
+    if (!saveError) return null;
+    const owner = saveError.key.startsWith('email_') ? 'email' : 'push';
+    if (owner !== section) return null;
+    return (
+      <p role="alert" className="mt-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+        {saveError.message}{' '}
+        <button
+          type="button"
+          className="inline-flex min-h-[44px] items-center font-semibold underline"
+          onClick={() => void handleToggle(saveError.key, saveError.value)}
+        >
+          Retry
+        </button>
+      </p>
+    );
   };
 
   const renderRows = (rows: PreferenceRow[], disabled = false) => (
@@ -175,7 +206,11 @@ const NotificationPreferencesPage: React.FC = () => {
     return (
       <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700" role="alert">
         {loadError ?? 'Could not load your notification preferences.'}{' '}
-        <button type="button" className="underline font-semibold" onClick={() => void load()}>
+        <button
+          type="button"
+          className="inline-flex min-h-[44px] items-center font-semibold underline"
+          onClick={() => void load()}
+        >
           Try again
         </button>
       </div>
@@ -184,25 +219,37 @@ const NotificationPreferencesPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-slate-900">Notifications</h2>
-        <p className="text-sm text-slate-500 mt-1">
-          Choose how Eventiq contacts you. Changes save immediately.
-          {savingKey && <span className="ml-2 text-indigo-600 font-medium">Saving…</span>}
-        </p>
-      </div>
+      <p className="text-sm text-slate-500">
+        Choose how EventIQ contacts you. Changes save immediately.
+        {savingKey && <span className="ml-2 text-indigo-600 font-medium">Saving…</span>}
+      </p>
 
-      <section className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm" aria-label="Delivery methods">
-        <h3 className="text-lg font-semibold text-slate-800">Delivery methods</h3>
+      <section className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm" aria-label="Delivery methods">
+        <h2 className="text-lg font-semibold text-slate-800">Delivery methods</h2>
         <p className="text-sm text-slate-500 mt-1">
           Tickets are delivered immediately after purchase to the methods below.
           Delivery confirmation and event reminders follow the toggles on this page.
         </p>
         <ul className="mt-4 divide-y divide-slate-100 text-sm">
           <li className="flex flex-wrap items-center justify-between gap-2 py-3">
-            <span>
+            <span className="min-w-0">
               <span className="font-medium text-slate-800">Email</span>
-              <span className="block break-all text-slate-500">{profile?.email || 'Loading…'}</span>
+              {profileState === 'error' ? (
+                <span className="block text-red-700">
+                  Could not load your email address.{' '}
+                  <button
+                    type="button"
+                    className="inline-flex min-h-[44px] items-center font-semibold underline"
+                    onClick={() => void loadProfile()}
+                  >
+                    Retry
+                  </button>
+                </span>
+              ) : (
+                <span className="block break-all text-slate-500">
+                  {profile?.email || 'Loading…'}
+                </span>
+              )}
             </span>
             {profile && (
               profile.email_verified_at
@@ -213,9 +260,15 @@ const NotificationPreferencesPage: React.FC = () => {
           <li className="flex flex-wrap items-center justify-between gap-2 py-3">
             <span>
               <span className="font-medium text-slate-800">SMS</span>
-              <span className="block text-slate-500">{profile?.phone || 'No phone number on file'}</span>
+              <span className="block text-slate-500">
+                {profileState === 'error'
+                  ? 'Could not load your phone number.'
+                  : profileState === 'loading'
+                    ? 'Loading…'
+                    : profile?.phone || 'No phone number on file'}
+              </span>
             </span>
-            <Link to="/settings/account" className="text-sm font-medium text-indigo-600 hover:text-indigo-800">
+            <Link to="/settings/account" className="inline-flex min-h-[44px] items-center text-sm font-medium text-indigo-600 hover:text-indigo-800">
               {profile?.phone ? 'Change phone' : 'Add phone'}
             </Link>
           </li>
@@ -224,27 +277,28 @@ const NotificationPreferencesPage: React.FC = () => {
               <span className="font-medium text-slate-800">Dashboard</span>
               <span className="block text-slate-500">Tickets are always available in My Tickets.</span>
             </span>
-            <Link to="/my-tickets" className="text-sm font-medium text-indigo-600 hover:text-indigo-800">View tickets</Link>
+            <Link to="/my-tickets" className="inline-flex min-h-[44px] items-center text-sm font-medium text-indigo-600 hover:text-indigo-800">View tickets</Link>
           </li>
           <li className="flex flex-wrap items-center justify-between gap-2 py-3">
             <span>
               <span className="font-medium text-slate-800">Language</span>
               <span className="block text-slate-500">Language for delivery messages and the app.</span>
             </span>
-            <Link to="/settings/language" className="text-sm font-medium text-indigo-600 hover:text-indigo-800">Change language</Link>
+            <Link to="/settings/language" className="inline-flex min-h-[44px] items-center text-sm font-medium text-indigo-600 hover:text-indigo-800">Change language</Link>
           </li>
         </ul>
       </section>
 
-      <section className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
-        <h3 className="text-lg font-semibold text-slate-800">Email notifications</h3>
+      <section className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm">
+        <h2 className="text-lg font-semibold text-slate-800">Email notifications</h2>
         {renderRows(EMAIL_ROWS)}
+        {renderSaveError('email')}
       </section>
 
-      <section className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
-        <h3 className="text-lg font-semibold text-slate-800">Push notifications</h3>
+      <section className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm">
+        <h2 className="text-lg font-semibold text-slate-800">Push notifications</h2>
         <p className="text-sm text-slate-500 mt-1">
-          Delivered to devices where you have allowed notifications for Eventiq.
+          Delivered to devices where you have allowed notifications for EventIQ.
         </p>
         <div className="mt-4">
           <EnablePushButton />
@@ -262,13 +316,7 @@ const NotificationPreferencesPage: React.FC = () => {
           <p role="alert" className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{permissionWarning}</p>
         )}
         {renderRows(PUSH_ROWS, !preferences.push_notifications_enabled)}
-        {saveError && (
-          <p role="alert" className="mt-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-            {saveError.message}{' '}
-            <button type="button" className="font-semibold underline"
-              onClick={() => void handleToggle(saveError.key, saveError.value)}>Retry</button>
-          </p>
-        )}
+        {renderSaveError('push')}
       </section>
     </div>
   );
