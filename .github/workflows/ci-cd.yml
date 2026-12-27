@@ -10,7 +10,7 @@ name: CI/CD
 # Actions), each value is the service's Deploy Hook URL from
 # Render Dashboard -> service -> Settings -> Deploy Hook:
 #   RENDER_DEPLOY_HOOK_API       (required)
-#   RENDER_DEPLOY_HOOK_WORKER    (required)
+#   RENDER_DEPLOY_HOOK_WORKER    (optional interim; required once worker exists)
 #   RENDER_DEPLOY_HOOK_SCHEDULER (optional; cron rebuild)
 #   RENDER_DEPLOY_HOOK_FRONTEND  (optional; only if SPA stays on Render)
 # If the required hooks are missing the deploy job FAILS loudly instead
@@ -218,7 +218,7 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger Render deploys (fails if hooks unconfigured)
+      - name: Trigger Render deploys (skips unconfigured hooks)
         env:
           HOOK_API: ${{ secrets.RENDER_DEPLOY_HOOK_API }}
           HOOK_WORKER: ${{ secrets.RENDER_DEPLOY_HOOK_WORKER }}
@@ -249,11 +249,11 @@ jobs:
           }
           echo "## Render deploy" >> "$GITHUB_STEP_SUMMARY"
           trigger API "$HOOK_API" required
-          trigger WORKER "$HOOK_WORKER" required
+          trigger WORKER "$HOOK_WORKER" optional
           trigger SCHEDULER "$HOOK_SCHEDULER" optional
           trigger FRONTEND "$HOOK_FRONTEND" optional
           if [ "$fail" -ne 0 ]; then
             echo "Deploy incomplete. Nothing above should be read as 'deployed' for the failed services." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          echo "All required deploy hooks accepted. Render builds asynchronously; verify /health and the worker/scheduler logs in the Render dashboard." >> "$GITHUB_STEP_SUMMARY"
+          echo "Configured deploy hooks accepted (unconfigured services were skipped, not deployed). Render builds asynchronously; verify /health and the worker/scheduler logs in the Render dashboard." >> "$GITHUB_STEP_SUMMARY"
