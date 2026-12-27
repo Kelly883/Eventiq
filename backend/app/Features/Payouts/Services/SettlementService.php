@@ -77,6 +77,20 @@ class SettlementService
             return ['payout' => $existing, 'created' => false, 'skipped_reason' => 'already_exists', 'historical_excluded' => 0];
         }
 
+        // Tier gate: no settlement is generated while the organizer
+        // is unverified or on fraud hold. Earnings are not consumed,
+        // so they roll forward and settle once the organizer is
+        // verified / cleared. The baseline is still pinned on this
+        // first attempted run so earnings from this period onward are
+        // not later excluded as pre-baseline history.
+        $blockReason = app(\App\Features\OrganizerOnboarding\Services\OrganizerVerificationService::class)
+            ->payoutBlockReason($organizer);
+        if ($blockReason !== null) {
+            $this->baselineFor($organizer, $periodStart, $calculatedByUserId);
+
+            return ['payout' => null, 'created' => false, 'skipped_reason' => $blockReason, 'historical_excluded' => 0];
+        }
+
         $policy = SettlementPolicy::resolveFor($organizer);
         if (! $policy) {
             return ['payout' => null, 'created' => false, 'skipped_reason' => 'no_policy', 'historical_excluded' => 0];

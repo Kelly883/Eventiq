@@ -92,13 +92,18 @@ describe('admin + venue mobile overflow', () => {
       ['src/features/refunds/components/AdminRefundTable.jsx', 'min-w-[760px]'],
       ['src/features/roles/pages/AdminRoleManagementPage.jsx', 'min-w-[640px]'],
       ['src/features/roles/components/UserRoleTable.jsx', 'min-w-[640px]'],
-      ['src/features/admin/components/dashboard/ActivityFeed.jsx', 'min-w-[560px]'],
     ];
     for (const [file, cls] of expectations) {
       const text = src(file);
       expect(text).toContain(cls);
       expect(text).toContain('overflow-x-auto');
     }
+    // ActivityFeed is a stacked list now (no wide table at all):
+    // rows truncate inside min-w-0 instead of forcing horizontal scroll.
+    const feed = src('src/features/admin/components/dashboard/ActivityFeed.jsx');
+    expect(feed).not.toContain('min-w-[560px]');
+    expect(feed).toContain('min-w-0 flex-1');
+    expect(feed).toContain('truncate');
     const rolesCss = src('src/features/roles/components/RolesComponents.css');
     expect(rolesCss).toMatch(/\.role-table \{[^}]*min-width: 640px/);
     expect(rolesCss).toMatch(/\.audit-log-viewer__table \{[^}]*min-width: 720px/);

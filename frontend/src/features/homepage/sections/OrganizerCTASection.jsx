@@ -13,7 +13,7 @@ const OrganizerCTASection = () => {
               Create your event, sell tickets, manage attendees and track performance from one place.
             </p>
             <div className="organizer-actions">
-              <Link to="/organizer/events/create" className="btn-organizer-cta">
+              <Link to="/dashboard/become-organizer?intent=create" className="btn-organizer-cta">
                 Create an event
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
                   <path d="M5 12h14M13 6l6 6-6 6" />

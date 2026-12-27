@@ -45,6 +45,16 @@ class PayoutService
      */
     public function assertTransferAllowed(Organizer $organizer, string $gateway, bool $fraudOverride = false): void
     {
+        // Tier gate: no payout dispatch while unverified. Unlike the
+        // fraud checks below this is NOT bypassed by the superadmin
+        // fraud override — verification is the organizer's to
+        // complete, and the settlement stays approved meanwhile.
+        if (! $organizer->isVerifiedTier()) {
+            Log::warning("Payout blocked: organizer {$organizer->id} is not verified");
+            throw new \RuntimeException(
+                'Organizer payout blocked: organizer has not completed verification (phone + bank).'
+            );
+        }
         if (! $fraudOverride) {
             if ($organizer->fraud_hold) {
                 Log::warning("Payout blocked: organizer {$organizer->id} is under fraud hold");

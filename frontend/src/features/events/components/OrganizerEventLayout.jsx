@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link, Navigate, useParams, useOutletContext, Outlet, useLocation } from 'react-router-dom';
 import { api, showToast } from '../../../lib/api';
-import { publishToggleStatus, rawEventStatus } from '../utils/eventStatus';
+import { publishToggleStatus, rawEventStatus, isPendingReview, eventStatusDisplayLabel } from '../utils/eventStatus';
 
 export const useEventContext = () => useOutletContext();
 
@@ -75,14 +75,33 @@ const OrganizerEventLayout = () => {
     try {
       const res = await api.patch(`/organizer/events/${eventId}`, { status: nextStatus });
       const updated = res.data?.data || res.data;
-      setEvent((prev) => ({ ...prev, ...(updated && updated.id ? updated : {}), status: nextStatus === 'published' ? 'live' : 'draft', raw_status: nextStatus }));
-      showToast(
-        nextStatus === 'published' ? 'Event published' : 'Event unpublished',
-        nextStatus === 'published'
-          ? 'Your event is now visible and on sale.'
-          : 'Your event is back to draft and hidden from listings.',
-        'success',
-      );
+      // The server decides the resulting state: a Tier 0 organizer's
+      // first publish lands in pending_review, not live. Never force
+      // 'live' over what the API returned.
+      const returnedRaw = updated?.raw_status || updated?.status;
+      const pendingReview = returnedRaw === 'pending_review';
+      setEvent((prev) => ({
+        ...prev,
+        ...(updated && updated.id ? updated : {}),
+        ...(returnedRaw
+          ? { status: updated.status ?? returnedRaw, raw_status: returnedRaw }
+          : { status: nextStatus === 'published' ? 'live' : 'draft', raw_status: nextStatus }),
+      }));
+      if (pendingReview) {
+        showToast(
+          'Submitted for admin review',
+          'Your first event is pending admin review and is not on sale yet.',
+          'success',
+        );
+      } else {
+        showToast(
+          nextStatus === 'published' ? 'Event published' : 'Event unpublished',
+          nextStatus === 'published'
+            ? 'Your event is now visible and on sale.'
+            : 'Your event is back to draft and hidden from listings.',
+          'success',
+        );
+      }
     } catch (err) {
       showToast(
         nextStatus === 'published' ? 'Publish failed' : 'Unpublish failed',
@@ -189,18 +208,20 @@ const OrganizerEventLayout = () => {
               {event?.title || 'Event'}
             </h1>
             <p className="mt-1 text-sm text-[#999999] break-all">
-              ID: {eventId} • {rawEventStatus(event) || 'published'}
+              ID: {eventId} • {eventStatusDisplayLabel(event)}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 self-start">
             <span
               className={`px-2 py-1 rounded text-xs font-medium border ${
-                rawEventStatus(event) === 'draft'
-                  ? 'bg-[#FFDA6B]/30 border-[#FFDA6B]'
-                  : 'bg-[#4ECDC4]/10 border-[#4ECDC4]/20'
+                isPendingReview(event)
+                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                  : rawEventStatus(event) === 'draft'
+                    ? 'bg-[#FFDA6B]/30 border-[#FFDA6B]'
+                    : 'bg-[#4ECDC4]/10 border-[#4ECDC4]/20'
               }`}
             >
-              {rawEventStatus(event) || 'published'}
+              {eventStatusDisplayLabel(event)}
             </span>
             {publishToggleStatus(event) && (
               <button

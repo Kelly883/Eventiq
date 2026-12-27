@@ -56,6 +56,8 @@ export function mapEventFormErrors(err) {
  */
 export function eventStatusLabel(event, now = new Date()) {
   const raw = event?.raw_status || event?.status;
+  // Tier 0 first event: submitted, not on sale until an admin approves.
+  if (raw === 'pending_review') return 'Pending admin review';
   if (raw === 'draft') return 'Draft';
   if (raw === 'cancelled') return 'Cancelled';
   if (raw === 'archived' || raw === 'past') return 'Past';

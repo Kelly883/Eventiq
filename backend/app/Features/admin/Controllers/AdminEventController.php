@@ -147,15 +147,21 @@ class AdminEventController extends Controller
         return $this->show($request, $id);
     }
 
-    /** POST /api/admin/events/{id}/approve — publish a draft/flagged event. */
+    /**
+     * POST /api/admin/events/{id}/approve — publish a draft/flagged
+     * event, or approve a Tier 0 organizer's first publish held in
+     * pending_review (which also marks the organizer's first publish
+     * approved, so later events publish freely while unverified).
+     */
     public function approve(Request $request, int $id): JsonResponse
     {
         $validated = $request->validate(['reason' => ['nullable', 'string', 'max:1000']]);
         $event = Event::findOrFail($id);
 
-        if (! in_array($event->status, [EventStatus::Draft->value, EventStatus::Flagged->value], true)) {
-            return response()->json(['message' => 'Only draft or flagged events can be approved.'], 422);
+        if (! in_array($event->status, [EventStatus::Draft->value, EventStatus::Flagged->value, EventStatus::PendingReview->value], true)) {
+            return response()->json(['message' => 'Only draft, flagged or pending-review events can be approved.'], 422);
         }
+        $wasPendingReview = $event->status === EventStatus::PendingReview->value;
 
         $fill = [
             'status' => EventStatus::Published->value,
@@ -170,11 +176,49 @@ class AdminEventController extends Controller
         }
         $event->forceFill($fill)->save();
 
+        if ($wasPendingReview && $event->organizer
+            && Schema::hasColumn('organizers', 'first_publish_approved_at')
+            && $event->organizer->first_publish_approved_at === null) {
+            $event->organizer->forceFill(['first_publish_approved_at' => now()])->save();
+        }
+
         $this->auditLogService->log('event_approved', 'event', $event->id, [
             'reason' => $validated['reason'] ?? null,
+            'was_pending_review' => $wasPendingReview,
         ], $request->user()->id);
         $this->notifyOrganizer($event, 'event_approved', 'Your event was approved: '.$event->title,
             'An administrator approved and published this event.');
+
+        return $this->show($request, $id);
+    }
+
+    /**
+     * POST /api/admin/events/{id}/reject-review — send a Tier 0 first
+     * publish held in pending_review back to draft with a reason the
+     * organizer can act on. The organizer may edit and resubmit
+     * (publishing again returns it to pending_review).
+     */
+    public function rejectReview(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate(['reason' => ['required', 'string', 'max:1000']]);
+        $event = Event::findOrFail($id);
+
+        if ($event->status !== EventStatus::PendingReview->value) {
+            return response()->json(['message' => 'Only pending-review events can be rejected back to draft.'], 422);
+        }
+
+        $event->forceFill([
+            'status' => EventStatus::Draft->value,
+            'moderated_by' => $request->user()->id,
+            'moderated_at' => now(),
+            'moderation_reason' => $validated['reason'],
+        ])->save();
+
+        $this->auditLogService->log('event_review_rejected', 'event', $event->id, [
+            'reason' => $validated['reason'],
+        ], $request->user()->id);
+        $this->notifyOrganizer($event, 'event_review_rejected', 'Your event needs changes: '.$event->title,
+            'An administrator reviewed your first event and returned it to draft: '.$validated['reason']);
 
         return $this->show($request, $id);
     }

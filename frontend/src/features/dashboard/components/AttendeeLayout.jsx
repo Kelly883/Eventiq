@@ -50,8 +50,11 @@ const AttendeeLayout = ({ children }) => {
           { to: '/dashboard/organizer', label: 'Organizer Dashboard', end: false },
           // PRD 246: direct route to the organizer's event list.
           { to: '/organizer/events', label: 'My Events', end: false },
+          { to: '/organizer/events/create', label: 'Create event', end: false },
         ]
-      : []),
+      : user
+        ? [{ to: '/dashboard/become-organizer', label: 'Become an organizer', end: false }]
+        : []),
     ...(roles.includes('venue_staff') || roles.includes('organizer') || roles.includes('admin')
       ? [
           { to: '/venue/dashboard', label: 'Venue Dashboard', end: false },

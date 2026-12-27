@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import BrandLogo from '../common/components/BrandLogo';
 import { useAuthContext } from '../auth/context/AuthContext';
 import { getUserRoles, getDashboardTarget, getDashboardLabel } from '../../lib/authRoles';
+import { organizerEntry } from '../organizer-onboarding/utils/organizerEntry';
 import NotificationBell from '../notifications/components/NotificationBell';
 import CartNavLink from '../checkout/components/CartNavLink';
 
@@ -19,6 +20,9 @@ const Header = () => {
   // admin -> organizer -> venue-only -> attendee.
   const dashboardTarget = getDashboardTarget(roles);
   const dashboardLabel = getDashboardLabel(roles);
+  // Organizers create events; everyone else (incl. guests) starts
+  // onboarding, which returns them after login.
+  const entry = organizerEntry(user);
 
   // Two visual states: transparent white text over the hero, then a solid
   // white surface once scrolled. A 6px threshold keeps the swap from firing
@@ -45,7 +49,7 @@ const Header = () => {
           <Link to="/events" className="nav-link">Discover</Link>
           <Link to="/events" className="nav-link">Categories</Link>
           <Link to="/events/calendar" className="nav-link">Calendar</Link>
-          <Link to="/organizer/events/create" className="nav-link">For Organizers</Link>
+          <Link to={entry.to} className="nav-link">{entry.label}</Link>
           <CartNavLink className="nav-link" />
         </nav>
 
@@ -90,7 +94,7 @@ const Header = () => {
           <Link to="/events" className="mobile-nav-link" onClick={handleNavClick}>Discover</Link>
           <Link to="/events" className="mobile-nav-link" onClick={handleNavClick}>Categories</Link>
           <Link to="/events/calendar" className="mobile-nav-link" onClick={handleNavClick}>Calendar</Link>
-          <Link to="/organizer/events/create" className="mobile-nav-link" onClick={handleNavClick}>For Organizers</Link>
+          <Link to={entry.to} className="mobile-nav-link" onClick={handleNavClick}>{entry.label}</Link>
           <CartNavLink className="mobile-nav-link" onClick={handleNavClick} />
           <Link to="/trust" className="mobile-nav-link" onClick={handleNavClick}>Trust &amp; Safety</Link>
           <div className="mobile-nav-actions">

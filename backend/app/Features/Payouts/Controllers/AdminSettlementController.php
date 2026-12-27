@@ -177,6 +177,18 @@ class AdminSettlementController extends Controller
         $this->requireAdmin($request);
         $validated = $request->validated();
         $organizer = Organizer::findOrFail($validated['organizer_id']);
+        // Tier gate: manual settlement creation is settlement
+        // generation — blocked while unverified / fraud-held, same
+        // as SettlementService. Maker-checker approval is unchanged.
+        $blockReason = app(\App\Features\OrganizerOnboarding\Services\OrganizerVerificationService::class)
+            ->payoutBlockReason($organizer);
+        if ($blockReason !== null) {
+            throw ValidationException::withMessages([
+                'organizer_id' => [$blockReason === 'organizer_fraud_hold'
+                    ? 'Organizer is on fraud hold; settlements cannot be generated until it is cleared.'
+                    : 'Organizer has not completed verification (phone + bank); settlements cannot be generated yet.'],
+            ]);
+        }
         $policy = isset($validated['settlement_policy_id'])
             ? SettlementPolicy::findOrFail($validated['settlement_policy_id'])
             : SettlementPolicy::resolveFor($organizer);

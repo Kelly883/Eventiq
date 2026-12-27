@@ -9,7 +9,7 @@ export type UserRole = 'admin' | 'organizer' | 'attendee';
 
 export type UserStatus = 'active' | 'suspended' | 'pending';
 
-export type EventStatus = 'published' | 'draft' | 'cancelled' | 'flagged';
+export type EventStatus = 'published' | 'draft' | 'cancelled' | 'flagged' | 'pending_review';
 
 /** Mirrors App\Features\Payment\Enums\PaymentStatus (success, not completed). */
 export type PaymentStatus =

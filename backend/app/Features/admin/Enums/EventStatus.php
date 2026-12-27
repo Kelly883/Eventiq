@@ -9,6 +9,11 @@ namespace App\Features\admin\Enums;
 enum EventStatus: string
 {
     case Published = 'published';
+    // Tier 0 (unverified) organizer's first publish awaiting admin
+    // approval. Not publicly visible (public scopes require
+    // 'published') and not sellable (cart validation requires
+    // 'published'); admin approve publishes it, reject returns draft.
+    case PendingReview = 'pending_review';
     case Draft = 'draft';
     case Cancelled = 'cancelled';
     case Flagged = 'flagged';

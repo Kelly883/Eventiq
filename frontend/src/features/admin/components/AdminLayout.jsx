@@ -9,6 +9,7 @@ import { fraudApi } from '../../fraud/services/fraudApi';
 const adminNavItems = [
   { to: '/admin', label: 'Dashboard', icon: '📊', description: 'Platform overview & delivery status', group: 'management' },
   { to: '/admin/users', label: 'Users', icon: '👥', description: 'Platform user management', group: 'management' },
+  { to: '/admin/organizers', label: 'Organizers', icon: '🎟️', description: 'Organizer verification and fraud holds', group: 'management' },
   { to: '/admin/events', label: 'Events', icon: '📅', description: 'Platform event moderation and management', group: 'management' },
   { to: '/admin/payments', label: 'Payments', icon: '💳', description: 'Payment reconciliation', group: 'management' },
   { to: '/admin/roles', label: 'Roles', icon: '🛡️', description: 'Manage admin roles and permissions', group: 'management' },

@@ -65,6 +65,7 @@ const STATUS_COLORS: Record<string, string> = {
   draft: 'bg-slate-100 text-slate-700 border-slate-200',
   flagged: 'bg-amber-100 text-amber-700 border-amber-200',
   pending: 'bg-amber-100 text-amber-700 border-amber-200',
+  pending_review: 'bg-amber-100 text-amber-700 border-amber-200',
 };
 
 const formatCurrency = (value: number, currency = 'NGN'): string => {
@@ -95,9 +96,12 @@ const getStatusBadge = (status?: string) => {
   // Unknown/missing status is shown as-is, never relabelled "Active".
   const normalized = (status || 'unknown').toLowerCase();
   const classes = STATUS_COLORS[normalized] || STATUS_COLORS.draft;
+  const label = normalized === 'pending_review'
+    ? 'Pending admin review'
+    : normalized.charAt(0).toUpperCase() + normalized.slice(1);
   return (
     <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border shadow-sm ${classes}`}>
-      {normalized.charAt(0).toUpperCase() + normalized.slice(1)}
+      {label}
     </span>
   );
 };

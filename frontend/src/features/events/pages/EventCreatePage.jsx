@@ -209,11 +209,22 @@ const EventCreatePage = () => {
     try {
       const payload = buildPayload('published');
       const res = await api.post('/organizer/events', payload);
-      const eventId = res.data?.data?.id || res.data?.id;
+      const created = res.data?.data || res.data;
+      const eventId = created?.id;
       if (bannerFile && eventId) {
         await uploadBannerForEvent(eventId);
       }
-      showToast('Event published', 'Event created successfully!', 'success');
+      // Tier 0 first event: the API may hold it in pending_review
+      // instead of publishing — say so, never claim it is on sale.
+      if (created?.raw_status === 'pending_review' || created?.status === 'pending_review') {
+        showToast(
+          'Submitted for admin review',
+          'Your first event is pending admin review and is not on sale yet.',
+          'success',
+        );
+      } else {
+        showToast('Event published', 'Event created successfully!', 'success');
+      }
       navigate('/organizer/events');
     } catch (err) {
       const { fieldErrors, message } = mapEventFormErrors(err);

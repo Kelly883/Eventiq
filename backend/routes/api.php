@@ -35,6 +35,11 @@ require base_path('app/Features/Inventory/Routes/api.php');
 // Include Checkout routes
 require base_path('app/Features/Checkout/Routes/api.php');
 
+// Include Organizer Onboarding routes (become + verification + admin
+// organizer console). Before OrganizerProfile so /organizers/become
+// and /organizers/me/verification win over any wildcard.
+require base_path('app/Features/OrganizerOnboarding/Routes/api.php');
+
 // Include Organizer Profile routes
 require base_path('app/Features/OrganizerProfile/Routes/api.php');
 

@@ -44,7 +44,7 @@ const Footer = () => {
           <div className="footer-column">
             <h4 className="footer-heading">For Organizers</h4>
             <ul className="footer-links">
-              <li><Link to="/organizer/events/create">Create an Event</Link></li>
+              <li><Link to="/dashboard/become-organizer?intent=create">Create an Event</Link></li>
               <li><Link to="/dashboard/organizer">Organizer Dashboard</Link></li>
               <li><Link to="/organizer/payouts">Payouts</Link></li>
             </ul>

@@ -59,7 +59,7 @@ class EventController extends Controller
         Gate::forUser($user)->authorize('viewAny', Event::class);
 
         $validated = $request->validate([
-            'status' => ['nullable', 'string', 'in:upcoming,past,draft,published'],
+            'status' => ['nullable', 'string', 'in:upcoming,past,draft,published,pending_review'],
             'search' => ['nullable', 'string', 'max:255'],
             'page' => ['nullable', 'integer', 'min:1', 'max:100000'],
             'per_page' => ['nullable', 'integer', 'min:1'], // clamped to 100 below (existing contract)
@@ -95,7 +95,7 @@ class EventController extends Controller
                         });
                 })
                 ->orderByDesc('start_datetime'),
-            'draft', 'published' => $query->where('status', $status)->orderByDesc('created_at'),
+            'draft', 'published', 'pending_review' => $query->where('status', $status)->orderByDesc('created_at'),
             default => $query->orderByDesc('created_at'),
         };
 
@@ -157,6 +157,15 @@ class EventController extends Controller
         try {
             $event = DB::transaction(function () use ($validated, $organizer, $request, $user) {
                 $eventData = $this->mapEventData($validated, $organizer->id);
+                // Tier 0 gate: an unverified organizer's first publish
+                // goes to pending_review for admin approval instead of
+                // straight to published. The response carries the
+                // pending_review status so the organizer sees it.
+                if (($eventData['status'] ?? null) === 'published'
+                    && app(\App\Features\OrganizerOnboarding\Services\OrganizerVerificationService::class)
+                        ->requiresFirstPublishReview($organizer)) {
+                    $eventData['status'] = 'pending_review';
+                }
                 // Generate unique slug from title.
                 // A random 6-char suffix makes collisions astronomically unlikely even under
                 // concurrent identical-title creates, so the while(exists) loop is a safety
@@ -345,6 +354,21 @@ class EventController extends Controller
                     }
                     // Update event fields if present
                     $eventData = $this->mapEventData($validated, $lockedEvent->organizer_id, true);
+                    // Tier 0 gate (same rule as store): publishing a
+                    // not-yet-published event as an unverified organizer
+                    // without an approved first publish lands in
+                    // pending_review. Editing an already-published
+                    // event is unaffected; withdrawing to draft is
+                    // always allowed.
+                    if (($eventData['status'] ?? null) === 'published'
+                        && $lockedEvent->status !== 'published') {
+                        $eventOrganizer = Organizer::find($lockedEvent->organizer_id);
+                        if ($eventOrganizer
+                            && app(\App\Features\OrganizerOnboarding\Services\OrganizerVerificationService::class)
+                                ->requiresFirstPublishReview($eventOrganizer)) {
+                            $eventData['status'] = 'pending_review';
+                        }
+                    }
                     if (!empty($eventData)) {
                         $lockedEvent->update($eventData);
                     }

@@ -235,7 +235,9 @@ const OrganizerEventListPage = () => {
                         className={`inline-flex shrink-0 items-center gap-2 px-2 py-1 rounded text-xs font-medium ${
                           label === 'Past' || label === 'Cancelled'
                             ? 'bg-[#F7F8FA] text-[#999999] border border-[#E3E4E6]'
-                            : 'bg-[#FF9E9E] text-[#CC3838] border border-[#FF6B6B]/20'
+                            : label === 'Pending admin review'
+                              ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                              : 'bg-[#FF9E9E] text-[#CC3838] border border-[#FF6B6B]/20'
                         }`}
                       >
                         {label}
@@ -246,6 +248,12 @@ const OrganizerEventListPage = () => {
                         ? start.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
                         : '—'}
                     </p>
+                    {label === 'Pending admin review' && (
+                      <p className="mt-1 text-sm text-amber-700">
+                        Submitted for admin review — not on sale yet. We will
+                        update this status once it is approved.
+                      </p>
+                    )}
                     <p className="mt-1 text-sm text-[#B3B3B3]">
                       Tickets sold: {event.tickets_sold ?? 0} / {event.capacity ?? 0}
                     </p>

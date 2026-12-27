@@ -33,6 +33,7 @@ Route::middleware(['bearer', 'role:admin', 'throttle:admin'])->prefix('admin')->
     Route::post('/events/{id}/flag', [AdminEventController::class, 'flag'])->where('id', '[0-9]{1,18}')->middleware('throttle:admin-write');
     Route::post('/events/{id}/unflag', [AdminEventController::class, 'unflag'])->where('id', '[0-9]{1,18}')->middleware('throttle:admin-write');
     Route::post('/events/{id}/approve', [AdminEventController::class, 'approve'])->where('id', '[0-9]{1,18}')->middleware('throttle:admin-write');
+    Route::post('/events/{id}/reject-review', [AdminEventController::class, 'rejectReview'])->where('id', '[0-9]{1,18}')->middleware('throttle:admin-write');
     Route::post('/events/{id}/cancel', [AdminEventController::class, 'cancel'])->where('id', '[0-9]{1,18}')->middleware('throttle:admin-write');
     Route::get('/payments', [AdminPaymentController::class, 'list']);
     Route::get('/payments/reconciliation', [AdminPaymentController::class, 'index']);

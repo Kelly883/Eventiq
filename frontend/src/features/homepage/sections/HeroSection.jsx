@@ -22,7 +22,7 @@ const HeroSection = () => {
               <path d="M5 12h14M13 6l6 6-6 6" />
             </svg>
           </Link>
-          <Link to="/organizer/events/create" className="btn-hero-secondary">
+          <Link to="/dashboard/become-organizer?intent=create" className="btn-hero-secondary">
             Host an event
           </Link>
         </div>

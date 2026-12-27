@@ -373,12 +373,12 @@ const EventBrowsePage = () => {
                 Find your next night out — search, filter by date, price and place, and grab tickets before they sell out.
               </p>
             </div>
-            {isOrganizer && (
-              <Link to="/organizer/events/create"
-                className="inline-flex min-h-[44px] shrink-0 items-center rounded-full bg-white/15 px-4 text-sm font-semibold text-white hover:bg-white/25">
-                Create event
-              </Link>
-            )}
+            <Link
+              to={isOrganizer ? '/organizer/events/create' : '/dashboard/become-organizer'}
+              className="inline-flex min-h-[44px] shrink-0 items-center rounded-full bg-white/15 px-4 text-sm font-semibold text-white hover:bg-white/25"
+            >
+              {isOrganizer ? 'Create event' : 'Become an organizer'}
+            </Link>
           </div>
           <dl className="mt-5 grid grid-cols-3 gap-2 sm:gap-3" aria-label="Event summary">
             {[

@@ -53,6 +53,15 @@ class Organizer extends Model
         'fraud_hold_reason',
         'fraud_hold_at',
         'fraud_hold_by',
+        'phone_verified_at',
+        'bank_verified_at',
+        'bank_verification_gateway',
+        'bank_code',
+        'bank_account_last4',
+        'bank_account_name',
+        'verified_at',
+        'verification_method',
+        'first_publish_approved_at',
     ];
 
     protected $casts = [
@@ -72,6 +81,10 @@ class Organizer extends Model
         'flutterwave_connected_at' => 'datetime',
         'fraud_hold' => 'boolean',
         'fraud_hold_at' => 'datetime',
+        'phone_verified_at' => 'datetime',
+        'bank_verified_at' => 'datetime',
+        'verified_at' => 'datetime',
+        'first_publish_approved_at' => 'datetime',
     ];
 
     // Payout destination codes never serialize on the raw model;
@@ -88,10 +101,39 @@ class Organizer extends Model
         'fraud_hold_reason',
         'fraud_hold_at',
         'fraud_hold_by',
+        // Verification internals (masked bank details included) never
+        // serialize on the raw model; the verification status endpoint
+        // and admin organizer list expose them deliberately.
+        'bank_verification_gateway',
+        'bank_code',
+        'bank_account_last4',
+        'bank_account_name',
+        'verification_method',
     ];
 
     protected static function booted(): void
     {
+        static::saving(function ($organizer) {
+            // Changing the phone number after OTP verification voids
+            // the phone factor (and the verified tier built on it):
+            // the new number was never proven. The OTP confirm path
+            // sets phone + phone_verified_at together, so it is
+            // exempt. Bank factor is retained; re-verifying the new
+            // phone restores the tier.
+            if ($organizer->exists
+                && $organizer->isDirty('phone')
+                && ! $organizer->isDirty('phone_verified_at')
+                && $organizer->getOriginal('phone_verified_at') !== null
+                && (string) $organizer->phone !== (string) $organizer->getOriginal('phone')) {
+                $organizer->phone_verified_at = null;
+                if ($organizer->verificationStatus === 'verified') {
+                    $organizer->verificationStatus = 'unverified';
+                    $organizer->verified_at = null;
+                    $organizer->verification_method = null;
+                }
+            }
+        });
+
         static::saving(function ($organizer) {
             foreach (['paystack_connect_status', 'flutterwave_connect_status'] as $field) {
                 $value = $organizer->getAttribute($field);
@@ -311,6 +353,12 @@ class Organizer extends Model
         $prefs = is_array($this->notificationPreferences) ? $this->notificationPreferences : [];
 
         return ($prefs['ticketSales'] ?? true) !== false;
+    }
+
+    /** Verified tier (phone OTP + bank name-match complete). */
+    public function isVerifiedTier(): bool
+    {
+        return $this->verificationStatus === 'verified';
     }
 
     public function hasPaymentProviderConfigured(): bool

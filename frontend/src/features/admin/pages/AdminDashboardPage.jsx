@@ -16,6 +16,14 @@ const PERIODS = [
   { value: 'all_time', label: 'All time' },
 ];
 
+
+const HERO_ICONS = {
+  revenue: (<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" /></svg>),
+  events: (<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></svg>),
+  flagged: (<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" /><path d="M4 22v-7" /></svg>),
+  payments: (<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M2 10h20" /></svg>),
+};
+
 const AdminDashboardPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const period = PERIODS.some((p) => p.value === searchParams.get('period'))
@@ -151,12 +159,23 @@ const AdminDashboardPage = () => {
   return (
     <div className="spa-page">
       <div className="spa-container">
-        <div className="spa-page__header" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
-          <h1 className="spa-page__title">Admin Dashboard</h1>
-          <label className="text-sm text-gray-600">
+        <section className="relative mb-4 overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 p-5 text-white shadow-lg shadow-indigo-200 sm:p-6">
+          <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-white/10" />
+          <div aria-hidden="true" className="pointer-events-none absolute -bottom-16 right-24 h-32 w-32 rounded-full bg-white/10" />
+          <div className="relative flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-widest text-white/75">EventIQ</p>
+              <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Admin Dashboard</h1>
+              <p className="mt-1 text-sm text-white/85">
+                {metrics && metrics.pendingApprovals > 0
+                  ? `${metrics.pendingApprovals} item${metrics.pendingApprovals === 1 ? '' : 's'} waiting for approval.`
+                  : 'Platform health, approvals and activity at a glance.'}
+              </p>
+            </div>
+          <label className="text-sm font-medium text-white/90">
             Period{' '}
             <select
-              className="border rounded px-2 py-1.5 text-sm bg-white"
+              className="min-h-[44px] rounded-xl border-0 bg-white px-3 py-2 text-sm font-semibold text-indigo-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-white"
               value={period}
               aria-label="Metrics period"
               onChange={(e) => {
@@ -171,7 +190,22 @@ const AdminDashboardPage = () => {
               ))}
             </select>
           </label>
-        </div>
+          </div>
+          <dl className="relative mt-5 flex flex-wrap gap-2" aria-label="Dashboard summary">
+            <div className="min-w-[7.5rem] rounded-2xl bg-white/15 px-3 py-2.5 backdrop-blur-sm">
+              <dd className="text-xl font-extrabold leading-none sm:text-2xl">{loading && !metrics ? '—' : metrics?.pendingApprovals ?? '—'}</dd>
+              <dt className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-white/80">Pending approvals</dt>
+            </div>
+            <div className="min-w-[7.5rem] rounded-2xl bg-white/15 px-3 py-2.5 backdrop-blur-sm">
+              <dd className="text-xl font-extrabold leading-none sm:text-2xl">{loading && !metrics ? '—' : metrics?.activeEvents ?? '—'}</dd>
+              <dt className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-white/80">Active events</dt>
+            </div>
+            <div className="min-w-[7.5rem] rounded-2xl bg-white/15 px-3 py-2.5 backdrop-blur-sm">
+              <dd className="text-xl font-extrabold leading-none sm:text-2xl">{loading && !alerts ? '—' : (alerts ?? []).length}</dd>
+              <dt className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-white/80">Open alerts</dt>
+            </div>
+          </dl>
+        </section>
 
         {renderNotificationCard()}
         {refreshError && (
@@ -181,13 +215,15 @@ const AdminDashboardPage = () => {
           </div>
         )}
 
-        <NavigationTiles />
+        <div className="mb-4"><NavigationTiles /></div>
 
-        <QuickStatsSection loading={loading} data={metrics} />
+        <div className="mb-4"><QuickStatsSection loading={loading} data={metrics} /></div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <MetricCard
             loading={loading}
+            icon={HERO_ICONS.revenue}
+            accent="emerald"
             title={`Revenue (${periodText})`}
             subtitle="Successful payments, by currency"
             trend={metrics?.revenueTrend}
@@ -213,6 +249,8 @@ const AdminDashboardPage = () => {
           </MetricCard>
           <MetricCard
             loading={loading}
+            icon={HERO_ICONS.events}
+            accent="indigo"
             title="Active events"
             subtitle="Published and not yet ended (current)"
             value={metrics?.activeEvents}
@@ -221,12 +259,16 @@ const AdminDashboardPage = () => {
           />
           <MetricCard
             loading={loading}
+            icon={HERO_ICONS.flagged}
+            accent="rose"
             title="Flagged events & blocking fraud"
             subtitle="Current count"
             value={metrics?.flaggedTransactions}
           />
           <MetricCard
             loading={loading}
+            icon={HERO_ICONS.payments}
+            accent="violet"
             title={`Payment volume (${periodText})`}
             subtitle="Number of payments, trend only"
             value={metrics ? { up: '▲ Up', down: '▼ Down', flat: '● Flat' }[metrics.transactionsTrend] : undefined}
@@ -242,7 +284,7 @@ const AdminDashboardPage = () => {
             Activity items{' '}
             <select aria-label="Activity items" value={activityLimit}
               onChange={(e) => setActivityLimit(Number(e.target.value))}
-              className="rounded border border-gray-300 px-2 py-1 text-sm">
+              className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
               {[10, 20, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
           </label>
@@ -250,7 +292,7 @@ const AdminDashboardPage = () => {
             Alert severity{' '}
             <select aria-label="Alert severity" value={severity}
               onChange={(e) => setSeverity(e.target.value)}
-              className="rounded border border-gray-300 px-2 py-1 text-sm">
+              className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
               <option value="">All severities</option>
               <option value="critical">Critical</option>
               <option value="warning">Warning</option>

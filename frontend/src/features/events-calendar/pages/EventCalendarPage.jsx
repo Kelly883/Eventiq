@@ -424,14 +424,12 @@ const EventCalendarPage = () => {
               >
                 Browse events
               </Link>
-              {isOrganizer && (
-                <Link
-                  to="/organizer/events/create"
-                  className="inline-flex min-h-[44px] items-center rounded-full bg-white px-4 text-sm font-semibold text-indigo-700 hover:bg-indigo-50"
-                >
-                  Create event
-                </Link>
-              )}
+              <Link
+                to={isOrganizer ? '/organizer/events/create' : '/dashboard/become-organizer'}
+                className="inline-flex min-h-[44px] items-center rounded-full bg-white px-4 text-sm font-semibold text-indigo-700 hover:bg-indigo-50"
+              >
+                {isOrganizer ? 'Create event' : 'Become an organizer'}
+              </Link>
             </div>
           </div>
           <dl className="mt-5 grid grid-cols-3 gap-2 sm:gap-3" aria-label="Calendar summary">

@@ -101,6 +101,9 @@ const DashboardLayout = lazy(() => import('./features/dashboard/components/Dashb
 const AccessDeniedPage = lazy(() => import('./features/common').then(m => ({ default: m.AccessDeniedPage })));
 const MyOrganizerProfilePage = lazy(() => import('./features/organizer-profile/pages/MyOrganizerProfilePage'));
 const OrganizerPayoutDashboardPage = lazy(() => import('./features/payouts/pages/OrganizerPayoutDashboardPage'));
+const BecomeOrganizerPage = lazy(() => import('./features/organizer-onboarding/pages/BecomeOrganizerPage'));
+const OrganizerVerificationPage = lazy(() => import('./features/organizer-onboarding/pages/OrganizerVerificationPage'));
+const AdminOrganizersPage = lazy(() => import('./features/organizer-onboarding/pages/AdminOrganizersPage'));
 const DeveloperPortalPage = lazy(() => import('./features/developer/pages/DeveloperPortalPage'));
 const UserRefundRequestPage = lazy(() => import('./features/refunds/pages/UserRefundRequestPage'));
 const UserRefundStatusPage = lazy(() => import('./features/refunds/pages/UserRefundStatusPage'));
@@ -251,6 +254,19 @@ const NAV_ITEMS = [
     to: '/settings',
     label: 'Settings', labelKey: 'nav.settings',
     visible: (isLoggedIn) => isLoggedIn,
+  },
+  {
+    // Signed-in non-organizers get the onboarding entry; organizers get
+    // create-event instead (below). Guests use the homepage/header entry,
+    // which returns them here after login.
+    to: '/dashboard/become-organizer',
+    label: 'Become an organizer', labelKey: 'nav.becomeOrganizer',
+    visible: (isLoggedIn, roles) => isLoggedIn && !hasAnyRole(roles, 'organizer'),
+  },
+  {
+    to: '/organizer/events/create',
+    label: 'Create event', labelKey: 'nav.createEvent',
+    visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer'),
   },
   {
     to: '/dashboard/organizer',
@@ -588,6 +604,7 @@ function App() {
                 {/* Alias: external/bookmarked links use /admin/dashboard */}
                 <Route path="dashboard" element={<AdminDashboardPage />} />
                 <Route path="users" element={<AdminUserManagementPage />} />
+                <Route path="organizers" element={<AdminOrganizersPage />} />
                 <Route path="events" element={<AdminEventModerationPage />} />
                 <Route path="roles" element={<AdminRoleManagementPage />} />
                 <Route path="approvals" element={<AdminApprovalsPage />} />
@@ -631,6 +648,11 @@ function App() {
             <Route path="/analytics/:eventId" element={<ProtectedRoute requiredRoles={['organizer', 'admin']}><AnalyticsRedirectPage /></ProtectedRoute>} />
             <Route path="/organizer/analytics/compare" element={<ProtectedRoute requiredRole="organizer"><AnalyticsComparisonPage /></ProtectedRoute>} />
             <Route path="/dashboard" element={<ProtectedRoute><AttendeeLayout><UserDashboardPage /></AttendeeLayout></ProtectedRoute>} />
+            {/* Onboarding lives under /dashboard/ (not /organizer/) so the
+                post-login return path survives safeRedirectPath for
+                non-organizers; guests are sent to login with return here. */}
+            <Route path="/dashboard/become-organizer" element={<ProtectedRoute><AttendeeLayout><BecomeOrganizerPage /></AttendeeLayout></ProtectedRoute>} />
+            <Route path="/organizer/verification" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access verification." />}><AttendeeLayout><OrganizerVerificationPage /></AttendeeLayout></ProtectedRoute>} />
             <Route path="/dashboard/organizer" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access the organizer dashboard." />}><DashboardLayout /></ProtectedRoute>}>
               <Route index element={<OrganizerDashboardPage />} />
             </Route>

@@ -40,6 +40,12 @@ const DashboardLayout = () => {
       description: 'Events and analytics',
     });
     sidebarNavItems.push({
+      to: '/organizer/verification',
+      label: 'Verification',
+      icon: 'user',
+      description: 'Phone and bank verification for payouts',
+    });
+    sidebarNavItems.push({
       to: '/organizer/payouts',
       label: 'Payouts',
       icon: 'credit',
@@ -136,6 +142,7 @@ const DashboardLayout = () => {
   ];
   if (isOrganizer) {
     mobileNavItems.push({ to: '/dashboard/organizer', label: 'Organizer', icon: 'dashboard' });
+    mobileNavItems.push({ to: '/organizer/verification', label: 'Verification', icon: 'user' });
     mobileNavItems.push({ to: '/organizer/payouts', label: 'Payouts', icon: 'credit' });
     mobileNavItems.push({ to: '/developer', label: 'Developer', icon: 'code' });
     mobileNavItems.push({ to: '/organizer/settings', label: 'Organizer Settings', icon: 'settings' });

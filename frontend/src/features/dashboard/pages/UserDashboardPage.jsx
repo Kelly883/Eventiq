@@ -234,16 +234,35 @@ const UserDashboardPage = () => {
     <div className="ud mx-auto w-full min-w-0 max-w-7xl p-3 sm:p-6 md:p-10">
       <DashboardHeader user={user} variant="attendee" />
 
-      {isOrganizer && (
+      {isOrganizer ? (
         <div className="dashboard-section">
           <p className="text-sm text-slate-600">
             You also organize events.{' '}
             <Link to="/dashboard/organizer" className="font-semibold text-indigo-600 hover:underline">
               Open the organizer dashboard
             </Link>{' '}
-            to manage events and track sales.
+            to manage events and track sales, or{' '}
+            <Link to="/organizer/events/create" className="font-semibold text-indigo-600 hover:underline">
+              create a new event
+            </Link>
+            .
           </p>
         </div>
+      ) : (
+        <section className="dashboard-section" aria-label="Become an organizer">
+          <h2 className="text-base font-bold text-slate-900">Sell tickets on EventIQ</h2>
+          <p className="mt-1 text-sm text-slate-600">
+            Become an organizer to create events and sell tickets. Your
+            first event is admin-reviewed, Tier 0 sales are capped at
+            ₦500,000, and payouts unlock after phone and bank verification.
+          </p>
+          <Link
+            to="/dashboard/become-organizer"
+            className="mt-3 inline-flex min-h-[44px] items-center justify-center rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-700"
+          >
+            Become an organizer
+          </Link>
+        </section>
       )}
 
       {overviewQuery.isError && !overview ? (

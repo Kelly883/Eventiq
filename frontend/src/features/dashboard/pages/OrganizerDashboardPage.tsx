@@ -11,6 +11,8 @@ import { SalesActivityFeed } from '../components/SalesActivityFeed';
 import { toEventStatusFilter, toMetricDateRange } from '../utils/dashboardFilters';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { showToast } from '../../../lib/api';
+// @ts-expect-error plain JSX component
+import VerificationBanner from '../../organizer-onboarding/components/VerificationBanner';
 
 /** Event ids are numeric (bigint primary keys). */
 const isValidEventId = (value: unknown): boolean =>
@@ -357,6 +359,8 @@ const OrganizerDashboardPage = () => {
           filterOptions={categoryOptions}
           filterValue={filters.category}
         />
+
+        <VerificationBanner />
 
         {!isOnline && (
           <div role="alert" className="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">

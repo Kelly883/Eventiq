@@ -31,3 +31,15 @@ export function publishToggleStatus(event) {
   if (raw === 'published') return 'draft';
   return null;
 }
+
+/** Tier 0 first event awaiting admin approval — not on sale yet. */
+export function isPendingReview(event) {
+  return rawEventStatus(event) === 'pending_review';
+}
+
+/** Display label for a raw status badge; pending_review reads honestly. */
+export function eventStatusDisplayLabel(event) {
+  const raw = rawEventStatus(event);
+  if (raw === 'pending_review') return 'Pending admin review';
+  return raw || 'published';
+}

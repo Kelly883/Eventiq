@@ -76,8 +76,28 @@ const AccountDropdown = () => {
             <Icon name="user" size={18} />
             My Profile
           </Link>
+          {!getUserRoles(user).includes('organizer') && (
+            <Link
+              to="/dashboard/become-organizer"
+              className="dashboard-account-menu-item"
+              onClick={() => setOpen(false)}
+              role="menuitem"
+            >
+              <Icon name="ticket" size={18} />
+              Become an organizer
+            </Link>
+          )}
           {getUserRoles(user).includes('organizer') && (
             <>
+              <Link
+                to="/organizer/events/create"
+                className="dashboard-account-menu-item"
+                onClick={() => setOpen(false)}
+                role="menuitem"
+              >
+                <Icon name="ticket" size={18} />
+                Create event
+              </Link>
               <Link
                 to="/my/profile"
                 className="dashboard-account-menu-item"

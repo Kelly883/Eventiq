@@ -74,7 +74,7 @@ describe('183 admin components', () => {
   it('metric card trend percent + colour', () => {
     render(<MetricCard title="Total Revenue" value="$45,230" trend="up" trendPercent={12} icon="💰" />);
     expect(screen.getByText('$45,230')).toBeInTheDocument();
-    expect(screen.getByLabelText(/trend up 12%/)).toHaveClass('text-green-600');
+    expect(screen.getByLabelText(/trend up 12%/)).toHaveClass('text-emerald-600');
   });
   it('navigation tiles core six + click', () => {
     const onTileClick = vi.fn();

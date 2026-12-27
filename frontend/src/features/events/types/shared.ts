@@ -4,7 +4,7 @@
  */
 export type EventStatus =
   | 'draft' | 'published' | 'archived'
-  | 'live' | 'past' | 'cancelled' | 'flagged';
+  | 'live' | 'past' | 'cancelled' | 'flagged' | 'pending_review';
 
 export interface Organizer {
   readonly id: number;

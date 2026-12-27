@@ -33,6 +33,10 @@ class SettlementEngineTest extends TestCase
             'user_id' => $user->id,
             'displayName' => 'Org',
             'currency' => 'NGN',
+            // Settlement generation is tier-gated: unverified/fraud-held
+            // organizers are skipped (OrganizerOnboardingTest). This
+            // suite covers engine math for a payout-eligible organizer.
+            'verificationStatus' => 'verified',
         ]);
         $this->event = Event::factory()->create(['organizer_id' => $this->organizer->id]);
         $this->start = Carbon::parse('2026-12-01')->startOfDay();

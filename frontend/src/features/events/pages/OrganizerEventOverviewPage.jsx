@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { useEventContext } from '../components/OrganizerEventLayout';
-import { publishToggleStatus, rawEventStatus } from '../utils/eventStatus';
+import { publishToggleStatus, rawEventStatus, isPendingReview, eventStatusDisplayLabel } from '../utils/eventStatus';
 import VenueStaffManager from '../../venue-staff/components/VenueStaffManager';
 
 const OrganizerEventOverviewPage = () => {
@@ -15,7 +15,7 @@ const OrganizerEventOverviewPage = () => {
           <p className="text-xs text-[#999999]">{event.venue_name || event.venueName || 'No venue'} • {event.start_date || event.startDate || ''}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <span className={`px-2 py-1 rounded text-xs font-medium border ${rawEventStatus(event) === 'draft' ? 'bg-[#FFDA6B]/30 border-[#FFDA6B]' : 'bg-[#4ECDC4]/10 border-[#4ECDC4]/20'}`}>{rawEventStatus(event) || 'published'}</span>
+          <span className={`px-2 py-1 rounded text-xs font-medium border ${isPendingReview(event) ? 'bg-amber-50 text-amber-700 border-amber-200' : rawEventStatus(event) === 'draft' ? 'bg-[#FFDA6B]/30 border-[#FFDA6B]' : 'bg-[#4ECDC4]/10 border-[#4ECDC4]/20'}`}>{eventStatusDisplayLabel(event)}</span>
           {publishToggleStatus(event) && togglePublish && (
             <button
               type="button"
@@ -32,6 +32,15 @@ const OrganizerEventOverviewPage = () => {
           )}
         </div>
       </div>
+
+      {isPendingReview(event) && (
+        <div role="status" className="mt-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <span className="font-semibold">Pending admin review.</span> This
+          event was submitted for review and is not on sale yet. Once an
+          admin approves it, it will be published automatically — you do
+          not need to publish it again.
+        </div>
+      )}
 
       <div className="mt-6 grid md:grid-cols-2 gap-4">
         <Link to={`/organizer/events/${eventId}/edit`} className="bg-white rounded-xl border border-[#E3E4E6] p-6 shadow-sm hover:border-[#FF6B6B]/50 hover:shadow-md transition-all group">

@@ -98,6 +98,16 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('payment-method-set-default', fn($req) => Limit::perMinute(20)->by($req->user()?->id ?: $req->ip()));
         RateLimiter::for('organizer-payment-settings', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
 
+        // Organizer onboarding/verification (per user): become 5/min,
+        // status reads 30/min, phone OTP request+confirm 5/min each
+        // (plus the 60s resend cooldown + 5-attempt cap in the OTP
+        // store), bank name-match 5/min (gateway resolve is billable
+        // and account-number probing must stay slow).
+        RateLimiter::for('organizer-become', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
+        RateLimiter::for('organizer-verification-read', fn($req) => Limit::perMinute(30)->by($req->user()?->id ?: $req->ip()));
+        RateLimiter::for('organizer-verification-otp', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
+        RateLimiter::for('organizer-verification-bank', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
+
         // PRD 293 (batch F re-measure): the console bucket is now
         // method-aware. Writes hit the checklist 5/min via
         // admin-write below. Reads: dashboard fan-out is 3 parallel

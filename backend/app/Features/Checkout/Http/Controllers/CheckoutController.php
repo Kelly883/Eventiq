@@ -185,6 +185,38 @@ class CheckoutController extends Controller
                     fn ($l) => $l['unit_price'] * $l['quantity'], $lineItems
                 )), 2);
 
+                // Tier 0 sales cap: an unverified organizer's
+                // cumulative gross (paid + pending orders) may not
+                // exceed config('organizer.unverified_sales_cap_minor').
+                // The organizer row lock serializes concurrent
+                // checkouts for the same organizer inside this
+                // transaction, so the gross re-read under lock cannot
+                // race another order creation for that organizer.
+                // (Payments completing later only move pending→paid,
+                // which gross already counts, so no overshoot path
+                // remains; a single order larger than the remaining
+                // cap is refused whole rather than partially sold.)
+                $eventOrganizerId = \App\Models\Event::whereKey($validated['event_id'])
+                    ->value('organizer_id');
+                if ($eventOrganizerId) {
+                    $eventOrganizer = \App\Models\Organizer::whereKey($eventOrganizerId)
+                        ->lockForUpdate()->first();
+                    if ($eventOrganizer) {
+                        $verification = app(\App\Features\OrganizerOnboarding\Services\OrganizerVerificationService::class);
+                        if ($verification->wouldExceedSalesCap($eventOrganizer, (int) round($total * 100))) {
+                            throw ValidationException::withMessages([
+                                'sales_cap' => [
+                                    'Ticket sales for this event are paused: the organizer has reached the '
+                                    .'unverified-organizer sales limit of '
+                                    .number_format($verification->salesCapMinor() / 100, 2)
+                                    .' '.config('organizer.currency', 'NGN')
+                                    .'. Sales resume once the organizer completes verification.',
+                                ],
+                            ]);
+                        }
+                    }
+                }
+
                 $order = Order::create([
                     'user_id' => $user->id,
                     'event_id' => $validated['event_id'],
