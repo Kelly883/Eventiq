@@ -176,58 +176,57 @@ const AdminLayout = () => {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <div className="mx-auto max-w-7xl px-3 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-6 lg:px-8">
-        <div className="mb-4">
-          <AdminHeader
-            user={user}
-            sectionLabel={activeItem ? activeItem.label : location.pathname === '/admin/notifications' ? 'Notifications' : 'Admin'}
-            mobileMenu={(
-              <button
-                type="button"
-                aria-expanded={mobileNavOpen}
-                aria-controls="admin-nav"
-                aria-label={`Admin menu${activeItem ? `, current section ${activeItem.label}` : ''}`}
-                onClick={() => setMobileNavOpen((open) => !open)}
-                className="mb-2 flex min-h-[44px] w-full items-center gap-3 rounded-xl border border-white/30 bg-white/15 px-3 py-2 text-left text-white md:hidden"
-              >
-                <span aria-hidden="true" className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-white/20 ring-1 ring-white/30">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-xs font-semibold uppercase tracking-wider text-white/80">Admin menu</span>
-                  <span className="flex items-center gap-1.5 truncate text-sm font-semibold text-white">
-                    <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className="flex-shrink-0"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
-                    <span className="truncate">{activeItem ? activeItem.label : 'Admin'}</span>
-                  </span>
-                </span>
-                <svg
-                  aria-hidden="true"
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  className={`flex-shrink-0 text-white/80 transition-transform ${mobileNavOpen ? 'rotate-180' : ''}`}
-                >
-                  <path d="m6 9 6 6 6-6" />
-                </svg>
-              </button>
-            )}
-            onLogout={logout ? async () => { await logout(); navigate('/login'); } : undefined}
-            onSearch={(q) => { if (q) navigate(`/admin/users?search=${encodeURIComponent(q)}`); }}
-            onDateRangeChange={(start, end) => {
-              if (start && end && end >= start) navigate(`/admin?start=${start}&end=${end}`);
-            }}
+      {/* Attendee-style white header bar (logo left, menu/bell/account
+          right) + search/date toolbar below it, full width like
+          AttendeeLayout; page content keeps the padded container. */}
+      <AdminHeader
+        user={user}
+        sectionLabel={activeItem ? activeItem.label : location.pathname === '/admin/notifications' ? 'Notifications' : 'Admin'}
+        mobileMenu={(
+          <button
+            type="button"
+            aria-expanded={mobileNavOpen}
+            aria-controls="admin-nav"
+            aria-label={`Admin menu${activeItem ? `, current section ${activeItem.label}` : ''}`}
+            onClick={() => setMobileNavOpen((open) => !open)}
+            className="flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-left text-slate-700 hover:bg-slate-50 md:hidden"
           >
-            <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/30 bg-white/15 [&_a]:text-white [&_a:hover]:bg-white/20">
-              <NotificationBell to="/admin/notifications" />
+            <span aria-hidden="true" className="flex flex-shrink-0 items-center justify-center text-slate-700">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
             </span>
-          </AdminHeader>
-        </div>
+            <span className="min-w-0">
+              <span className="sr-only">Admin menu</span>
+              <span className="flex items-center gap-1.5 truncate text-sm font-semibold text-slate-700">
+                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className="flex-shrink-0"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
+                <span className="max-w-[4.5rem] truncate min-[480px]:max-w-[7rem]">{activeItem ? activeItem.label : 'Admin'}</span>
+              </span>
+            </span>
+            <svg
+              aria-hidden="true"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className={`flex-shrink-0 text-slate-400 transition-transform ${mobileNavOpen ? 'rotate-180' : ''}`}
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+        )}
+        onLogout={logout ? async () => { await logout(); navigate('/login'); } : undefined}
+        onSearch={(q) => { if (q) navigate(`/admin/users?search=${encodeURIComponent(q)}`); }}
+        onDateRangeChange={(start, end) => {
+          if (start && end && end >= start) navigate(`/admin?start=${start}&end=${end}`);
+        }}
+      >
+        <NotificationBell to="/admin/notifications" className="min-h-[44px] min-w-[44px]" />
+      </AdminHeader>
 
+      <div className="mx-auto max-w-7xl px-3 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-6 lg:px-8">
         <div className="flex min-w-0 flex-col md:flex-row gap-4 md:gap-8">
           {/* Sidebar Navigation: collapsed on mobile until the header toggle opens it,
               always visible on desktop. */}

@@ -45,13 +45,18 @@ describe('admin mobile navigation', () => {
     // Toggle is mobile-only; 44px+ tap target.
     expect(toggle.className).toContain('md:hidden');
     expect(toggle.className).toContain('min-h-[44px]');
-    // Toggle lives inside the gradient header band, before search,
-    // not as a separate card below the header.
+    // Toggle lives in the attendee-style white header bar (right side,
+    // after the logo); search moved to the toolbar below the header.
     const header = toggle.closest('header');
     expect(header).not.toBeNull();
+    expect(header!.className).toContain('bg-white');
+    expect(header!.className).not.toContain('bg-gradient');
+    const logo = screen.getByAltText(/eventIQ — Tickets, Events, Experiences/);
+    expect(header).toContainElement(logo);
+    expect(logo.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const search = screen.getByLabelText(/Search users, events or orders/);
-    expect(header).toContainElement(search);
-    expect(toggle.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(header!.contains(search)).toBe(false);
+    expect(header!.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Current-section icon is inline SVG, never an emoji.
     expect(toggle.querySelector('svg')).not.toBeNull();
     expect(toggle.textContent).not.toMatch(/📊|👥|☰/);

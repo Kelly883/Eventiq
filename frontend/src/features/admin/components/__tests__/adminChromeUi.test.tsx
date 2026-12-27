@@ -39,15 +39,28 @@ function renderAdmin(initialEntry: string, page: React.ReactNode) {
 }
 
 describe('admin chrome UI', () => {
-  it('subpage chrome is compact gradient with no giant Admin Panel block', () => {
+  it('subpage chrome is the attendee-style white header, no gradient band or giant Admin Panel block', () => {
     renderAdmin(
       '/admin/roles',
       <AdminPageHeader icon="🛡️" title="Role Management" subtitle="Manage user roles." />,
     );
     expect(screen.queryByRole('heading', { name: 'Admin Panel' })).toBeNull();
     expect(screen.getByRole('heading', { level: 1, name: 'Role Management' })).toBeInTheDocument();
-    expect(screen.getAllByText('EventIQ Admin').length).toBeGreaterThan(0);
+    // Same header family as AttendeeLayout: white bar, slate border,
+    // logo left; the bespoke gradient band is gone.
+    const header = screen.getByRole('link', { name: /EventIQ admin home/ }).closest('header')!;
+    expect(header.className).toContain('bg-white');
+    expect(header.className).toContain('border-b');
+    expect(header.className).toContain('border-slate-200');
+    expect(header.className).not.toContain('bg-gradient');
+    expect(header.className).not.toContain('rounded-3xl');
+    expect(screen.getByText('Admin')).toBeInTheDocument();
     expect(screen.queryByText('Eventiq Admin')).toBeNull();
+    // Search + date range live in a toolbar below the header, not in it.
+    const search = screen.getByLabelText(/Search users, events or orders/);
+    expect(header.contains(search)).toBe(false);
+    expect(header.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(header.contains(screen.getByLabelText('Start date'))).toBe(false);
     // Current section is named in the chrome, bell integrated.
     expect(screen.getAllByText('Roles').length).toBeGreaterThan(0);
     expect(screen.getByRole('link', { name: /Notifications/ })).toBeInTheDocument();
@@ -80,7 +93,7 @@ describe('admin chrome UI', () => {
     expect(screen.getByRole('link', { name: /EventIQ admin home/ })).toBeInTheDocument();
   });
 
-  it('header uses the real BrandLogo light variant, not the placeholder E tile', () => {
+  it('header logo matches the attendee header: real BrandLogo left at attendee size, no pill or E tile', () => {
     render(
       <MemoryRouter>
         <AdminHeader user={{ name: 'kelechi' }} sectionLabel="Dashboard" onSearch={() => {}} onDateRangeChange={() => {}} onLogout={() => {}} />
@@ -88,10 +101,16 @@ describe('admin chrome UI', () => {
     );
     const logo = screen.getByAltText(/eventIQ — Tickets, Events, Experiences/);
     expect(logo).toHaveAttribute('src', '/brand/eventiq-logo-light.svg');
+    // Exactly the AttendeeLayout logo sizing.
+    expect(logo.className).toContain('w-[118px]');
+    expect(logo.className).toContain('lg:w-[160px]');
     const home = screen.getByRole('link', { name: /EventIQ admin home/ });
     expect(home).toContainElement(logo);
-    expect(screen.getByText('EventIQ Admin')).toBeInTheDocument();
-    expect(home.textContent).not.toMatch(/^EEventIQ Admin/);
+    // No white pill wrapper around the logo on the white bar.
+    expect(logo.parentElement).toBe(home);
+    expect(screen.getByText('Admin')).toBeInTheDocument();
+    expect(screen.getByText('Dashboard')).toBeInTheDocument();
+    expect(home.textContent).not.toMatch(/^E/);
   });
 
   it('shared page header renders icon chip, subtitle and actions', () => {
