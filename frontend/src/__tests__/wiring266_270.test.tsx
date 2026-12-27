@@ -37,7 +37,7 @@ describe('PRD 266-270 wiring', () => {
     </>);
     fireEvent.click(screen.getByRole('button', { name: 'View Profile' }));
     fireEvent.click(screen.getByRole('button', { name: 'View Event' }));
-    fireEvent.click(screen.getByRole('button', { name: 'View Order' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View order for payment REF1' }));
     expect(onUser).toHaveBeenCalled(); expect(onEvent).toHaveBeenCalled(); expect(onPay).toHaveBeenCalled();
   });
 

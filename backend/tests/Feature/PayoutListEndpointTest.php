@@ -39,7 +39,11 @@ class PayoutListEndpointTest extends TestCase
         ]);
         $user = User::factory()->create(['role_id' => $role->id]);
 
-        return Organizer::factory()->create(['user_id' => $user->id]);
+        // Pin currency: the factory randomises it, but the payouts
+        // below are NGN and the summary scopes its top-level totals
+        // to the organizer's currency — an unpinned organizer made
+        // the summary totals flake to 0 whenever it rolled non-NGN.
+        return Organizer::factory()->create(['user_id' => $user->id, 'currency' => 'NGN']);
     }
 
     private function makeAdminUser(): User
@@ -610,7 +614,11 @@ class PayoutListEndpointTest extends TestCase
         $this->makePayout($otherOrganizer, ['status' => Payout::STATUS_COMPLETED, 'payout_amount' => 99999, 'completed_at' => now()]);
 
         $response = $this->getJson('/api/organizer/payouts/summary', $this->bearer($organizer))
-            ->assertStatus(200);
+            ->assertStatus(200)
+            // Top-level totals are labelled with, and scoped to, the
+            // organizer's currency (never summed across currencies).
+            ->assertJsonPath('currency', 'NGN')
+            ->assertJsonPath('byCurrency.NGN.total_processed', 3000);
 
         // NOTE: assertEquals (loose) is used for the monetary sums because
         // SQLite's sum() returns an integer for whole-number results and

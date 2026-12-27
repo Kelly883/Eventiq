@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Features\Compliance\Models\ComplianceReportGeneration;
 use App\Features\Compliance\Models\ComplianceReportSchedule;
 use App\Features\Fraud\Models\FraudEvent;
+use App\Features\Payment\Models\OrganizerPayoutMethod;
 use App\Features\Payouts\Models\Payout;
 use App\Features\PushNotifications\Models\PushNotificationDevice;
 use App\Models\AuditLog;
@@ -203,6 +204,26 @@ class BatchCFailOpenRemediationTest extends TestCase
         $this->actingAs($other, 'sanctum')
             ->postJson("/api/organizer/payouts/{$payout->id}/retry")
             ->assertNotFound();
+
+        // Owner without a payout method gets an honest 422 up front
+        // (retry pre-check mirrors the transfer job's gates) instead
+        // of a dispatched retry that fails silently in the queue.
+        $this->actingAs($owner, 'sanctum')
+            ->postJson("/api/organizer/payouts/{$payout->id}/retry")
+            ->assertStatus(422)
+            ->assertJsonPath('error', 'payout_no_method');
+        $this->assertFalse(AuditLog::where('action', 'payout.retry_requested')->exists());
+
+        OrganizerPayoutMethod::create([
+            'organizer_id' => $organizer->id,
+            'bank_code' => '058',
+            'bank_name' => 'GTBank',
+            'account_number' => '0123456789',
+            'account_name' => 'Test Organizer',
+            'is_default' => true,
+            'verification_status' => 'verified',
+            'verified_at' => now(),
+        ]);
 
         // Owner can; job dispatched once, audited.
         $this->actingAs($owner, 'sanctum')
