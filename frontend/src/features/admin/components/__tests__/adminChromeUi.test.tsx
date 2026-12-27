@@ -102,7 +102,9 @@ describe('admin chrome UI', () => {
     const logo = screen.getByAltText(/eventIQ — Tickets, Events, Experiences/);
     expect(logo).toHaveAttribute('src', '/brand/eventiq-logo-light.svg');
     // Exactly the AttendeeLayout logo sizing.
-    expect(logo.className).toContain('w-[118px]');
+    expect(logo.className).toContain('w-[86px]');
+    expect(logo.className).toContain('shrink-0');
+    expect(logo.className).toContain('min-[480px]:w-[118px]');
     expect(logo.className).toContain('lg:w-[160px]');
     const home = screen.getByRole('link', { name: /EventIQ admin home/ });
     expect(home).toContainElement(logo);

@@ -29,11 +29,11 @@ export const AdminHeader = ({ onSearch, onDateRangeChange, user, onLogout, searc
   return (
     <>
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-3 sm:gap-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-1.5 px-3 py-3 min-[480px]:gap-2 min-[480px]:px-4 sm:gap-4 sm:px-6">
+          <div className="flex shrink-0 items-center gap-3">
             <Link to="/admin" className="flex min-h-[44px] shrink-0 items-center" aria-label="EventIQ admin home">
               {/* Real brand logo, same placement/size as AttendeeLayout. */}
-              <BrandLogo className="block h-auto w-[118px] lg:w-[160px]" />
+              <BrandLogo className="block h-auto w-[86px] shrink-0 min-[480px]:w-[118px] lg:w-[160px]" />
             </Link>
             <span aria-hidden className="hidden h-8 w-px shrink-0 bg-slate-200 min-[480px]:block" />
             <span className="hidden min-w-0 leading-tight min-[480px]:block">
@@ -43,19 +43,19 @@ export const AdminHeader = ({ onSearch, onDateRangeChange, user, onLogout, searc
               ) : null}
             </span>
           </div>
-          <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+          <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-1 sm:gap-2">
             {/* Mobile admin-menu toggle (md:hidden inside the toggle
                 itself), right side with bell + account like attendee. */}
             {mobileMenu}
             {children}
-            <div className="relative min-w-0 max-w-full" ref={menuRef}>
+            <div className="relative shrink-0" ref={menuRef}>
               <button type="button" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}
-                className="flex min-h-[44px] max-w-full items-center gap-2 truncate rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 sm:px-3">
+                className="flex min-h-[44px] min-w-[44px] max-w-full shrink-0 items-center truncate justify-center gap-2 rounded-xl border border-slate-200 bg-white px-2 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 min-[480px]:px-2.5 sm:px-3">
                 <span aria-hidden className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">
                   {String(displayName).trim().charAt(0).toUpperCase() || 'A'}
                 </span>
                 <span className="hidden max-w-[5rem] truncate min-[480px]:block sm:max-w-[8rem]">{displayName}</span>
-                <span aria-hidden className="text-slate-400">▾</span>
+                <span aria-hidden className="hidden text-slate-400 min-[480px]:inline">▾</span>
               </button>
               {menuOpen && (
                 <div role="menu" className="absolute right-0 z-30 mt-1 w-48 rounded-xl border border-slate-200 bg-white py-1 text-slate-700 shadow-lg">

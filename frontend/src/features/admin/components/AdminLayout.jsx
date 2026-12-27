@@ -163,9 +163,14 @@ const AdminLayout = () => {
     );
   }
 
+  // Dashboard (/admin) matches exactly only — prefix-matching it would
+  // label every admin sub-route (e.g. /admin/notifications) Dashboard.
   const activeItem = adminNavItems
-    .filter((item) => item.to === location.pathname || location.pathname.startsWith(item.to + '/'))
+    .filter((item) => item.to === location.pathname
+      || (item.to !== '/admin' && location.pathname.startsWith(item.to + '/')))
     .sort((a, b) => b.to.length - a.to.length)[0];
+  const sectionLabel = activeItem ? activeItem.label
+    : location.pathname === '/admin/notifications' ? 'Notifications' : 'Admin';
 
   // ── Settings section: always rendered inside AdminLayout, which itself sits
   // behind <ProtectedRoute requiredRole="admin">. Every visitor here is an admin,
@@ -181,24 +186,24 @@ const AdminLayout = () => {
           AttendeeLayout; page content keeps the padded container. */}
       <AdminHeader
         user={user}
-        sectionLabel={activeItem ? activeItem.label : location.pathname === '/admin/notifications' ? 'Notifications' : 'Admin'}
+        sectionLabel={sectionLabel}
         mobileMenu={(
           <button
             type="button"
             aria-expanded={mobileNavOpen}
             aria-controls="admin-nav"
-            aria-label={`Admin menu${activeItem ? `, current section ${activeItem.label}` : ''}`}
+            aria-label={`Admin menu, current section ${sectionLabel}`}
             onClick={() => setMobileNavOpen((open) => !open)}
-            className="flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-left text-slate-700 hover:bg-slate-50 md:hidden"
+            className="flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 py-2 text-left text-slate-700 hover:bg-slate-50 min-[480px]:px-2.5 md:hidden"
           >
             <span aria-hidden="true" className="flex flex-shrink-0 items-center justify-center text-slate-700">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
             </span>
             <span className="min-w-0">
               <span className="sr-only">Admin menu</span>
-              <span className="flex items-center gap-1.5 truncate text-sm font-semibold text-slate-700">
-                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className="flex-shrink-0"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
-                <span className="max-w-[4.5rem] truncate min-[480px]:max-w-[7rem]">{activeItem ? activeItem.label : 'Admin'}</span>
+              <span className="flex items-center gap-1.5 whitespace-nowrap text-[13px] font-semibold text-slate-700 min-[480px]:text-sm">
+                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className="hidden flex-shrink-0 min-[480px]:block"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
+                <span className="whitespace-nowrap">{sectionLabel}</span>
               </span>
             </span>
             <svg
@@ -223,7 +228,7 @@ const AdminLayout = () => {
           if (start && end && end >= start) navigate(`/admin?start=${start}&end=${end}`);
         }}
       >
-        <NotificationBell to="/admin/notifications" className="min-h-[44px] min-w-[44px]" />
+        <NotificationBell to="/admin/notifications" className="min-h-[44px] min-w-[44px] shrink-0" />
       </AdminHeader>
 
       <div className="mx-auto max-w-7xl px-3 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-6 lg:px-8">

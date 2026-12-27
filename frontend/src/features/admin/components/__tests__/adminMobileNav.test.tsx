@@ -26,6 +26,7 @@ function renderAdmin(initialEntry = '/admin/users') {
           <Route index element={<div>Admin home</div>} />
           <Route path="users" element={<div>Users page</div>} />
           <Route path="events" element={<div>Events page</div>} />
+          <Route path="notifications" element={<div>Notifications page</div>} />
         </Route>
       </Routes>
     </MemoryRouter>,
@@ -119,5 +120,20 @@ describe('admin mobile navigation', () => {
     renderAdmin('/admin');
     const toggle = screen.getByRole('button', { name: /admin menu/i });
     expect(toggle).toHaveTextContent('Dashboard');
+  });
+
+  it('notifications toggle labels Notifications, not Dashboard, without truncation classes', () => {
+    renderAdmin('/admin/notifications');
+    const toggle = screen.getByRole('button', { name: /admin menu, current section Notifications/i });
+    expect(toggle).toHaveTextContent('Notifications');
+    expect(toggle).not.toHaveTextContent('Dashboard');
+    expect(toggle.className).toContain('flex-1');
+    expect(toggle.className).toContain('min-w-0');
+    expect(toggle.innerHTML).not.toContain('truncate');
+    expect(toggle.innerHTML).not.toContain('max-w-[4.5rem]');
+    const logo = screen.getByAltText(/eventIQ — Tickets, Events, Experiences/);
+    expect(logo.className).toContain('w-[86px]');
+    expect(logo.className).toContain('shrink-0');
+    expect(logo.className).toContain('min-[480px]:w-[118px]');
   });
 });
