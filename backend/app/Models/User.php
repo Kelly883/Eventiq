@@ -149,10 +149,9 @@ class User extends Authenticatable
 
         // 1) Repair role_id from the legacy `role` string.
         if (empty($this->role_id) && ! empty($this->role)) {
-            $primary = Role::firstOrCreate(
-                ['name' => $this->role],
-                ['description' => $this->role, 'isSystemRole' => true]
-            );
+            // ensureByName, not firstOrCreate: a unique-collision
+            // re-query poisons an enclosing Postgres transaction.
+            $primary = Role::ensureByName($this->role, $this->role);
             $this->role_id = $primary->id;
             $this->save();
         }

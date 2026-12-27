@@ -51,15 +51,18 @@ class OrganizerOnboardingController extends Controller
     {
         $user = $request->user();
 
+        // Ensure the organizer role BEFORE opening the transaction:
+        // creating it inside one via firstOrCreate poisoned the
+        // Postgres transaction (25P02) when the insert collided on
+        // the lagging roles id sequence in production. See
+        // Role::ensureByName().
+        Role::ensureByName('organizer', 'Organizer');
+
         [$organizer, $created] = DB::transaction(function () use ($user) {
             // Serialize concurrent become calls for the same user so
             // the profile is created exactly once.
             $lockedUser = User::whereKey($user->id)->lockForUpdate()->first() ?? $user;
 
-            Role::firstOrCreate(
-                ['name' => 'organizer'],
-                ['description' => 'Organizer', 'isSystemRole' => true]
-            );
             if (! $lockedUser->hasRoleRaw('organizer')) {
                 $lockedUser->assignRole('organizer');
             }

@@ -5,6 +5,8 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class Role extends Model
 {
@@ -67,6 +69,62 @@ class Role extends Model
         'permissions' => 'array',
         'isSystemRole' => 'boolean',
     ];
+
+    /**
+     * Fetch a system role by name, creating it when absent.
+     *
+     * Deliberately NOT firstOrCreate(): that catches a unique
+     * violation from its insert and re-queries, which on Postgres
+     * poisons an enclosing transaction (25P02 "current transaction
+     * is aborted") whenever the insert collides for a reason other
+     * than the name — e.g. the roles id sequence lagging behind
+     * max(id) after explicit-id seeding in production, which made
+     * POST /organizers/become 500 on every retry. insertOrIgnore
+     * (ON CONFLICT DO NOTHING) never aborts a transaction; if the
+     * row is still missing afterwards on Postgres, the id sequence
+     * is resynced to max(id) and the insert retried once.
+     */
+    public static function ensureByName(string $name, ?string $description = null): self
+    {
+        $role = static::where('name', $name)->first();
+        if ($role) {
+            return $role;
+        }
+
+        $row = ['name' => $name];
+        foreach (['description' => $description ?? $name, 'isSystemRole' => true] as $col => $value) {
+            if (Schema::hasColumn('roles', $col)) {
+                $row[$col] = $value;
+            }
+        }
+        foreach (['created_at', 'updated_at'] as $col) {
+            if (Schema::hasColumn('roles', $col)) {
+                $row[$col] = now();
+            }
+        }
+
+        DB::table('roles')->insertOrIgnore($row);
+        $role = static::where('name', $name)->first();
+        if ($role) {
+            return $role;
+        }
+
+        if (DB::connection()->getDriverName() === 'pgsql') {
+            // Insert was ignored on a non-name unique conflict (the
+            // lagging-sequence PK collision): resync and retry.
+            DB::statement(
+                "SELECT setval(pg_get_serial_sequence('roles', 'id'), "
+                ."COALESCE((SELECT MAX(id) FROM roles), 0) + 1, false)"
+            );
+            DB::table('roles')->insertOrIgnore($row);
+            $role = static::where('name', $name)->first();
+            if ($role) {
+                return $role;
+            }
+        }
+
+        throw new \RuntimeException("Unable to ensure role '{$name}' exists.");
+    }
 
     public function permissions(): BelongsToMany
     {

@@ -217,6 +217,28 @@ class OrganizerOnboardingTest extends TestCase
         $this->assertTrue($user->fresh()->hasRoleRaw('organizer'));
     }
 
+    public function test_become_when_organizer_role_missing_and_roles_sequence_lags(): void
+    {
+        // Production 2026-12-27: organizer role absent + roles id
+        // sequence behind max(id) (explicit-id seeding) made the
+        // in-transaction firstOrCreate insert collide on the PK and
+        // poison the Postgres transaction (25P02), 500ing every
+        // become retry. Role creation must self-heal.
+        if (DB::connection()->getDriverName() !== 'pgsql') {
+            $this->markTestSkipped('Postgres sequence behaviour.');
+        }
+        Role::where('name', 'organizer')->delete();
+        $user = $this->makeUser('attendee');
+        DB::statement("SELECT setval(pg_get_serial_sequence('roles', 'id'), 1, false)");
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/organizers/become')
+            ->assertCreated();
+
+        $this->assertTrue($user->fresh()->hasRoleRaw('organizer'));
+        $this->assertNotNull(Role::where('name', 'organizer')->first());
+    }
+
     public function test_become_requires_authentication(): void
     {
         $this->postJson('/api/organizers/become')->assertUnauthorized();
