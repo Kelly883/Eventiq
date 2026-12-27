@@ -55,3 +55,32 @@ export const PAYMENT_STATUSES = Object.keys(STATUS_LABELS);
 
 /** States where money was collected (matches backend SUCCESS_STATES). */
 export const SUCCESS_STATES = ['success', 'refunded', 'partially_refunded'];
+
+const METHOD_LABELS = {
+  card: 'Card', bank_transfer: 'Bank transfer', transfer: 'Bank transfer',
+  ussd: 'USSD', mobile_money: 'Mobile money', wallet: 'Wallet',
+  saved_card: 'Saved card', qr: 'QR code', unknown: 'Unknown',
+};
+export const humanMethod = (method) =>
+  METHOD_LABELS[method] ?? (method ? String(method).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : '—');
+
+const GATEWAY_LABELS = { paystack: 'Paystack', flutterwave: 'Flutterwave' };
+export const humanGateway = (gateway) =>
+  GATEWAY_LABELS[String(gateway ?? '').toLowerCase()] ??
+  (gateway ? String(gateway).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : '—');
+
+/** Compact relative time ("5m ago"); absolute shown alongside in UI. */
+export const relativeTime = (ts) => {
+  if (!ts) return '';
+  const then = new Date(ts).getTime();
+  if (Number.isNaN(then)) return '';
+  const secs = Math.max(0, Math.floor((Date.now() - then) / 1000));
+  if (secs < 60) return 'just now';
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days}d ago`;
+  return new Date(ts).toLocaleDateString();
+};

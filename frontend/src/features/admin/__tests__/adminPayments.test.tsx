@@ -69,7 +69,8 @@ describe('AdminPaymentReconciliationPage', () => {
     render(<MemoryRouter><AdminPaymentReconciliationPage /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: /Refund payment REF-1/ }));
     expect(await screen.findByText('Refund NGN 1,500.50?')).toBeInTheDocument();
-    expect(screen.getByText(/original payment NGN 5,000\.00/)).toBeInTheDocument();
+    expect(screen.getByText('Original payment')).toBeInTheDocument();
+    expect(screen.getAllByText('NGN 5,000.00').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText(/2 pending refund requests/)).toBeInTheDocument();
     expect(screen.getByText(/Event cancelled/)).toBeInTheDocument();
   });
@@ -85,7 +86,7 @@ describe('AdminPaymentReconciliationPage', () => {
     mockedApi.get.mockResolvedValue(okResponse({ data: [], total: 0, report: { currency: 'NGN', byStatus: {}, byCurrency: {}, byMethod: [] }, chart: [] }));
     render(<MemoryRouter initialEntries={['/admin/payments?status=failed']}><AdminPaymentReconciliationPage /></MemoryRouter>);
     expect(await screen.findByText(/No payments match these filters/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Clear filters' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Clear filters' }).length).toBeGreaterThanOrEqual(1);
   });
 
   it('status filter offers all 14 enum values', () => {

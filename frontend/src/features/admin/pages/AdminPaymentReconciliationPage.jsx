@@ -57,6 +57,12 @@ const AdminPaymentReconciliationPage = () => {
     if (filters.page > pagination.lastPage) setPage(pagination.lastPage);
   }, [loading, error, filters.page, pagination.lastPage, setPage]);
   const [exporting, setExporting] = React.useState(false);
+  React.useEffect(() => {
+    if (!pendingRefund) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setPendingRefund(null); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [pendingRefund]);
 
   const handleFiltersChange = (next) => {
     const { page: _page, perPage: _perPage, ...rest } = next;
@@ -104,11 +110,13 @@ const AdminPaymentReconciliationPage = () => {
   if (errorStatus === 403) return <AdminAccessDenied pageName="payment reconciliation" />;
   return (
     <div className="space-y-6">
-      <AdminPageHeader icon="💳" title="Payment Reconciliation" subtitle="Match gateway payments against orders and tickets." actions={(
+      <AdminPageHeader icon={(
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2" /><line x1="2" y1="10" x2="22" y2="10" /></svg>
+      )} title="Payment Reconciliation" subtitle="Gateway payments, pending refunds and per-currency totals." actions={(
         <>
           <button
             type="button"
-            className="min-h-[44px] px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
+            className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-900 hover:bg-slate-50 disabled:opacity-50"
             onClick={handleExport}
             disabled={exporting}
           >
@@ -116,7 +124,7 @@ const AdminPaymentReconciliationPage = () => {
           </button>
           <button
             type="button"
-            className="min-h-[44px] px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
+            className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-900 hover:bg-slate-50 disabled:opacity-50"
             onClick={() => refetch()}
             disabled={isRefetching}
           >
@@ -127,11 +135,16 @@ const AdminPaymentReconciliationPage = () => {
 
       <PaymentFilters filters={filters} onFiltersChange={handleFiltersChange} />
 
-      {error && <div className="p-4 rounded-md bg-red-50 text-red-800" role="alert">{error} <button type="button" className="ml-2 min-h-[44px] underline" onClick={() => refetch()}>Retry</button></div>}
+      {error && <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-red-800" role="alert">{error} <button type="button" className="ml-2 min-h-[44px] underline" onClick={() => refetch()}>Retry</button></div>}
 
-      <div className="bg-white shadow rounded-lg overflow-hidden">
+      <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
         <div className="p-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div className="min-w-0 lg:col-span-2">
+            {!loading && !error && (
+              <p className="mb-2 text-sm text-slate-500" aria-live="polite">
+                Showing {payments.length} of {pagination.total} payments{hasFilters ? ' matching these filters' : ''}
+              </p>
+            )}
             <PaymentTable loading={loading} payments={payments} onRowClick={(p) => setSelectedPayment(p)}
               sortBy={filters.sort_by} sortOrder={filters.sort_order}
               onSort={(sort_by, sort_order) => setValues({ sort_by, sort_order })}
@@ -139,7 +152,7 @@ const AdminPaymentReconciliationPage = () => {
               refundingId={refundingId}
               error={error}
               hasFilters={hasFilters}
-              onClearFilters={clearFilters} />
+              onClearFilters={clearFilters} selectedId={selectedPayment?.id ?? null} />
             <PaginationControls
               page={pagination.currentPage}
               lastPage={pagination.lastPage}
@@ -155,7 +168,7 @@ const AdminPaymentReconciliationPage = () => {
             <PaymentDetailsPanel loading={loading} payment={selectedPayment} />
           </div>
         </div>
-        <div className="p-4 border-t">
+        <div className="border-t border-slate-200 p-4">
           <ReconciliationReport loading={loading} report={report} />
           <div className="mt-4">
             <PaymentMethodChart loading={loading} report={report} chart={chart} />
@@ -165,16 +178,27 @@ const AdminPaymentReconciliationPage = () => {
       {pendingRefund && (
         <div role="dialog" aria-modal="true" aria-label="Confirm refund"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
-            <h2 className="text-lg font-bold text-gray-900">
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-xl">
+            <span className="w-fit rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
+              {Number(pendingRefund.pendingRefundAmount ?? pendingRefund.amount) < Number(pendingRefund.amount) ? 'Partial refund' : 'Full refund'}
+            </span>
+            <h2 className="mt-2 text-lg font-bold text-slate-900">
               Refund {formatMoney(pendingRefund.pendingRefundAmount ?? pendingRefund.amount, pendingRefund.pendingRefundCurrency ?? pendingRefund.currency)}?
             </h2>
-            <p className="mt-2 break-words text-sm text-gray-600">
-              This approves the pending refund request
-              {pendingRefund.pendingRefundReason ? ` (${humanStatus(pendingRefund.pendingRefundReason)})` : ''}{' '}
-              for payment {pendingRefund.gatewayReference ?? pendingRefund.id}
-              {' '}(original payment {formatMoney(pendingRefund.amount, pendingRefund.currency)}) to{' '}
-              {pendingRefund.buyerEmail ?? 'the buyer'} and starts payout processing
+            <dl className="mt-3 space-y-1.5 rounded-2xl bg-slate-50 p-3 text-sm">
+              <div className="flex justify-between gap-4"><dt className="text-slate-500">Refund amount</dt><dd className="font-bold tabular-nums text-slate-900">{formatMoney(pendingRefund.pendingRefundAmount ?? pendingRefund.amount, pendingRefund.pendingRefundCurrency ?? pendingRefund.currency)}</dd></div>
+              <div className="flex justify-between gap-4"><dt className="text-slate-500">Original payment</dt><dd className="font-medium tabular-nums text-slate-900">{formatMoney(pendingRefund.amount, pendingRefund.currency)}</dd></div>
+              {Number(pendingRefund.refundedAmount) > 0 && (
+                <div className="flex justify-between gap-4"><dt className="text-slate-500">Already refunded</dt><dd className="font-medium tabular-nums text-slate-900">{formatMoney(pendingRefund.refundedAmount, pendingRefund.currency)}</dd></div>
+              )}
+              <div className="flex justify-between gap-4"><dt className="text-slate-500">Payment</dt><dd className="font-medium text-slate-900 break-all">{pendingRefund.gatewayReference ?? pendingRefund.id}</dd></div>
+              <div className="flex justify-between gap-4"><dt className="text-slate-500">Buyer</dt><dd className="font-medium text-slate-900">{pendingRefund.buyerEmail ? maskEmail(pendingRefund.buyerEmail) : 'the buyer'}</dd></div>
+            </dl>
+            {pendingRefund.pendingRefundReason && (
+              <p className="mt-2 text-sm font-medium text-slate-700">Reason: {humanStatus(pendingRefund.pendingRefundReason)}</p>
+            )}
+            <p className="mt-2 break-words text-sm text-slate-600">
+              This approves the pending refund request and starts payout processing
               to the original payment method. Maker-checker applies: you cannot
               approve a refund you requested. Money movement cannot be undone
               from this console.
@@ -187,11 +211,11 @@ const AdminPaymentReconciliationPage = () => {
             )}
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button type="button" onClick={() => setPendingRefund(null)}
-                className="min-h-[44px] rounded border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50">
+                className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
                 Cancel
               </button>
               <button type="button" disabled={refundingId === pendingRefund.id}
-                className="min-h-[44px] rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                className="min-h-[44px] rounded-xl bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
                 onClick={async () => {
                   try {
                     await refundPayment(pendingRefund);
