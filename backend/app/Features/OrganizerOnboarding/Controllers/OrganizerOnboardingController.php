@@ -64,12 +64,39 @@ class OrganizerOnboardingController extends Controller
                 $lockedUser->assignRole('organizer');
             }
 
-            $organizer = Organizer::where('user_id', $lockedUser->id)
-                ->orWhere('userId', $lockedUser->id)
+            // withTrashed: a deleted organizer profile keeps its row
+            // (soft-deleted, anonymized) and user_id/userId are unique,
+            // so a plain lookup misses it and the insert below 500s on
+            // the unique index — re-onboarding after profile deletion
+            // must restore that row instead.
+            $organizer = Organizer::withTrashed()
+                ->where(function ($q) use ($lockedUser) {
+                    $q->where('user_id', $lockedUser->id)
+                        ->orWhere('userId', $lockedUser->id);
+                })
                 ->lockForUpdate()
                 ->first();
             $created = false;
-            if (! $organizer) {
+            if ($organizer && $organizer->trashed()) {
+                // Fresh Tier 0 start: identity was anonymized on
+                // deletion and the old verification factors must not
+                // resurrect a verified tier. Fraud hold, payout
+                // history and first-publish approval are preserved.
+                $organizer->forceFill([
+                    'user_id' => $lockedUser->id,
+                    'userId' => $lockedUser->id,
+                    'displayName' => $lockedUser->name,
+                    'email' => $lockedUser->email,
+                    'verificationStatus' => 'unverified',
+                    'verified_at' => null,
+                    'verification_method' => null,
+                    'phone_verified_at' => null,
+                    'bank_verified_at' => null,
+                    'isPublic' => false,
+                ]);
+                $organizer->restore();
+                $created = true;
+            } elseif (! $organizer) {
                 $organizer = Organizer::create([
                     'user_id' => $lockedUser->id,
                     'userId' => $lockedUser->id,
@@ -89,10 +116,15 @@ class OrganizerOnboardingController extends Controller
         $user->refreshRoles();
 
         if ($created) {
-            $this->auditLogService->log('organizer.onboarded', 'organizer', $organizer->id, [
-                'user_id' => $user->id,
-                'verificationStatus' => $organizer->verificationStatus,
-            ], $user->id);
+            // Post-commit: an audit write failure must never turn a
+            // successful onboarding into a 500 the user retries.
+            try {
+                $this->auditLogService->log('organizer.onboarded', 'organizer', $organizer->id, [
+                    'user_id' => $user->id,
+                    'verificationStatus' => $organizer->verificationStatus,
+                ], $user->id);
+            } catch (\Throwable $e) {
+            }
         }
 
         return response()->json([

@@ -135,6 +135,88 @@ class OrganizerOnboardingTest extends TestCase
             ->assertOk();
     }
 
+    public function test_become_as_superadmin_admin_attendee_multi_role(): void
+    {
+        // Production shape: promoted via SQL — primary role admin,
+        // pivot rows for attendee + admin + superadmin.
+        Role::firstOrCreate(['name' => 'superadmin'], ['description' => 'superadmin', 'isSystemRole' => true]);
+        $user = $this->makeUser('admin');
+        $user->roles()->syncWithoutDetaching([
+            Role::where('name', 'attendee')->value('id'),
+            Role::where('name', 'superadmin')->value('id'),
+        ]);
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/organizers/become')
+            ->assertCreated()
+            ->assertJsonPath('organizer.verificationStatus', 'unverified');
+
+        $user->refresh();
+        $this->assertSame('admin', $user->role);
+        $this->assertTrue($user->isAdmin());
+        $this->assertTrue($user->hasRoleRaw('organizer'));
+        $this->assertSame(1, Organizer::where('user_id', $user->id)->count());
+    }
+
+    public function test_become_restores_soft_deleted_organizer_profile(): void
+    {
+        $user = $this->makeUser('attendee');
+        // Shape left by DELETE /organizers/me/profile: anonymized,
+        // soft-deleted, verification history still on the row.
+        $organizer = Organizer::create([
+            'user_id' => $user->id,
+            'userId' => $user->id,
+            'displayName' => 'Deleted organizer',
+            'email' => null,
+            'verificationStatus' => 'verified',
+            'verified_at' => now(),
+            'phone_verified_at' => now(),
+            'bank_verified_at' => now(),
+            'currency' => 'NGN',
+            'isPublic' => false,
+        ]);
+        $organizer->delete();
+        $this->assertNotNull(Organizer::withTrashed()->find($organizer->id)->deletedAt);
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/organizers/become')
+            ->assertCreated()
+            ->assertJsonPath('organizer.id', $organizer->id);
+
+        $this->assertSame(1, Organizer::withTrashed()->where('user_id', $user->id)->count());
+        $restored = Organizer::find($organizer->id);
+        $this->assertNull($restored->deletedAt);
+        $this->assertSame($user->name, $restored->displayName);
+        $this->assertSame($user->email, $restored->email);
+        $this->assertSame('unverified', $restored->verificationStatus);
+        $this->assertTrue($user->fresh()->hasRoleRaw('organizer'));
+    }
+
+    public function test_become_with_existing_profile_but_no_organizer_role(): void
+    {
+        [$user, $organizer] = $this->makeOrganizer([], 'attendee');
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/organizers/become')
+            ->assertOk()
+            ->assertJsonPath('organizer.id', $organizer->id);
+
+        $this->assertTrue($user->fresh()->hasRoleRaw('organizer'));
+        $this->assertSame(1, Organizer::where('user_id', $user->id)->count());
+    }
+
+    public function test_become_when_organizer_role_row_missing(): void
+    {
+        Role::where('name', 'organizer')->delete();
+        $user = $this->makeUser('attendee');
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/organizers/become')
+            ->assertCreated();
+
+        $this->assertTrue($user->fresh()->hasRoleRaw('organizer'));
+    }
+
     public function test_become_requires_authentication(): void
     {
         $this->postJson('/api/organizers/become')->assertUnauthorized();
