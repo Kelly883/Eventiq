@@ -35,9 +35,9 @@ const FilterPanel = ({ filters = {}, onFiltersChange, onFilterChange }) => {
     + toArray(filters.targetTypes ?? filters.targetType).length
     + toArray(filters.statuses ?? filters.status).length
     + toArray(filters.classifications ?? filters.classification).length;
-  const input = 'min-h-[44px] max-w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
+  const input = 'min-h-[44px] w-full max-w-full rounded-xl border px-3 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
   return (
-    <div className="rounded-lg bg-white p-4 shadow">
+    <div className="mb-4 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm font-semibold text-gray-900">
           Filters{activeCount > 0 && <span className="ml-2 rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-medium text-indigo-800" aria-label={`${activeCount} active filters`}>{activeCount}</span>}

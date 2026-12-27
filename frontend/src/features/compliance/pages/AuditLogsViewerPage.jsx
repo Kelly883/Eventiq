@@ -28,6 +28,7 @@ const AuditLogsViewerPage = () => {
     exporting,
     error,
     logs,
+    summary,
     pagination,
     bulkAction,
     bulkTag,
@@ -66,12 +67,12 @@ const AuditLogsViewerPage = () => {
   return (
     <div className="spa-page">
       <div className="spa-container">
-        <AdminPageHeader icon="📋" title="Audit Logs" subtitle="Platform audit trail and activity logs." actions={(
+        <AdminPageHeader icon={(<svg aria-hidden="true" viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>)} title="Audit Logs" subtitle="Platform audit trail and activity logs." actions={(
           <>
-          <Link className="underline text-sm" to="/admin/compliance/reports">Compliance Reports</Link>
+          <Link className="inline-flex min-h-[44px] items-center rounded-xl px-3 text-sm font-semibold text-indigo-700 hover:bg-indigo-50" to="/admin/compliance/reports">Compliance Reports</Link>
             <button
               type="button"
-              className="px-3 py-2 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
+              className="min-h-[44px] rounded-xl bg-white border border-gray-300 px-3 text-sm font-semibold text-gray-900 hover:bg-gray-50 disabled:opacity-50"
               onClick={() => refetch()}
               disabled={isRefetching}
             >
@@ -80,6 +81,15 @@ const AuditLogsViewerPage = () => {
             <ExportButton filters={filters} onExport={handleExport} loading={exporting} />
           </>
         )} />
+
+        <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Audit log summary">
+          {[['Total events', summary?.totalEvents], ['Success rate', summary ? `${summary.successRate}%` : null], ['Failed', summary?.failedCount], ['Retention days left', summary?.retentionDaysRemaining]].map(([label, value]) => (
+            <div key={label} className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">{label}</p>
+              <p className="mt-1 text-2xl font-extrabold text-slate-900">{value ?? '—'}</p>
+            </div>))}
+        </div>
+        <p className="mb-3 text-sm text-slate-600" role="status">{loading ? 'Loading audit logs…' : `Showing ${logs.length} of ${pagination.total} audit log${pagination.total === 1 ? '' : 's'}`}</p>
 
         <FilterPanel filters={filters} onFiltersChange={handleFiltersChange} />
 
@@ -109,6 +119,8 @@ const AuditLogsViewerPage = () => {
             detailLog={selectedLog}
             detailLoading={detailLoading}
             detailError={detailError}
+            hasActiveFilters={Boolean(filters.query || filters.start || filters.end || filters.actions || filters.action || filters.targetTypes || filters.targetType || filters.statuses || filters.status || filters.classifications || filters.classification)}
+            onClearFilters={() => handleFiltersChange({ query: '', start: '', end: '', action: '', actions: '', targetType: '', targetTypes: '', status: '', statuses: '', classification: '', classifications: '' })}
           />
           <div style={{ padding: '0 16px' }}>
             <PaginationControls

@@ -31,10 +31,10 @@ describe('184 compliance components', () => {
     const { rerender } = render(<AuditLogsTable logs={rows} selectedIds={[]} setSelectedIds={vi.fn()} />);
     for (const h of [/Timestamp/, /Action/, /Actor/, /Target type/, /Target ID/, /Status/, /Metadata/])
       expect(screen.getByRole('button', { name: new RegExp(`Sort by ${h.source}`) })).toBeInTheDocument();
-    expect(screen.getByText('user_login')).toHaveClass('bg-blue-100');
-    expect(screen.getByText('admin_setting_changed')).toHaveClass('bg-orange-100');
-    expect(screen.getByText('payment_processed')).toHaveClass('bg-red-100');
-    expect(screen.getByText('ticket.purged')).toHaveClass('bg-green-100');
+    expect(screen.getByText('User login')).toHaveClass('bg-blue-100'); expect(screen.getByText('user_login')).toBeInTheDocument();
+    expect(screen.getByText('Admin setting changed')).toHaveClass('bg-orange-100');
+    expect(screen.getByText('Payment processed')).toHaveClass('bg-red-100');
+    expect(screen.getByText('Ticket purged')).toHaveClass('bg-green-100');
     expect(screen.getByText('System')).toBeInTheDocument();
     expect(screen.getAllByText('ada@x.test').length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: /Sort by Timestamp/ }));
@@ -43,7 +43,7 @@ describe('184 compliance components', () => {
     fireEvent.click(screen.getByRole('button', { name: /Expand log l3/ }));
     expect(screen.getByText('gateway down')).toBeInTheDocument();
     rerender(<AuditLogsTable logs={[]} />);
-    expect(screen.getByText(/No audit logs match/)).toBeInTheDocument();
+    expect(screen.getByText(/No audit logs yet/)).toBeInTheDocument();
     rerender(<AuditLogsTable loading logs={[]} />);
     expect(screen.getByRole('status', { name: /Loading audit logs/ })).toBeInTheDocument();
   });
