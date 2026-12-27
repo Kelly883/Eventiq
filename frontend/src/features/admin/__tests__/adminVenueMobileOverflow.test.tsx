@@ -81,7 +81,8 @@ describe('admin + venue mobile overflow', () => {
     ]) {
       const text = src(page);
       expect(text).not.toContain("gridColumn: 'span 2'");
-      expect(text).toContain('md:col-span-2');
+      // the dashboard is now a single column; only the users grid spans
+      if (page.includes('UserManagement')) expect(text).toContain('md:col-span-2');
     }
   });
 

@@ -101,7 +101,7 @@ describe('admin dashboard UI upgrade', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Export activity CSV' }));
     expect(downloadCsv).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText('Metrics period')).toBeInTheDocument();
-    expect(screen.getByLabelText('Alert severity')).toBeInTheDocument();
+    expect(screen.getByLabelText('Filter by severity')).toBeInTheDocument();
   });
 
   it('navigation tiles link to real admin sections', () => {

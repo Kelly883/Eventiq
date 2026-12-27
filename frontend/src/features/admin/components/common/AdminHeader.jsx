@@ -24,7 +24,7 @@ export const AdminHeader = ({ onSearch, onDateRangeChange, user, onLogout, searc
   const emitRange = (next) => { setRange(next); onDateRangeChange?.(next.start, next.end); };
   const displayName = user?.name ?? user?.email ?? 'Admin';
   return (
-    <header className="sticky top-2 z-20 overflow-visible rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 p-3 text-white shadow-lg shadow-indigo-200 sm:p-4">
+    <header className="relative z-20 md:sticky md:top-2 overflow-visible rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 p-3 text-white shadow-lg shadow-indigo-200 sm:p-4">
       <div className="flex flex-wrap items-center gap-2 sm:gap-3">
         <Link to="/admin" className="flex min-h-[44px] min-w-0 items-center gap-2.5 font-extrabold text-white" aria-label="EventIQ admin home">
           <span aria-hidden className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-white/20 text-base ring-1 ring-white/40">E</span>
