@@ -89,7 +89,7 @@ const AccountDropdown = () => {
               onClick={() => setOpen(false)}
               role="menuitem"
             >
-              <Icon name="ticket" size={18} />
+              <Icon name="sparkle" size={18} />
               Become an organizer
             </Link>
           )}
@@ -101,7 +101,7 @@ const AccountDropdown = () => {
                 onClick={() => setOpen(false)}
                 role="menuitem"
               >
-                <Icon name="ticket" size={18} />
+                <Icon name="plus" size={18} />
                 Create event
               </Link>
               <Link
@@ -130,7 +130,7 @@ const AccountDropdown = () => {
             onClick={() => setOpen(false)}
             role="menuitem"
           >
-            <Icon name="settings" size={18} />
+            <Icon name="bell" size={18} />
             Notifications
           </Link>
           <Link
@@ -139,7 +139,7 @@ const AccountDropdown = () => {
             onClick={() => setOpen(false)}
             role="menuitem"
           >
-            <Icon name="browse" size={18} />
+            <Icon name="heart" size={18} />
             Favorites
           </Link>
           {(getUserRoles(user).includes('venue_staff') ||
@@ -151,7 +151,7 @@ const AccountDropdown = () => {
               onClick={() => setOpen(false)}
               role="menuitem"
             >
-              <Icon name="ticket" size={18} />
+              <Icon name="building" size={18} />
               Venue Dashboard
             </Link>
           )}
@@ -162,7 +162,7 @@ const AccountDropdown = () => {
               onClick={() => setOpen(false)}
               role="menuitem"
             >
-              <Icon name="settings" size={18} />
+              <Icon name="shield" size={18} />
               Admin
             </Link>
           )}

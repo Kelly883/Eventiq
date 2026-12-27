@@ -8,7 +8,8 @@ import '../dashboard.css';
  * Shared bottom navigation used across every attendee dashboard page.
  *
  * - Fixed to the bottom of the viewport (all screen sizes).
- * - Highlights the current page with the brand primary color (#FF6B6B).
+ * - Highlights the current page in indigo (the attendee design
+ *   family used by the top nav and dashboard hero).
  * - Inactive items use a muted gray color.
  * - Items: Home, Browse, Tickets, Calendar, Settings.
  */

@@ -207,6 +207,19 @@ class MyTicketsController extends Controller
         $cacheKey = 'dashboard-overview:' . $user->id;
         $data = Cache::remember($cacheKey, 30, function () use ($user) {
             $now = now()->toDateTimeString();
+            // One standard everywhere in this overview: "upcoming"
+            // means not yet ended (COALESCE(end, start) > now), so
+            // an event happening right now counts, lists first
+            // (earliest start), and is labelled happening-now.
+            $isHappeningNow = function ($start, $end) use ($now) {
+                if (!$start) {
+                    return false;
+                }
+                $nowAt = \Carbon\Carbon::parse($now);
+
+                return \Carbon\Carbon::parse($start)->lte($nowAt)
+                    && \Carbon\Carbon::parse($end ?: $start)->gt($nowAt);
+            };
 
             $statsQuery = Ticket::where('tickets.user_id', $user->id)
                 ->selectRaw('COUNT(*) as total')
@@ -216,7 +229,7 @@ class MyTicketsController extends Controller
             $stats = $this->usableTicketStatusesQuery($statsQuery)->first();
 
             $nextUpcomingQuery = Ticket::where('tickets.user_id', $user->id)
-                ->whereHas('event', fn ($q) => $q->where('start_datetime', '>', now()))
+                ->whereHas('event', fn ($q) => $q->whereRaw('COALESCE(events.end_datetime, events.start_datetime) > ?', [$now]))
                 ->with(['event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'deleted_at'])])
                 ->join('events', 'events.id', '=', 'tickets.event_id')
                 ->orderBy('events.start_datetime', 'asc')
@@ -249,11 +262,12 @@ class MyTicketsController extends Controller
             $upcomingEvents = Ticket::where('tickets.user_id', $user->id)
                 ->join('events', 'events.id', '=', 'tickets.event_id')
                 ->whereNull('events.deleted_at')
-                ->where('events.start_datetime', '>', now())
-                ->groupBy('events.id', 'events.title', 'events.start_datetime', 'events.venue_name')
+                ->whereRaw('COALESCE(events.end_datetime, events.start_datetime) > ?', [$now])
+                ->groupBy('events.id', 'events.title', 'events.start_datetime', 'events.end_datetime', 'events.venue_name')
                 ->orderBy('events.start_datetime', 'asc')
+                ->orderBy('events.id', 'asc')
                 ->limit(10)
-                ->selectRaw('events.id as id, events.title as title, events.start_datetime as start_datetime, events.venue_name as venue_name, COUNT(*) as ticket_count');
+                ->selectRaw('events.id as id, events.title as title, events.start_datetime as start_datetime, events.end_datetime as end_datetime, events.venue_name as venue_name, COUNT(*) as ticket_count');
             $upcomingEvents = $this->usableTicketStatusesQuery($upcomingEvents)
                 ->get()
                 ->map(fn ($row) => [
@@ -262,6 +276,10 @@ class MyTicketsController extends Controller
                     'starts_at' => $row->start_datetime
                         ? \Carbon\Carbon::parse($row->start_datetime)->toIso8601String()
                         : null,
+                    'ends_at' => $row->end_datetime
+                        ? \Carbon\Carbon::parse($row->end_datetime)->toIso8601String()
+                        : null,
+                    'is_happening_now' => $isHappeningNow($row->start_datetime, $row->end_datetime),
                     'venue_name' => $row->venue_name,
                     'ticket_count' => (int) $row->ticket_count,
                 ]);
@@ -298,17 +316,23 @@ class MyTicketsController extends Controller
                     ->whereRaw("COALESCE(events.end_datetime, events.start_datetime) {$op} ?", [$now])
             )->distinct()->count('tickets.event_id');
 
-            // PRD 176 recommendations: real upcoming public events the
-            // user does not already hold a usable ticket for.
-            $heldEventIds = Ticket::where('user_id', $user->id)->pluck('event_id');
+            // PRD 176 recommendations: real not-yet-ended public
+            // events the user does not already hold a usable ticket
+            // for. Only usable tickets exclude: a void, refunded or
+            // cancelled holder can be recommended the event again.
+            $heldEventIds = $this->usableTicketStatusesQuery(
+                Ticket::where('tickets.user_id', $user->id)
+            )->distinct()->pluck('tickets.event_id');
             $recommendations = \App\Models\Event::query()->publiclyVisible()
-                ->where('events.start_datetime', '>', now())
+                ->whereRaw('COALESCE(events.end_datetime, events.start_datetime) > ?', [$now])
                 ->whereNotIn('events.id', $heldEventIds)
-                ->orderBy('events.start_datetime')->limit(10)
-                ->get(['events.id', 'events.title', 'events.start_datetime', 'events.venue_name', 'events.banner_image_url'])
+                ->orderBy('events.start_datetime')->orderBy('events.id')->limit(10)
+                ->get(['events.id', 'events.title', 'events.start_datetime', 'events.end_datetime', 'events.venue_name', 'events.banner_image_url'])
                 ->map(fn ($e) => [
                     'id' => $e->id, 'title' => $e->title,
                     'start_datetime' => $e->start_datetime?->toIso8601String(),
+                    'end_datetime' => $e->end_datetime?->toIso8601String(),
+                    'is_happening_now' => $isHappeningNow($e->start_datetime, $e->end_datetime),
                     'venue_name' => $e->venue_name, 'image' => $e->banner_image_url,
                 ]);
 
@@ -329,6 +353,11 @@ class MyTicketsController extends Controller
                     'id' => $nextUpcomingEvent->event->id,
                     'title' => $nextUpcomingEvent->event->title,
                     'start_datetime' => $nextUpcomingEvent->event->start_datetime?->toDateTimeString(),
+                    'end_datetime' => $nextUpcomingEvent->event->end_datetime?->toDateTimeString(),
+                    'is_happening_now' => $isHappeningNow(
+                        $nextUpcomingEvent->event->start_datetime,
+                        $nextUpcomingEvent->event->end_datetime
+                    ),
                     'venue' => $nextUpcomingEvent->event->venue_name,
                     'ticket_count' => (int) ($upcomingEvents->firstWhere('id', $nextUpcomingEvent->event->id)['ticket_count'] ?? 1),
                 ] : null,

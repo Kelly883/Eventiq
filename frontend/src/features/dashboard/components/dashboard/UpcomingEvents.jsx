@@ -55,6 +55,14 @@ const UpcomingEvents = ({ events = [], loading = false, onBrowseEvents }) => {
             </div>
             <div className="event-card-content">
               <h3 className="event-card-title">{event.title}</h3>
+              {(event.isHappeningNow
+                ?? (event.start_datetime && event.end_datetime
+                  && new Date(event.start_datetime) <= new Date()
+                  && new Date(event.end_datetime) > new Date())) && (
+                <span className="mt-1 inline-flex w-fit items-center rounded-full bg-indigo-600 px-2.5 py-1 text-xs font-bold text-white">
+                  Happening now
+                </span>
+              )}
               <div className="event-card-meta">
                 <Icon name="calendar" size={14} />
                 <time dateTime={event.start_datetime ?? undefined}>

@@ -1931,9 +1931,12 @@ body {
   flex: 1;
 }
 
+/* Indigo active state, matching the attendee top nav / hero.
+   Scoped to the bottom nav: the global --color-primary coral
+   token still drives other dashboard surfaces. */
 .attendee-nav-item:hover,
 .attendee-nav-item.active {
-  color: var(--color-primary);
+  color: #4338ca;
 }
 
 .attendee-nav-item-icon {
@@ -1949,7 +1952,7 @@ body {
 
 .attendee-nav-item-icon.active,
 .attendee-nav-item.active .attendee-nav-item-icon {
-  background: var(--color-primary-light);
+  background: #4f46e5;
   color: var(--color-surface);
 }
 
@@ -1967,7 +1970,7 @@ body {
 
 .attendee-nav-item-label.active,
 .attendee-nav-item.active .attendee-nav-item-label {
-  color: var(--color-primary);
+  color: #4338ca;
   font-weight: var(--font-weight-semibold);
 }
 

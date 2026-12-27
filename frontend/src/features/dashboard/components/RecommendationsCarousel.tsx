@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-export interface RecommendedEvent { id: string|number; title: string; startDatetime?: string|null; image?: string|null; venue?: string|null; }
+export interface RecommendedEvent { id: string|number; title: string; startDatetime?: string|null; endDatetime?: string|null; isHappeningNow?: boolean; image?: string|null; venue?: string|null; }
 export interface RecommendationsCarouselProps { events?: RecommendedEvent[]; loading?: boolean; error?: string|null; onRetry?: () => void; }
 /** PRD 176: recommended (real upcoming public) events, grid layout. */
 export const RecommendationsCarousel: React.FC<RecommendationsCarouselProps> = ({ events=[], loading=false, error=null, onRetry }) => {
@@ -14,6 +14,7 @@ export const RecommendationsCarousel: React.FC<RecommendationsCarouselProps> = (
         <li key={ev.id} className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           {ev.image ? <img src={ev.image} alt="" className="h-40 w-full object-cover" loading="lazy" /> : <div aria-hidden="true" className="h-40 w-full bg-gradient-to-r from-indigo-100 to-rose-100" />}
           <div className="space-y-2 p-4"><h3 className="break-words font-semibold text-slate-900" title={ev.title}>{ev.title}</h3>
+          {ev.isHappeningNow && <span className="inline-flex w-fit items-center rounded-full bg-indigo-600 px-2.5 py-1 text-xs font-bold text-white">Happening now</span>}
           <p className="break-words text-sm text-slate-500">{ev.startDatetime ? new Date(ev.startDatetime).toLocaleString() : 'Date TBA'}{ev.venue ? ` · ${ev.venue}` : ''}</p>
           <Link to={`/events/${ev.id}`} className="btn-secondary event-card-cta" aria-label={`View event: ${ev.title}`}>View Event</Link></div></li>))}</ul>}
   </section>);

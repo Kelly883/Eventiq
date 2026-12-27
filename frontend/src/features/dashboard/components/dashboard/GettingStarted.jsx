@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import Icon from './Icon';
 
 const GettingStarted = ({ steps = [], onDismiss }) => {
@@ -53,7 +54,16 @@ const GettingStarted = ({ steps = [], onDismiss }) => {
                 )}
               </span>
               <div className="step-content">
-                <h3 className="step-title">{step.title}</h3>
+                <h3 className="step-title">
+                  {step.to && !step.completed ? (
+                    <Link
+                      to={step.to}
+                      className="inline-flex min-h-[44px] items-center font-semibold text-indigo-700 hover:underline"
+                    >
+                      {step.title}
+                    </Link>
+                  ) : step.title}
+                </h3>
                 <p className="step-description">{step.description}</p>
               </div>
             </li>

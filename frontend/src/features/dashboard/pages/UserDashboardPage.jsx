@@ -35,16 +35,32 @@ export function normalizeOverview(raw) {
       : data.nextUpcomingEvent
         ? [data.nextUpcomingEvent]
         : [];
+  // One standard, matching the backend counts: "upcoming" means
+  // not yet ended, so a happening-now event lists first (earliest
+  // start) and is labelled, never counted-but-hidden.
+  const nowMs = Date.now();
   const upcomingEvents = upcomingSource.map((item) => {
     const event = item?.event ?? item ?? {};
+    const start = event.start_datetime ?? event.startDatetime ?? event.starts_at ?? null;
+    const end = event.end_datetime ?? event.endDatetime ?? event.ends_at ?? null;
+    const startMs = start ? new Date(start).getTime() : NaN;
+    const endMs = end ? new Date(end).getTime() : startMs;
     return {
       id: event.id ?? item?.event_id ?? item?.id,
       title: event.title ?? event.name ?? 'Event',
-      start_datetime: event.start_datetime ?? event.startDatetime ?? event.starts_at ?? null,
+      start_datetime: start,
+      end_datetime: end,
+      isHappeningNow: item?.is_happening_now ?? event.is_happening_now
+        ?? (Number.isFinite(startMs) && startMs <= nowMs && endMs > nowMs),
       location: event.venue_name ?? event.venue ?? event.location ?? null,
       ticketCount: item?.ticket_count ?? event.ticket_count ?? null,
       image: event.image ?? event.image_url ?? event.banner_url ?? null,
     };
+  }).sort((a, b) => {
+    if (a.isHappeningNow !== b.isHappeningNow) return a.isHappeningNow ? -1 : 1;
+    const aStart = a.start_datetime ? new Date(a.start_datetime).getTime() : Infinity;
+    const bStart = b.start_datetime ? new Date(b.start_datetime).getTime() : Infinity;
+    return aStart - bStart;
   });
   const recent = Array.isArray(data.recentActivity)
     ? data.recentActivity
@@ -74,6 +90,8 @@ export function normalizeOverview(raw) {
     recommendations: (Array.isArray(data.recommendations) ? data.recommendations : []).map((e) => ({
       id: e.id, title: e.title ?? e.name ?? 'Event',
       startDatetime: e.start_datetime ?? e.starts_at ?? null,
+      endDatetime: e.end_datetime ?? e.ends_at ?? null,
+      isHappeningNow: Boolean(e.is_happening_now),
       venue: e.venue_name ?? e.venue ?? null, image: e.image ?? e.banner_image_url ?? null,
     })),
     upcomingEvents,
@@ -180,9 +198,11 @@ const UserDashboardPage = () => {
   const daysAway = nextEvent?.start_datetime
     ? Math.round((new Date(nextEvent.start_datetime).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000)
     : null;
-  const countdown = daysAway === null || !(daysAway >= 0)
-    ? null
-    : daysAway === 0 ? 'Today' : daysAway === 1 ? 'Tomorrow' : `In ${daysAway} days`;
+  const countdown = nextEvent?.isHappeningNow
+    ? 'Happening now'
+    : daysAway === null || !(daysAway >= 0)
+      ? null
+      : daysAway === 0 ? 'Today' : daysAway === 1 ? 'Tomorrow' : `In ${daysAway} days`;
 
   const quickActions = [
     {
@@ -223,21 +243,29 @@ const UserDashboardPage = () => {
     },
   ];
 
+  // Honest completion only: holding a ticket proves the purchase
+  // step, nothing else. There is no browsing or ticket-viewing
+  // signal, so those steps stay actionable links, never marked
+  // done on the user's behalf. (The card only renders pre-ticket,
+  // so in practice this reads 0 of 3 with three live actions.)
   const gettingStartedSteps = [
     {
       title: 'Browse Events',
       description: 'Find events that interest you',
-      completed: hasTickets,
+      to: '/events',
+      completed: false,
     },
     {
       title: 'Purchase Your First Ticket',
       description: 'Book your spot at an event',
+      to: '/events',
       completed: hasTickets,
     },
     {
       title: 'View Your Tickets',
       description: 'Access your tickets anytime',
-      completed: hasTickets,
+      to: '/my-tickets',
+      completed: false,
     },
   ];
 
@@ -323,19 +351,10 @@ const UserDashboardPage = () => {
                         ? 'Your tickets, upcoming events and recent purchases — all in one place.'
                         : 'Start your event journey — your personal dashboard helps you manage tickets, discover events, and stay organized.'}
                     </p>
-                    <div className="welcome-actions">
-                      <Link to="/events" className="btn-primary">
-                        <Icon name="browse" size={18} />
-                        Explore Events
-                      </Link>
-                      {hasTickets ? (
-                        <Link to="/my-tickets" className="btn-ghost">My Tickets</Link>
-                      ) : (
-                        <button type="button" className="btn-ghost" onClick={() => setShowWelcome(false)}>
-                          Maybe Later
-                        </button>
-                      )}
-                    </div>
+                    {/* No CTA set here: the header hero already
+                        carries Browse Events / My Tickets directly
+                        above; duplicating them in the banner was
+                        the flagged redundancy. Dismiss (×) remains. */}
                   </div>
                   <button
                     type="button"
@@ -357,7 +376,7 @@ const UserDashboardPage = () => {
                   )}
                   <div className="ud-ticket-body">
                     {countdown && <span className="ud-countdown">{countdown}</span>}
-                    <p className="mt-3 text-sm text-indigo-200">Next upcoming event</p>
+                    <p className="mt-3 text-sm text-indigo-200">{nextEvent.isHappeningNow ? 'Happening now' : 'Next upcoming event'}</p>
                     <h3 className="mt-1 break-words text-2xl font-extrabold text-white">{nextEvent.title}</h3>
                     <p className="mt-1 break-words text-sm text-indigo-100">
                       {nextEvent.start_datetime ? new Date(nextEvent.start_datetime).toLocaleString() : ''}

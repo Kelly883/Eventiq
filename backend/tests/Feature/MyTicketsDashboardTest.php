@@ -291,6 +291,80 @@ class MyTicketsDashboardTest extends TestCase
         );
     }
 
+    public function test_dashboard_overview_includes_happening_now_event_in_list_and_next(): void
+    {
+        $user = $this->makeUser();
+
+        // Standard: "upcoming" = not yet ended (end > now), so an
+        // event happening right now counts AND lists, first.
+        $ongoing = $this->seedTicket(
+            $user,
+            now()->subHours(2)->toDateTimeString(),
+            now()->addHours(2)->toDateTimeString()
+        );
+        $future = $this->seedTicket(
+            $user,
+            now()->addDays(3)->toDateTimeString(),
+            now()->addDays(3)->addHours(3)->toDateTimeString()
+        );
+        $this->seedTicket(
+            $user,
+            now()->subDays(2)->toDateTimeString(),
+            now()->subDays(2)->addHours(3)->toDateTimeString()
+        );
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->getJson('/api/users/me/dashboard-overview');
+
+        $response->assertOk()
+            ->assertJsonPath('data.upcomingTickets', 2)
+            ->assertJsonPath('data.upcomingEventsCount', 2)
+            ->assertJsonPath('data.pastEventsCount', 1)
+            ->assertJsonPath('data.upcoming_events.0.id', $ongoing->event_id)
+            ->assertJsonPath('data.upcoming_events.0.is_happening_now', true)
+            ->assertJsonPath('data.upcoming_events.1.id', $future->event_id)
+            ->assertJsonPath('data.upcoming_events.1.is_happening_now', false)
+            ->assertJsonPath('data.nextUpcomingEvent.id', $ongoing->event_id)
+            ->assertJsonPath('data.nextUpcomingEvent.is_happening_now', true);
+        $this->assertCount(2, $response->json('data.upcoming_events'));
+    }
+
+    public function test_dashboard_overview_recommendations_exclude_only_usable_ticket_holders(): void
+    {
+        $user = $this->makeUser();
+        $start = now()->addDays(5)->toDateTimeString();
+        $end = now()->addDays(5)->addHours(3)->toDateTimeString();
+
+        $valid = $this->seedTicket($user, $start, $end, 'valid');
+        $void = $this->seedTicket($user, $start, $end, 'void');
+        $cancelled = $this->seedTicket($user, $start, $end, 'cancelled');
+        $refunded = $this->seedTicket($user, $start, $end, 'valid');
+        DB::table('tickets')->where('id', $refunded->id)
+            ->update(['refund_status' => 'refunded']);
+        // A happening-now public event the user holds no ticket for
+        // is recommendable under the same not-yet-ended standard.
+        $ongoingOther = $this->seedTicket(
+            $this->makeUser(),
+            now()->subHour()->toDateTimeString(),
+            now()->addHours(2)->toDateTimeString()
+        );
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->getJson('/api/users/me/dashboard-overview');
+
+        $response->assertOk();
+        $recommendedIds = collect($response->json('data.recommendations'))
+            ->pluck('id')->all();
+        $this->assertNotContains($valid->event_id, $recommendedIds);
+        $this->assertContains($void->event_id, $recommendedIds);
+        $this->assertContains($cancelled->event_id, $recommendedIds);
+        $this->assertContains($refunded->event_id, $recommendedIds);
+        $this->assertContains($ongoingOther->event_id, $recommendedIds);
+        $ongoingRow = collect($response->json('data.recommendations'))
+            ->firstWhere('id', $ongoingOther->event_id);
+        $this->assertTrue($ongoingRow['is_happening_now'] ?? null);
+    }
+
     public function test_dashboard_overview_recent_activity_shows_last_5(): void
     {
         $user = $this->makeUser();
