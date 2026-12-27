@@ -20,3 +20,24 @@ Route::get('/health', function () {
 
     return response()->json(['status' => 'ok', 'database' => 'ok']);
 });
+
+// Public-safe build stamp: deployed commit + build time only, so what
+// is live can be read directly instead of inferred from health probes.
+// Missing/malformed build details report "unknown" — never guessed.
+Route::get('/version', function () {
+    $commit = config('build.commit');
+    $commit = is_string($commit) && preg_match('/^[0-9a-f]{7,40}$/i', trim($commit))
+        ? strtolower(trim($commit))
+        : 'unknown';
+
+    $time = config('build.time');
+    if (! $time && is_file(config('build.time_file'))) {
+        $time = trim((string) file_get_contents(config('build.time_file')));
+    }
+    $parsed = $time ? strtotime((string) $time) : false;
+    $buildTime = $parsed !== false ? gmdate('Y-m-d\TH:i:s\Z', $parsed) : 'unknown';
+
+    return response()
+        ->json(['commit' => $commit, 'build_time' => $buildTime])
+        ->header('Cache-Control', 'no-store');
+});

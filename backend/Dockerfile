@@ -99,6 +99,10 @@ RUN cd node-tools/mjml && npm ci --omit=dev --no-audit --no-fund
 # context is backend/ (Render's Root Directory = backend).
 COPY . .
 
+# Build stamp for GET /version (commit comes from RENDER_GIT_COMMIT at
+# runtime). Written after COPY so it reflects this image build.
+RUN mkdir -p storage && date -u +%Y-%m-%dT%H:%M:%SZ > storage/build-time.txt
+
 # Finalize composer autoloader
 RUN composer dump-autoload --optimize --no-dev
 
