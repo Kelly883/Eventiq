@@ -89,7 +89,7 @@ describe('UserDashboardPage (attendee)', () => {
     expect(statValues.slice(0,3)).toEqual(['4', '2', '2']);
     expect(statValues[3]).toMatch(/25,000/);
     expect(screen.getByText('Recommended Show')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'View Event' })).toHaveAttribute('href', '/events/31');
+    expect(screen.getByRole('link', { name: 'View event: Recommended Show' })).toHaveAttribute('href', '/events/31');
 
     // Pure attendees never see organizer sales copy or Create Event.
     expect(screen.queryByText(/track sales/i)).not.toBeInTheDocument();
@@ -101,7 +101,7 @@ describe('UserDashboardPage (attendee)', () => {
       'href',
       '/events',
     );
-    const viewLinks = screen.getAllByRole('link', { name: 'View Details' });
+    const viewLinks = screen.getAllByRole('link', { name: /^View details:/ });
     expect(viewLinks[0]).toHaveAttribute('href', '/events/11');
     expect(screen.getByRole('link', { name: /view all tickets/i })).toHaveAttribute(
       'href',

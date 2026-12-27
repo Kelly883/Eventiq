@@ -60,6 +60,17 @@ export function normalizeOverview(raw) {
     pastEventsCount: data.pastEventsCount ?? data.past_events_count ?? (data.pastTickets ?? data.past_tickets ?? 0),
     totalSpent: data.totalSpent ?? data.total_spent ?? 0,
     currency: data.currency ?? 'NGN',
+    // Never sum across currencies: when spend spans currencies the
+    // card lists each total separately.
+    totalSpentLabel: Array.isArray(data.totalSpentByCurrency) && data.totalSpentByCurrency.length > 1
+      ? data.totalSpentByCurrency.map((row) => {
+          try {
+            return new Intl.NumberFormat(undefined, { style: 'currency', currency: String(row.currency).toUpperCase() }).format(row.total);
+          } catch {
+            return `${row.currency} ${Number(row.total).toFixed(2)}`;
+          }
+        }).join(' · ')
+      : null,
     recommendations: (Array.isArray(data.recommendations) ? data.recommendations : []).map((e) => ({
       id: e.id, title: e.title ?? e.name ?? 'Event',
       startDatetime: e.start_datetime ?? e.starts_at ?? null,
@@ -232,7 +243,7 @@ const UserDashboardPage = () => {
 
   return (
     <div className="ud mx-auto w-full min-w-0 max-w-7xl p-3 sm:p-6 md:p-10">
-      <DashboardHeader user={user} variant="attendee" />
+      <DashboardHeader user={user} variant="attendee" isLive={Boolean(preferences.autoRefreshEnabled)} lastUpdatedAt={overviewQuery.dataUpdatedAt || undefined} />
 
       {isOrganizer ? (
         <div className="dashboard-section">
@@ -387,6 +398,7 @@ const UserDashboardPage = () => {
               upcomingEventsCount={overview?.upcomingEventsCount ?? 0}
               totalSpent={overview?.totalSpent ?? 0}
               currency={overview?.currency ?? 'NGN'}
+              totalSpentLabel={overview?.totalSpentLabel ?? undefined}
               loading={overviewQuery.isLoading}
             />
           </div>

@@ -17,8 +17,13 @@ const AccountDropdown = () => {
       }
     };
     if (open) {
+      const handleEscape = (e) => { if (e.key === 'Escape') setOpen(false); };
       document.addEventListener('mousedown', handleClickOutside);
-      return () => document.removeEventListener('mousedown', handleClickOutside);
+      document.addEventListener('keydown', handleEscape);
+      return () => {
+        document.removeEventListener('mousedown', handleClickOutside);
+        document.removeEventListener('keydown', handleEscape);
+      };
     }
   }, [open]);
 
@@ -40,6 +45,7 @@ const AccountDropdown = () => {
         type="button"
         className="dashboard-account-btn"
         onClick={() => setOpen((v) => !v)}
+        aria-label="Account menu"
         aria-haspopup="menu"
         aria-expanded={open}
       >

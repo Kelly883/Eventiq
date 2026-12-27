@@ -14,7 +14,7 @@ import '../dashboard.css';
  */
 const items = [
   { to: '/dashboard', labelKey: 'nav.home', label: 'Home', icon: 'layout', end: true },
-  { to: '/events', labelKey: 'nav.browse', label: 'Browse', icon: 'browse', end: false },
+  { to: '/events', labelKey: 'nav.browse', label: 'Browse', icon: 'browse', end: true },
   { to: '/my-tickets', labelKey: 'nav.tickets', label: 'Tickets', icon: 'ticket', end: false },
   { to: '/events/calendar', labelKey: 'nav.calendar', label: 'Calendar', icon: 'calendar', end: false },
   { to: '/settings', labelKey: 'settings.title', label: 'Settings', icon: 'settings', end: false },

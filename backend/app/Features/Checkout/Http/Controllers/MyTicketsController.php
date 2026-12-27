@@ -205,7 +205,7 @@ class MyTicketsController extends Controller
         $user = $request->user();
 
         $cacheKey = 'dashboard-overview:' . $user->id;
-        $data = Cache::remember($cacheKey, 600, function () use ($user) {
+        $data = Cache::remember($cacheKey, 30, function () use ($user) {
             $now = now()->toDateTimeString();
 
             $statsQuery = Ticket::where('tickets.user_id', $user->id)
@@ -272,11 +272,25 @@ class MyTicketsController extends Controller
             $paidRows = \App\Features\Checkout\Models\Payment::where('user_id', $user->id)
                 ->whereIn('status', ['success', 'partially_refunded'])
                 ->get(['amount', 'refunded_amount', 'currency']);
-            $totalSpentMinor = 0;
+            // Never sum across currencies: totals are grouped per
+            // currency; the legacy totalSpent/currency pair reports
+            // the first currency only, totalSpentByCurrency is exact.
+            $spentMinorByCurrency = [];
             foreach ($paidRows as $row) {
-                $totalSpentMinor += (int) round((float) $row->amount * 100)
+                $code = strtoupper((string) ($row->currency ?: config('payment.currency', 'NGN')));
+                $spentMinorByCurrency[$code] = ($spentMinorByCurrency[$code] ?? 0)
+                    + (int) round((float) $row->amount * 100)
                     - (int) round((float) ($row->refunded_amount ?? 0) * 100);
             }
+            ksort($spentMinorByCurrency);
+            $totalSpentByCurrency = collect($spentMinorByCurrency)
+                ->map(fn ($minor, $code) => ['currency' => $code, 'total' => round($minor / 100, 2)])
+                ->values()->all();
+            $configuredCurrency = strtoupper((string) config('payment.currency', 'NGN'));
+            $primaryCurrency = isset($spentMinorByCurrency[$configuredCurrency])
+                ? $configuredCurrency
+                : ($totalSpentByCurrency[0]['currency'] ?? $configuredCurrency);
+            $totalSpentMinor = $spentMinorByCurrency[$primaryCurrency] ?? 0;
             $distinctEvents = fn (string $op) => $this->usableTicketStatusesQuery(
                 Ticket::where('tickets.user_id', $user->id)
                     ->join('events', 'events.id', '=', 'tickets.event_id')
@@ -306,8 +320,8 @@ class MyTicketsController extends Controller
                 'pastEventsCount' => $distinctEvents('<='),
                 'totalSpent' => round($totalSpentMinor / 100, 2),
                 'total_spent' => round($totalSpentMinor / 100, 2),
-                'currency' => $paidRows->first()?->currency
-                    ?? strtoupper((string) config('payment.currency', 'NGN')),
+                'currency' => $primaryCurrency,
+                'totalSpentByCurrency' => $totalSpentByCurrency,
                 'upcomingTickets' => (int) ($stats->upcoming ?? 0),
                 'pastTickets' => (int) ($stats->past ?? 0),
                 'checkedIn' => (int) ($stats->checked_in ?? 0),

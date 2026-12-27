@@ -5,19 +5,19 @@ export interface SummaryCardsProps {
   totalTickets?: number; upcomingTickets?: number; upcomingEventsCount?: number;
   /** @deprecated past-events card replaced by Upcoming Tickets in the dashboard upgrade; kept for caller compatibility. */
   pastEventsCount?: number;
-  totalSpent?: number; currency?: string;
+  totalSpent?: number; currency?: string; totalSpentLabel?: string;
   trends?: Partial<Record<'totalTickets'|'upcomingTickets'|'upcomingEventsCount'|'pastEventsCount'|'totalSpent', string>>;
   loading?: boolean; error?: string | null; onRetry?: () => void;
 }
 /** Attendee metrics: Total / Upcoming Tickets / Upcoming Events / Total Spent.
  *  2-column on mobile, 4-across on desktop; values wrap, never overflow. */
-export const SummaryCards: React.FC<SummaryCardsProps> = ({ totalTickets=0, upcomingTickets=0, upcomingEventsCount=0, totalSpent=0, currency='NGN', trends, loading=false, error=null, onRetry }) => {
+export const SummaryCards: React.FC<SummaryCardsProps> = ({ totalTickets=0, upcomingTickets=0, upcomingEventsCount=0, totalSpent=0, currency='NGN', totalSpentLabel, trends, loading=false, error=null, onRetry }) => {
   if (error) return (<section aria-label="Ticket summary"><div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"><p>{error}</p>{onRetry && <button type="button" onClick={onRetry} className="mt-2 font-semibold underline">Retry</button>}</div></section>);
   const cards=[
     {key:'totalTickets',label:'Total Tickets',value:String(totalTickets),accent:'bg-indigo-600'},
     {key:'upcomingTickets',label:'Upcoming Tickets',value:String(upcomingTickets),accent:'bg-rose-500'},
     {key:'upcomingEventsCount',label:'Upcoming Events',value:String(upcomingEventsCount),accent:'bg-violet-500'},
-    {key:'totalSpent',label:'Total Spent',value:formatMoney(totalSpent,currency),accent:'bg-emerald-500'},
+    {key:'totalSpent',label:'Total Spent',value:totalSpentLabel ?? formatMoney(totalSpent,currency),accent:'bg-emerald-500'},
   ] as const;
   return (<section aria-label="Ticket summary" aria-busy={loading} className="min-w-0">
     <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">

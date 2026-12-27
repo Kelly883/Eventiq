@@ -244,7 +244,7 @@ body {
   border-radius: var(--radius-full);
   cursor: pointer;
   transition: var(--transition);
-  min-height: 40px;
+  min-height: 44px;
   font-family: inherit;
   font-size: var(--font-size-sm);
   color: var(--color-text);
@@ -334,7 +334,7 @@ body {
   font-weight: var(--font-weight-normal);
   color: var(--color-text);
   transition: var(--transition);
-  min-height: 40px;
+  min-height: 44px;
 }
 
 .dashboard-account-menu-item:hover {
@@ -946,6 +946,7 @@ body {
    ========================================================================= */
 
 .btn-primary {
+  min-height: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -975,6 +976,7 @@ body {
 }
 
 .btn-secondary {
+  min-height: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1005,6 +1007,7 @@ body {
 }
 
 .btn-ghost {
+  min-height: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1035,6 +1038,7 @@ body {
 }
 
 .btn-text {
+  min-height: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1305,6 +1309,8 @@ body {
 }
 
 .welcome-dismiss {
+  min-width: 44px;
+  min-height: 44px;
   position: absolute;
   top: var(--space-md);
   right: var(--space-md);
@@ -1670,6 +1676,8 @@ body {
 }
 
 .onboarding-dismiss {
+  min-width: 44px;
+  min-height: 44px;
   background: transparent;
   border: none;
   padding: var(--space-sm);
@@ -1774,6 +1782,7 @@ body {
 }
 
 .onboarding-toggle {
+  min-height: 44px;
   display: none;
   background: transparent;
   border: none;

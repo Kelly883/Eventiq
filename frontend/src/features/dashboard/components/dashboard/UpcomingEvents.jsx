@@ -63,7 +63,7 @@ const UpcomingEvents = ({ events = [], loading = false, onBrowseEvents }) => {
               </div>
               <p className="event-card-location">{event.location || 'Location TBA'}</p>
             </div>
-            <Link to={`/events/${event.id}`} className="btn-secondary event-card-cta">
+            <Link to={`/events/${event.id}`} className="btn-secondary event-card-cta" aria-label={`View details: ${event.title}`}>
               View Details
             </Link>
           </article>

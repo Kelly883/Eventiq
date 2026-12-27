@@ -62,7 +62,7 @@ const NotificationBell = ({ className = '', to = '/notifications' }) => {
       to={to}
       aria-label={label}
       title="Notifications"
-      className={`relative inline-flex items-center justify-center rounded-lg p-2 text-slate-700 hover:bg-slate-100 ${className}`}
+      className={`relative inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg p-2 text-slate-700 hover:bg-slate-100 ${className}`}
     >
       <svg
         width="20"

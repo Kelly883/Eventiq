@@ -349,6 +349,13 @@ class Steps147To150EndpointsTest extends TestCase
         ]);
         Payment::factory()->create([
             'user_id' => $this->buyer->id,
+            'amount' => 40,
+            'refunded_amount' => 0,
+            'status' => 'success',
+            'currency' => 'USD',
+        ]);
+        Payment::factory()->create([
+            'user_id' => $this->buyer->id,
             'amount' => 9999,
             'status' => 'failed',
             'currency' => 'NGN',
@@ -361,7 +368,12 @@ class Steps147To150EndpointsTest extends TestCase
             ->assertJsonPath('data.upcomingEventsCount', 1)
             ->assertJsonPath('data.pastEventsCount', 0)
             ->assertJsonPath('data.totalSpent', 15000)
-            ->assertJsonPath('data.currency', 'NGN');
+            ->assertJsonPath('data.currency', 'NGN')
+            // USD spend is reported separately, never added to NGN.
+            ->assertJsonPath('data.totalSpentByCurrency.0.currency', 'NGN')
+            ->assertJsonPath('data.totalSpentByCurrency.0.total', 15000)
+            ->assertJsonPath('data.totalSpentByCurrency.1.currency', 'USD')
+            ->assertJsonPath('data.totalSpentByCurrency.1.total', 40);
     }
 
     public function test_step150_preferences_camel_and_ticket_details_related(): void

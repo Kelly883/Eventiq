@@ -40,7 +40,7 @@ describe('PRD 176 dashboard/ticket components', () => {
 
   it('RecommendationsCarousel renders View Event links and empty state', () => {
     render(<MemoryRouter><RecommendationsCarousel events={[{ id: 9, title: 'New Show', startDatetime: '2027-01-01T10:00:00Z' }]} /></MemoryRouter>);
-    expect(screen.getByRole('link', { name: 'View Event' })).toHaveAttribute('href', '/events/9');
+    expect(screen.getByRole('link', { name: 'View event: New Show' })).toHaveAttribute('href', '/events/9');
     render(<MemoryRouter><RecommendationsCarousel events={[]} /></MemoryRouter>);
     expect(screen.getByText('No recommendations yet')).toBeInTheDocument();
   });

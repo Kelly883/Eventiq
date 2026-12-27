@@ -148,7 +148,7 @@ export const DashboardHeader = ({
     >
       <header className={isAttendee
         ? 'relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 p-5 text-white shadow-lg shadow-indigo-200 md:sticky md:top-0 md:z-10 md:p-6'
-        : 'rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:sticky md:top-0 md:z-10 md:p-6'}>
+        : 'rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:p-6'}>
         {isAttendee && (<>
           <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/15" />
           <div aria-hidden="true" className="pointer-events-none absolute -bottom-20 right-24 h-40 w-40 rounded-full bg-rose-300/25" />
