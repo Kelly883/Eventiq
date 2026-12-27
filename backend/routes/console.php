@@ -75,7 +75,10 @@ Schedule::command('payments:reconcile')
     ->withoutOverlapping();
 
 // Detect refunds issued at the gateway that have no local refund record.
-Schedule::command('refunds:reconcile --hours=12')
+// No --hours override: the command default is the refund-relevant
+// lookback (config payment.reconcile.refund_lookback_hours, 90d) —
+// the old 12h created_at window missed every refund of an older order.
+Schedule::command('refunds:reconcile')
     ->twiceDaily()
     ->name('refunds:reconcile')
     ->withoutOverlapping();

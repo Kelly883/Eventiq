@@ -156,10 +156,18 @@ class OrganizerPayoutController extends Controller
         $request->validate(['currency' => ['nullable', 'string', 'size:3']]);
         $currency = strtoupper((string) $request->input('currency', $user->organizer?->currency ?? 'NGN'));
 
-        return response()->json(
-            app(\App\Features\Payouts\Services\PayoutSummaryService::class)
-                ->summarize($query, $organizerId ? (int) $organizerId : null, $currency)
-        );
+        $summary = app(\App\Features\Payouts\Services\PayoutSummaryService::class)
+            ->summarize($query, $organizerId ? (int) $organizerId : null, $currency);
+        // An unverified organizer's empty/held payouts need a clear
+        // reason + CTA on the dashboard, not a silent zero. No
+        // grandfathering: same verification rules for everyone.
+        if (! $user->isAdmin() && $user->organizer) {
+            $summary['verification'] = app(
+                \App\Features\OrganizerOnboarding\Services\OrganizerVerificationService::class
+            )->statusPayload($user->organizer);
+        }
+
+        return response()->json($summary);
     }
 
     public function calculation(Request $request, Payout $payout)
@@ -215,6 +223,20 @@ class OrganizerPayoutController extends Controller
             ]);
         }
 
+        // Pre-check the same gates the transfer job would hit, so a
+        // blocked retry is an honest 422 now instead of a fake
+        // "Retry dispatched" that fails silently in the queue.
+        $block = $this->retryBlockReason($payout);
+        if ($block !== null) {
+            [$code, $message] = $block;
+
+            return response()->json([
+                'message' => $message,
+                'error' => $code,
+                'errors' => ['payout' => [$message]],
+            ], 422);
+        }
+
         app(\App\Features\Compliance\Services\AuditLogService::class)->log(
             'payout.retry_requested',
             'payout',
@@ -228,5 +250,44 @@ class OrganizerPayoutController extends Controller
             'message' => 'Retry dispatched.',
             'data' => new PayoutResource($payout->fresh()),
         ]);
+    }
+
+    /**
+     * Why a retry would be blocked before dispatch, mirroring
+     * PayoutTransferService/PayoutService pre-checks: organizer
+     * verification + fraud hold, payout method presence,
+     * cooling-off, and required bank verification.
+     *
+     * @return array{0: string, 1: string}|null [error code, message]
+     */
+    private function retryBlockReason(Payout $payout): ?array
+    {
+        $organizer = $payout->organizer;
+        if (! $organizer) {
+            return ['payout_no_organizer', 'This payout has no organizer, so it cannot be retried. Contact support.'];
+        }
+        $reason = app(\App\Features\OrganizerOnboarding\Services\OrganizerVerificationService::class)
+            ->payoutBlockReason($organizer);
+        if ($reason === 'organizer_fraud_hold') {
+            return [$reason, 'Payouts are paused while your account is under review. Contact support for help.'];
+        }
+        if ($reason === 'organizer_unverified') {
+            return [$reason, 'Complete organizer verification (phone + bank account) before payouts can be sent.'];
+        }
+        $method = $payout->payoutMethod
+            ?? \App\Features\Payment\Models\OrganizerPayoutMethod::where('organizer_id', $organizer->id)
+                ->orderByDesc('is_default')->first();
+        if (! $method) {
+            return ['payout_no_method', 'Add a payout bank account in Payment Settings before retrying this payout.'];
+        }
+        if ($method->isCoolingOff()) {
+            return ['payout_cooling_off', 'Your payout bank account recently changed, so payouts to it are paused until '
+                .$method->payout_available_at->toDateTimeString().' (cooling-off).'];
+        }
+        if (config('payouts.require_verified_bank_account', false) && ! $method->isVerified()) {
+            return ['payout_bank_unverified', 'Verify your payout bank account in Payment Settings before retrying this payout.'];
+        }
+
+        return null;
     }
 }

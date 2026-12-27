@@ -33,6 +33,21 @@ const SummaryCards = ({ cards, summary, variant }) => {
         { label: 'Processed', value: formatCurrency(summary.total_processed, currency) },
       ];
     }
+    // Other currencies are shown as their own labelled cards —
+    // totals are never summed across currencies. The primary
+    // cards above describe only summary.currency.
+    const others = Object.entries(summary.byCurrency ?? {})
+      .filter(([code]) => code !== currency);
+    if (others.length) {
+      list = [
+        ...list.map((card) => ({ ...card, label: `${card.label} (${currency})` })),
+        ...others.flatMap(([code, entry]) => [
+          { label: `Total Owed (${code})`, value: formatCurrency(entry.total_owed, code) },
+          { label: `Pending Payout (${code})`, value: formatCurrency(entry.total_pending, code) },
+          { label: `Processed (${code})`, value: formatCurrency(entry.total_processed ?? entry.total_settled, code) },
+        ]),
+      ];
+    }
   }
   if (!list.length) return null;
   return (

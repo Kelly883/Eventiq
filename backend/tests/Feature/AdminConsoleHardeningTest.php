@@ -494,4 +494,93 @@ class AdminConsoleHardeningTest extends TestCase
         $this->assertNull(Role::find($role->id));
         $this->assertDatabaseHas('audit_logs', ['action' => 'role_deleted']);
     }
+
+    // ── Admin payments: currency / success-only gross / refund request ──
+
+    public function test_reconciliation_by_method_and_chart_are_success_only_per_currency(): void
+    {
+        Payment::factory()->create(['status' => 'success', 'amount' => 1000, 'currency' => 'NGN', 'payment_method' => 'card', 'refunded_amount' => 0]);
+        Payment::factory()->create(['status' => 'refunded', 'amount' => 400, 'currency' => 'NGN', 'payment_method' => 'card', 'refunded_amount' => 400]);
+        Payment::factory()->create(['status' => 'failed', 'amount' => 700, 'currency' => 'NGN', 'payment_method' => 'card']);
+        Payment::factory()->create(['status' => 'pending', 'amount' => 900, 'currency' => 'NGN', 'payment_method' => 'ussd']);
+        Payment::factory()->create(['status' => 'success', 'amount' => 50, 'currency' => 'USD', 'payment_method' => 'card', 'refunded_amount' => 0]);
+
+        $response = $this->as($this->admin)->getJson('/api/admin/payments/reconciliation')->assertOk();
+
+        // byCurrency carries every currency, never summed together.
+        $this->assertSame('1000.00', $response->json('report.byCurrency.NGN.success.gross'));
+        $this->assertSame('50.00', $response->json('report.byCurrency.USD.success.gross'));
+        $this->assertSame('400.00', $response->json('report.byCurrency.NGN.refunded.refunded'));
+
+        $byMethod = collect($response->json('report.byMethod'));
+        $ngnCard = $byMethod->firstWhere(fn ($r) => $r['currency'] === 'NGN' && $r['paymentMethod'] === 'card');
+        // 1000 success + 400 refunded; the 700 failed attempt is excluded.
+        $this->assertSame('1400.00', $ngnCard['gross']);
+        $this->assertSame('400.00', $ngnCard['refunded']);
+        $this->assertSame(2, $ngnCard['count']);
+        $this->assertNull($byMethod->firstWhere('paymentMethod', 'ussd'), 'pending-only method must not appear');
+        $usdCard = $byMethod->firstWhere(fn ($r) => $r['currency'] === 'USD');
+        $this->assertSame('50.00', $usdCard['gross']);
+
+        $chartStatuses = collect($response->json('chart'))->pluck('status')->unique()->all();
+        $this->assertNotContains('failed', $chartStatuses);
+        $this->assertNotContains('pending', $chartStatuses);
+        $this->assertContains('refunded', $chartStatuses);
+    }
+
+    public function test_admin_payments_invalid_status_and_date_range_are_422(): void
+    {
+        $this->as($this->admin)->getJson('/api/admin/payments/reconciliation?status=completed')
+            ->assertStatus(422)->assertJsonValidationErrors('status');
+        $this->as($this->admin)->getJson('/api/admin/payments?status=nope')
+            ->assertStatus(422)->assertJsonValidationErrors('status');
+        $this->as($this->admin)->getJson('/api/admin/payments/reconciliation?date_from=2026-02-01&date_to=2026-01-01')
+            ->assertStatus(422)->assertJsonValidationErrors('date_to');
+        // Every real enum value is accepted.
+        foreach (\App\Features\Payment\Enums\PaymentStatus::cases() as $case) {
+            $this->as($this->admin)->getJson('/api/admin/payments?status='.$case->value)->assertOk();
+        }
+    }
+
+    public function test_admin_payments_search_is_case_insensitive_and_trimmed(): void
+    {
+        Payment::factory()->create([
+            'status' => 'success', 'gateway_reference' => 'REF-ABC-123',
+            'customer_email' => 'Amina.Buyer@Example.com',
+        ]);
+        Payment::factory()->create(['status' => 'success', 'gateway_reference' => 'OTHER-9', 'customer_email' => 'x@y.z']);
+
+        $this->as($this->admin)->getJson('/api/admin/payments?search='.urlencode('  ref-abc '))
+            ->assertOk()->assertJsonPath('total', 1);
+        $this->as($this->admin)->getJson('/api/admin/payments?search='.urlencode('AMINA.BUYER@example'))
+            ->assertOk()->assertJsonPath('total', 1);
+    }
+
+    public function test_admin_payment_resource_exposes_pending_refund_request_amount(): void
+    {
+        $payment = Payment::factory()->create(['status' => 'success', 'amount' => 5000, 'currency' => 'NGN']);
+        $older = \App\Features\Refunds\Models\RefundRequest::factory()->create([
+            'status' => 'pending', 'payment_id' => $payment->id,
+            'refund_amount' => 1000, 'requested_amount' => 1000, 'currency' => 'NGN',
+            'reason' => 'duplicate_purchase', 'created_at' => now()->subDay(),
+        ]);
+        $latest = \App\Features\Refunds\Models\RefundRequest::factory()->create([
+            'status' => 'pending', 'payment_id' => $payment->id,
+            'refund_amount' => 1500.50, 'requested_amount' => 1500.50, 'currency' => 'NGN',
+            'reason' => 'event_cancelled', 'created_at' => now(),
+        ]);
+        $plain = Payment::factory()->create(['status' => 'success', 'amount' => 200]);
+
+        $response = $this->as($this->admin)->getJson('/api/admin/payments/reconciliation')->assertOk();
+        $byId = collect($response->json('data'))->keyBy('id');
+        $row = $byId[(string) $payment->id];
+        $this->assertSame($latest->id, $row['pendingRefundRequestId']);
+        // The REQUEST amount (partial), not the full 5000 payment.
+        $this->assertSame('1500.50', $row['pendingRefundAmount']);
+        $this->assertSame('NGN', $row['pendingRefundCurrency']);
+        $this->assertSame('event_cancelled', $row['pendingRefundReason']);
+        $this->assertSame(2, $row['pendingRefundCount']);
+        $this->assertNull($byId[(string) $plain->id]['pendingRefundRequestId']);
+        $this->assertSame(0, $byId[(string) $plain->id]['pendingRefundCount']);
+    }
 }

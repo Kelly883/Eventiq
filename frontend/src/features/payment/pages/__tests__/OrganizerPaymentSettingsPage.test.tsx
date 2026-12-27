@@ -176,9 +176,45 @@ describe('OrganizerPaymentSettingsPage', () => {
     expect(await screen.findByText('Verified')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    // Removal requires password re-authentication (delete-then-add
+    // must not bypass the change gate).
     fireEvent.click(screen.getByRole('button', { name: 'Confirm remove' }));
-    await waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/organizer/payout-methods/7'));
+    expect(await screen.findByText(/Enter your current password to remove/)).toBeInTheDocument();
+    expect(apiDelete).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/Current password \(required to remove\)/), {
+      target: { value: 'secret-pw' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm remove' }));
+    await waitFor(() =>
+      expect(apiDelete).toHaveBeenCalledWith('/organizer/payout-methods/7', {
+        data: { current_password: 'secret-pw' },
+      }));
     expect(await screen.findByText(/No payout bank account configured yet/)).toBeInTheDocument();
+  });
+
+  it('shows verification banner and password gate after deleting everything', async () => {
+    apiGet.mockImplementation((url: string) =>
+      url.includes('payment-settings')
+        ? Promise.resolve({ data: SETTINGS })
+        : Promise.resolve({
+            data: {
+              data: [],
+              has_had_payout_method: true,
+              verification: {
+                verificationStatus: 'unverified',
+                payoutEligible: false,
+                reasons: ['phone_not_verified', 'bank_not_verified'],
+              },
+            },
+          }),
+    );
+    renderPage();
+    expect(await screen.findByText(/Complete verification to receive payouts/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to verification' }))
+      .toHaveAttribute('href', '/organizer/verification');
+    // Empty list but ever had a method: add is still a change.
+    expect(screen.getByLabelText(/Current password/)).toBeInTheDocument();
+    expect(screen.getByText(/adding one now requires your password/)).toBeInTheDocument();
   });
 
   it('one section failing does not hide the other', async () => {

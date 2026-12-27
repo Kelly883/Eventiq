@@ -3,6 +3,7 @@
 namespace App\Features\Payment\Http\Controllers;
 
 use App\Features\Compliance\Services\AuditLogService;
+use App\Features\OrganizerOnboarding\Services\OrganizerVerificationService;
 use App\Features\Payment\Http\Requests\StoreOrganizerPayoutMethodRequest;
 use App\Features\Payment\Models\OrganizerPayoutMethod;
 use App\Http\Controllers\Controller;
@@ -19,12 +20,19 @@ use Illuminate\Validation\ValidationException;
  * (config payouts.bank_change_cooling_off_hours) during which payouts
  * to the new account are blocked. Gateway account resolution verifies
  * the holder name when available.
+ *
+ * Delete-then-add is not a bypass: deleting a method also requires
+ * password re-authentication, and the ever-added tombstone on the
+ * organizer means an add after deleting everything is still a change
+ * (password + cooling-off), never a fresh "first" account. Deleting
+ * the last verified method revokes the bank verification factor.
  */
 class OrganizerPayoutMethodController extends Controller
 {
     public function __construct(
         private AuditLogService $auditLogService,
         private PaymentGatewayService $gatewayService,
+        private OrganizerVerificationService $verification,
     ) {
     }
 
@@ -39,6 +47,12 @@ class OrganizerPayoutMethodController extends Controller
         return response()->json([
             'data' => $organizer->payoutMethods()->get()
                 ->map(fn (OrganizerPayoutMethod $m) => $m->toApiArray())->values(),
+            // The UI needs both to be honest before submit: whether
+            // the next add is a password-gated change (even with zero
+            // methods on file) and why payouts may be blocked.
+            'has_had_payout_method' => $organizer->everHadPayoutMethod()
+                || $organizer->payoutMethods()->exists(),
+            'verification' => $this->verification->statusPayload($organizer),
         ]);
     }
 
@@ -50,7 +64,10 @@ class OrganizerPayoutMethodController extends Controller
             return response()->json(['message' => 'Not an organizer account.'], 403);
         }
         $data = $request->validated();
-        $isChange = $organizer->payoutMethods()->exists();
+        // A change is any add after the organizer has ever had a
+        // method — deleting all methods first does not reset this.
+        $isChange = $organizer->payoutMethods()->exists()
+            || $organizer->everHadPayoutMethod();
 
         if ($isChange) {
             $password = $data['current_password'] ?? null;
@@ -80,6 +97,20 @@ class OrganizerPayoutMethodController extends Controller
             $verificationStatus = 'unverified';
         }
 
+        // Fail closed for verified-tier organizers: silently saving
+        // an unverified destination would leave a payout-eligible
+        // organizer pointing at an account the gateway never
+        // confirmed. Unverified organizers may still save one (they
+        // cannot be paid until verification completes, and the UI
+        // labels it Not verified); config
+        // payouts.require_verified_bank_account separately gates
+        // processing for everyone.
+        if ($verificationStatus !== 'verified' && $organizer->isVerifiedTier()) {
+            throw ValidationException::withMessages([
+                'account_number' => ['We could not verify this bank account with the gateway, so it was not saved. Check the account number and bank code, or try again when the gateway is available.'],
+            ]);
+        }
+
         $method = DB::transaction(function () use ($request, $organizer, $data, $isChange, $verificationStatus, $verifiedAt) {
             if (! empty($data['is_default'])) {
                 $organizer->payoutMethods()->update(['is_default' => false]);
@@ -99,6 +130,7 @@ class OrganizerPayoutMethodController extends Controller
             if ($organizer->payoutMethods()->count() === 1) {
                 $method->update(['is_default' => true]);
             }
+            $organizer->markPayoutMethodEverAdded();
             $this->auditLogService->log('payout_method.created', 'organizer_payout_method', $method->id, [
                 'organizer_id' => $organizer->id,
                 'bank_name' => $method->bank_name,
@@ -157,11 +189,39 @@ class OrganizerPayoutMethodController extends Controller
             return response()->json(['message' => 'Not an organizer account.'], 403);
         }
         $method = $organizer->payoutMethods()->where('id', $id)->firstOrFail();
+
+        // Removing a destination is as sensitive as changing it: a
+        // stolen session must not be able to delete the real account
+        // (the first step of a delete-then-add hijack) without the
+        // password.
+        $validated = $request->validate([
+            'current_password' => ['required', 'string'],
+        ]);
+        if (! Hash::check($validated['current_password'], $request->user()->getAuthPassword())) {
+            throw ValidationException::withMessages([
+                'current_password' => ['Password confirmation is required to remove your payout bank account.'],
+            ]);
+        }
+
         $last4 = $method->last4();
-        $method->delete();
+        $wasVerified = $method->isVerified();
+        $bankFactorRevoked = DB::transaction(function () use ($organizer, $method, $request) {
+            // Tombstone first: even if this was the only method, the
+            // next add stays a password-gated, cooling-off change.
+            $organizer->markPayoutMethodEverAdded();
+            $method->delete();
+
+            // Deleting the last verified method revokes the bank
+            // factor (and downgrades the tier) unless another
+            // verified method remains.
+            return $this->verification->revokeBankFactorIfNoVerifiedMethod(
+                $organizer, $request->user()?->id);
+        });
         $this->auditLogService->log('payout_method.deleted', 'organizer_payout_method', $method->id, [
             'organizer_id' => $organizer->id,
             'bank_account_last4' => $last4,
+            'was_verified' => $wasVerified,
+            'bank_factor_revoked' => $bankFactorRevoked,
         ], $request->user()?->id);
 
         return response()->noContent();

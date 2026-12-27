@@ -43,12 +43,15 @@ export async function confirmPhoneCode(phone, code) {
   return unwrap(res);
 }
 
-export async function submitBankVerification({ gateway, bankCode, accountNumber, accountName }) {
+export async function submitBankVerification({ gateway, bankCode, accountNumber, accountName, currentPassword }) {
   const res = await api.post('/organizers/me/verification/bank', {
     gateway,
     bankCode,
     accountNumber,
     accountName,
+    // Required by the backend only when replacing an existing payout
+    // account (stolen-session guard); omitted for first-time verify.
+    ...(currentPassword ? { currentPassword } : {}),
   });
   return unwrap(res);
 }

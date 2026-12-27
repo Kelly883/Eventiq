@@ -1,22 +1,28 @@
 import React from 'react';
+import { formatMoney, humanStatus } from './paymentFormat';
 
 export const PaymentDetailsPanel = ({ payment, loading }) => {
   if (loading && !payment) return <div className="animate-pulse h-40 bg-gray-100 rounded" />;
   if (!payment) return <div className="text-sm text-gray-500">Select a payment</div>;
+  const currency = payment.currency ?? 'NGN';
   const rows = [
     ['Reference', payment.gatewayReference ?? payment.id],
     ['Order', payment.orderId],
     ['Buyer', payment.buyerEmail],
-    ['Amount', `${payment.currency} ${payment.amount}`],
-    ['Fees', payment.fees],
-    ['Net', payment.netAmount],
+    ['Amount', formatMoney(payment.amount, currency)],
+    ['Currency', currency],
+    ['Fees', payment.fees != null ? formatMoney(payment.fees, currency) : null],
+    ['Net', payment.netAmount != null ? formatMoney(payment.netAmount, currency) : null],
     ['Method', payment.paymentMethod],
     ['Gateway', payment.gateway],
-    ['Status', payment.status],
+    ['Status', humanStatus(payment.status)],
     ['Gateway response', payment.gatewayResponseCode],
     ['Paid at', payment.paidAt ? new Date(payment.paidAt).toLocaleString() : null],
-    ['Refunded', payment.refundedAmount],
+    ['Refunded', payment.refundedAmount != null ? formatMoney(payment.refundedAmount, currency) : null],
     ['Refund reason', payment.refundReason],
+    ['Pending refund', payment.pendingRefundRequestId
+      ? `${formatMoney(payment.pendingRefundAmount ?? payment.amount, payment.pendingRefundCurrency ?? currency)}${payment.pendingRefundReason ? ` — ${humanStatus(payment.pendingRefundReason)}` : ''}${(payment.pendingRefundCount ?? 1) > 1 ? ` (${payment.pendingRefundCount} pending requests)` : ''}`
+      : null],
   ];
   return (
     <div className="p-4 border rounded">

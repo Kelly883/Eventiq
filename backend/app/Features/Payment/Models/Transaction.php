@@ -84,6 +84,24 @@ class Transaction extends Model
         'webhook_idempotency_key',
     ];
 
+/**
+     * Defense in depth: chargeable secrets in a gateway payload
+     * (authorization_code / card.token) are redacted on EVERY
+     * Eloquent write, even if a call site forgets the redactor.
+     * (Query-builder mass updates bypass mutators, so call sites
+     * still redact explicitly.)
+     */
+    protected function gatewayResponse(): \Illuminate\Database\Eloquent\Casts\Attribute
+    {
+        return \Illuminate\Database\Eloquent\Casts\Attribute::make(
+            set: fn ($value) => [
+                'gateway_response' => $value === null ? null : json_encode(
+                    \App\Features\Payment\Support\GatewayResponseRedactor::redact($value)
+                ),
+            ],
+        );
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

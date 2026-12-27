@@ -28,7 +28,7 @@ class SavedMethodChargeTest extends TestCase
     {
         Http::fake(['api.paystack.co/*' => Http::response([
             'status' => true, 'message' => 'Charge attempted',
-            'data' => ['id' => 123, 'status' => 'success', 'reference' => 'ref_1'],
+            'data' => ['id' => 123, 'status' => 'success', 'reference' => 'ref_1', 'amount' => 500000, 'currency' => 'NGN'],
         ])]);
         $user = User::factory()->create();
         $method = PaymentMethod::factory()->for($user)->create();
@@ -64,7 +64,7 @@ class SavedMethodChargeTest extends TestCase
     public function test_flutterwave_charge_success_and_failure_revokes(): void
     {
         Http::fake(['api.flutterwave.com/*' => Http::sequence()
-            ->push(['status' => 'success', 'message' => 'ok', 'data' => ['id' => 9, 'status' => 'successful']])
+            ->push(['status' => 'success', 'message' => 'ok', 'data' => ['id' => 9, 'status' => 'successful', 'tx_ref' => 'flw_1', 'amount' => 2500, 'currency' => 'NGN']])
             ->push(['status' => 'error', 'message' => 'Invalid token', 'data' => ['status' => 'failed']]),
         ]);
         $user = User::factory()->create();
@@ -154,9 +154,16 @@ class SavedMethodChargeTest extends TestCase
 
     public function test_checkout_with_saved_method_charges_order_total_and_issues_tickets(): void
     {
-        Http::fake(['api.paystack.co/*' => Http::response([
+        // Real charge_authorization success shape, echoing the
+        // reference/amount/currency we sent (fail-closed finalize).
+        Http::fake(['api.paystack.co/*' => fn ($request) => Http::response([
             'status' => true, 'message' => 'ok',
-            'data' => ['id' => 77, 'status' => 'success'],
+            'data' => [
+                'id' => 77, 'status' => 'success',
+                'reference' => $request['reference'],
+                'amount' => $request['amount'],
+                'currency' => $request['currency'],
+            ],
         ])]);
         $user = User::factory()->create(['emailVerified' => true]);
         $method = PaymentMethod::factory()->for($user)->create();

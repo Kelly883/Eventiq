@@ -55,9 +55,7 @@ class WebhookController extends Controller
             return response()->json(['message' => 'Unrecognized webhook source'], 400);
         }
 
-        $reference = $this->verifyAndExtractReference($request, $gateway);
-
-        if (! $reference) {
+        if (! $this->verifySignature($request, $gateway)) {
             $this->webhookAlerts->alert('signature_verification_failed', 'Webhook signature verification failed', [
                 'gateway' => $gateway,
                 'ip' => $request->ip(),
@@ -66,7 +64,27 @@ class WebhookController extends Controller
             return response()->json(['message' => 'Invalid signature'], 401);
         }
 
-        $order = Order::where('payment_intent_id', $reference)->first();
+        $eventType = (string) $request->input('event', $request->input('type', ''));
+        $isRefundEvent = \App\Features\Checkout\Services\RefundWebhookService::isRefundEvent($eventType);
+        // Refund/dispute payloads do not carry the order reference in
+        // data.reference (Paystack: transaction_reference /
+        // transaction.reference, and data.reference is the refund's
+        // own; Flutterwave refund.completed carries only tx_id).
+        $reference = $isRefundEvent
+            ? \App\Features\Checkout\Services\RefundWebhookService::reference($request->all(), $gateway)
+            : ($gateway === 'paystack'
+                ? $request->input('data.reference')
+                : ($request->input('data.tx_ref') ?? $request->input('txRef')));
+
+        $order = $reference ? Order::where('payment_intent_id', $reference)->first() : null;
+        if (! $order && $isRefundEvent) {
+            $gatewayTxId = \App\Features\Checkout\Services\RefundWebhookService::gatewayTransactionId($request->all(), $gateway);
+            if ($gatewayTxId) {
+                $orderId = Payment::where('gateway_transaction_id', $gatewayTxId)->value('order_id');
+                $order = $orderId ? Order::find($orderId) : null;
+                $reference ??= $order?->payment_intent_id;
+            }
+        }
 
         if (! $order) {
             Log::warning("WebhookController: no order found for reference {$reference}");
@@ -95,26 +113,22 @@ class WebhookController extends Controller
         // Handle refund/chargeback events BEFORE the completed-order early
         // return: refunds and disputes arrive *after* the payment succeeded
         // (order already 'completed'), so they must not be swallowed by it.
-        $eventType = $request->input('event', $request->input('type', ''));
-        if ($this->isRefundEvent($eventType)) {
-            $eventId = $this->extractEventId($request, $gateway);
-            if ($eventId && $this->isEventAlreadyProcessed($eventId)) {
-                Log::info("WebhookController: duplicate refund event {$eventId} for order {$order->id}, skipping");
-                $this->webhookAlerts->notice('duplicate_event', 'Duplicate webhook event skipped', [
-                    'gateway' => $gateway,
-                    'event_id' => $eventId,
-                    'order_id' => $order->id,
-                ]);
-                return response()->json(['received' => true]);
-            }
+        // Dedupe (gateway+event type+refund/dispute id) lives in the service.
+        if ($isRefundEvent) {
+            app(\App\Features\Checkout\Services\RefundWebhookService::class)
+                ->handle($order, $request->all(), $gateway, $eventType);
 
-            return $this->handleRefundEvent($order, $request, $gateway, $eventType);
+            return response()->json(['received' => true]);
         }
 
         if ($order->status === 'completed') {
             // Already processed - webhook delivery isn't guaranteed
-            // exactly-once. Heal a completed order missing tickets.
-            app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->healIfNeeded($order);
+            // exactly-once. Heal a completed order missing tickets —
+            // unless a refund is in flight, in which case fulfilling
+            // would hand out tickets AND the money back.
+            if (! Payment::where('order_id', $order->id)->where('status', 'refund_pending')->exists()) {
+                app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->healIfNeeded($order);
+            }
 
             return response()->json(['received' => true]);
         }
@@ -250,7 +264,7 @@ class WebhookController extends Controller
             Payment::where('order_id', $order->id)
                 ->whereNotIn('status', ['success', 'refunded', 'partially_refunded', 'charged_back', 'refund_pending'])
                 ->update([
-                    'gateway_response' => $verification,
+                    'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification),
                     'webhook_event_id' => $eventId,
                 ]);
 
@@ -269,7 +283,7 @@ class WebhookController extends Controller
                     ->whereNotIn('status', ['success', 'refunded', 'partially_refunded', 'charged_back', 'refund_pending'])
                     ->update([
                         'status' => $status,
-                        'gateway_response' => $verification,
+                        'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification),
                         'webhook_event_id' => $eventId,
                     ]);
             });
@@ -283,6 +297,11 @@ class WebhookController extends Controller
                 // completion must win over this success event.
                 $locked = Order::whereKey($order->id)->lockForUpdate()->first() ?? $order;
                 if (in_array($locked->status, ['completed', 'refunded', 'chargeback', 'partially_refunded'], true)) {
+                    return;
+                }
+                // An in-flight refund (any intent, not just late-)
+                // must win over fulfilment.
+                if (Payment::where('order_id', $locked->id)->where('status', 'refund_pending')->exists()) {
                     return;
                 }
 
@@ -306,7 +325,7 @@ class WebhookController extends Controller
                 $locked->update(['status' => 'completed']);
                 $paymentAttrs = [
                     'status' => 'success',
-                    'gateway_response' => $verification,
+                    'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification),
                     'gateway_transaction_id' => \App\Features\Checkout\Services\GatewayVerification::transactionId($verification),
                     'webhook_event_id' => $eventId,
                 ];
@@ -432,20 +451,14 @@ class WebhookController extends Controller
         return null;
     }
 
-    private function verifyAndExtractReference(Request $request, string $gateway): ?string
+    private function verifySignature(Request $request, string $gateway): bool
     {
-        if ($gateway === 'paystack') {
-            $valid = $this->paystack->verifyWebhookSignature(
+        return $gateway === 'paystack'
+            ? $this->paystack->verifyWebhookSignature(
                 $request->getContent(),
                 $request->header('x-paystack-signature', '')
-            );
-
-            return $valid ? ($request->input('data.reference')) : null;
-        }
-
-        $valid = $this->flutterwave->verifyWebhookSignature($request->header('verif-hash', ''));
-
-        return $valid ? ($request->input('data.tx_ref') ?? $request->input('txRef')) : null;
+            )
+            : $this->flutterwave->verifyWebhookSignature($request->header('verif-hash', ''));
     }
 
     private function extractEventId(Request $request, string $gateway): ?string
@@ -475,148 +488,4 @@ class WebhookController extends Controller
         return Payment::where('webhook_event_id', $eventId)->exists();
     }
 
-    private function isRefundEvent(string $eventType): bool
-    {
-        $refundEvents = [
-            'charge.dispute',
-            'charge.refund',
-            'chargeback',
-            'refund.process',
-            'transaction.refund',
-        ];
-
-        return in_array(strtolower($eventType), array_map('strtolower', $refundEvents), true);
-    }
-
-    private function handleRefundEvent(Order $order, Request $request, string $gateway, string $eventType): \Illuminate\Http\JsonResponse
-    {
-        $isChargeback = str_contains(strtolower($eventType), 'dispute') || str_contains(strtolower($eventType), 'chargeback');
-        
-        DB::transaction(function () use ($order, $request, $gateway, $eventType, $isChargeback) {
-            // Re-fetch under lock and USE the fresh copy: the status guard
-            // below must read post-lock state, not the possibly-stale model
-            // passed in (otherwise two concurrent refund events can both
-            // pass the guard and double-apply).
-            $order = Order::whereKey($order->id)->lockForUpdate()->first() ?? $order;
-
-            if (in_array($order->status, ['refunded', 'chargeback'], true)) {
-                return;
-            }
-
-            $payment = $order->payments()->whereIn('status', ['success', 'partially_refunded'])->first();
-            if (!$payment) {
-                return;
-            }
-
-            $gatewayTransactionId = $request->input('data.transaction_id') 
-                ?? $request->input('data.id')
-                ?? null;
-
-            $refundAmount = (float) ($request->input('data.amount') ?? $request->input('data.refund_amount') ?? 0);
-            
-            if ($gateway === 'paystack') {
-                $refundAmount = $refundAmount / 100;
-            }
-
-            // Refund amount verification: guard against over-refunds
-            // (defense in depth on top of the gateway's own checks).
-            $paidAmount = (float) $payment->amount;
-
-            if ($refundAmount > 0 && (int) round($refundAmount * 100) > (int) round($paidAmount * 100)) {
-                $this->webhookAlerts->alert('refund_amount_exceeds_payment', 'Refund event amount exceeds original payment', [
-                    'gateway' => $gateway,
-                    'order_id' => $order->id,
-                    'event_type' => $eventType,
-                    'paid_amount' => $paidAmount,
-                    'refund_amount' => $refundAmount,
-                ]);
-                // Clamp to what was actually paid.
-                $refundAmount = $paidAmount;
-            }
-
-            if ($eventId = $this->extractEventId($request, $gateway)) {
-                $payment->update(['webhook_event_id' => $eventId]);
-            }
-
-            if ($isChargeback) {
-                $order->update([
-                    'status' => 'chargeback',
-                    'failure_reason' => "Chargeback received: {$eventType}",
-                ]);
-                
-                $payment->update([
-                    'status' => 'charged_back',
-                    'gateway_transaction_id' => $gatewayTransactionId,
-                    'gateway_response' => $request->all(),
-                    'last_error' => "Chargeback: {$eventType}",
-                ]);
-                
-                if ($order->tickets()->where('status', 'valid')->count() > 0) {
-                    $order->tickets()->where('status', 'valid')->update([
-                        'status' => 'void',
-                        'refund_status' => 'charged_back',
-                    ]);
-                    Cache::forget('dashboard-overview:' . $order->user_id);
-                }
-                
-                $this->webhookAlerts->alert('chargeback_received', 'Chargeback/dispute event received, tickets voided', [
-                    'gateway' => $gateway,
-                    'order_id' => $order->id,
-                    'event_type' => $eventType,
-                ]);
-                
-                Log::warning("WebhookController: order {$order->id} chargeback received, tickets voided");
-            } elseif ($refundAmount <= 0 || (int) round($refundAmount * 100) >= (int) round($paidAmount * 100)) {
-                $order->update([
-                    'status' => 'refunded',
-                    'failure_reason' => "Full refund processed: {$eventType}",
-                ]);
-                
-                $payment->update([
-                    'status' => 'refunded',
-                    'refunded_amount' => $refundAmount,
-                    'is_fully_refunded' => true,
-                    'refunded_at' => now(),
-                    'refund_reason' => $request->input('data.reason', $eventType),
-                    'gateway_transaction_id' => $gatewayTransactionId,
-                    'gateway_response' => $request->all(),
-                ]);
-                
-                if ($order->tickets()->where('status', 'valid')->count() > 0) {
-                    $order->tickets()->where('status', 'valid')->update([
-                        'status' => 'void',
-                        'refund_status' => 'fully_refunded',
-                    ]);
-                    Cache::forget('dashboard-overview:' . $order->user_id);
-                }
-                
-                Log::info("WebhookController: order {$order->id} fully refunded, tickets voided");
-            } else {
-                // Partial refund: never let cumulative refunds exceed the paid amount.
-                $newRefundedTotal = min(
-                    (float) ($payment->refunded_amount ?? 0) + $refundAmount,
-                    $paidAmount
-                );
-
-                $order->update([
-                    'status' => 'partially_refunded',
-                    'failure_reason' => "Partial refund: {$eventType}",
-                ]);
-                
-                $payment->update([
-                    'status' => 'partially_refunded',
-                    'refunded_amount' => $newRefundedTotal,
-                    'is_fully_refunded' => (int) round($newRefundedTotal * 100) >= (int) round($paidAmount * 100),
-                    'refunded_at' => now(),
-                    'refund_reason' => $request->input('data.reason', $eventType),
-                    'gateway_transaction_id' => $gatewayTransactionId,
-                    'gateway_response' => $request->all(),
-                ]);
-                
-                Log::info("WebhookController: order {$order->id} partially refunded ({$refundAmount})");
-            }
-        });
-
-        return response()->json(['received' => true]);
-    }
 }

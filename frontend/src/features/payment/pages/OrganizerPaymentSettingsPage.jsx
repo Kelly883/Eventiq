@@ -55,6 +55,8 @@ export default function OrganizerPaymentSettingsPage() {
   const settingsError = useOrganizerPayoutStore((state) => state.settingsError);
   const settingsErrorStatus = useOrganizerPayoutStore((state) => state.settingsErrorStatus);
   const payoutMethods = useOrganizerPayoutStore((state) => state.payoutMethods);
+  const hasHadPayoutMethod = useOrganizerPayoutStore((state) => state.hasHadPayoutMethod);
+  const payoutVerification = useOrganizerPayoutStore((state) => state.payoutVerification);
   const methodsLoading = useOrganizerPayoutStore((state) => state.methodsLoading);
   const methodsError = useOrganizerPayoutStore((state) => state.methodsError);
   const methodsErrorStatus = useOrganizerPayoutStore((state) => state.methodsErrorStatus);
@@ -70,6 +72,7 @@ export default function OrganizerPaymentSettingsPage() {
   const [formSuccess, setFormSuccess] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [deletePassword, setDeletePassword] = useState('');
 
   const loadSettings = () => fetchSettings().catch(() => undefined);
   const loadMethods = () => fetchPayoutMethods().catch(() => undefined);
@@ -82,7 +85,11 @@ export default function OrganizerPaymentSettingsPage() {
 
   // Changing an existing payout destination requires password
   // re-authentication and starts a 48-hour cooling-off period.
-  const isChange = payoutMethods.length > 0;
+  // Deleting every account does not reset this: if the organizer
+  // has ever had a payout method, the next add is still a change.
+  const isChange = payoutMethods.length > 0 || hasHadPayoutMethod;
+  const payoutBlocked = payoutVerification && payoutVerification.payoutEligible === false;
+  const fraudHold = payoutVerification?.reasons?.includes('fraud_hold');
 
   const updateForm = (key, value) => {
     setFormError(null);
@@ -119,10 +126,13 @@ export default function OrganizerPaymentSettingsPage() {
       });
       setForm(EMPTY_FORM);
       const cooling = created?.cooling_off_until || created?.payout_available_at;
+      const unverifiedNote = created?.verification_status && created.verification_status !== 'verified'
+        ? ' It is labelled Not verified: payouts cannot be sent to it until the account is verified.'
+        : '';
       setFormSuccess(
-        cooling && new Date(cooling) > new Date()
+        (cooling && new Date(cooling) > new Date()
           ? `Bank account added. For your security, payouts to it are paused until ${new Date(cooling).toLocaleString()} (48-hour cooling-off after a change).`
-          : 'Bank account added.',
+          : 'Bank account added.') + unverifiedNote,
       );
       showToast('Payout bank account added', '', 'success');
     } catch (err) {
@@ -147,9 +157,14 @@ export default function OrganizerPaymentSettingsPage() {
   const handleDelete = async (method) => {
     setFormError(null);
     setFormSuccess(null);
+    if (!deletePassword) {
+      setFormError('Enter your current password to remove your payout bank account.');
+      return;
+    }
     try {
-      await deletePayoutMethod(method.id);
+      await deletePayoutMethod(method.id, deletePassword);
       setConfirmDeleteId(null);
+      setDeletePassword('');
       setFormSuccess('Bank account removed.');
       showToast('Payout bank account removed', '', 'success');
     } catch (err) {
@@ -231,6 +246,27 @@ export default function OrganizerPaymentSettingsPage() {
           )}
         </section>
 
+        {payoutBlocked && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-5" role="alert">
+            <p className="text-sm font-semibold text-amber-900">
+              {fraudHold ? 'Payouts are paused' : 'Complete verification to receive payouts'}
+            </p>
+            <p className="mt-1 text-sm text-amber-800">
+              {fraudHold
+                ? 'Your account is under review, so settlements and payouts are paused. Contact support for help.'
+                : 'Payouts are blocked until you verify your phone number and bank account. This applies to every organizer, including existing accounts.'}
+            </p>
+            {!fraudHold && (
+              <a
+                href="/organizer/verification"
+                className="mt-3 inline-block rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 transition-colors"
+              >
+                Go to verification
+              </a>
+            )}
+          </div>
+        )}
+
         <section aria-label="Payout methods">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-slate-900">Payout bank account</h3>
@@ -307,7 +343,20 @@ export default function OrganizerPaymentSettingsPage() {
                             <>
                               <span className="text-xs text-slate-600">
                                 Remove this account? Payouts will have nowhere to go until you add another.
+                                {verified &&
+                                  ' Removing your last verified account also removes your bank verification, so payouts stay blocked until you verify a bank account again.'}
                               </span>
+                              <label className="text-xs font-semibold text-slate-700" htmlFor={`delete-password-${method.id}`}>
+                                Current password (required to remove)
+                              </label>
+                              <input
+                                id={`delete-password-${method.id}`}
+                                type="password"
+                                className={`${inputClass} max-w-xs`}
+                                value={deletePassword}
+                                onChange={(e) => setDeletePassword(e.target.value)}
+                                autoComplete="current-password"
+                              />
                               <button
                                 type="button"
                                 onClick={() => handleDelete(method)}
@@ -319,7 +368,7 @@ export default function OrganizerPaymentSettingsPage() {
                               <button
                                 type="button"
                                 disabled={busyMethodId !== null}
-                                onClick={() => setConfirmDeleteId(null)}
+                                onClick={() => { setConfirmDeleteId(null); setDeletePassword(''); }}
                                 className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
                               >
                                 Cancel
@@ -343,6 +392,8 @@ export default function OrganizerPaymentSettingsPage() {
               ) : (
                 <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
                   No payout bank account configured yet. Payouts require a verified bank account — add one below.
+                  {hasHadPayoutMethod &&
+                    ' Because you had a payout account before, adding one now requires your password and payouts to it pause for 48 hours.'}
                 </div>
               )}
 
@@ -356,9 +407,12 @@ export default function OrganizerPaymentSettingsPage() {
                 </h4>
                 <p className="mt-1 text-xs text-slate-500">
                   We verify the account holder name with Paystack or Flutterwave when you add the
-                  account. Only the last 4 digits are ever shown back to you.
+                  account. Only the last 4 digits are ever shown back to you. Payouts are only sent
+                  once you are verified (phone + bank); an account the gateway cannot verify is
+                  labelled Not verified and cannot receive payouts, and if you are already verified
+                  it will not be saved at all.
                   {isChange &&
-                    ' Because you already have a payout account, changing it requires your password and payouts to the new account pause for 48 hours.'}
+                    ' Because you have had a payout account before, adding one requires your password and payouts to the new account pause for 48 hours.'}
                 </p>
 
                 {formError && (

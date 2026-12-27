@@ -36,10 +36,16 @@ class CheckoutController extends Controller
      * window quantity atomically), then initializes the transaction with
      * the chosen gateway (paystack|flutterwave) or charges a saved
      * payment method. One order = one event: every tier must belong to
-     * event_id. Idempotency keys are scoped per user and replay in ANY
-     * order state (pending/completed/failed/...) returning the existing
-     * order/payment without a new charge; a concurrent same-key request
-     * loses the unique-constraint race and replays the winner.
+     * event_id. Idempotency keys are scoped per user. A replay must
+     * carry an EQUIVALENT payload (event/items/gateway-or-method/
+     * save-consent) or it is a 409 — a reused key must never silently
+     * return a different purchase. An equivalent replay of a pending
+     * or paid order returns it without a new charge; an equivalent
+     * replay of a TERMINAL non-paid order (failed/expired/abandoned/
+     * cancelled — e.g. a declined saved-method charge) supersedes it
+     * with a fresh attempt under the same key, so a decline is not a
+     * permanent retry trap. A concurrent same-key request loses the
+     * unique-constraint race and replays the winner.
      */
     public function createPaymentIntent(Request $request)
     {
@@ -61,11 +67,34 @@ class CheckoutController extends Controller
         $user = $request->user();
         $idempotencyKey = $validated['idempotency_key'] ?? null;
 
-        // Idempotent replay first: any state, no fraud re-score, no charge.
+        // Idempotent replay first: no fraud re-score, no new charge —
+        // subject to payload equivalence and the terminal-supersede
+        // rule documented above.
         if ($idempotencyKey) {
             $existing = $this->findByIdempotencyKey($user->id, $idempotencyKey);
             if ($existing) {
-                return $this->replayResponse($existing, $user);
+                if (! $this->payloadMatchesOrder($existing, $validated)) {
+                    return response()->json([
+                        'message' => 'Idempotency key was already used with a different checkout payload.',
+                        'reason' => 'idempotency_payload_mismatch',
+                    ], 409);
+                }
+                if (in_array($existing->status, ['failed', 'expired', 'abandoned', 'cancelled'], true)) {
+                    $winner = $this->supersedeTerminalOrder($existing, $user->id, $idempotencyKey);
+                    if ($winner) {
+                        // A concurrent retry already superseded it.
+                        return $this->payloadMatchesOrder($winner, $validated)
+                            ? $this->replayResponse($winner, $user)
+                            : response()->json([
+                                'message' => 'Idempotency key was already used with a different checkout payload.',
+                                'reason' => 'idempotency_payload_mismatch',
+                            ], 409);
+                    }
+                    // Superseded: fall through and create the fresh
+                    // attempt under the same key.
+                } else {
+                    return $this->replayResponse($existing, $user);
+                }
             }
         }
 
@@ -260,7 +289,12 @@ class CheckoutController extends Controller
                 for ($attempt = 0; $attempt < 5; $attempt++) {
                     $winner = $this->findByIdempotencyKey($user->id, $idempotencyKey);
                     if ($winner) {
-                        return $this->replayResponse($winner, $user);
+                        return $this->payloadMatchesOrder($winner, $validated)
+                            ? $this->replayResponse($winner, $user)
+                            : response()->json([
+                                'message' => 'Idempotency key was already used with a different checkout payload.',
+                                'reason' => 'idempotency_payload_mismatch',
+                            ], 409);
                     }
                     usleep(50_000);
                 }
@@ -315,6 +349,7 @@ class CheckoutController extends Controller
             $gatewayData = $gatewayService->initializeTransaction([
                 'email' => $user->email,
                 'amount' => (float) $order->total_amount,
+                'currency' => strtoupper((string) ($order->currency ?? 'NGN')),
                 'reference' => $reference,
                 'callback_url' => rtrim(config('app.frontend_url'), '/') . '/checkout/callback?' . http_build_query([
                     'orderId' => $order->id,
@@ -341,7 +376,7 @@ class CheckoutController extends Controller
                 'currency' => $order->currency,
                 'status' => 'pending',
                 'gateway' => $order->payment_gateway,
-                'gateway_response' => $gatewayData,
+                'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($gatewayData),
             ]
         );
 
@@ -376,6 +411,88 @@ class CheckoutController extends Controller
             'automated_action_taken' => $fraudScore['decision'],
             'detected_at' => now(),
         ]);
+    }
+
+    /**
+     * Is this request the same purchase the idempotency key first
+     * created? Event, item multiset, gateway/saved-method and
+     * save-consent must all match; anything else is a key reuse
+     * with a different payload (409), never a silent replay of a
+     * different order.
+     */
+    private function payloadMatchesOrder(Order $order, array $validated): bool
+    {
+        if ((int) $order->event_id !== (int) $validated['event_id']) {
+            return false;
+        }
+        if ((bool) $order->save_payment_method !== (bool) ($validated['save_payment_method'] ?? false)) {
+            return false;
+        }
+
+        $normalize = fn ($items) => collect($items)
+            ->map(fn ($i) => (int) $i['ticket_tier_id'] . 'x' . (int) $i['quantity'])
+            ->sort()->values()->all();
+        $existingItems = $order->items()->get()
+            ->map(fn ($i) => ['ticket_tier_id' => $i->ticket_tier_id, 'quantity' => $i->quantity])
+            ->all();
+        if ($normalize($existingItems) !== $normalize($validated['items'])) {
+            return false;
+        }
+
+        if (! empty($validated['payment_method_id'])) {
+            $paymentMethodId = Payment::where('order_id', $order->id)
+                ->whereNotNull('payment_method_id')->value('payment_method_id');
+            if ((string) $paymentMethodId !== (string) $validated['payment_method_id']) {
+                return false;
+            }
+        } elseif (! empty($validated['gateway'])) {
+            if (strtolower((string) $order->payment_gateway) !== strtolower((string) $validated['gateway'])) {
+                return false;
+            }
+            // A saved-method order replayed as a gateway checkout
+            // (or vice versa) is a different payload.
+            if (Payment::where('order_id', $order->id)->whereNotNull('payment_method_id')->exists()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Free the idempotency key from a terminal non-paid order so an
+     * equivalent retry creates a fresh attempt. The old order (and
+     * its payments) keep a suffixed key for audit. Returns the
+     * concurrent winner order when another retry superseded first,
+     * or null when this request may proceed to create.
+     */
+    private function supersedeTerminalOrder(Order $existing, $userId, string $key): ?Order
+    {
+        return DB::transaction(function () use ($existing, $userId, $key) {
+            $locked = Order::whereKey($existing->id)->lockForUpdate()->first();
+            if (! $locked || $locked->idempotency_key !== $key) {
+                return $this->findByIdempotencyKey($userId, $key);
+            }
+            if (! in_array($locked->status, ['failed', 'expired', 'abandoned', 'cancelled'], true)) {
+                return $locked; // state changed under us: replay it
+            }
+            // A refund in flight on the old attempt must not be
+            // superseded into a second charge.
+            if (Payment::where('order_id', $locked->id)
+                ->whereIn('status', ['success', 'refund_pending'])->exists()) {
+                return $locked;
+            }
+
+            $suffix = '#superseded#' . $locked->id;
+            $locked->forceFill([
+                'idempotency_key' => substr($key, 0, max(1, 255 - strlen($suffix))) . $suffix,
+            ])->save();
+            Payment::where('order_id', $locked->id)
+                ->where('idempotency_key', $key)
+                ->update(['idempotency_key' => substr($key, 0, 60) . '#superseded#' . substr((string) $locked->id, 0, 8)]);
+
+            return null;
+        });
     }
 
     private function findByIdempotencyKey($userId, string $key): ?Order

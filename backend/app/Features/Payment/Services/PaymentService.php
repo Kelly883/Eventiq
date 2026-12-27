@@ -60,7 +60,7 @@ class PaymentService
 
         $payment->update([
             'status' => $status->value,
-            'gateway_response' => $verification,
+            'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification),
             'gateway_transaction_id' => \App\Features\Checkout\Services\GatewayVerification::transactionId($verification)
                 ?? $payment->gateway_transaction_id,
             'paid_at' => $status === PaymentStatus::SUCCESS ? now() : $payment->paid_at,

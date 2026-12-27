@@ -62,6 +62,7 @@ class Organizer extends Model
         'verified_at',
         'verification_method',
         'first_publish_approved_at',
+        'payout_method_ever_added_at',
     ];
 
     protected $casts = [
@@ -85,6 +86,7 @@ class Organizer extends Model
         'bank_verified_at' => 'datetime',
         'verified_at' => 'datetime',
         'first_publish_approved_at' => 'datetime',
+        'payout_method_ever_added_at' => 'datetime',
     ];
 
     // Payout destination codes never serialize on the raw model;
@@ -109,6 +111,7 @@ class Organizer extends Model
         'bank_account_last4',
         'bank_account_name',
         'verification_method',
+        'payout_method_ever_added_at',
     ];
 
     protected static function booted(): void
@@ -359,6 +362,29 @@ class Organizer extends Model
     public function isVerifiedTier(): bool
     {
         return $this->verificationStatus === 'verified';
+    }
+
+    /**
+     * Whether this organizer has EVER had a payout bank account.
+     * Deleting every method must not reset them to "first add":
+     * the tombstone (plus the masked bank factor, for rows that
+     * predate the tombstone column) keeps every later add a
+     * password-gated, cooling-off change.
+     */
+    public function everHadPayoutMethod(): bool
+    {
+        return $this->payout_method_ever_added_at !== null
+            || $this->bank_verified_at !== null
+            || ! empty($this->bank_account_last4);
+    }
+
+    /** Record the tombstone on first payout-method creation. */
+    public function markPayoutMethodEverAdded(): void
+    {
+        if ($this->payout_method_ever_added_at === null
+            && \Illuminate\Support\Facades\Schema::hasColumn('organizers', 'payout_method_ever_added_at')) {
+            $this->forceFill(['payout_method_ever_added_at' => now()])->save();
+        }
     }
 
     public function hasPaymentProviderConfigured(): bool

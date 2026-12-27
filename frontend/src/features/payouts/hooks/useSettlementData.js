@@ -58,14 +58,17 @@ export const useSettlementData = (filters = {}) => {
     }
   }, [filtersKey]);
 
+  const summaryCurrency = (() => {
+    try { return JSON.parse(filtersKey).currency || undefined; } catch { return undefined; }
+  })();
   const fetchSummary = useCallback(async () => {
     try {
-      setSummary(await payoutService.getAdminSettlementSummary());
+      setSummary(await payoutService.getAdminSettlementSummary(summaryCurrency));
       setSummaryError(null);
     } catch (err) {
       setSummaryError(errorMessage(err, 'Failed to load settlement summary.'));
     }
-  }, []);
+  }, [summaryCurrency]);
 
   const fetchPolicies = useCallback(async () => {
     try {

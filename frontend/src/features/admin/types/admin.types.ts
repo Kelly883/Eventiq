@@ -139,6 +139,12 @@ export interface AdminPayment {
   readonly fees: string | null;
   readonly netAmount: string | null;
   readonly pendingRefundRequestId?: string | null;
+  /** Latest pending refund REQUEST amount/currency/reason (may be partial). */
+  readonly pendingRefundAmount?: string | null;
+  readonly pendingRefundCurrency?: string | null;
+  readonly pendingRefundReason?: string | null;
+  /** Total pending refund requests for this payment (>1 = approving settles only the latest). */
+  readonly pendingRefundCount?: number;
 }
 
 export interface AdminSettings {
@@ -298,14 +304,35 @@ export interface TicketPurgeResponse {
   readonly check_ins_preserved?: number;
 }
 
+export interface ReconciliationStatusRow {
+  readonly count: number;
+  readonly gross: string;
+  readonly net: string;
+  readonly fees: string;
+  readonly refunded: string;
+}
+
 export interface ReconciliationReport {
-  readonly byStatus: Record<string, { count: number; gross: string; net: string; fees: string }>;
-  readonly byMethod: Array<{ paymentMethod: string | null; count: number; gross: string }>;
+  /** Platform default currency; byStatus figures are in this currency only. */
+  readonly currency?: string;
+  readonly byStatus: Record<string, ReconciliationStatusRow>;
+  /** Every currency present, keyed by currency then status — never sum across currencies. */
+  readonly byCurrency?: Record<string, Record<string, ReconciliationStatusRow>>;
+  /** Successful gross only (success/refunded/partially_refunded), keyed by currency. */
+  readonly byMethod: Array<{
+    paymentMethod: string | null;
+    currency: string;
+    count: number;
+    gross: string;
+    refunded: string;
+  }>;
 }
 
 export interface ReconciliationChartPoint {
   readonly day: string;
   readonly status: PaymentStatus | string;
+  readonly currency: string;
   readonly count: number;
   readonly gross: string;
+  readonly refunded: string;
 }

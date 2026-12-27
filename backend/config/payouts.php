@@ -31,6 +31,10 @@ return [
     // Require gateway-verified bank accounts before processing.
     // Enable after existing methods have been verified (organizer
     // payout-methods verify endpoint); legacy unverified methods are
-    // blocked while this is on.
+    // blocked while this is on. Default stays false (flipping it is
+    // an ops decision), but adding a method already fails closed
+    // for verified-tier organizers when gateway resolution cannot
+    // verify the account, so a payout-eligible organizer cannot
+    // silently point payouts at an unverified destination.
     'require_verified_bank_account' => (bool) env('PAYOUTS_REQUIRE_VERIFIED_BANK_ACCOUNT', false),
 ];

@@ -108,9 +108,11 @@ class ProcessRefundJob implements ShouldQueue
                     'payment_gateway_refund_id' => $finalized?->payment_gateway_refund_id
                         ?? $result['id'] ?? $result['flw_ref'] ?? $result['refund_id'] ?? null,
                     'payment_gateway_response' => json_encode(
-                        is_array($finalized?->payment_gateway_response) && $finalized->payment_gateway_response !== []
-                            ? $finalized->payment_gateway_response
-                            : $result
+                        \App\Features\Payment\Support\GatewayResponseRedactor::redact(
+                            is_array($finalized?->payment_gateway_response) && $finalized->payment_gateway_response !== []
+                                ? $finalized->payment_gateway_response
+                                : $result
+                        )
                     ),
                     'updated_at' => now(),
                 ]);
@@ -133,7 +135,7 @@ class ProcessRefundJob implements ShouldQueue
                 ->where('status', RefundStatusEnum::PROCESSING->value)
                 ->update([
                     'status' => RefundStatusEnum::FAILED->value,
-                    'payment_gateway_response' => json_encode($response),
+                    'payment_gateway_response' => json_encode(\App\Features\Payment\Support\GatewayResponseRedactor::redact($response)),
                     'updated_at' => now(),
                 ]);
 

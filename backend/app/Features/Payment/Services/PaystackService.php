@@ -36,6 +36,10 @@ class PaystackService implements PaymentGatewayContract
                     'email' => $data['email'],
                     'amount' => \App\Features\Payouts\Support\Money::toMinor($data['amount']), // kobo; rejects sub-kobo
                     'reference' => $data['reference'] ?? null,
+                    // Order currency, not the account default: a
+                    // non-NGN order must initialize in its own
+                    // currency or verification later mismatches.
+                    'currency' => strtoupper((string) ($data['currency'] ?? 'NGN')),
                     'callback_url' => $data['callback_url'] ?? null,
                     'metadata' => $data['metadata'] ?? [],
                 ]);

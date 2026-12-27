@@ -71,16 +71,19 @@ export const usePayouts = (filters = {}) => {
     }
   }, [filtersKey]);
 
+  const summaryCurrency = (() => {
+    try { return JSON.parse(filtersKey).currency || undefined; } catch { return undefined; }
+  })();
   const fetchSummary = useCallback(async (silent = false) => {
     try {
-      const load = () => payoutService.getOrganizerPayoutSummary();
+      const load = () => payoutService.getOrganizerPayoutSummary(summaryCurrency);
       const data = silent ? await withTransientRetry(load) : await load();
       setSummary(data);
       setSummaryError(null);
     } catch (err) {
       if (!silent) setSummaryError(summaryErrorMessage(err, 'Failed to load payout summary.'));
     }
-  }, []);
+  }, [summaryCurrency]);
 
   useEffect(() => {
     fetchPayouts();

@@ -13,6 +13,7 @@ use App\Services\TicketDeliveryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
@@ -205,7 +206,15 @@ class OrganizerOnboardingController extends Controller
 
     /**
      * POST /api/organizers/me/verification/bank
-     * {gateway, bankCode, accountNumber, accountName}
+     * {gateway, bankCode, accountNumber, accountName, currentPassword?}
+     *
+     * Replacing an existing default destination through this
+     * endpoint is a bank change like any other: it requires
+     * password re-authentication (currentPassword, or
+     * current_password) before any gateway call, and the saved
+     * method starts the standard cooling-off. First-ever bank
+     * verification and re-verifying the same default account do
+     * not.
      *
      * Resolves the account holder name via the gateway and matches it
      * against the supplied name (see OrganizerVerificationService::
@@ -224,7 +233,21 @@ class OrganizerOnboardingController extends Controller
             'bankCode' => ['required', 'string', 'max:16'],
             'accountNumber' => ['required', 'string', 'regex:/^\d{10}$/'],
             'accountName' => ['required', 'string', 'max:255'],
+            'currentPassword' => ['sometimes', 'nullable', 'string'],
+            'current_password' => ['sometimes', 'nullable', 'string'],
         ]);
+
+        // Password gate BEFORE gateway resolution: a stolen session
+        // must not redirect the default destination (or probe
+        // account names) without the password.
+        if ($this->replacesExistingDestination($organizer, $validated)) {
+            $password = $validated['currentPassword'] ?? $validated['current_password'] ?? null;
+            if (! $password || ! Hash::check($password, $request->user()->getAuthPassword())) {
+                throw ValidationException::withMessages([
+                    'currentPassword' => ['Password confirmation is required to change your payout bank account.'],
+                ]);
+            }
+        }
 
         try {
             $resolved = $gateways->resolveBankAccount(
@@ -287,6 +310,26 @@ class OrganizerOnboardingController extends Controller
     }
 
     /**
+     * Whether this bank verification would replace/promote over an
+     * existing destination (anything other than re-verifying the
+     * exact current default account, or a first-ever method).
+     */
+    private function replacesExistingDestination(Organizer $organizer, array $validated): bool
+    {
+        if (! $organizer->payoutMethods()->exists()) {
+            // Deleted-everything state: re-adding a destination is
+            // still a change (tombstone), so it needs the password.
+            return $organizer->everHadPayoutMethod();
+        }
+        $existingDefault = $organizer->payoutMethods()
+            ->where('is_default', true)->first();
+
+        return ! ($existingDefault
+            && $existingDefault->bank_code === $validated['bankCode']
+            && (string) $existingDefault->account_number === $validated['accountNumber']);
+    }
+
+    /**
      * Save the verified account as the default payout destination,
      * mirroring OrganizerPayoutMethodController conventions: encrypted
      * account number, verification_status verified, and the standard
@@ -308,11 +351,13 @@ class OrganizerOnboardingController extends Controller
                 'verified_at' => now(),
                 'is_default' => true,
             ]);
+            $organizer->markPayoutMethodEverAdded();
 
             return;
         }
 
-        $isChange = $organizer->payoutMethods()->exists();
+        $isChange = $organizer->payoutMethods()->exists()
+            || $organizer->everHadPayoutMethod();
         $organizer->payoutMethods()->update(['is_default' => false]);
         $organizer->payoutMethods()->create([
             'bank_code' => $validated['bankCode'],
@@ -325,6 +370,7 @@ class OrganizerOnboardingController extends Controller
                 ? now()->addHours((int) config('payouts.bank_change_cooling_off_hours', 48))
                 : null,
         ]);
+        $organizer->markPayoutMethodEverAdded();
     }
 
     private function requireOrganizer(Request $request): Organizer

@@ -60,6 +60,16 @@ trait CompletesVerifiedPayment
                         return false; // terminal money state wins
                     }
 
+                    // An in-flight refund (refund_pending, any
+                    // intent) must win over fulfilment: completing
+                    // here would hand out tickets AND the money.
+                    $lockedPayment = Payment::whereKey($payment->id)->lockForUpdate()->first();
+                    if ($lockedPayment
+                        && in_array($lockedPayment->status?->value ?? (string) $lockedPayment->status,
+                            ['refund_pending', 'refunded', 'partially_refunded', 'charged_back'], true)) {
+                        return false;
+                    }
+
                     if ($locked->status !== 'completed') {
                         if (in_array($locked->status, ['expired', 'failed', 'abandoned', 'cancelled'], true)) {
                             // A late auto-refund in flight must win
@@ -138,11 +148,11 @@ trait CompletesVerifiedPayment
             $lockedPayment = Payment::whereKey($payment->id)->lockForUpdate()->first() ?? $payment;
             $current = $lockedPayment->status?->value ?? (string) $lockedPayment->status;
 
-            if ($status === 'success') {
+            if ($status === 'success' && $current !== 'refund_pending') {
                 $lockedPayment = $this->markPaymentSuccess($lockedPayment, $verification, $webhookEventId);
             } elseif (! in_array($current, ['success', 'refunded', 'partially_refunded', 'charged_back', 'refund_pending'], true)) {
                 $attrs = [
-                    'gateway_response' => $verification,
+                    'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification),
                     'gateway_transaction_id' => GatewayVerification::transactionId($verification)
                         ?? $lockedPayment->gateway_transaction_id,
                     'webhook_event_id' => $webhookEventId !== '' ? $webhookEventId : $lockedPayment->webhook_event_id,
@@ -176,7 +186,7 @@ trait CompletesVerifiedPayment
         $locked = Payment::whereKey($payment->id)->lockForUpdate()->first() ?? $payment;
         $attrs = [
             'status' => 'success',
-            'gateway_response' => $verification,
+            'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification),
             'gateway_transaction_id' => GatewayVerification::transactionId($verification)
                 ?? $locked->gateway_transaction_id,
             'webhook_event_id' => $webhookEventId !== '' ? $webhookEventId : $locked->webhook_event_id,
@@ -244,7 +254,7 @@ trait CompletesVerifiedPayment
                 ? ($transaction?->paid_at ?? $payment->paid_at ?? now())
                 : $transaction?->paid_at,
             'last_error' => $effectiveStatus === 'failed' ? $rawStatus : null,
-            'gateway_response' => $verification,
+            'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification),
             'webhook_event_id' => $webhookEventId !== '' ? $webhookEventId : $transaction?->webhook_event_id,
             // Deterministic: retries of the same event/status must not
             // mint a fresh idempotency key.

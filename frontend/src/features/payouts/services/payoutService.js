@@ -91,6 +91,22 @@ export const mapSummary = (body) => {
     settlement_success_rate: s.settlement_success_rate ?? s.settlementSuccessRate ?? null,
     avg_processing_hours: s.avg_processing_hours ?? s.avgProcessingHours ?? null,
     currency: s.currency ?? 'NGN',
+    // Per-currency totals (never summed across currencies) and the
+    // organizer verification block, when the backend sends them.
+    currencies: s.currencies ?? [s.currency ?? 'NGN'],
+    byCurrency: Object.fromEntries(
+      Object.entries(s.byCurrency ?? s.by_currency ?? {}).map(([code, entry]) => [
+        code,
+        { ...entry, currency: entry?.currency ?? code,
+          total_owed: safeNumber(entry?.total_owed),
+          total_pending: safeNumber(entry?.total_pending),
+          total_earned: safeNumber(entry?.total_earned),
+          total_processed: safeNumber(entry?.total_processed),
+          total_settled: safeNumber(entry?.total_settled ?? entry?.total_processed),
+          total_platform_fee: safeNumber(entry?.total_platform_fee) },
+      ]),
+    ),
+    verification: s.verification ?? null,
   };
 };
 
@@ -210,7 +226,8 @@ export const payoutService = {
     return unwrapList(response);
   },
 
-  getOrganizerPayoutSummary: async () => mapSummary((await api.get('/organizer/payouts/summary')).data),
+  getOrganizerPayoutSummary: async (currency) => mapSummary(
+    (await api.get('/organizer/payouts/summary', currency ? { params: { currency } } : undefined)).data),
 
   getPayoutDetails: async (payoutId) => {
     const response = await api.get(`/organizer/payouts/${encodeURIComponent(payoutId)}`);
@@ -228,7 +245,8 @@ export const payoutService = {
     return unwrapList(response);
   },
 
-  getAdminSettlementSummary: async () => mapSummary((await api.get('/admin/settlements/summary')).data),
+  getAdminSettlementSummary: async (currency) => mapSummary(
+    (await api.get('/admin/settlements/summary', currency ? { params: { currency } } : undefined)).data),
 
   // PRD 265 deep link: fetch one settlement by id (admin-only;
   // backend 404s unknown ids).

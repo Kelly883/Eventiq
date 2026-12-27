@@ -5,7 +5,8 @@ import { PaginationControls } from '../components/common/PaginationControls';
 import { AdminPageHeader } from '../components/common/AdminPageHeader';
 import { adminApi } from '../services/apiClient';
 import { exportAdminList } from '../utils/exportList';
-import { datedFilename } from '../utils/csv';
+import { datedFilename, maskEmail } from '../utils/csv';
+import { formatMoney, humanStatus } from '../components/payments/paymentFormat';
 import { showToast } from '../../../lib/api';
 import {
   PaymentTable,
@@ -45,6 +46,16 @@ const AdminPaymentReconciliationPage = () => {
     refetch,
   } = usePaymentReconciliation(filters);
   const [pendingRefund, setPendingRefund] = React.useState(null);
+  const hasFilters = Boolean(filters.search || filters.status || filters.paymentMethod || filters.date_from || filters.date_to);
+  const clearFilters = () => setValues({ search: '', status: '', paymentMethod: '', date_from: '', date_to: '' });
+
+  // Page beyond the last page (stale deep link / filters shrank the
+  // result): step back to the real last page instead of showing an
+  // empty table that looks like "no payments".
+  React.useEffect(() => {
+    if (loading || error) return;
+    if (filters.page > pagination.lastPage) setPage(pagination.lastPage);
+  }, [loading, error, filters.page, pagination.lastPage, setPage]);
   const [exporting, setExporting] = React.useState(false);
 
   const handleFiltersChange = (next) => {
@@ -64,7 +75,7 @@ const AdminPaymentReconciliationPage = () => {
           { key: 'id', label: 'id' },
           { key: 'orderId', label: 'orderId' },
           { key: 'gatewayReference', label: 'gatewayReference' },
-          { key: 'buyerEmail', label: 'buyerEmail' },
+          { key: 'buyerEmail', label: 'buyerEmail (masked)', value: (row) => maskEmail(row.buyerEmail) },
           { key: 'amount', label: 'amount' },
           { key: 'currency', label: 'currency' },
           { key: 'fees', label: 'fees' },
@@ -97,7 +108,7 @@ const AdminPaymentReconciliationPage = () => {
         <>
           <button
             type="button"
-            className="px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
+            className="min-h-[44px] px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
             onClick={handleExport}
             disabled={exporting}
           >
@@ -105,7 +116,7 @@ const AdminPaymentReconciliationPage = () => {
           </button>
           <button
             type="button"
-            className="px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
+            className="min-h-[44px] px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
             onClick={() => refetch()}
             disabled={isRefetching}
           >
@@ -125,7 +136,10 @@ const AdminPaymentReconciliationPage = () => {
               sortBy={filters.sort_by} sortOrder={filters.sort_order}
               onSort={(sort_by, sort_order) => setValues({ sort_by, sort_order })}
               onRefund={(payment) => setPendingRefund(payment)}
-              refundingId={refundingId} />
+              refundingId={refundingId}
+              error={error}
+              hasFilters={hasFilters}
+              onClearFilters={clearFilters} />
             <PaginationControls
               page={pagination.currentPage}
               lastPage={pagination.lastPage}
@@ -153,23 +167,31 @@ const AdminPaymentReconciliationPage = () => {
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
             <h2 className="text-lg font-bold text-gray-900">
-              Refund {pendingRefund.currency} {pendingRefund.amount}?
+              Refund {formatMoney(pendingRefund.pendingRefundAmount ?? pendingRefund.amount, pendingRefund.pendingRefundCurrency ?? pendingRefund.currency)}?
             </h2>
             <p className="mt-2 break-words text-sm text-gray-600">
-              This approves the pending refund request for payment{' '}
-              {pendingRefund.gatewayReference ?? pendingRefund.id} to{' '}
+              This approves the pending refund request
+              {pendingRefund.pendingRefundReason ? ` (${humanStatus(pendingRefund.pendingRefundReason)})` : ''}{' '}
+              for payment {pendingRefund.gatewayReference ?? pendingRefund.id}
+              {' '}(original payment {formatMoney(pendingRefund.amount, pendingRefund.currency)}) to{' '}
               {pendingRefund.buyerEmail ?? 'the buyer'} and starts payout processing
               to the original payment method. Maker-checker applies: you cannot
               approve a refund you requested. Money movement cannot be undone
               from this console.
             </p>
+            {(pendingRefund.pendingRefundCount ?? 1) > 1 && (
+              <p className="mt-2 text-sm text-amber-800" role="alert">
+                This payment has {pendingRefund.pendingRefundCount} pending refund requests.
+                Approving settles only the most recent one shown above; the others stay pending.
+              </p>
+            )}
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button type="button" onClick={() => setPendingRefund(null)}
-                className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50">
+                className="min-h-[44px] rounded border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50">
                 Cancel
               </button>
               <button type="button" disabled={refundingId === pendingRefund.id}
-                className="rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                className="min-h-[44px] rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
                 onClick={async () => {
                   try {
                     await refundPayment(pendingRefund);

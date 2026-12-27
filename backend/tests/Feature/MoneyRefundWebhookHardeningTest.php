@@ -106,12 +106,15 @@ class MoneyRefundWebhookHardeningTest extends TestCase
 
         // Full refund for the TARGET order only.
         $this->postJson('/api/webhooks/payment-provider', [
-            'event' => 'charge.refund',
+            'event' => 'refund.processed',
             'data' => [
-                'id' => 'evt-refund-target',
-                'reference' => $target['order']->payment_intent_id,
+                'id' => 900001,
+                'transaction_reference' => $target['order']->payment_intent_id,
+                'reference' => 'rfnd_external_target',
                 'amount' => 500000, // kobo
-                'reason' => 'customer_request',
+                'currency' => 'NGN',
+                'status' => 'processed',
+                'merchant_note' => 'customer_request',
             ],
         ], ['x-paystack-signature' => 'valid'])->assertOk();
 
@@ -125,11 +128,17 @@ class MoneyRefundWebhookHardeningTest extends TestCase
 
         // Chargeback for the BYSTANDER order only; target untouched.
         $this->postJson('/api/webhooks/payment-provider', [
-            'event' => 'charge.dispute',
+            'event' => 'charge.dispute.create',
             'data' => [
-                'id' => 'evt-dispute-bystander',
-                'reference' => $bystander['order']->payment_intent_id,
-                'amount' => 500000,
+                'id' => 900002,
+                'refund_amount' => 500000, // kobo
+                'currency' => 'NGN',
+                'status' => 'awaiting-merchant-feedback',
+                'transaction' => [
+                    'id' => 777001,
+                    'reference' => $bystander['order']->payment_intent_id,
+                    'amount' => 500000,
+                ],
             ],
         ], ['x-paystack-signature' => 'valid'])->assertOk();
 

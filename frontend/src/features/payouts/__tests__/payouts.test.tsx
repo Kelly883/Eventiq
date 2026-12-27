@@ -20,6 +20,8 @@ import PayoutTable from '../components/PayoutTable';
 import SummaryCards from '../components/SummaryCards';
 // @ts-ignore
 import AdminSettlementDashboardPage from '../pages/AdminSettlementDashboardPage';
+// @ts-ignore
+import OrganizerPayoutDashboardPage from '../pages/OrganizerPayoutDashboardPage';
 
 const mockedApi = api as unknown as Record<string, ReturnType<typeof vi.fn>>;
 
@@ -102,6 +104,22 @@ describe('PayoutTable maker-checker / cooling-off / bank', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
   });
 
+  it('summary cards keep currencies separate with labelled cards', () => {
+    const summary = mapSummary({
+      currency: 'NGN', total_owed: 5000, total_pending: 5000, total_processed: 0,
+      currencies: ['NGN', 'USD'],
+      byCurrency: {
+        NGN: { currency: 'NGN', total_owed: 5000, total_pending: 5000, total_processed: 0 },
+        USD: { currency: 'USD', total_owed: 300, total_pending: 300, total_processed: 2000 },
+      },
+    });
+    expect(summary.byCurrency.USD.total_owed).toBe(300);
+    render(<SummaryCards summary={summary} />);
+    expect(screen.getByText('Total Owed (USD)')).toBeInTheDocument();
+    expect(screen.getByText(/Processed \(USD\)/)).toBeInTheDocument();
+    expect(screen.queryByText(/NaN/)).not.toBeInTheDocument();
+  });
+
   it('summary cards render admin shape without NaN', () => {
     render(<SummaryCards variant="admin" summary={mapSummary({ total_settled: 100 })} />);
     expect(screen.getByText('Total Settled')).toBeInTheDocument();
@@ -158,5 +176,38 @@ describe('AdminSettlementDashboardPage actions + pagination + filters', () => {
     await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/admin/settlements', {
       params: { currency: 'USD', event_id: '42', page: 2, per_page: 20 },
     }));
+  });
+});
+
+
+describe('OrganizerPayoutDashboardPage verification + empty states', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('shows verification CTA when payout-blocked and clear-filters on filtered-empty', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/organizer/payouts/summary') {
+        return Promise.resolve({
+          data: {
+            currency: 'NGN', total_owed: 0,
+            verification: {
+              verificationStatus: 'unverified', payoutEligible: false,
+              reasons: ['phone_not_verified', 'bank_not_verified'],
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { data: [], meta: { current_page: 1, last_page: 1, total: 0, per_page: 20 } } });
+    });
+    render(<MemoryRouter><OrganizerPayoutDashboardPage /></MemoryRouter>);
+
+    expect(await screen.findByText(/Complete verification to receive payouts/)).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: /verification/i })[0])
+      .toHaveAttribute('href', '/organizer/verification');
+    expect(await screen.findByText('No payouts yet')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText(/Failed/));
+    expect(await screen.findByText('No payouts match these filters')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(await screen.findByText('No payouts yet')).toBeInTheDocument();
   });
 });

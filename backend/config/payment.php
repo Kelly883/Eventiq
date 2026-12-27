@@ -112,6 +112,10 @@ return [
     */
     'reconcile' => [
         'lookback_hours' => (int) env('PAYMENT_RECONCILE_LOOKBACK_HOURS', 720),
+        // Refunds/chargebacks routinely land weeks after purchase;
+        // a created_at window of hours can never see them. 90 days
+        // covers the card dispute window.
+        'refund_lookback_hours' => (int) env('REFUND_RECONCILE_LOOKBACK_HOURS', 2160),
     ],
 
     'http_timeout' => (int) env('PAYMENT_HTTP_TIMEOUT', 5),

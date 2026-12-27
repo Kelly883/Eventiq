@@ -198,6 +198,13 @@ class OrganizerVerificationService
      * that letter. The shorter name must carry at least two tokens
      * unless both names are a single identical token — one shared
      * surname alone never verifies an account.
+     *
+     * Initials alone never verify: at least one token pair must be
+     * an exact full-token match of 3+ characters (e.g. the surname
+     * in "A. Bello"), so a supplied "A B" cannot verify against
+     * "Adewale Bello". The one exception is two identical token
+     * sets ("Jo Li" == "Jo Li"), where every token matched exactly
+     * even though each is short.
      */
     public function namesMatch(string $supplied, string $resolved): bool
     {
@@ -213,13 +220,33 @@ class OrganizerVerificationService
             return $a === $b;
         }
 
+        // Exact tokens first, so an initial cannot consume the
+        // candidate an exact token needs; initials match what remains.
         $remaining = $b;
+        $unmatched = [];
+        $hasFullExactMatch = false;
         foreach ($a as $token) {
             $matched = null;
             foreach ($remaining as $i => $candidate) {
-                if ($candidate === $token
-                    || (strlen($token) === 1 && str_starts_with($candidate, $token))
-                    || (strlen($candidate) === 1 && str_starts_with($token, $candidate))) {
+                if ($candidate === $token) {
+                    $matched = $i;
+                    break;
+                }
+            }
+            if ($matched === null) {
+                $unmatched[] = $token;
+                continue;
+            }
+            if (mb_strlen($token) >= 3) {
+                $hasFullExactMatch = true;
+            }
+            unset($remaining[$matched]);
+        }
+        foreach ($unmatched as $token) {
+            $matched = null;
+            foreach ($remaining as $i => $candidate) {
+                if ((mb_strlen($token) === 1 && str_starts_with($candidate, $token))
+                    || (mb_strlen($candidate) === 1 && str_starts_with($token, $candidate))) {
                     $matched = $i;
                     break;
                 }
@@ -229,6 +256,74 @@ class OrganizerVerificationService
             }
             unset($remaining[$matched]);
         }
+
+        if ($hasFullExactMatch) {
+            return true;
+        }
+
+        // No full token: only an identical token set (every token
+        // matched exactly, e.g. genuinely short names) verifies.
+        $sortedA = $a;
+        $sortedB = $b;
+        sort($sortedA);
+        sort($sortedB);
+
+        return $unmatched === [] && $sortedA === $sortedB;
+    }
+
+    /**
+     * Revoke the bank factor when no verified payout method remains
+     * (e.g. the verified destination was deleted). Clears
+     * bank_verified_at and the masked bank details and downgrades
+     * the verified tier; the phone factor is retained, so
+     * re-verifying a bank account restores the tier. When another
+     * verified method remains, the factor is retained and the
+     * masked details are repointed at that method. Returns true
+     * when the factor was revoked.
+     */
+    public function revokeBankFactorIfNoVerifiedMethod(Organizer $organizer, ?string $actorUserId = null): bool
+    {
+        if ($organizer->bank_verified_at === null) {
+            return false;
+        }
+
+        $remainingVerified = $organizer->payoutMethods()
+            ->where('verification_status', 'verified')
+            ->orderByDesc('is_default')
+            ->first();
+        if ($remainingVerified) {
+            if ($organizer->bank_account_last4 !== $remainingVerified->last4()
+                || $organizer->bank_code !== $remainingVerified->bank_code) {
+                $organizer->forceFill([
+                    'bank_code' => $remainingVerified->bank_code,
+                    'bank_account_last4' => $remainingVerified->last4(),
+                    'bank_account_name' => $remainingVerified->account_name,
+                    // Which gateway verified this method is not
+                    // recorded on the method; do not claim the old one.
+                    'bank_verification_gateway' => null,
+                ])->save();
+            }
+
+            return false;
+        }
+
+        $wasVerified = $this->isVerified($organizer);
+        $organizer->forceFill([
+            'bank_verified_at' => null,
+            'bank_verification_gateway' => null,
+            'bank_code' => null,
+            'bank_account_last4' => null,
+            'bank_account_name' => null,
+        ] + ($wasVerified ? [
+            'verificationStatus' => 'unverified',
+            'verified_at' => null,
+            'verification_method' => null,
+        ] : []))->save();
+
+        $this->auditLogService->log('organizer.bank_factor_revoked', 'organizer', $organizer->id, [
+            'reason' => 'no_verified_payout_method_remaining',
+            'tier_downgraded' => $wasVerified,
+        ], $actorUserId);
 
         return true;
     }

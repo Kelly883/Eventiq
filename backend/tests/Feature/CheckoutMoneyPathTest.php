@@ -271,7 +271,7 @@ class CheckoutMoneyPathTest extends TestCase
     {
         $tier = $this->makeTier();
         $user = $this->makeUser();
-        $this->mockPaystackInit(2); // first + other-user; replays must not re-init
+        $this->mockPaystackInit(3); // first + terminal supersede + other-user; pending/completed replays must not re-init
 
         $first = $this->checkout($user, $tier, 1, ['idempotency_key' => 'key-1'])->assertOk();
         $orderId = $first->json('order_id');
@@ -280,13 +280,16 @@ class CheckoutMoneyPathTest extends TestCase
             ->assertJsonPath('order_id', $orderId)
             ->assertJsonPath('idempotent', true);
 
-        // Completed and failed states also replay the existing order.
+        // Completed replays the existing order; a terminal FAILED
+        // attempt is superseded by a fresh order under the same key
+        // (declined-checkout retry trap), never replayed forever.
         Order::whereKey($orderId)->update(['status' => 'completed']);
         $this->checkout($user, $tier, 1, ['idempotency_key' => 'key-1'])->assertOk()
             ->assertJsonPath('order_id', $orderId)->assertJsonPath('status', 'completed');
         Order::whereKey($orderId)->update(['status' => 'failed']);
-        $this->checkout($user, $tier, 1, ['idempotency_key' => 'key-1'])->assertOk()
-            ->assertJsonPath('order_id', $orderId)->assertJsonPath('status', 'failed');
+        $superseded = $this->checkout($user, $tier, 1, ['idempotency_key' => 'key-1'])->assertOk()
+            ->assertJsonPath('status', 'pending');
+        $this->assertNotSame($orderId, $superseded->json('order_id'));
 
         $this->assertSame(1, Order::where('user_id', $user->id)->where('idempotency_key', 'key-1')->count());
 

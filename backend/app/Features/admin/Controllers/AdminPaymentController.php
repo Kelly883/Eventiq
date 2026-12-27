@@ -11,6 +11,10 @@ use App\Http\Controllers\Controller;
 use App\Support\LikeSearch;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class AdminPaymentController extends Controller
 {
@@ -19,6 +23,7 @@ class AdminPaymentController extends Controller
     {
         $payments = $this->sortedQuery($request)
             ->paginate(AdminPagination::perPage($request->input('perPage', $request->input('per_page'))));
+        $this->attachPendingRefunds($payments->items());
 
         return AdminPagination::response(
             $payments,
@@ -40,6 +45,7 @@ class AdminPaymentController extends Controller
     {
         $payments = $this->sortedQuery($request)
             ->paginate(AdminPagination::perPage($request->input('perPage', $request->input('per_page'))));
+        $this->attachPendingRefunds($payments->items());
 
         $defaultCurrency = PlatformSettings::defaultCurrency();
 
@@ -55,10 +61,10 @@ class AdminPaymentController extends Controller
             $currency = strtoupper((string) ($row->currency ?: $defaultCurrency));
             $entry = [
                 'count' => (int) $row->count,
-                'gross' => number_format((float) $row->gross, 2, '.', ''),
-                'net' => number_format((float) $row->net, 2, '.', ''),
-                'fees' => number_format((float) $row->fees, 2, '.', ''),
-                'refunded' => number_format((float) $row->refunded, 2, '.', ''),
+                'gross' => self::money($row->gross),
+                'net' => self::money($row->net),
+                'fees' => self::money($row->fees),
+                'refunded' => self::money($row->refunded),
             ];
             $byCurrency[$currency][$status] = $entry;
             if ($currency === $defaultCurrency) {
@@ -73,20 +79,27 @@ class AdminPaymentController extends Controller
             $byStatus[$status] ??= ['count' => 0, 'gross' => '0.00', 'net' => '0.00', 'fees' => '0.00', 'refunded' => '0.00'];
         }
 
+        // Successful gross only: failed/pending/initiated attempts
+        // never collected money, so they must not inflate the
+        // by-method gross. Refunded states stay in (money was
+        // collected) with the refunded sum shown alongside.
         $byMethod = $this->filteredQuery($request)
-            ->selectRaw('payment_method, currency, count(*) as count, COALESCE(sum(amount),0) as gross')
+            ->whereIn('status', self::SUCCESS_STATES)
+            ->selectRaw('payment_method, currency, count(*) as count, COALESCE(sum(amount),0) as gross, COALESCE(sum(refunded_amount),0) as refunded')
             ->groupBy('payment_method', 'currency')
             ->get()
             ->map(fn ($row) => [
                 'paymentMethod' => $row->payment_method,
                 'currency' => strtoupper((string) ($row->currency ?: $defaultCurrency)),
                 'count' => (int) $row->count,
-                'gross' => number_format((float) $row->gross, 2, '.', ''),
+                'gross' => self::money($row->gross),
+                'refunded' => self::money($row->refunded),
             ])
             ->values();
 
         $chart = $this->filteredQuery($request)
-            ->selectRaw('DATE(created_at) as day, status, currency, count(*) as count, COALESCE(sum(amount),0) as gross')
+            ->whereIn('status', self::SUCCESS_STATES)
+            ->selectRaw('DATE(created_at) as day, status, currency, count(*) as count, COALESCE(sum(amount),0) as gross, COALESCE(sum(refunded_amount),0) as refunded')
             ->groupBy('day', 'status', 'currency')
             ->orderBy('day')
             ->get()
@@ -95,7 +108,8 @@ class AdminPaymentController extends Controller
                 'status' => $row->status instanceof PaymentStatus ? $row->status->value : (string) $row->status,
                 'currency' => strtoupper((string) ($row->currency ?: $defaultCurrency)),
                 'count' => (int) $row->count,
-                'gross' => number_format((float) $row->gross, 2, '.', ''),
+                'gross' => self::money($row->gross),
+                'refunded' => self::money($row->refunded),
             ])
             ->values();
 
@@ -114,6 +128,77 @@ class AdminPaymentController extends Controller
         );
     }
 
+    /** States where money was actually collected. */
+    private const SUCCESS_STATES = ['success', 'refunded', 'partially_refunded'];
+
+    /** Decimal-string money via bcmath — never float. */
+    private static function money(mixed $value): string
+    {
+        $text = trim((string) ($value ?? '0'));
+        if ($text === '' || ! is_numeric($text)) {
+            return '0.00';
+        }
+        // SQLite SUM() can return float; number_format only as a
+        // last-resort normaliser for exponent notation, bcadd does
+        // the actual 2dp rounding on the decimal string.
+        if (str_contains($text, 'e') || str_contains($text, 'E')) {
+            $text = number_format((float) $text, 2, '.', '');
+        }
+
+        return bcadd($text, '0', 2);
+    }
+
+    /**
+     * Batch-load pending refund requests for the whole page in one
+     * query (was one query + 3 schema checks per row in the
+     * resource). Attaches `pending_refund` (latest request summary
+     * + total pending count) or null to each payment.
+     *
+     * @param  Payment[]  $payments
+     */
+    private function attachPendingRefunds(array $payments): void
+    {
+        foreach ($payments as $payment) {
+            $payment->setAttribute('pending_refund', null);
+        }
+        if ($payments === [] || ! Schema::hasTable('refund_requests')
+            || ! Schema::hasColumn('refund_requests', 'payment_id')) {
+            return;
+        }
+        $columns = ['id', 'payment_id'];
+        foreach (['refund_amount', 'requested_amount', 'currency', 'reason', 'created_at'] as $col) {
+            if (Schema::hasColumn('refund_requests', $col)) {
+                $columns[] = $col;
+            }
+        }
+        $query = DB::table('refund_requests')
+            ->whereIn('payment_id', array_map(fn (Payment $p) => $p->id, $payments))
+            ->where('status', 'pending');
+        if (Schema::hasColumn('refund_requests', 'deleted_at')) {
+            $query->whereNull('deleted_at');
+        }
+        if (in_array('created_at', $columns, true)) {
+            $query->orderByDesc('created_at');
+        }
+        $grouped = $query->get($columns)->groupBy(fn ($row) => (string) $row->payment_id);
+        foreach ($payments as $payment) {
+            $rows = $grouped->get((string) $payment->id);
+            if (! $rows || $rows->isEmpty()) {
+                continue;
+            }
+            $latest = $rows->first();
+            $payment->setAttribute('pending_refund', [
+                'id' => (string) $latest->id,
+                'amount' => self::money($latest->refund_amount ?? $latest->requested_amount ?? null),
+                'currency' => isset($latest->currency) && $latest->currency
+                    ? strtoupper((string) $latest->currency)
+                    : ($payment->currency ?? 'NGN'),
+                'reason' => $latest->reason ?? null,
+                'count' => $rows->count(),
+            ]);
+        }
+    }
+
     private function sortedQuery(Request $request)
     {
         $sortBy = $request->input('sort_by', 'created_at');
@@ -125,7 +210,7 @@ class AdminPaymentController extends Controller
     private function filteredQuery(Request $request)
     {
         $request->validate([
-            'status' => ['nullable', 'string', 'max:50'],
+            'status' => ['nullable', 'string', Rule::in(array_column(PaymentStatus::cases(), 'value'))],
             'payment_method' => ['nullable', 'string', 'max:50'],
             'paymentMethod' => ['nullable', 'string', 'max:50'],
             'search' => ['nullable', 'string', 'max:255'],
@@ -138,15 +223,24 @@ class AdminPaymentController extends Controller
             'sort_order' => ['nullable', 'string', 'in:asc,desc'],
         ]);
 
+        if ($request->filled('date_from') && $request->filled('date_to')
+            && $request->date('date_from')->gt($request->date('date_to'))) {
+            throw ValidationException::withMessages([
+                'date_to' => 'The to date must be on or after the from date.',
+            ]);
+        }
+
         return Payment::query()
             ->when($request->filled('status'), fn ($q) => $q->byStatus((string) $request->string('status')))
-            ->when($request->filled('payment_method'), fn ($q) => $q->byPaymentMethod((string) $request->string('payment_method')))
-            ->when($request->filled('paymentMethod'), fn ($q) => $q->byPaymentMethod((string) $request->string('paymentMethod')))
-            ->when($request->filled('search'), function ($q) use ($request) {
-                $like = LikeSearch::pattern((string) $request->string('search'));
+            ->when($request->filled('payment_method'), fn ($q) => $q->byPaymentMethod(trim((string) $request->string('payment_method'))))
+            ->when($request->filled('paymentMethod'), fn ($q) => $q->byPaymentMethod(trim((string) $request->string('paymentMethod'))))
+            ->when(trim((string) $request->input('search', '')) !== '', function ($q) use ($request) {
+                // Case-insensitive on both engines (Postgres LIKE is
+                // case-sensitive): LOWER() the column, lower the term.
+                $like = LikeSearch::pattern(mb_strtolower(trim((string) $request->string('search'))));
                 $q->where(fn ($sub) => $sub
-                    ->whereRaw(LikeSearch::clause('gateway_reference'), [$like])
-                    ->orWhereRaw(LikeSearch::clause('customer_email'), [$like]));
+                    ->whereRaw(LikeSearch::clause('LOWER(gateway_reference)'), [$like])
+                    ->orWhereRaw(LikeSearch::clause('LOWER(customer_email)'), [$like]));
             })
             ->when($request->filled('date_from'), fn ($q) => $q->whereDate('created_at', '>=', $request->date('date_from')))
             ->when($request->filled('date_to'), fn ($q) => $q->whereDate('created_at', '<=', $request->date('date_to')));

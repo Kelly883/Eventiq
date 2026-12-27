@@ -67,7 +67,7 @@ class SavedMethodChargeActionTest extends TestCase
     {
         Http::fake(['api.paystack.co/charge/submit_otp' => Http::response([
             'status' => true, 'message' => 'Charge successful',
-            'data' => ['id' => 55, 'status' => 'success', 'reference' => 'ref_otp_submit'],
+            'data' => ['id' => 55, 'status' => 'success', 'reference' => 'ref_otp_submit', 'amount' => 500000, 'currency' => 'NGN'],
         ])]);
         $user = User::factory()->create(['emailVerified' => true]);
         $order = $this->makeOrder($user);
@@ -145,7 +145,7 @@ class SavedMethodChargeActionTest extends TestCase
     {
         Http::fake(['api.flutterwave.com/v3/transactions/verify_by_reference*' => Http::response([
             'status' => 'success', 'message' => 'ok',
-            'data' => ['id' => 91, 'status' => 'successful', 'amount' => 5000, 'currency' => 'NGN'],
+            'data' => ['id' => 91, 'status' => 'successful', 'amount' => 5000, 'currency' => 'NGN', 'tx_ref' => 'flw_pending_1'],
         ])]);
         $user = User::factory()->create(['emailVerified' => true]);
         $method = PaymentMethod::factory()->for($user)->flutterwave()->create();

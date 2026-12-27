@@ -429,14 +429,16 @@ class PricingWindowCheckoutTest extends TestCase
         $this->webhook($reference, 'evt_paid');
         $this->assertSame(2, $window->fresh()->quantity_sold);
 
-        foreach (['evt_refund_1', 'evt_refund_2'] as $eventId) {
+        // Real Paystack refund.processed shape; the same refund id
+        // redelivered must release the window exactly once.
+        foreach ([1, 2] as $delivery) {
             $this->postJson('/api/webhooks/payment-provider', [
-                'event' => 'charge.refund',
-                'data' => ['reference' => $reference, 'amount' => 1200000],
-            ], [
-                'x-paystack-signature' => 'valid',
-                'x-paystack-event-id' => $eventId,
-            ])->assertOk();
+                'event' => 'refund.processed',
+                'data' => [
+                    'id' => 910, 'transaction_reference' => $reference,
+                    'amount' => 1200000, 'currency' => 'NGN', 'status' => 'processed',
+                ],
+            ], ['x-paystack-signature' => 'valid'])->assertOk();
             $this->assertSame(0, $window->fresh()->quantity_sold, 'released exactly once');
         }
         $this->assertSame('refunded', $this->lastItem()->order->fresh()->status);

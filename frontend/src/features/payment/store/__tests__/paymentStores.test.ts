@@ -154,8 +154,10 @@ describe('step 243 payment stores', () => {
 
     apiDelete.mockResolvedValue({ data: {} });
     apiGet.mockResolvedValue({ data: { data: [] } });
-    await useOrganizerPayoutStore.getState().deletePayoutMethod(7);
-    expect(apiDelete).toHaveBeenCalledWith('/organizer/payout-methods/7');
+    await useOrganizerPayoutStore.getState().deletePayoutMethod(7, 'secret-pw');
+    expect(apiDelete).toHaveBeenCalledWith('/organizer/payout-methods/7', {
+      data: { current_password: 'secret-pw' },
+    });
     expect(useOrganizerPayoutStore.getState().payoutMethods).toEqual([]);
   });
 });

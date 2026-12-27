@@ -15,6 +15,7 @@ export function detectPriceChanges(cart: unknown, verify: unknown): any[];
 export function cartFingerprint(cart: unknown): string;
 export function getOrCreateIdempotencyKey(cart: unknown, storage?: unknown): string;
 export function clearIdempotencyKey(storage?: unknown): void;
+export function rotateIdempotencyKey(cart: unknown, storage?: unknown): string;
 export function normalizeOrderStatus(status: unknown): string;
 export function isTerminalOrderStatus(status: unknown): boolean;
 export function normalizeOrder(body: unknown): Record<string, any>;

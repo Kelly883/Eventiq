@@ -30,6 +30,34 @@ class ProcessPaystackWebhookJob implements ShouldQueue
 
     public function handle(PaystackService $paystack): void
     {
+        // Refund/dispute events must NEVER fall through to the
+        // verify-and-heal success path below (the transaction still
+        // verifies as success; healing would re-fulfil a refunded
+        // order). Apply them through the shared refund service.
+        $eventType = (string) ($this->payload['event'] ?? $this->payload['type'] ?? '');
+        if (\App\Features\Checkout\Services\RefundWebhookService::isRefundEvent($eventType)) {
+            $reference = \App\Features\Checkout\Services\RefundWebhookService::reference($this->payload, 'paystack');
+            $order = $reference ? Order::where('payment_intent_id', $reference)->first() : null;
+            if (! $order) {
+                $gatewayTxId = \App\Features\Checkout\Services\RefundWebhookService::gatewayTransactionId($this->payload, 'paystack');
+                $orderId = $gatewayTxId
+                    ? Payment::where('gateway_transaction_id', $gatewayTxId)->value('order_id')
+                    : null;
+                $order = $orderId ? Order::find($orderId) : null;
+            }
+            if (! $order) {
+                Log::warning('ProcessPaystackWebhookJob refund event for unknown order', ['event' => $eventType]);
+                return;
+            }
+            if ($order->payment_gateway && strtolower((string) $order->payment_gateway) !== 'paystack') {
+                Log::warning('ProcessPaystackWebhookJob refund event gateway mismatch', ['order_id' => $order->id]);
+                return;
+            }
+            app(\App\Features\Checkout\Services\RefundWebhookService::class)
+                ->handle($order, $this->payload, 'paystack', $eventType);
+            return;
+        }
+
         $reference = (string) data_get($this->payload, 'data.reference', '');
         if ($reference === '') {
             Log::warning('ProcessPaystackWebhookJob skipped - missing transaction reference');
@@ -53,7 +81,9 @@ class ProcessPaystackWebhookJob implements ShouldQueue
             return;
         }
         if ($paymentStatus === 'success' && $order?->status === 'completed') {
-            app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->healIfNeeded($order);
+            if (! Payment::where('order_id', $order->id)->where('status', 'refund_pending')->exists()) {
+                app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->healIfNeeded($order);
+            }
             return;
         }
         if ($paymentStatus === 'success' && ! $order) {

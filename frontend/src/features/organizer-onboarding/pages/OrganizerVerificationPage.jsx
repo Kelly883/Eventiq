@@ -51,6 +51,7 @@ const OrganizerVerificationPage = () => {
     bankCode: '',
     accountNumber: '',
     accountName: '',
+    currentPassword: '',
   });
   const [bankBusy, setBankBusy] = useState(false);
   const [bankError, setBankError] = useState('');
@@ -123,6 +124,7 @@ const OrganizerVerificationPage = () => {
         bankCode: bank.bankCode.trim(),
         accountNumber: bank.accountNumber.trim(),
         accountName: bank.accountName.trim(),
+        currentPassword: bank.currentPassword || undefined,
       });
       setBankNotice(result?.message || 'Bank account verified.');
       await load();
@@ -377,6 +379,20 @@ const OrganizerVerificationPage = () => {
                     value={bank.accountName}
                     onChange={(e) => setBank((prev) => ({ ...prev, accountName: e.target.value }))}
                     placeholder="Name exactly as it appears on the bank account"
+                    className={`${inputClass} mt-1`}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="verification-current-password" className={labelClass}>
+                    Current password (only if replacing an existing payout account)
+                  </label>
+                  <input
+                    id="verification-current-password"
+                    type="password"
+                    autoComplete="current-password"
+                    value={bank.currentPassword}
+                    onChange={(e) => setBank((prev) => ({ ...prev, currentPassword: e.target.value }))}
+                    placeholder="Leave blank for first-time verification"
                     className={`${inputClass} mt-1`}
                   />
                 </div>

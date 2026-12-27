@@ -180,6 +180,20 @@ class ReconcilePayments extends Command
 
     private function handleGatewaySuccess(Payment $payment, array $verification, bool $dryRun): void
     {
+        // An in-flight refund must win over fulfilment: the gateway
+        // transaction verifies as success precisely because the
+        // refund has not settled yet. Completing/healing here would
+        // hand out tickets AND the money back. The refund path
+        // (webhook / refunds:reconcile / intent retry) owns it.
+        if (($payment->status?->value ?? (string) $payment->status) === 'refund_pending') {
+            $this->warn("Payment {$payment->id}: gateway SUCCESS but refund in flight - not fulfilling");
+            $this->results['discrepancies']++;
+            if (! $dryRun) {
+                $this->logDiscrepancy($payment, 'success_with_refund_pending', $verification, false);
+            }
+            return;
+        }
+
         $order = Order::find($payment->order_id);
 
         if (! $order) {
@@ -237,6 +251,11 @@ class ReconcilePayments extends Command
                     if (in_array($locked->status, ['refunded', 'chargeback', 'partially_refunded'], true)) {
                         return false;
                     }
+                    $lockedPayment = Payment::whereKey($payment->id)->lockForUpdate()->first();
+                    if ($lockedPayment
+                        && ($lockedPayment->status?->value ?? (string) $lockedPayment->status) === 'refund_pending') {
+                        return false;
+                    }
                     if ($isLate && (! $inventory->reReserveOrder($locked) || ! $pricing->reReserveOrder($locked))) {
                         // Roll back any partial re-reservation.
                         throw new \RuntimeException('inventory_no_longer_available');
@@ -268,7 +287,8 @@ class ReconcilePayments extends Command
                 $this->results['discrepancies']++;
                 $this->logDiscrepancy($payment, 'inventory_exhausted_late_payment', $verification, false);
                 $freshOrder = $order->fresh();
-                if ($freshOrder && in_array($freshOrder->status, ['expired', 'failed', 'abandoned', 'cancelled'], true)) {
+                if ($freshOrder && in_array($freshOrder->status, ['expired', 'failed', 'abandoned', 'cancelled'], true)
+                    && ($payment->fresh()?->status?->value ?? '') !== 'refund_pending') {
                     $gateway = $payment->gateway?->value ?? (string) $payment->gateway;
                     $this->refundLatePayment($payment, $freshOrder, $gateway, $verification, null);
                 }
@@ -378,11 +398,7 @@ class ReconcilePayments extends Command
     {
         // Verification payloads can carry chargeable secrets
         // (authorization_code / card token); never persist them.
-        array_walk_recursive($gatewayData, function (&$value, $key) {
-            if (is_string($key) && preg_match('/authorization_code|token|otp|pin/i', $key)) {
-                $value = '[redacted]';
-            }
-        });
+        $gatewayData = \App\Features\Payment\Support\GatewayResponseRedactor::redact($gatewayData);
         AuditLog::create([
             'action' => "payment_reconciliation_discrepancy",
             'target_type' => Payment::class,

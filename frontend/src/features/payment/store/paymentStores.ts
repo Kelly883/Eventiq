@@ -242,6 +242,13 @@ interface OrganizerPayoutStore {
   settingsError: string | null;
   settingsErrorStatus: number | null;
   payoutMethods: AnyRecord[];
+  // True once the organizer has ever had a payout method: the next
+  // add is a password-gated change with cooling-off, even when the
+  // list is currently empty (delete-then-add is not a reset).
+  hasHadPayoutMethod: boolean;
+  // Verification status payload from the payout-methods endpoint
+  // (payoutEligible/reasons), for the payout-blocked banner.
+  payoutVerification: AnyRecord | null;
   methodsLoading: boolean;
   methodsError: string | null;
   methodsErrorStatus: number | null;
@@ -250,7 +257,7 @@ interface OrganizerPayoutStore {
   fetchPayoutMethods: () => Promise<void>;
   addPayoutMethod: (payload: AnyRecord) => Promise<AnyRecord>;
   verifyPayoutMethod: (id: number | string, gateway?: string) => Promise<void>;
-  deletePayoutMethod: (id: number | string) => Promise<void>;
+  deletePayoutMethod: (id: number | string, currentPassword?: string) => Promise<void>;
   getConnectStatus: (gateway: Gateway) => GatewayConnectStatus;
   resetStore: () => void;
 }
@@ -261,6 +268,8 @@ const organizerPayoutInitial = {
   settingsError: null as string | null,
   settingsErrorStatus: null as number | null,
   payoutMethods: [] as AnyRecord[],
+  hasHadPayoutMethod: false,
+  payoutVerification: null as AnyRecord | null,
   methodsLoading: true,
   methodsError: null as string | null,
   methodsErrorStatus: null as number | null,
@@ -295,7 +304,11 @@ export const useOrganizerPayoutStore = create<OrganizerPayoutStore>()((set, get)
     set({ methodsLoading: true, methodsError: null, methodsErrorStatus: null });
     try {
       const response = await api.get('/organizer/payout-methods');
-      set({ payoutMethods: response.data?.data ?? [] });
+      set({
+        payoutMethods: response.data?.data ?? [],
+        hasHadPayoutMethod: Boolean(response.data?.has_had_payout_method),
+        payoutVerification: response.data?.verification ?? null,
+      });
     } catch (err) {
       set({
         methodsError: organizerErrorMessage(
@@ -326,10 +339,14 @@ export const useOrganizerPayoutStore = create<OrganizerPayoutStore>()((set, get)
     }
   },
 
-  deletePayoutMethod: async (id) => {
+  deletePayoutMethod: async (id, currentPassword) => {
     set({ busyMethodId: id });
     try {
-      await api.delete(`/organizer/payout-methods/${id}`);
+      // Removing a destination requires password re-authentication
+      // (same as changing it); sent in the DELETE body.
+      await api.delete(`/organizer/payout-methods/${id}`, {
+        data: { current_password: currentPassword },
+      });
       await get().fetchPayoutMethods();
     } finally {
       set({ busyMethodId: null });

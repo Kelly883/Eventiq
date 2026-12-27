@@ -179,7 +179,7 @@ class CheckoutWebhookTest extends TestCase
 
         $this->postJson('/api/webhooks/payment-provider', [
             'event' => 'charge.success',
-            'data' => ['reference' => $reference],
+            'data' => ['id' => 'trx_refunded_1', 'reference' => $reference],
         ], ['x-paystack-signature' => 'valid-signature'])->assertOk();
 
         $this->assertDatabaseHas('orders', ['id' => $seed['order_id'], 'status' => 'completed']);
@@ -187,12 +187,21 @@ class CheckoutWebhookTest extends TestCase
         // Then: a refund event for that same (completed) order. It must NOT
         // be swallowed by the completed-order early return, and must not
         // trigger another gateway verification call.
+        // Real Paystack shape: refund.processed, order reference in
+        // transaction_reference, data.reference is the REFUND's own.
+        // The refund id deliberately equals the transaction id: dedupe
+        // (event type + refund id) must not swallow it as a duplicate
+        // of charge.success.
         $response = $this->postJson('/api/webhooks/payment-provider', [
-            'event' => 'charge.refund',
+            'event' => 'refund.processed',
             'data' => [
-                'reference' => $reference,
+                'id' => 'trx_refunded_1',
+                'transaction_reference' => $reference,
+                'reference' => 'rfnd_external_1',
                 'amount' => 3000000, // kobo = 30000.00 NGN = full amount
-                'reason' => 'customer_request',
+                'currency' => 'NGN',
+                'status' => 'processed',
+                'merchant_note' => 'customer_request',
             ],
         ], ['x-paystack-signature' => 'valid-signature']);
 

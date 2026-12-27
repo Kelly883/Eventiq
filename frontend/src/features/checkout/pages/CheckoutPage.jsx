@@ -20,6 +20,7 @@ import {
   detectPriceChanges,
   formatMoney,
   getOrCreateIdempotencyKey,
+  clearIdempotencyKey,
   normalizeOrder,
   cartItemQuantity,
   cartItemTierId,
@@ -228,6 +229,9 @@ const CheckoutPage = () => {
       return true;
     }
     if (result.charge_status === 'failed' || result.status === 'failed') {
+      // Confirmed terminal failure (decline): rotate the key so
+      // the next attempt is fresh, not a replay of the dead order.
+      clearIdempotencyKey();
       setPendingCharge(null);
       setUnknownOutcome(false);
       setError(result.message || 'Your saved payment method was declined. Try another method.');
@@ -248,6 +252,8 @@ const CheckoutPage = () => {
       if (order.normalizedStatus === 'success') {
         await succeed(order.id);
       } else if (order.normalizedStatus === 'failed') {
+        // Confirmed terminal failure: rotate the key for the retry.
+        clearIdempotencyKey();
         setPendingCharge(null);
         setUnknownOutcome(false);
         setError('That payment did not complete. You can try paying again — you have not been charged for this order.');

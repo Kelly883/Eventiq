@@ -96,7 +96,9 @@ class FlutterwaveCallbackController
             || ($order && in_array($order->status, ['refunded', 'chargeback', 'partially_refunded'], true))) {
             // Terminal money state: never resurrect or downgrade.
         } elseif ($paymentStatus === 'success' && $order?->status === 'completed') {
-            app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->healIfNeeded($order);
+            if (! Payment::where('order_id', $order->id)->where('status', 'refund_pending')->exists()) {
+                app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->healIfNeeded($order);
+            }
         } elseif ($paymentStatus === 'success' && ! $order) {
             // Nothing to complete.
         } else {

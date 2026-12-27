@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 // @ts-ignore -- JS util module
-import { groupCartByEvent, singleCartEventId, normalizeVerifyResponse, verifyResponseFromError, detectPriceChanges, getOrCreateIdempotencyKey, clearIdempotencyKey, normalizeOrder, normalizeTicket } from '../checkoutFlow';
+import { groupCartByEvent, singleCartEventId, normalizeVerifyResponse, verifyResponseFromError, detectPriceChanges, getOrCreateIdempotencyKey, clearIdempotencyKey, rotateIdempotencyKey, normalizeOrder, normalizeTicket } from '../checkoutFlow';
 
 const cart = [
   { id: 'a', event_id: 7, ticket_tier_id: 3, quantity: 2, unitPrice: 5000, currency: 'NGN', eventTitle: 'Lagos Live', tierName: 'GA' },
@@ -71,6 +71,14 @@ describe('idempotency key persistence', () => {
     expect(changed).not.toBe(first);
     clearIdempotencyKey();
     expect(getOrCreateIdempotencyKey([{ ...cart[0], quantity: 3 }])).not.toBe(changed);
+  });
+
+  it('rotates to a fresh key for the same cart after a confirmed terminal failure', () => {
+    const first = getOrCreateIdempotencyKey(cart);
+    const rotated = rotateIdempotencyKey(cart);
+    expect(rotated).not.toBe(first);
+    // The rotated key is then stable for the new attempt's retries.
+    expect(getOrCreateIdempotencyKey(cart)).toBe(rotated);
   });
 });
 

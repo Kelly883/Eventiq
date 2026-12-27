@@ -220,7 +220,7 @@ class PaymentGatewayService
                     'gateway_transaction_id' => $gatewayTransactionId ?: $lockedPayment->gateway_transaction_id,
                 ];
                 if ($verification !== null) {
-                    $attrs['gateway_response'] = $verification;
+                    $attrs['gateway_response'] = \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification);
                 }
                 if ($webhookEventId !== null && $webhookEventId !== '') {
                     $attrs['webhook_event_id'] = $webhookEventId;
@@ -378,7 +378,7 @@ class PaymentGatewayService
                     $intent['attempts'] = (int) ($prior['attempts'] ?? 1) + 1;
                 }
                 $response['refund_intent'] = $intent;
-                $locked->forceFill(['payment_gateway_response' => $response])->save();
+                $locked->forceFill(['payment_gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($response)])->save();
                 $refundRequest->forceFill(['payment_gateway_response' => $locked->payment_gateway_response]);
             }
 
@@ -416,7 +416,7 @@ class PaymentGatewayService
                 }
                 if (Schema::hasColumn('payments', 'gateway_response')) {
                     $gatewayResponse['refund_intent'] = $intent;
-                    $attrs['gateway_response'] = $gatewayResponse;
+                    $attrs['gateway_response'] = \App\Features\Payment\Support\GatewayResponseRedactor::redact($gatewayResponse);
                 }
                 if (Schema::hasColumn('payments', 'refund_reason')) {
                     $attrs['refund_reason'] = $reason;
@@ -551,7 +551,7 @@ class PaymentGatewayService
             $attrs = [
                 'payment_gateway_refund_id' => $this->parseRefundId((string) $order->payment_gateway, $result)
                     ?? $reference,
-                'payment_gateway_response' => $response,
+                'payment_gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($response),
             ];
             if (Schema::hasColumn('refund_requests', 'payment_id')) {
                 $attrs['payment_id'] = $payment?->id ?? $locked->payment_id;
@@ -563,7 +563,14 @@ class PaymentGatewayService
             // payment on the order (partial / multi-ticket orders).
             if ($payment) {
                 $lockedPayment = Payment::whereKey($payment->id)->lockForUpdate()->first() ?? $payment;
-                $refundedTotal = round((float) ($lockedPayment->refunded_amount ?? 0) + $amount, 2);
+                // The refund webhook may have beaten this finalize
+                // and already recorded a full refund: never count
+                // the same money twice.
+                $alreadyFullyRecorded = ($lockedPayment->status?->value ?? (string) $lockedPayment->status) === 'refunded'
+                    && (float) ($lockedPayment->refunded_amount ?? 0) >= (float) $lockedPayment->amount;
+                $refundedTotal = $alreadyFullyRecorded
+                    ? (float) $lockedPayment->refunded_amount
+                    : round((float) ($lockedPayment->refunded_amount ?? 0) + $amount, 2);
                 $fullyRefunded = $refundedTotal >= (float) $lockedPayment->amount;
                 $paymentAttrs = ['status' => $fullyRefunded ? 'refunded' : $lockedPayment->status];
                 foreach ([

@@ -161,8 +161,9 @@ const newKey = () =>
  * sessionStorage so a retry, double-click, or page reload mid-checkout
  * reuses it (backend resumable idempotency returns/resumes the same
  * order instead of creating a second charge). The key is regenerated
- * only when the cart itself changes (new fingerprint) or after success
- * (clearIdempotencyKey). Switching payment method/gateway keeps the key:
+ * only when the cart itself changes (new fingerprint), after success
+ * (clearIdempotencyKey), or after a confirmed terminal failure
+ * (rotateIdempotencyKey). Switching payment method/gateway keeps the key:
  * it is the same checkout attempt.
  */
 export function getOrCreateIdempotencyKey(cart, storage) {
@@ -185,6 +186,20 @@ export function getOrCreateIdempotencyKey(cart, storage) {
     // chain via the caller's ref; a reload would mint a new one.
   }
   return key;
+}
+
+/**
+ * Rotate the key after a CONFIRMED terminal failure (declined
+ * charge, failed/expired/abandoned order): the next attempt is a
+ * new purchase attempt and must not replay the dead order. Never
+ * call this on an unknown outcome (network/5xx/timeout) — there the
+ * same key is the only protection against a double charge. (The
+ * backend also supersedes terminal orders under the same key, so
+ * this is belt-and-braces, not the sole defense.)
+ */
+export function rotateIdempotencyKey(cart, storage) {
+  clearIdempotencyKey(storage);
+  return getOrCreateIdempotencyKey(cart, storage);
 }
 
 export function clearIdempotencyKey(storage) {

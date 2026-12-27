@@ -14,11 +14,54 @@ use Illuminate\Support\Facades\Schema;
  * owed = calculated + approved + pending + failed (still payable)
  * plus any negative carry balance; earned = owed + processing +
  * completed. All amounts also exposed as decimal strings.
+ *
+ * Currency honesty: totals are NEVER summed across currencies.
+ * The top-level totals describe only the requested currency
+ * (labelled in `currency`, default NGN) — the backward-compatible
+ * shape existing clients read — and `byCurrency` carries the same
+ * shape for every currency present in the query (plus the
+ * requested one, even when empty), keyed by currency code.
  */
 class PayoutSummaryService
 {
     public function summarize(Builder $query, ?int $organizerId = null, string $currency = 'NGN'): array
     {
+        $currency = strtoupper($currency) ?: 'NGN';
+
+        $present = (clone $query)->reorder()
+            ->selectRaw("COALESCE(NULLIF(UPPER(currency), ''), 'NGN') as summary_currency")
+            ->distinct()
+            ->pluck('summary_currency')
+            ->map(fn ($c) => strtoupper((string) $c))
+            ->all();
+        $currencies = array_values(array_unique([$currency, ...$present]));
+        sort($currencies);
+        // Requested currency first for display, rest alphabetical.
+        $currencies = [$currency, ...array_values(array_diff($currencies, [$currency]))];
+
+        $byCurrency = [];
+        foreach ($currencies as $code) {
+            $byCurrency[$code] = $this->summarizeCurrency($query, $organizerId, $code);
+        }
+
+        return $byCurrency[$currency] + [
+            'currencies' => $currencies,
+            'byCurrency' => $byCurrency,
+        ];
+    }
+
+    private function summarizeCurrency(Builder $baseQuery, ?int $organizerId, string $currency): array
+    {
+        // Scope every aggregate below to this one currency. Legacy
+        // rows with a blank currency count as NGN (the column
+        // default), never as a wildcard.
+        $query = (clone $baseQuery)->where(function ($q) use ($currency) {
+            $q->whereRaw('UPPER(currency) = ?', [$currency]);
+            if ($currency === 'NGN') {
+                $q->orWhereNull('currency')->orWhere('currency', '');
+            }
+        });
+
         $totals = Payout::totalsByStatus(clone $query);
         $get = fn (string $status) => $totals[$status]['total'] ?? '0.00';
 

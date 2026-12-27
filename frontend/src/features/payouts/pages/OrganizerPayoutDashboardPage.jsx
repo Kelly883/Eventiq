@@ -80,6 +80,14 @@ const OrganizerPayoutDashboardPage = () => {
       isActive ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'
     }`;
 
+  const verification = summary?.verification ?? null;
+  const payoutBlocked = verification && verification.payoutEligible === false;
+  const fraudHold = verification?.reasons?.includes('fraud_hold');
+  const hasActiveFilters = Object.entries(filters).some(
+    ([key, value]) => !['sort_by', 'sort_dir'].includes(key)
+      && value !== undefined && value !== '' && value !== null
+      && !(Array.isArray(value) && value.length === 0),
+  );
   const latestMethod = payouts.find((p) => p.bank_last4 || p.payout_method);
   const failed = payouts.filter((p) => p.status === 'failed');
 
@@ -139,6 +147,24 @@ const OrganizerPayoutDashboardPage = () => {
         </div>
       )}
 
+      {payoutBlocked && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="alert">
+          <p className="font-semibold">
+            {fraudHold ? 'Payouts are paused' : 'Complete verification to receive payouts'}
+          </p>
+          <p className="mt-1">
+            {fraudHold
+              ? 'Your account is under review, so settlements and payouts are paused. Contact support for help.'
+              : 'Payouts are blocked until you verify your phone number and bank account. This applies to every organizer, including existing accounts — settlements will not be generated or paid until verification is complete.'}
+          </p>
+          {!fraudHold && (
+            <Link to="/organizer/verification" className="mt-2 inline-block font-semibold underline">
+              Go to verification
+            </Link>
+          )}
+        </div>
+      )}
+
       <SummaryCards summary={summary} />
 
       <FilterBar filters={filters} onFiltersChange={handleFiltersChange} />
@@ -178,11 +204,34 @@ const OrganizerPayoutDashboardPage = () => {
 
       {!loading && !error && payouts.length === 0 && (
         <div className="rounded-lg border border-slate-200 bg-white p-8 text-center">
-          <h2 className="font-bold text-slate-800">No payouts yet</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Settlements are calculated after each payout period for your paid orders,
-            then approved and paid to your payout method. They will appear here.
-          </p>
+          {hasActiveFilters ? (
+            <>
+              <h2 className="font-bold text-slate-800">No payouts match these filters</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Try a different status or date range, or clear the filters to see all your payouts.
+              </p>
+              <button type="button" onClick={() => handleFiltersChange({})}
+                className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
+                Clear filters
+              </button>
+            </>
+          ) : (
+            <>
+              <h2 className="font-bold text-slate-800">No payouts yet</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Settlements are calculated after each payout period for your paid orders,
+                then approved and paid to your payout method. They will appear here.
+                {payoutBlocked && !fraudHold &&
+                  ' Until verification is complete, settlements are not generated.'}
+              </p>
+              {payoutBlocked && !fraudHold && (
+                <Link to="/organizer/verification"
+                  className="mt-4 inline-block rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
+                  Complete verification
+                </Link>
+              )}
+            </>
+          )}
         </div>
       )}
 
