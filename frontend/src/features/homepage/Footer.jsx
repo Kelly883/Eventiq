@@ -90,7 +90,7 @@ const Footer = () => {
               </svg>
             </a>
           </div>
-          <p className="footer-copyright">© 2026 Eventiq. All rights reserved.</p>
+          <p className="footer-copyright">© 2026 EventIQ. All rights reserved.</p>
         </div>
       </div>
     </footer>

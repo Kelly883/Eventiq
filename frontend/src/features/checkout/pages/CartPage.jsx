@@ -39,6 +39,17 @@ const CartPage = () => {
   // only a pre-verify estimate, labelled as such.
   const displayCurrency = verify?.currency || cart.find((item) => item.currency)?.currency || null;
   const displayTotal = verify ? verify.total : localTotal;
+  // Pre-verify estimate must never sum across currencies: a mixed-
+  // currency cart shows each currency's estimate separately.
+  const localTotalsByCurrency = cart.reduce((acc, item) => {
+    const code = item.currency || displayCurrency || 'NGN';
+    acc[code] = (acc[code] || 0) + (cartItemUnitPrice(item) || 0) * cartItemQuantity(item);
+    return acc;
+  }, {});
+  const mixedCurrencies = !verify && Object.keys(localTotalsByCurrency).length > 1;
+  const displayTotalLabel = mixedCurrencies
+    ? Object.entries(localTotalsByCurrency).map(([code, amt]) => formatMoney(amt, code)).join(' · ')
+    : formatMoney(displayTotal, displayCurrency);
   const priceChanges = detectPriceChanges(cart, verify);
   const invalidItems = verify?.items.filter((i) => !i.valid) || [];
 
@@ -85,7 +96,7 @@ const CartPage = () => {
     { label: 'Events', value: groups.length },
     {
       label: verify ? 'Total' : 'Estimated total',
-      value: cart.length === 0 ? '—' : formatMoney(displayTotal, displayCurrency),
+      value: cart.length === 0 ? '—' : displayTotalLabel,
     },
   ];
 
@@ -242,7 +253,7 @@ const CartPage = () => {
               <div aria-label="Order summary" className="cart-summary" style={{ fontSize: 14, color: '#444', marginBottom: 16, maxWidth: 360 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', fontWeight: 700 }}>
                   <span>{verify ? 'Total' : 'Estimated total'} ({itemCount} ticket{itemCount === 1 ? '' : 's'})</span>
-                  <span>{formatMoney(displayTotal, displayCurrency)}</span>
+                  <span>{displayTotalLabel}</span>
                 </div>
                 {!verify && (
                   <p style={{ fontSize: 13, color: '#666', margin: '4px 0 0' }}>

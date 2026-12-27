@@ -4,6 +4,7 @@ import AdminEmailTemplateManagementPage from '../../email-notifications/pages/Ad
 import AdminPushTemplateManagementPage from '../../push-notifications/components/AdminPushTemplateManagementPage';
 import { adminApi } from '../services/apiClient';
 import { useUrlListState } from '../hooks/useUrlListState';
+import { AdminIcon } from '../components/common/AdminIcon';
 import { PaginationControls } from '../components/common/PaginationControls';
 import { ConfirmDialog } from '../components/common/ConfirmDialog';
 import { validateSetting, validateFraudThresholdPair, settingHint } from '../utils/settingValidation';
@@ -328,13 +329,13 @@ const AdminSettingsLandingPage = () => {
   const settingsCards = [
     {
       to: '/admin/settings/email-templates',
-      icon: '✉️',
+      icon: 'mail',
       title: 'Email Templates',
       description: 'Transactional notification templates for emails sent to users.',
     },
     {
       to: '/admin/settings/push-templates',
-      icon: '📱',
+      icon: 'phone',
       title: 'Push Templates',
       description: 'Mobile and web push notification templates.',
     },
@@ -351,7 +352,7 @@ const AdminSettingsLandingPage = () => {
             to={card.to}
             className="block rounded-3xl border border-slate-200 bg-white p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md"
           >
-            <div aria-hidden="true" className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 via-violet-600 to-rose-500 text-xl text-white shadow-md shadow-indigo-200">{card.icon}</div>
+            <div aria-hidden="true" className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 via-violet-600 to-rose-500 text-xl text-white shadow-md shadow-indigo-200"><AdminIcon name={card.icon} size={22} /></div>
             <h2 className="text-lg font-semibold text-slate-800">{card.title}</h2>
             <p className="text-sm text-slate-500 mt-1">{card.description}</p>
           </Link>

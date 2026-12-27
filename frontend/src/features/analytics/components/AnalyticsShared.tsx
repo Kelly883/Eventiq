@@ -29,7 +29,7 @@ export function money(amount: number, currency: string): string {
 const inputClass =
   'rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
 const buttonClass =
-  'inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm transition-colors hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-60';
+  'inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-60';
 
 /** Date-range + interval controls; every change is written to the URL. */
 export function AnalyticsRangeControls({
@@ -104,8 +104,21 @@ export function AnalyticsRangeControls({
 
 export function AnalyticsLoading() {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 shadow-sm" role="status">
-      Loading analytics…
+    <div role="status" aria-label="Loading analytics">
+      <span className="sr-only">Loading analytics…</span>
+      <div aria-hidden="true" className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="animate-pulse rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="h-3 w-24 rounded bg-slate-200" />
+            <div className="mt-3 h-8 w-40 rounded bg-slate-200" />
+            <div className="mt-5 space-y-2">
+              <div className="h-3 w-full rounded bg-slate-100" />
+              <div className="h-3 w-5/6 rounded bg-slate-100" />
+              <div className="h-3 w-4/6 rounded bg-slate-100" />
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -125,11 +138,16 @@ export function AnalyticsError({
   error,
   onRetry,
   message,
+  backTo = '/organizer/events',
+  backLabel = 'Back to events',
 }: {
   error: unknown;
   onRetry: () => void;
   /** Override for contexts like comparison ("Failed to load comparison"). */
   message?: string;
+  /** Where the escape link goes; admin pages must stay in admin chrome. */
+  backTo?: string;
+  backLabel?: string;
 }) {
   const status = (error as { response?: { status?: number } })?.response?.status;
   const text = message ?? analyticsErrorMessage(error);
@@ -151,8 +169,8 @@ export function AnalyticsError({
         </p>
       )}
       <div className="mt-6 flex justify-center gap-3">
-        <Link to="/organizer/events" className={buttonClass}>
-          Back to events
+        <Link to={backTo} className={buttonClass}>
+          {backLabel}
         </Link>
         <button type="button" onClick={onRetry} className={buttonClass}>
           Retry
@@ -164,8 +182,16 @@ export function AnalyticsError({
 
 export function AnalyticsEmpty({ message = 'No sales yet in this date range.' }: { message?: string }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-10 text-center shadow-sm">
-      <p className="text-sm text-slate-500">{message}</p>
+    <div className="rounded-3xl border border-dashed border-slate-300 bg-white p-10 text-center shadow-sm">
+      <span
+        aria-hidden="true"
+        className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="h-6 w-6">
+          <path d="M4 20V10" /><path d="M10 20V4" /><path d="M16 20v-7" /><path d="M22 20H2" />
+        </svg>
+      </span>
+      <p className="text-sm font-medium text-slate-600">{message}</p>
     </div>
   );
 }
@@ -191,39 +217,45 @@ export function CurrencyTotalsCards({
         <section
           key={total.currency}
           aria-label={`Totals in ${total.currency}`}
-          className="min-w-0 rounded-xl border border-slate-100 bg-white p-4 sm:p-6 shadow-sm"
+          className="min-w-0 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6"
         >
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            {total.currency}
-          </h3>
-          <dl className="mt-4 space-y-2 text-sm">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Net revenue
+            </h3>
+            <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700">
+              {total.currency}
+            </span>
+          </div>
+          <p className="mt-1 break-words text-3xl font-extrabold tracking-tight text-slate-900">
+            {money(total.net, total.currency)}
+          </p>
+          <dl className="mt-4 space-y-2 border-t border-slate-100 pt-3 text-sm">
             <div className="flex justify-between gap-3">
               <dt className="text-slate-500">Gross</dt>
               <dd className="font-semibold text-slate-800">{money(total.gross, total.currency)}</dd>
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-slate-500">Refunds</dt>
-              <dd className="font-semibold text-slate-800">{money(total.refunds, total.currency)}</dd>
-            </div>
-            <div className="flex justify-between gap-3 border-t border-slate-100 pt-2">
-              <dt className="text-slate-500">Net</dt>
-              <dd className="font-bold text-slate-900">{money(total.net, total.currency)}</dd>
+              <dd className={`font-semibold ${total.refunds > 0 ? 'text-rose-600' : 'text-slate-800'}`}>
+                {money(total.refunds, total.currency)}
+              </dd>
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-slate-500">Orders</dt>
-              <dd className="font-semibold text-slate-800">{total.orders}</dd>
+              <dd className="font-semibold text-slate-800">{total.orders.toLocaleString()}</dd>
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-slate-500">Tickets sold</dt>
-              <dd className="font-semibold text-slate-800">{total.tickets_sold}</dd>
+              <dd className="font-semibold text-slate-800">{total.tickets_sold.toLocaleString()}</dd>
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-slate-500">Tickets refunded</dt>
-              <dd className="font-semibold text-slate-800">{total.tickets_refunded}</dd>
+              <dd className="font-semibold text-slate-800">{total.tickets_refunded.toLocaleString()}</dd>
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-slate-500">Net tickets</dt>
-              <dd className="font-semibold text-slate-800">{total.net_tickets}</dd>
+              <dd className="font-semibold text-slate-800">{total.net_tickets.toLocaleString()}</dd>
             </div>
           </dl>
           {(() => {

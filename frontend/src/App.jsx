@@ -455,7 +455,7 @@ function App() {
         <div className="app-noscript">
           <div>
             <h2>JavaScript Required</h2>
-            <p>Eventiq requires JavaScript to function properly. Please enable JavaScript in your browser settings to access all features including admin route protection, session management, and interactive elements.</p>
+            <p>EventIQ requires JavaScript to function properly. Please enable JavaScript in your browser settings to access all features including admin route protection, session management, and interactive elements.</p>
             <p>If JavaScript is disabled, the server-side authentication middleware will still protect admin routes, but the interactive user interface will not be available.</p>
           </div>
         </div>

@@ -515,7 +515,7 @@ const EventCalendarPage = () => {
                     aria-hidden="true"
                     className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 via-violet-600 to-rose-500 text-2xl shadow-md shadow-indigo-200"
                   >
-                    🗓️
+                    <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" /></svg>
                   </div>
                   <div className="min-w-0 flex-1">
                     <h2 className="break-words text-lg font-extrabold tracking-tight text-slate-900">

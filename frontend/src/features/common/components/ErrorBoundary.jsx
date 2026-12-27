@@ -37,7 +37,7 @@ export default class GlobalErrorBoundary extends React.Component {
           maxWidth: '100%',
         }}>
           <h2 style={{ marginBottom: '12px' }}>Something went wrong</h2>
-          <p>Eventiq couldn't load this page correctly.</p>
+          <p>EventIQ couldn't load this page correctly.</p>
           <p>Error ID: <code>{this.state.errorId}</code></p>
           <button onClick={() => window.location.reload()} style={{
             padding: '4px 8px',

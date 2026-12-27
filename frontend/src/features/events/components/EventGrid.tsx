@@ -18,13 +18,13 @@ const EventGrid = ({ events, isLoading = false, hasMore = false, onLoadMore, onE
   if (error) return (
     <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-8 text-center text-sm text-red-600">
       <p>{error}</p>
-      {onRetry && <button type="button" onClick={onRetry} className="mt-3 rounded border border-red-300 px-3 py-1 font-medium">Retry</button>}
+      {onRetry && <button type="button" onClick={onRetry} className="mt-3 inline-flex min-h-[44px] items-center rounded-xl border border-red-300 px-4 py-2 font-semibold">Retry</button>}
     </div>
   );
   if (!events?.length) return (
     <div className="min-w-0 rounded-3xl border border-slate-200 bg-white px-5 py-10 text-center shadow-sm sm:p-10">
       <div aria-hidden="true" className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-3xl bg-gradient-to-br from-indigo-600 via-violet-600 to-rose-500 text-4xl shadow-lg shadow-indigo-200">
-        🎟️
+        <svg aria-hidden="true" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6Z" /><path d="M13 5v2M13 11v2M13 17v2" /></svg>
       </div>
       <p className="mb-2 break-words text-xl font-bold text-slate-900">{emptyTitle ?? emptyMessage}</p>
       <p className="mx-auto max-w-md break-words text-sm text-slate-500">{emptyDescription ?? 'Try adjusting your search or filters.'}</p>
@@ -41,7 +41,7 @@ const EventGrid = ({ events, isLoading = false, hasMore = false, onLoadMore, onE
       </div>
       {hasMore && onLoadMore && (
         <div className="mt-8 text-center">
-          <button type="button" onClick={onLoadMore} className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium hover:border-indigo-400">Load More</button>
+          <button type="button" onClick={onLoadMore} className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-300 px-5 py-2 text-sm font-semibold hover:border-indigo-400">Load More</button>
         </div>
       )}
     </>

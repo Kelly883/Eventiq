@@ -4,26 +4,27 @@ import { useAuthContext } from '../../auth/context/AuthContext';
 import { isAdminUser } from '../../../lib/authRoles';
 import NotificationBell from '../../notifications/components/NotificationBell';
 import { AdminHeader } from './common/AdminHeader';
+import { AdminIcon } from './common/AdminIcon';
 import { fraudApi } from '../../fraud/services/fraudApi';
 
 const adminNavItems = [
-  { to: '/admin', label: 'Dashboard', icon: '📊', description: 'Platform overview & delivery status', group: 'management' },
-  { to: '/admin/users', label: 'Users', icon: '👥', description: 'Platform user management', group: 'management' },
-  { to: '/admin/organizers', label: 'Organizers', icon: '🎟️', description: 'Organizer verification and fraud holds', group: 'management' },
-  { to: '/admin/events', label: 'Events', icon: '📅', description: 'Platform event moderation and management', group: 'management' },
-  { to: '/admin/payments', label: 'Payments', icon: '💳', description: 'Payment reconciliation', group: 'management' },
-  { to: '/admin/roles', label: 'Roles', icon: '🛡️', description: 'Manage admin roles and permissions', group: 'management' },
-  { to: '/admin/approvals', label: 'Pending Approvals', icon: '✅', description: 'Second-admin approval for role and access requests', group: 'management' },
-  { to: '/admin/fraud/dashboard', label: 'Fraud Detection', icon: '🕵️', description: 'Monitor flagged transactions', group: 'management' },
-  { to: '/admin/delivery/dashboard', label: 'Delivery', icon: '📦', description: 'Ticket delivery management', group: 'management' },
-  { to: '/admin/analytics', label: 'Analytics', icon: '📈', description: 'Platform-wide analytics', group: 'management' },
-  { to: '/admin/compliance/audit-logs', label: 'Audit Logs', icon: '📋', description: 'Platform audit trail and activity logs', group: 'compliance' },
-  { to: '/admin/compliance/reports', label: 'Compliance Reports', icon: '📄', description: 'Generated compliance reports and exports', group: 'compliance' },
-  { to: '/admin/settlements/dashboard', label: 'Settlements', icon: '📊', description: 'Platform-wide financial overview across all events and organizers.', group: 'management' },
+  { to: '/admin', label: 'Dashboard', icon: 'chart', description: 'Platform overview & delivery status', group: 'management' },
+  { to: '/admin/users', label: 'Users', icon: 'users', description: 'Platform user management', group: 'management' },
+  { to: '/admin/organizers', label: 'Organizers', icon: 'ticket', description: 'Organizer verification and fraud holds', group: 'management' },
+  { to: '/admin/events', label: 'Events', icon: 'calendar', description: 'Platform event moderation and management', group: 'management' },
+  { to: '/admin/payments', label: 'Payments', icon: 'card', description: 'Payment reconciliation', group: 'management' },
+  { to: '/admin/roles', label: 'Roles', icon: 'shield', description: 'Manage admin roles and permissions', group: 'management' },
+  { to: '/admin/approvals', label: 'Pending Approvals', icon: 'check', description: 'Second-admin approval for role and access requests', group: 'management' },
+  { to: '/admin/fraud/dashboard', label: 'Fraud Detection', icon: 'search', description: 'Monitor flagged transactions', group: 'management' },
+  { to: '/admin/delivery/dashboard', label: 'Delivery', icon: 'box', description: 'Ticket delivery management', group: 'management' },
+  { to: '/admin/analytics', label: 'Analytics', icon: 'trend', description: 'Platform-wide analytics', group: 'management' },
+  { to: '/admin/compliance/audit-logs', label: 'Audit Logs', icon: 'clipboard', description: 'Platform audit trail and activity logs', group: 'compliance' },
+  { to: '/admin/compliance/reports', label: 'Compliance Reports', icon: 'file', description: 'Generated compliance reports and exports', group: 'compliance' },
+  { to: '/admin/settlements/dashboard', label: 'Settlements', icon: 'chart', description: 'Platform-wide financial overview across all events and organizers.', group: 'management' },
   {
     to: '/admin/settings',
     label: 'Settings',
-    icon: '⚙️',
+    icon: 'gear',
     description: 'Platform configuration & templates',
     group: 'settings',
     end: true,
@@ -31,7 +32,7 @@ const adminNavItems = [
   {
     to: '/admin/settings/email-templates',
     label: 'Email Templates',
-    icon: '✉️',
+    icon: 'mail',
     description: 'Transactional notification templates',
     group: 'settings',
     subItem: true,
@@ -39,12 +40,12 @@ const adminNavItems = [
   {
     to: '/admin/settings/push-templates',
     label: 'Push Templates',
-    icon: '📱',
+    icon: 'phone',
     description: 'Mobile & web push notifications',
     group: 'settings',
     subItem: true,
   },
-  { to: '/admin/refunds/dashboard', label: 'Refunds', icon: '💰', description: 'Platform-wide refund requests and status', group: 'management' },
+  { to: '/admin/refunds/dashboard', label: 'Refunds', icon: 'money', description: 'Platform-wide refund requests and status', group: 'management' },
 ];
 
 const AdminLayout = () => {
@@ -152,11 +153,11 @@ const AdminLayout = () => {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center">
         <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-8 shadow-sm text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-amber-50 border border-amber-100 text-2xl">🔒</div>
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-amber-50 border border-amber-100 text-2xl"><AdminIcon name="lock" size={26} className="text-amber-600" /></div>
           <h2 className="text-xl font-bold text-slate-900">Not Authorized</h2>
           <p className="mt-2 text-sm text-slate-500">You don't have permission to access the admin panel.</p>
           <div className="mt-6 flex justify-center gap-3">
-            <a href="/" className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700">← Back to Home</a>
+            <a href="/" className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700">← Back to Home</a>
           </div>
         </div>
       </div>
@@ -262,7 +263,7 @@ const AdminLayout = () => {
                           }`
                         }
                       >
-                        <span className="text-lg">{item.icon}</span>
+                        <span aria-hidden="true" className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700"><AdminIcon name={item.icon} size={18} /></span>
                         <div className="min-w-0 flex-1">
                           <div className="font-semibold">{item.label}</div>
                           <div className="text-xs text-slate-400 font-normal">{item.description}</div>
@@ -302,7 +303,7 @@ const AdminLayout = () => {
                           }`
                         }
                       >
-                        <span className="text-lg">{item.icon}</span>
+                        <span aria-hidden="true" className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700"><AdminIcon name={item.icon} size={18} /></span>
                         <div>
                           <div className="font-semibold">{item.label}</div>
                           <div className="text-xs text-slate-400 font-normal">{item.description}</div>
@@ -348,7 +349,7 @@ const AdminLayout = () => {
                           </>
                         ) : (
                           <>
-                            <span className="text-lg">{item.icon}</span>
+                            <span aria-hidden="true" className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700"><AdminIcon name={item.icon} size={18} /></span>
                             <div>
                               <div className="font-semibold">{item.label}</div>
                               <div className="text-xs text-slate-400 font-normal">{item.description}</div>

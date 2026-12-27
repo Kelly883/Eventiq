@@ -311,16 +311,16 @@ const UserTicketsDashboardPage = () => {
         {hero}
         {controls}
         <div className="text-center py-12 px-4 bg-white rounded-2xl border border-slate-200" role="alert">
-          <div className="text-5xl mb-4">⚠️</div>
+          <div aria-hidden="true" className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-amber-50 text-2xl font-bold text-amber-600">!</div>
           <h2 className="text-xl font-bold text-slate-900 mb-2">Unable to Load Tickets</h2>
           <p className="text-slate-500 mb-6 max-w-sm mx-auto">
             {pageErrorMessage(error, 'Something went wrong while loading your tickets. Please try again.')}
           </p>
           <button
             onClick={() => refetch()}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition-colors"
+            className="inline-flex min-h-[44px] items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition-colors"
           >
-            🔄 Try Again
+            Try Again
           </button>
         </div>
       </div>
@@ -335,7 +335,7 @@ const UserTicketsDashboardPage = () => {
         <div className="rounded-3xl border border-slate-200 bg-white px-4 py-12 text-center shadow-sm">
           <div className="mx-auto max-w-md">
             <div aria-hidden="true" className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-3xl bg-gradient-to-br from-indigo-600 via-violet-600 to-rose-500 text-4xl shadow-lg shadow-indigo-200">
-              🎫
+              <svg aria-hidden="true" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6Z" /><path d="M13 5v2M13 11v2M13 17v2" /></svg>
             </div>
             <h2 className="mb-2 break-words text-xl font-bold text-slate-900">
               {showFilteredEmpty ? 'No matching tickets' : 'You have no tickets yet'}
@@ -360,13 +360,13 @@ const UserTicketsDashboardPage = () => {
                     to="/events"
                     className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-90"
                   >
-                    📋 Browse Events
+                    Browse Events
                   </Link>
                   <Link
                     to="/my-tickets/status"
                     className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50"
                   >
-                    🔍 Check Existing Ticket
+                    Check Existing Ticket
                   </Link>
                 </>
               )}

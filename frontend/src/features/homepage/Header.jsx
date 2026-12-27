@@ -41,7 +41,7 @@ const Header = () => {
   return (
     <header className={`header${scrolled ? ' is-scrolled' : ''}`}>
       <div className="header-container">
-        <Link to="/" className="logo" aria-label="Eventiq home">
+        <Link to="/" className="logo" aria-label="EventIQ home">
           <BrandLogo variant={scrolled ? 'light' : 'transparent'} />
         </Link>
 

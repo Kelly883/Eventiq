@@ -105,7 +105,7 @@
 }
 
 .app-header-link.active {
-  color: #FF6B6B;
+  color: #4338ca;
   background: transparent;
   font-weight: 600;
 }
@@ -262,7 +262,7 @@
 .app-noscript h2 {
   font-size: 24px;
   font-weight: 700;
-  color: #FF6B6B;
+  color: #4338ca;
   margin: 0 0 8px;
 }
 

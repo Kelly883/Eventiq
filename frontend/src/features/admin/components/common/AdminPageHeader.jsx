@@ -1,4 +1,5 @@
 import React from 'react';
+import { AdminIcon, adminIconName } from './AdminIcon';
 
 /**
  * Shared header for admin subpages: gradient icon chip, title,
@@ -26,7 +27,7 @@ export const AdminPageHeader = ({
           aria-hidden="true"
           className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 via-violet-600 to-rose-500 text-xl text-white shadow-md shadow-indigo-200"
         >
-          {icon}
+          {adminIconName(icon) ? <AdminIcon name={icon} size={22} /> : icon}
         </span>
       ) : null}
       <div className="min-w-0 flex-1">
