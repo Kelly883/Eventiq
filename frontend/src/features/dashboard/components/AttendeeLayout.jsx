@@ -88,7 +88,7 @@ const AttendeeLayout = ({ children }) => {
                 to={link.to}
                 end={link.end}
                 className={({ isActive }) =>
-                  `whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                  `shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                     isActive ? 'bg-indigo-50 text-indigo-700' : 'text-slate-700 hover:bg-slate-100'
                   }`
                 }

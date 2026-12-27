@@ -56,7 +56,17 @@ describe('discover page mobile navigation', () => {
     // Link row is desktop-only; mobile uses the bottom nav + account menu.
     expect(nav.className).toContain('hidden');
     expect(nav.className).toContain('lg:flex');
-    expect(nav.className).not.toContain('overflow-x-auto');
+    // At lg+ the row scrolls inside its shrinkable flex slot instead
+    // of clipping role links, and links never squeeze/wrap.
+    expect(nav.className).toContain('min-w-0');
+    expect(nav.className).toContain('flex-1');
+    expect(nav.className).toContain('overflow-x-auto');
+    const links = nav.querySelectorAll('a');
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) {
+      expect(link.className).toContain('shrink-0');
+      expect(link.className).toContain('whitespace-nowrap');
+    }
   });
 
   it('browse page renders the breadcrumb card only when a category is selected', () => {

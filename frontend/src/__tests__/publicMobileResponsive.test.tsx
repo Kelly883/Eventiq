@@ -21,11 +21,17 @@ describe('public/attendee mobile responsiveness', () => {
     // "Dashboard / Browse Events / C…" beside Log in. Mobile section
     // navigation is the bottom nav; AttendeeLayout is the single nav
     // on /events* too (App header hidden there), slim bar below lg.
-    expect(layout).toContain('hidden min-w-0 flex-1 items-center gap-1 lg:flex');
+    // At lg+ the row is scrollable (overflow-x-auto inside a min-w-0
+    // flex-1 nav) so multi-role users' ~13 links scroll instead of
+    // being silently clipped; every link is shrink-0 + nowrap so
+    // scrolling, not squeezing, absorbs the overflow.
+    expect(layout).toContain('hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto lg:flex');
     expect(layout).not.toContain('hasAppHeader');
     expect(layout).toContain('BrandLogo');
     expect(layout).toContain('lg:hidden');
-    expect(layout).not.toContain('overflow-x-auto');
+    // Both nav link renderers (cart + NavLink) and the sign-in link
+    // carry the no-squeeze pair.
+    expect(layout.match(/shrink-0 whitespace-nowrap rounded-lg px-3 py-2/g)).toHaveLength(3);
   });
 
   it('dashboard.css does not re-impose a 320px body min-width', () => {
