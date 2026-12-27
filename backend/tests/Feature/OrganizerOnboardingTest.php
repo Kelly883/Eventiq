@@ -289,6 +289,97 @@ class OrganizerOnboardingTest extends TestCase
         }
     }
 
+public function test_become_not_blocked_by_held_user_row_lock(): void
+    {
+        // Fix4: become takes NO lockForUpdate. A concurrent request
+        // holding the user row (the production contention shape)
+        // must not queue become behind it.
+        if (DB::connection()->getDriverName() !== 'pgsql') {
+            $this->markTestSkipped('Postgres lock behaviour.');
+        }
+        $user = $this->makeUser('admin');
+        DB::commit();
+        $cfg = config('database.connections.pgsql');
+        $sql = "BEGIN; SELECT id FROM users WHERE id = '{$user->id}' FOR UPDATE; SELECT pg_sleep(3); COMMIT;";
+        $env = array_merge(getenv(), ['PGPASSWORD' => (string) ($cfg['password'] ?? '')]);
+        $proc = proc_open(
+            ['psql', '-h', (string) $cfg['host'], '-p', (string) $cfg['port'],
+             '-U', (string) $cfg['username'], '-d', (string) $cfg['database'],
+             '-v', 'ON_ERROR_STOP=1', '-c', $sql],
+            [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']],
+            $pipes, null, $env
+        );
+        $this->assertIsResource($proc);
+        fclose($pipes[0]);
+        usleep(300_000);
+        try {
+            $start = microtime(true);
+            $this->actingAs($user, 'sanctum')
+                ->postJson('/api/organizers/become')
+                ->assertCreated();
+            // FK KEY SHARE on the pivot/organizer inserts still
+            // waits on a FOR UPDATE holder; the bounded
+            // lock_timeout + retry must outlast it and succeed,
+            // not 500. Holder sleeps 3s.
+            $this->assertLessThan(6.0, microtime(true) - $start,
+                'become did not outlast a held user-row lock');
+            $this->assertTrue($user->fresh()->hasRoleRaw('organizer'));
+        } finally {
+            stream_get_contents($pipes[1]);
+            stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            proc_close($proc);
+            Organizer::withTrashed()->where('user_id', $user->id)->forceDelete();
+            DB::table('role_user')->where('user_id', $user->id)->delete();
+            DB::table('users')->where('id', $user->id)->delete();
+        }
+    }
+
+    public function test_become_retries_past_speculative_pivot_insert_wait(): void
+    {
+        // Fix4 retry path: a concurrent become holding an
+        // uncommitted role_user insert makes insertOrIgnore wait
+        // (speculative insertion); SET LOCAL lock_timeout fails
+        // the attempt fast (55P03) and the retry succeeds after
+        // the holder commits — no 25P02 reaches the user.
+        if (DB::connection()->getDriverName() !== 'pgsql') {
+            $this->markTestSkipped('Postgres lock behaviour.');
+        }
+        $user = $this->makeUser('admin');
+        $role = \App\Models\Role::ensureByName('organizer', 'Organizer');
+        DB::commit();
+        $cfg = config('database.connections.pgsql');
+        $sql = "BEGIN; INSERT INTO role_user (role_id, user_id) VALUES ({$role->id}, '{$user->id}'); SELECT pg_sleep(3); COMMIT;";
+        $env = array_merge(getenv(), ['PGPASSWORD' => (string) ($cfg['password'] ?? '')]);
+        $proc = proc_open(
+            ['psql', '-h', (string) $cfg['host'], '-p', (string) $cfg['port'],
+             '-U', (string) $cfg['username'], '-d', (string) $cfg['database'],
+             '-v', 'ON_ERROR_STOP=1', '-c', $sql],
+            [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']],
+            $pipes, null, $env
+        );
+        $this->assertIsResource($proc);
+        fclose($pipes[0]);
+        usleep(300_000);
+        try {
+            $this->actingAs($user, 'sanctum')
+                ->postJson('/api/organizers/become')
+                ->assertCreated();
+            $this->assertTrue($user->fresh()->hasRoleRaw('organizer'));
+            $this->assertSame(1, Organizer::withTrashed()->where('user_id', $user->id)->count());
+        } finally {
+            stream_get_contents($pipes[1]);
+            stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            proc_close($proc);
+            Organizer::withTrashed()->where('user_id', $user->id)->forceDelete();
+            DB::table('role_user')->where('user_id', $user->id)->delete();
+            DB::table('users')->where('id', $user->id)->delete();
+        }
+    }
+
     public function test_become_after_onboarding_schema_self_heal_migration(): void
     {
         // Production schema divergence: role_user table and the
