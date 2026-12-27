@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 
 // Map a selected search date to the coarse calendar window the backend supports
 // (today / week / month). Dates beyond a month are left unfiltered.
@@ -22,17 +22,11 @@ const DiscoverySection = () => {
   const [query, setQuery] = useState('');
   const [location, setLocation] = useState('');
   const [date, setDate] = useState('');
+  // Mobile shows one search box; location + date live under this toggle.
+  // On desktop the toggle is hidden and the fields are always visible.
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
-
-  const filter = searchParams.get('filter') || '';
-
-  const timeFilters = [
-    { label: 'Any date', value: '' },
-    { label: 'Today', value: 'today' },
-    { label: 'This week', value: 'week' },
-    { label: 'This month', value: 'month' },
-  ];
+  const activeFilters = [location.trim(), date].filter(Boolean).length;
 
   // Submitting navigates to /events with real filter params, which
   // EventBrowsePage turns into API calls.
@@ -70,6 +64,22 @@ const DiscoverySection = () => {
               className="search-input"
             />
           </div>
+          <button
+            type="button"
+            className="btn-filters-toggle"
+            aria-expanded={filtersOpen}
+            aria-controls="homepage-search-filters"
+            onClick={() => setFiltersOpen((open) => !open)}
+          >
+            Filters{activeFilters ? ` (${activeFilters})` : ''}
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+              <path d={filtersOpen ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} />
+            </svg>
+          </button>
+          <div
+            id="homepage-search-filters"
+            className={`search-filters${filtersOpen ? ' is-open' : ''}`}
+          >
           <div className="search-field">
             <svg className="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
               <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z" />
@@ -102,6 +112,7 @@ const DiscoverySection = () => {
               className="search-input"
             />
           </div>
+          </div>
           <button type="submit" className="btn-search">
             Search
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
@@ -110,27 +121,6 @@ const DiscoverySection = () => {
           </button>
         </form>
 
-        <div className="discovery-filters">
-          <div className="discovery-group" role="group" aria-label="Filter by date">
-            <span className="discovery-label">When</span>
-            <div className="time-filters">
-              {timeFilters.map(({ label, value }) => {
-                const isActive = value === filter;
-                return (
-                  <Link
-                    key={label}
-                    to={value ? `/events?filter=${value}` : '/events'}
-                    aria-pressed={isActive}
-                    className={`filter-chip ${isActive ? 'active' : ''}`}
-                  >
-                    {label}
-                  </Link>
-                );
-              })}
-            </div>
-          </div>
-
-        </div>
       </div>
     </section>
   );

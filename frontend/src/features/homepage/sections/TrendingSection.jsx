@@ -28,6 +28,52 @@ const formatTime = (dateString) => {
   return EVENT_TIME_FORMATTER.format(date);
 };
 
+// Branded placeholder for events without imagery: category-tinted brand
+// gradient + category label, never a stock photo passed off as the event.
+const CATEGORY_GRADIENTS = [
+  [/music|concert|festival|nightlife|party/i, 'music'],
+  [/comedy|theat|arts|film/i, 'arts'],
+  [/sport/i, 'sports'],
+  [/conference|business|tech|workshop/i, 'business'],
+  [/food|drink/i, 'food'],
+];
+
+const categoryOf = (event) => {
+  const raw = event.category_name || event.category;
+  if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  if (raw && typeof raw === 'object' && raw.name) return raw.name;
+  return null;
+};
+
+const CategoryPlaceholder = ({ event }) => {
+  const category = categoryOf(event);
+  const variant = CATEGORY_GRADIENTS.find(([pattern]) => category && pattern.test(category))?.[1];
+  return (
+    <div
+      className={`event-image event-image--placeholder${variant ? ` event-image--placeholder-${variant}` : ''}`}
+      data-category={category || undefined}
+    >
+      <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+        <path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6z" />
+        <path d="M13 5v2M13 11v2M13 17v2" />
+      </svg>
+      <span>{category || 'Event image coming soon'}</span>
+    </div>
+  );
+};
+
+// "Live this week" is a claim about the data: only use it when every
+// trending event actually starts within the next seven days.
+const isLiveThisWeek = (events) => {
+  if (!events?.length) return false;
+  const now = Date.now();
+  const weekMs = 7 * 24 * 60 * 60 * 1000;
+  return events.every((event) => {
+    const start = new Date(event.start_datetime || event.start_date || event.date).getTime();
+    return Number.isFinite(start) && start >= now - 24 * 60 * 60 * 1000 && start <= now + weekMs;
+  });
+};
+
 const EventCard = ({ event }) => {
   const ticketsRemaining = event.tickets_remaining ?? event.ticketsRemaining ?? null;
 
@@ -50,8 +96,9 @@ const EventCard = ({ event }) => {
       ? { text: 'Featured', className: 'featured' }
       : null;
 
+  // Unknown count must not promise availability.
   const availability = ticketsRemaining == null
-    ? { label: 'Tickets available', className: 'available' }
+    ? { label: 'Check availability', className: 'unknown' }
     : ticketsRemaining === 0
       ? { label: 'Sold out', className: 'sold-out' }
       : ticketsRemaining <= 30
@@ -65,9 +112,7 @@ const EventCard = ({ event }) => {
           {imageUrl ? (
             <div className="event-image" aria-hidden="true" style={{ backgroundImage: `url(${imageUrl})` }} />
           ) : (
-            <div className="event-image event-image--placeholder">
-              <span>Event image coming soon</span>
-            </div>
+            <CategoryPlaceholder event={event} />
           )}
           {badge && (
             <span className={`event-badge ${badge.className}`}>{badge.text}</span>
@@ -108,6 +153,7 @@ const EventCard = ({ event }) => {
 
 const TrendingSection = () => {
   const { data: trendingEvents, isLoading, isError, refetch } = useTrendingEvents();
+  const eyebrow = isLiveThisWeek(trendingEvents) ? 'Live this week' : 'Popular events';
 
   if (isLoading) {
     return (
@@ -115,7 +161,7 @@ const TrendingSection = () => {
         <div className="section-container">
           <div className="section-header">
             <div>
-              <p className="section-eyebrow">Live this week</p>
+              <p className="section-eyebrow">{eyebrow}</p>
               <h2 className="section-title">Trending now</h2>
               <p className="section-subtitle">Discover the events people are talking about.</p>
             </div>
@@ -145,7 +191,7 @@ const TrendingSection = () => {
         <div className="section-container">
           <div className="section-header">
             <div>
-              <p className="section-eyebrow">Live this week</p>
+              <p className="section-eyebrow">{eyebrow}</p>
               <h2 className="section-title">Trending now</h2>
               <p className="section-subtitle">Discover the events people are talking about.</p>
             </div>
@@ -173,7 +219,7 @@ const TrendingSection = () => {
       <div className="section-container">
         <div className="section-header">
           <div>
-            <p className="section-eyebrow">Live this week</p>
+            <p className="section-eyebrow">{eyebrow}</p>
             <h2 className="section-title">Trending now</h2>
             <p className="section-subtitle">Discover the events people are talking about.</p>
           </div>

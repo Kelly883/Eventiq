@@ -64,7 +64,7 @@ describe('homepage fix: empty-aware, dedupe, honest trust', () => {
 
   it('empty catalogue: organizer-first hero, no dead search/trending/upcoming sections', () => {
     wrap(<Homepage />);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/first to list/i);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/first to host an event/i);
     expect(screen.queryByText(/No trending events yet/)).not.toBeInTheDocument();
     expect(screen.queryByText(/No upcoming events yet/)).not.toBeInTheDocument();
     expect(screen.queryByRole('search')).not.toBeInTheDocument();
@@ -91,17 +91,19 @@ describe('homepage fix: empty-aware, dedupe, honest trust', () => {
     expect(screen.getByText(/Trending events are unavailable/)).toBeInTheDocument();
   });
 
-  it('header nav has one label for /events (no Discover+Categories duplicate)', () => {
+  it('header nav: Discover opens /events, Categories scrolls to the section', () => {
     wrap(<Header />);
     expect(screen.getByRole('link', { name: 'Discover' })).toHaveAttribute('href', '/events');
-    expect(screen.queryByRole('link', { name: 'Categories' })).not.toBeInTheDocument();
+    screen
+      .getAllByRole('link', { name: 'Categories' })
+      .forEach((link) => expect(link).toHaveAttribute('href', '/#categories'));
   });
 
   it('discovery does not duplicate category chips (categories live in category section + footer)', () => {
     hooks.categories.data = [{ id: 1, slug: 'music', name: 'Music', events_count: 2 }];
     wrap(<DiscoverySection />);
     expect(screen.queryByRole('link', { name: 'Music' })).not.toBeInTheDocument();
-    expect(screen.getByText('When')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /filters/i })).toBeInTheDocument();
   });
 
   it('upcoming excludes trending events; hides when everything already shown', () => {
@@ -167,7 +169,7 @@ describe('homepage fix: empty-aware, dedupe, honest trust', () => {
     expect(css).toMatch(/\.homepage \.btn-text\s*\{[^}]*min-height:\s*44px/);
     // Mobile hero compressed below the old 560px floor.
     const mobile = css.slice(css.indexOf('@media (max-width: 768px)'));
-    expect(mobile).toMatch(/\.homepage \.hero\s*\{[^}]*min-height:\s*4[0-4]\dpx/);
+    expect(mobile).toMatch(/\.homepage \.hero\s*\{[^}]*min-height:\s*3\d\dpx/);
     expect(mobile).not.toContain('min-height: 560px');
   });
 });

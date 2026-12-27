@@ -20,7 +20,7 @@ const HeroSection = ({ catalogueEmpty = false }) => {
         <div className="hero-inner">
           <p className="hero-kicker"><span className="hero-kicker-dot" />EventIQ is opening its doors</p>
           <h1 className="hero-headline">
-            Be the first to list your event.
+            Be the first to host an event.
           </h1>
           <p className="hero-subheadline">
             No events are listed yet — the first concerts, festivals, comedy shows and

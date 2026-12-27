@@ -16,6 +16,7 @@ const MONTH_FORMATTER = new Intl.DateTimeFormat('en-US', { month: 'short' });
 const DAY_FORMATTER = new Intl.DateTimeFormat('en-US', { day: '2-digit' });
 
 const getAvailabilityClass = (tickets) => {
+  if (tickets == null) return 'unknown';
   if (tickets === 0) return 'sold-out';
   if (tickets <= 50) return 'low';
   return 'available';
@@ -137,7 +138,7 @@ const UpcomingEventsSection = () => {
                     </span>
                   </div>
                   <span className={`availability ${getAvailabilityClass(ticketsRemaining)}`}>
-                    {ticketsRemaining === 0 ? 'Sold out' : ticketsRemaining != null ? `${ticketsRemaining} tickets left` : 'Tickets available'}
+                    {ticketsRemaining === 0 ? 'Sold out' : ticketsRemaining != null ? `${ticketsRemaining} tickets left` : 'Check availability'}
                   </span>
                   <span className="btn-grab-seats">
                     Grab seats

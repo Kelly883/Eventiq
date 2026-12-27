@@ -486,6 +486,21 @@
   flex: 1;
 }
 
+/* Location + date: always-visible grid fields on desktop (wrapper is
+   transparent to the grid), collapsed under the Filters toggle on mobile. */
+.homepage .search-filters {
+  display: contents;
+}
+
+.homepage .btn-filters-toggle {
+  display: none;
+}
+
+/* Categories anchor clears the fixed header when scrolled to. */
+.homepage #categories {
+  scroll-margin-top: 84px;
+}
+
 .homepage .search-icon {
   color: var(--color-muted);
   flex-shrink: 0;
@@ -786,6 +801,8 @@
 
 .homepage .event-image--placeholder {
   display: flex;
+  flex-direction: column;
+  gap: 10px;
   align-items: center;
   justify-content: center;
   background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #db2777 100%);
@@ -794,6 +811,26 @@
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+.homepage .event-image--placeholder-music {
+  background: linear-gradient(135deg, #4338ca 0%, #7c3aed 55%, #db2777 100%);
+}
+
+.homepage .event-image--placeholder-arts {
+  background: linear-gradient(135deg, #6d28d9 0%, #9333ea 55%, #e879f9 100%);
+}
+
+.homepage .event-image--placeholder-sports {
+  background: linear-gradient(135deg, #1d4ed8 0%, #4f46e5 55%, #06b6d4 100%);
+}
+
+.homepage .event-image--placeholder-business {
+  background: linear-gradient(135deg, #312e81 0%, #4338ca 55%, #6366f1 100%);
+}
+
+.homepage .event-image--placeholder-food {
+  background: linear-gradient(135deg, #9d174d 0%, #db2777 55%, #f59e0b 100%);
 }
 
 .homepage .event-card:hover .event-image {
@@ -904,6 +941,10 @@
 
 .homepage .availability.sold-out {
   color: var(--color-error);
+}
+
+.homepage .availability.unknown {
+  color: var(--color-text-secondary);
 }
 
 .homepage .event-card-cta {
@@ -1647,17 +1688,17 @@
 
   /* Hero — shorter, cleaner */
   .homepage .hero {
-    min-height: 440px;
+    min-height: 380px;
     align-items: flex-end;
   }
 
   .homepage .hero--compact {
-    min-height: 400px;
+    min-height: 340px;
   }
 
   .homepage .hero-inner {
-    padding-top: 104px;
-    padding-bottom: 72px;
+    padding-top: 96px;
+    padding-bottom: 64px;
   }
 
   .homepage .hero--compact .hero-inner {
@@ -1682,6 +1723,34 @@
     border-right: none;
     border-bottom: 1px solid var(--color-border-subtle);
     padding: 2px 16px;
+  }
+
+  .homepage .search-input {
+    font-size: 16px;
+  }
+
+  .homepage .btn-filters-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    margin: 10px 10px 0;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    background: #fff;
+    color: var(--color-text);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .homepage .search-filters {
+    display: none;
+  }
+
+  .homepage .search-filters.is-open {
+    display: grid;
   }
 
   .homepage .search-main {
@@ -1809,7 +1878,7 @@
 
 @media (max-width: 430px) {
   .homepage .hero-inner {
-    padding-bottom: 88px;
+    padding-bottom: 64px;
   }
 
   .homepage .hero-actions {

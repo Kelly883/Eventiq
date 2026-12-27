@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import BrandLogo from '../common/components/BrandLogo';
 import { useAuthContext } from '../auth/context/AuthContext';
 import { getUserRoles, getDashboardTarget, getDashboardLabel } from '../../lib/authRoles';
@@ -34,8 +34,25 @@ const Header = () => {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  const location = useLocation();
+
   const handleNavClick = () => {
     setMobileMenuOpen(false);
+  };
+
+  // Categories scrolls to the homepage category section instead of opening
+  // /events like Discover. From another page the /#categories link navigates
+  // home and Homepage's hash effect scrolls; already home, scroll directly
+  // (the hash would not change, so no effect would fire).
+  const handleCategoriesClick = (event) => {
+    setMobileMenuOpen(false);
+    if (location.pathname !== '/') return;
+    event.preventDefault();
+    window.history.replaceState(null, '', '/#categories');
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    document
+      .getElementById('categories')
+      ?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
   };
 
   return (
@@ -47,6 +64,7 @@ const Header = () => {
 
         <nav className="nav-desktop" aria-label="Primary">
           <Link to="/events" className="nav-link">Discover</Link>
+          <Link to="/#categories" className="nav-link" onClick={handleCategoriesClick}>Categories</Link>
           <Link to="/events/calendar" className="nav-link">Calendar</Link>
           <Link to={entry.to} className="nav-link">{entry.label}</Link>
           <CartNavLink className="nav-link" />
@@ -91,6 +109,7 @@ const Header = () => {
       {mobileMenuOpen && (
         <nav className="mobile-menu" id="mobile-menu" aria-label="Mobile">
           <Link to="/events" className="mobile-nav-link" onClick={handleNavClick}>Discover</Link>
+          <Link to="/#categories" className="mobile-nav-link" onClick={handleCategoriesClick}>Categories</Link>
           <Link to="/events/calendar" className="mobile-nav-link" onClick={handleNavClick}>Calendar</Link>
           <Link to={entry.to} className="mobile-nav-link" onClick={handleNavClick}>{entry.label}</Link>
           <CartNavLink className="mobile-nav-link" onClick={handleNavClick} />

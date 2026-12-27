@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import Header from './Header';
 import Footer from './Footer';
 import HeroSection from './sections/HeroSection';
@@ -14,6 +15,7 @@ import { useTrendingEvents, useUpcomingEvents } from './hooks/useHomepageData';
 const Homepage = () => {
   const trending = useTrendingEvents();
   const upcoming = useUpcomingEvents();
+  const location = useLocation();
 
   // Empty catalogue is a different homepage, not the populated funnel with
   // dead sections: only when both event queries succeeded and returned
@@ -27,6 +29,26 @@ const Homepage = () => {
     !(trending.data?.length) &&
     !(upcoming.data?.length);
 
+  // Categories nav target: arriving from another page with /#categories
+  // scrolls to the category section once it is in the DOM. Category data
+  // loads async and changes page height, so retry briefly; the anchor
+  // wrapper exists even while categories load or when there are none.
+  useEffect(() => {
+    if (location.hash !== '#categories') return undefined;
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const scroll = () =>
+      document
+        .getElementById('categories')
+        ?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+    scroll();
+    const frame = requestAnimationFrame(scroll);
+    const retry = setTimeout(scroll, 350);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(retry);
+    };
+  }, [location.hash]);
+
   return (
     <div className="homepage">
       <a className="skip-link" href="#homepage-main">Skip to content</a>
@@ -39,9 +61,14 @@ const Homepage = () => {
             <TrendingSection />
           </>
         )}
-        <CategorySection />
+        <div id="categories">
+          <CategorySection />
+        </div>
         {!catalogueEmpty && <UpcomingEventsSection />}
-        <OrganizerCTASection />
+        {/* Empty catalogue: the compact hero is the single "Be the first to
+            host an event" block; repeating the organizer CTA below it would
+            say the same thing twice. */}
+        {!catalogueEmpty && <OrganizerCTASection />}
         <TrustSection />
         <NewsletterSection />
       </main>

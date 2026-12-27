@@ -109,6 +109,6 @@ describe('homepage sections: error vs empty, honest prices', () => {
     wrap(<DiscoverySection />);
     expect(screen.queryByText('Category')).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Music' })).not.toBeInTheDocument();
-    expect(screen.getByText('When')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /filters/i })).toBeInTheDocument();
   });
 });
