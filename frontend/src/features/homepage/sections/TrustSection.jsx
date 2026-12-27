@@ -28,8 +28,8 @@ const TrustSection = () => {
           <polyline points="22 4 12 14.01 9 11.01" />
         </svg>
       ),
-      title: 'Instant delivery',
-      description: 'Your ticket lands in your inbox the moment you pay.',
+      title: 'Tickets in your account',
+      description: 'Your QR ticket is available in your account right after payment; email confirmation follows.',
     },
     {
       icon: (

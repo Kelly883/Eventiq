@@ -92,7 +92,9 @@ describe('homepage sections: error vs empty, honest prices', () => {
     wrap(<TrendingSection />);
     expect(screen.getByText('See tickets')).toBeInTheDocument();
     expect(screen.getAllByText('Free')).toHaveLength(1);
-    expect(screen.getByText('₦5,000')).toBeInTheDocument();
+    // No currency from the API: bare amount, never an invented naira sign.
+    expect(screen.getByText('5,000')).toBeInTheDocument();
+    expect(screen.queryByText(/₦/)).not.toBeInTheDocument();
   });
 
   it('upcoming unknown price shows See tickets, not Free', () => {
@@ -102,15 +104,11 @@ describe('homepage sections: error vs empty, honest prices', () => {
     expect(screen.queryByText('Free')).not.toBeInTheDocument();
   });
 
-  it('discovery hides the Category label when there are no category chips', () => {
-    const { unmount } = wrap(<DiscoverySection />);
-    expect(screen.queryByText('Category')).not.toBeInTheDocument();
-    expect(screen.getByText('When')).toBeInTheDocument();
-    unmount();
-
+  it('discovery does not duplicate categories (category section + footer own them)', () => {
     hooks.categories.data = [{ id: 1, slug: 'music', name: 'Music', events_count: 2 }];
     wrap(<DiscoverySection />);
-    expect(screen.getByText('Category')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Music' })).toBeInTheDocument();
+    expect(screen.queryByText('Category')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Music' })).not.toBeInTheDocument();
+    expect(screen.getByText('When')).toBeInTheDocument();
   });
 });

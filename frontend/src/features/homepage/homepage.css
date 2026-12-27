@@ -12,13 +12,15 @@
    • No !important, no specificity stacking. Each rule does one job.
    ========================================================================== */
 
-:root {
-  --color-primary: #FF6B6B;
-  --color-primary-dark: #CC3838;
-  --color-primary-light: #FF9E9E;
-  --color-primary-hover: #D94545;
-  --color-secondary: #4ECDC4;
-  --color-success: #4ECDC4;
+/* Indigo family, scoped to the homepage only: the global coral token in
+   index.css still drives untouched surfaces until that decision is made. */
+.homepage {
+  --color-primary: #4f46e5;
+  --color-primary-dark: #4338ca;
+  --color-primary-light: #a5b4fc;
+  --color-primary-hover: #4338ca;
+  --color-secondary: #7c3aed;
+  --color-success: #0f766e;
   --color-warning: #FFDA6B;
   --color-error: #dc2626;
   --color-text: #333333;
@@ -176,7 +178,7 @@
 
 .homepage .nav-link {
   text-decoration: none;
-  padding: 9px 0;
+  padding: 13px 0;
   color: rgba(255, 255, 255, 0.88);
   font-size: 14px;
   font-weight: 500;
@@ -207,7 +209,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 14px;
   border-radius: var(--radius-md);
   text-decoration: none;
@@ -237,7 +239,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 18px;
   border-radius: var(--radius-md);
   text-decoration: none;
@@ -247,7 +249,7 @@
   font-weight: 600;
   border: none;
   cursor: pointer;
-  box-shadow: 0 8px 22px rgba(255, 90, 95, 0.2);
+  box-shadow: 0 8px 22px rgba(79, 70, 229, 0.2);
   transition: background 180ms ease, transform 180ms ease;
 }
 
@@ -316,6 +318,15 @@
   color: #fff;
 }
 
+.homepage .hero--compact {
+  min-height: clamp(420px, 56vh, 520px);
+}
+
+.homepage .hero--compact .hero-inner {
+  padding-top: clamp(104px, 12vh, 128px);
+  padding-bottom: clamp(56px, 8vh, 80px);
+}
+
 .homepage .hero-background {
   position: absolute;
   inset: 0;
@@ -328,7 +339,7 @@
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(circle at 78% 24%, rgba(255, 107, 107, 0.22), transparent 46%),
+    radial-gradient(circle at 78% 24%, rgba(99, 102, 241, 0.30), transparent 46%),
     linear-gradient(180deg,
       rgba(15, 17, 27, 0.46) 0%,
       rgba(15, 17, 27, 0.22) 40%,
@@ -352,7 +363,7 @@
   align-items: center;
   gap: 9px;
   margin-bottom: 18px;
-  color: #ffb4a6;
+  color: #c7d2fe;
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.14em;
@@ -365,7 +376,7 @@
   height: 8px;
   border-radius: 50%;
   background: var(--color-primary-light);
-  box-shadow: 0 0 0 5px rgba(255, 124, 111, 0.18);
+  box-shadow: 0 0 0 5px rgba(165, 180, 252, 0.22);
   flex-shrink: 0;
 }
 
@@ -413,7 +424,7 @@
 .homepage .btn-hero-primary {
   color: #fff;
   background: var(--color-primary);
-  box-shadow: 0 12px 30px rgba(255, 90, 95, 0.28);
+  box-shadow: 0 12px 30px rgba(79, 70, 229, 0.28);
 }
 
 .homepage .btn-hero-primary:hover {
@@ -514,7 +525,7 @@
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 8px 22px rgba(255, 90, 95, 0.22);
+  box-shadow: 0 8px 22px rgba(79, 70, 229, 0.22);
   transition: background 180ms ease;
 }
 
@@ -595,7 +606,7 @@
   border-color: var(--color-primary);
   background: var(--color-primary);
   color: #fff;
-  box-shadow: 0 6px 14px rgba(255, 90, 95, 0.18);
+  box-shadow: 0 6px 14px rgba(79, 70, 229, 0.18);
 }
 
 .homepage .filter-chip.category.active {
@@ -773,6 +784,18 @@
   transition: transform 300ms ease;
 }
 
+.homepage .event-image--placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #db2777 100%);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 .homepage .event-card:hover .event-image {
   transform: scale(1.045);
 }
@@ -928,7 +951,7 @@
 }
 
 .homepage .category-card:hover {
-  border-color: rgba(255, 90, 95, 0.4);
+  border-color: rgba(79, 70, 229, 0.4);
   background: #fff;
   box-shadow: var(--shadow-sm);
   transform: translateY(-2px);
@@ -1100,7 +1123,7 @@
   font-size: 13px;
   font-weight: 700;
   white-space: nowrap;
-  box-shadow: 0 8px 22px rgba(255, 90, 95, 0.18);
+  box-shadow: 0 8px 22px rgba(79, 70, 229, 0.18);
   transition: background 180ms ease;
   pointer-events: none;
 }
@@ -1122,7 +1145,7 @@
   border-radius: 20px;
   padding: 64px 56px;
   background:
-    radial-gradient(circle at 88% 16%, rgba(255, 107, 107, 0.24), transparent 42%),
+    radial-gradient(circle at 88% 16%, rgba(124, 58, 237, 0.32), transparent 42%),
     linear-gradient(135deg, #1A1D22 0%, #23272E 100%);
   color: #fff;
 }
@@ -1184,7 +1207,7 @@
 }
 
 .homepage .btn-organizer-cta:hover {
-  background: #ffeceb;
+  background: #eef2ff;
   transform: translateY(-2px);
 }
 
@@ -1228,7 +1251,7 @@
   height: 46px;
   margin-bottom: 14px;
   border-radius: 12px;
-  background: #fff0ee;
+  background: #eef2ff;
   color: var(--color-primary);
 }
 
@@ -1624,13 +1647,21 @@
 
   /* Hero — shorter, cleaner */
   .homepage .hero {
-    min-height: 560px;
+    min-height: 440px;
     align-items: flex-end;
   }
 
+  .homepage .hero--compact {
+    min-height: 400px;
+  }
+
   .homepage .hero-inner {
-    padding-top: 128px;
-    padding-bottom: 96px;
+    padding-top: 104px;
+    padding-bottom: 72px;
+  }
+
+  .homepage .hero--compact .hero-inner {
+    padding-bottom: 48px;
   }
 
   .homepage .hero-headline {
@@ -1650,7 +1681,7 @@
   .homepage .search-field {
     border-right: none;
     border-bottom: 1px solid var(--color-border-subtle);
-    padding: 0 16px;
+    padding: 2px 16px;
   }
 
   .homepage .search-main {
@@ -1673,7 +1704,7 @@
 
   .homepage .filter-chip {
     flex: 0 0 auto;
-    min-height: 40px;
+    min-height: 44px;
   }
 
   /* Sections — consistent vertical rhythm */

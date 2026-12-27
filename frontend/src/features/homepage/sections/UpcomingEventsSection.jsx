@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { useUpcomingEvents } from '../hooks/useHomepageData';
+import { useUpcomingEvents, useTrendingEvents } from '../hooks/useHomepageData';
+import { formatEventPrice } from './eventPrice';
 
 const DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -22,6 +23,11 @@ const getAvailabilityClass = (tickets) => {
 
 const UpcomingEventsSection = () => {
   const { data: upcomingEvents, isLoading, isError, refetch } = useUpcomingEvents();
+  const { data: trendingEvents } = useTrendingEvents();
+  // Trending already shows its events as cards above; repeating the same
+  // events in this list reads as padding on a small catalogue.
+  const trendingIds = new Set((trendingEvents || []).map((event) => event.id));
+  const visibleEvents = (upcomingEvents || []).filter((event) => !trendingIds.has(event.id));
 
   if (isLoading) {
     return (
@@ -79,6 +85,10 @@ const UpcomingEventsSection = () => {
     );
   }
 
+  if (!visibleEvents.length) {
+    return null;
+  }
+
   return (
     <section className="upcoming-section">
       <div className="section-container">
@@ -90,7 +100,7 @@ const UpcomingEventsSection = () => {
           </div>
         </div>
         <div className="events-list">
-          {upcomingEvents.map((event, index) => {
+          {visibleEvents.map((event) => {
             const ticketsRemaining = event.tickets_remaining ?? event.ticketsRemaining ?? null;
             const start = event.start_datetime || event.start_date || event.date;
             const startDate = start ? new Date(start) : null;
@@ -123,7 +133,7 @@ const UpcomingEventsSection = () => {
                       {isValidDate ? TIME_FORMATTER.format(startDate) : 'Time TBA'}
                     </span>
                     <span className="event-list-price">
-                      {isFree ? 'Free' : price != null ? `From ₦${price.toLocaleString()}` : 'See tickets'}
+                      {isFree ? 'Free' : price != null ? `From ${formatEventPrice(event, price)}` : 'See tickets'}
                     </span>
                   </div>
                   <span className={`availability ${getAvailabilityClass(ticketsRemaining)}`}>

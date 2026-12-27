@@ -1,16 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { useTrendingEvents } from '../hooks/useHomepageData';
-
-// Distinct, subject-appropriate fallback photography. Real event imagery from
-// the API always wins; this set only appears when an event has no image, and
-// gives each card its own visual so the grid never reads as repeated.
-const FALLBACK_IMAGES = [
-  'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?w=800&h=500&fit=crop',
-  'https://images.unsplash.com/photo-1533174072545-7a4b6ad7a6c3?w=800&h=500&fit=crop',
-  'https://images.unsplash.com/photo-1461896836934-ffe607ba8211?w=800&h=500&fit=crop',
-  'https://images.unsplash.com/photo-1503095396549-807759245b35?w=800&h=500&fit=crop',
-];
+import { formatEventPrice } from './eventPrice';
 
 const EVENT_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
   weekday: 'short',
@@ -37,14 +28,12 @@ const formatTime = (dateString) => {
   return EVENT_TIME_FORMATTER.format(date);
 };
 
-const EventCard = ({ event, index }) => {
+const EventCard = ({ event }) => {
   const ticketsRemaining = event.tickets_remaining ?? event.ticketsRemaining ?? null;
 
-  const imageUrl =
-    event.banner_image_url ||
-    event.image_url ||
-    event.image ||
-    FALLBACK_IMAGES[index % FALLBACK_IMAGES.length];
+  // Real imagery only: a stock photo on a real listing misleads, so a
+  // missing image gets a labelled brand gradient instead.
+  const imageUrl = event.banner_image_url || event.image_url || event.image || null;
 
   const venue = event.venue_name || event.venue?.name || event.venue || 'Venue TBA';
   const city = event.location || event.city || '';
@@ -73,7 +62,13 @@ const EventCard = ({ event, index }) => {
     <article className="event-card">
       <Link to={`/events/${event.id}`} className="event-card-link">
         <div className="event-image-container">
-          <div className="event-image" aria-hidden="true" style={{ backgroundImage: `url(${imageUrl})` }} />
+          {imageUrl ? (
+            <div className="event-image" aria-hidden="true" style={{ backgroundImage: `url(${imageUrl})` }} />
+          ) : (
+            <div className="event-image event-image--placeholder">
+              <span>Event image coming soon</span>
+            </div>
+          )}
           {badge && (
             <span className={`event-badge ${badge.className}`}>{badge.text}</span>
           )}
@@ -94,7 +89,7 @@ const EventCard = ({ event, index }) => {
             <div className="event-price">
               {price != null && price > 0 && <span className="price-label">From</span>}
               <span className="price-value">
-                {isFree ? 'Free' : price != null ? `₦${price.toLocaleString()}` : 'See tickets'}
+                {isFree ? 'Free' : formatEventPrice(event, price)}
               </span>
             </div>
             <span className={`availability ${availability.className}`}>{availability.label}</span>
@@ -190,8 +185,8 @@ const TrendingSection = () => {
           </Link>
         </div>
         <div className="events-grid">
-          {trendingEvents.map((event, index) => (
-            <EventCard key={event.id} event={event} index={index} />
+          {trendingEvents.map((event) => (
+            <EventCard key={event.id} event={event} />
           ))}
         </div>
       </div>
