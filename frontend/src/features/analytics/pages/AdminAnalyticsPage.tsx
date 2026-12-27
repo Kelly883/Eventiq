@@ -9,6 +9,8 @@ import {
   CurrencyTotalsCards,
 } from '../components/AnalyticsShared';
 import type { CurrencyTotals } from '../services/analyticsService';
+// @ts-ignore plain JSX shared admin header
+import { AdminPageHeader } from '../../admin/components/common/AdminPageHeader';
 
 /**
  * Platform-wide admin analytics, wired to the real admin dashboard metrics
@@ -72,13 +74,7 @@ const AdminAnalyticsPage = () => {
   return (
     <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
-        <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">Admin Analytics</h1>
-            <p className="mt-2 text-sm text-slate-500">
-              Platform-wide sales across all events, per currency.
-            </p>
-          </div>
+        <AdminPageHeader icon="📈" title="Admin Analytics" subtitle="Platform-wide sales across all events, per currency." actions={(
           <label className="text-sm text-slate-600">
             Period{' '}
             <select
@@ -93,7 +89,7 @@ const AdminAnalyticsPage = () => {
               <option value="all_time">All time</option>
             </select>
           </label>
-        </div>
+        )} />
 
         {query.isLoading ? (
           <AnalyticsLoading />

@@ -33,7 +33,7 @@ describe('183 admin components', () => {
   it('header search, date range, user menu', () => {
     const onSearch = vi.fn(); const onDateRangeChange = vi.fn(); const onLogout = vi.fn();
     render(<MemoryRouter><AdminHeader user={{ name: 'Ada Admin' }} onSearch={onSearch} onDateRangeChange={onDateRangeChange} onLogout={onLogout} /></MemoryRouter>);
-    expect(screen.getByRole('link', { name: /Eventiq admin home/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /EventIQ admin home/ })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/Search users/), { target: { value: 'ada@x.test' } });
     fireEvent.submit(screen.getByRole('search'));
     expect(onSearch).toHaveBeenCalledWith('ada@x.test');

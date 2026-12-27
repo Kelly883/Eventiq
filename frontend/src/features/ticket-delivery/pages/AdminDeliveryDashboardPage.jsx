@@ -5,6 +5,7 @@ import { api } from '../../../lib/api';
 import { MetricCard } from '../../delivery/components/MetricCard';
 import { DeliveryStatusBadge } from '../../delivery/components/DeliveryStatusBadge';
 import { deliveryLoadErrorMessage } from '../utils/deliveryErrors';
+import { AdminPageHeader } from '../../admin/components/common/AdminPageHeader';
 
 /**
  * Admin ticket-delivery dashboard.
@@ -211,10 +212,7 @@ const AdminDeliveryDashboardPage = () => {
         <Link to="/admin" className="mb-2 inline-block text-sm font-medium text-indigo-600 hover:text-indigo-800">
           ← Back to admin dashboard
         </Link>
-        <h1 className="text-2xl font-bold text-slate-900">Ticket Delivery</h1>
-        <p className="text-sm text-slate-500 mt-1">
-          Monitor ticket delivery across email, SMS and dashboard, and retry failures.
-        </p>
+        <AdminPageHeader icon="📦" title="Ticket Delivery" subtitle="Monitor ticket delivery across email, SMS and dashboard, and retry failures." />
       </div>
 
       {notice && (

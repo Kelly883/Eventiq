@@ -10,6 +10,7 @@ import { datedFilename, maskEmail } from '../utils/csv';
 import '../../../styles/shared-pages.css';
 import { adminErrorMessage, reportAdminError } from '../utils/adminErrors';
 import { AdminAccessDenied } from '../components/common/AdminAccessDenied';
+import { AdminPageHeader } from '../components/common/AdminPageHeader';
 
 const AdminUserManagementPage = () => {
   const { values: filters, setValues, setPage, setPerPage } = useUrlListState({
@@ -154,12 +155,10 @@ const AdminUserManagementPage = () => {
   return (
     <div className="spa-page">
       <div className="spa-container">
-        <div className="spa-page__header">
-          <h1 className="spa-page__title">User Management</h1>
-        </div>
+        <AdminPageHeader icon="👥" title="User Management" subtitle="Platform accounts, roles and access." />
 
         <section className="spa-card spa-card--padded" aria-labelledby="create-admin-heading" style={{ marginBottom: '24px' }}>
-          <h2 id="create-admin-heading" className="spa-page__title" style={{ fontSize: '1.125rem', marginBottom: '8px' }}>
+          <h2 id="create-admin-heading" className="mb-2 text-lg font-bold text-slate-900">
             Create an administrator account
           </h2>
           <p className="spa-page__subtitle" style={{ marginBottom: '20px' }}>

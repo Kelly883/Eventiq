@@ -9,6 +9,7 @@ import { roleService } from '../services/roleService';
 import { ApprovalsInbox } from '../components/ApprovalsInbox';
 import UserRoleTable from '../components/UserRoleTable';
 import { ConfirmDialog } from '../../admin/components/common/ConfirmDialog';
+import { AdminPageHeader } from '../../admin/components/common/AdminPageHeader';
 import '../../../styles/shared-pages.css';
 
 const errText = (e, fallback) => friendlyErrorMessage(e, fallback);
@@ -234,16 +235,17 @@ const AdminRoleManagementPage = () => {
   return (
     <div className="spa-page">
       <div className="spa-container" style={{ maxWidth: '1024px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '24px', flexWrap: 'wrap', gap: '16px' }}>
-          <div>
-            <h1 className="spa-page__title" style={{ fontSize: '1.875rem' }}>Role Management</h1>
-            <p className="spa-page__subtitle">Manage user roles and permissions across the platform.</p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Link to="/admin/approvals" className="spa-btn spa-btn--secondary">Pending approvals</Link>
-            <Link to="/settings/permissions" className="spa-btn spa-btn--secondary">← Back to Permissions</Link>
-          </div>
-        </div>
+        <AdminPageHeader
+          icon="🛡️"
+          title="Role Management"
+          subtitle="Manage user roles and permissions across the platform."
+          actions={(
+            <>
+              <Link to="/admin/approvals" className="spa-btn spa-btn--secondary">Pending approvals</Link>
+              <Link to="/settings/permissions" className="spa-btn spa-btn--secondary">← Back to Permissions</Link>
+            </>
+          )}
+        />
 
         {!isSuperAdmin && (
           <div className="spa-alert spa-alert--warning" role="note" style={{ marginBottom: '16px' }}>

@@ -7,6 +7,7 @@ import { showToast } from '../../../lib/api';
 import { Link } from 'react-router-dom';
 import '../../../styles/shared-pages.css';
 import { complianceErrorMessage } from '../utils/complianceErrors';
+import { AdminPageHeader } from '../../admin/components/common/AdminPageHeader';
 
 const AuditLogsViewerPage = () => {
   const { values: filters, setValues, setPage, setPerPage } = useUrlListState({
@@ -65,10 +66,9 @@ const AuditLogsViewerPage = () => {
   return (
     <div className="spa-page">
       <div className="spa-container">
-        <div className="spa-page__header" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
-          <h1 className="spa-page__title">Audit Logs</h1>
+        <AdminPageHeader icon="📋" title="Audit Logs" subtitle="Platform audit trail and activity logs." actions={(
+          <>
           <Link className="underline text-sm" to="/admin/compliance/reports">Compliance Reports</Link>
-          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               className="px-3 py-2 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
@@ -78,8 +78,8 @@ const AuditLogsViewerPage = () => {
               {isRefetching ? 'Refreshing…' : 'Refresh'}
             </button>
             <ExportButton filters={filters} onExport={handleExport} loading={exporting} />
-          </div>
-        </div>
+          </>
+        )} />
 
         <FilterPanel filters={filters} onFiltersChange={handleFiltersChange} />
 

@@ -176,61 +176,21 @@ const AdminLayout = () => {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
-        {/* Breadcrumb */}
-        <nav className="mb-4 flex flex-wrap items-center gap-2 text-sm" aria-label="Breadcrumb">
-          <Link
-            to="/admin"
-            className="text-slate-500 hover:text-slate-700 font-medium"
-          >
-            Admin
-          </Link>
-          {activeItem && activeItem.to !== '/admin' && (
-            activeItem.subItem ? (
-              <>
-                <span className="text-slate-400">/</span>
-                <Link
-                  to="/admin/settings"
-                  className="text-slate-500 hover:text-slate-700 font-medium capitalize"
-                >
-                  {activeItem.group}
-                </Link>
-                <span className="text-slate-400">/</span>
-                <span className="text-slate-700 font-medium">
-                  {activeItem.label}
-                </span>
-              </>
-            ) : (
-              <>
-                <span className="text-slate-400">/</span>
-                <span className="text-slate-700 font-medium">
-                  {activeItem.label}
-                </span>
-              </>
-            )
-          )}
-        </nav>
-
+      <div className="mx-auto max-w-7xl px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
         <div className="mb-4">
           <AdminHeader
             user={user}
+            sectionLabel={activeItem ? activeItem.label : 'Admin'}
             onLogout={logout ? async () => { await logout(); navigate('/login'); } : undefined}
             onSearch={(q) => { if (q) navigate(`/admin/users?search=${encodeURIComponent(q)}`); }}
             onDateRangeChange={(start, end) => {
               if (start && end && end >= start) navigate(`/admin?start=${start}&end=${end}`);
             }}
-          />
-        </div>
-        <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
-          <div>
-          <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">
-            Admin Panel
-          </h1>
-          <p className="mt-2 text-sm text-slate-500">
-            Manage platform settings, users, and security.
-          </p>
-          </div>
-          <NotificationBell />
+          >
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/30 bg-white/15 [&_a]:text-white [&_a:hover]:bg-white/20">
+              <NotificationBell />
+            </span>
+          </AdminHeader>
         </div>
 
         <div className="flex min-w-0 flex-col md:flex-row gap-4 md:gap-8">
@@ -242,9 +202,9 @@ const AdminLayout = () => {
             aria-controls="admin-nav"
             aria-label={`Admin menu${activeItem ? `, current section ${activeItem.label}` : ''}`}
             onClick={() => setMobileNavOpen((open) => !open)}
-            className="flex min-h-[44px] w-full items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-left shadow-sm md:hidden"
+            className="flex min-h-[44px] w-full items-center gap-3 rounded-2xl border border-indigo-100 bg-white px-4 py-3 text-left shadow-sm md:hidden"
           >
-            <span aria-hidden="true" className="text-lg leading-none">☰</span>
+            <span aria-hidden="true" className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-lg leading-none text-white">☰</span>
             <span className="min-w-0 flex-1">
               <span className="block text-xs font-semibold uppercase tracking-wider text-slate-500">Admin menu</span>
               <span className="block truncate text-sm font-semibold text-slate-900">
@@ -266,7 +226,7 @@ const AdminLayout = () => {
             aria-label="Admin"
             className={`${mobileNavOpen ? 'block' : 'hidden'} w-full flex-shrink-0 md:block md:w-64`}
           >
-            <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
               {/* Management Section */}
               <div>
                 <div className="px-4 py-2 bg-slate-50 border-b border-slate-100">

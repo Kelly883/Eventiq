@@ -12,6 +12,7 @@ import TestEmailModal from '../components/TestEmailModal';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { useUnsavedChangesBlocker } from '../../ticketing/hooks/useUnsavedChangesBlocker';
 import Skeleton from '../../../components/Skeleton';
+import { AdminPageHeader } from '../../admin/components/common/AdminPageHeader';
 
 // PRD 303: friendly copy for every template failure — raw server/axios
 // text never reaches a toast or banner; 422 validation shows as-is.
@@ -780,13 +781,7 @@ const AdminEmailTemplateManagementPage = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-extrabold text-slate-900">Email Templates</h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Manage notification templates for transactional emails sent to users.
-          </p>
-        </div>
+      <AdminPageHeader icon="✉️" title="Email Templates" subtitle="Manage notification templates for transactional emails sent to users." actions={(
         <button
           onClick={() => setShowCreateModal(true)}
           className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-lg transition-colors flex items-center gap-2"
@@ -794,7 +789,7 @@ const AdminEmailTemplateManagementPage = () => {
           <span>+</span>
           Create Template
         </button>
-      </div>
+      )} />
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
         <div className="min-w-0">

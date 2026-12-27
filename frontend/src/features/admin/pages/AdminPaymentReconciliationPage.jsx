@@ -2,6 +2,7 @@ import React from 'react';
 import { usePaymentReconciliation } from '../hooks/usePaymentReconciliation';
 import { useUrlListState } from '../hooks/useUrlListState';
 import { PaginationControls } from '../components/common/PaginationControls';
+import { AdminPageHeader } from '../components/common/AdminPageHeader';
 import { adminApi } from '../services/apiClient';
 import { exportAdminList } from '../utils/exportList';
 import { datedFilename } from '../utils/csv';
@@ -92,9 +93,8 @@ const AdminPaymentReconciliationPage = () => {
   if (errorStatus === 403) return <AdminAccessDenied pageName="payment reconciliation" />;
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold text-gray-900">Payment Reconciliation</h1>
-        <div className="flex flex-wrap gap-2">
+      <AdminPageHeader icon="💳" title="Payment Reconciliation" subtitle="Match gateway payments against orders and tickets." actions={(
+        <>
           <button
             type="button"
             className="px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
@@ -111,8 +111,8 @@ const AdminPaymentReconciliationPage = () => {
           >
             {isRefetching ? 'Refreshing…' : 'Refresh'}
           </button>
-        </div>
-      </div>
+        </>
+      )} />
 
       <PaymentFilters filters={filters} onFiltersChange={handleFiltersChange} />
 

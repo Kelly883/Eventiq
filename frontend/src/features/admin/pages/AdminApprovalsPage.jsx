@@ -2,6 +2,7 @@ import React from 'react';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { ApprovalsInbox } from '../../roles/components/ApprovalsInbox';
 import '../../../styles/shared-pages.css';
+import { AdminPageHeader } from '../components/common/AdminPageHeader';
 
 /**
  * Maker-checker inbox: role grants and access requests that need a
@@ -12,13 +13,11 @@ const AdminApprovalsPage = () => {
   return (
     <div className="spa-page">
       <div className="spa-container" style={{ maxWidth: '1024px' }}>
-        <div className="spa-page__header">
-          <h1 className="spa-page__title">Pending Approvals</h1>
-          <p className="spa-page__subtitle">
-            Requests that need a second admin to approve before they take effect. You cannot
-            approve a request you made yourself.
-          </p>
-        </div>
+        <AdminPageHeader
+          icon="✅"
+          title="Pending Approvals"
+          subtitle="Requests that need a second admin to approve before they take effect. You cannot approve a request you made yourself."
+        />
         <ApprovalsInbox currentUserId={user?.id} />
       </div>
     </div>

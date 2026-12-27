@@ -3,6 +3,7 @@ import { useComplianceReports } from '../hooks/useComplianceReports';
 import { ReportGenerator, ComplianceChecklist, ExportButton } from '../components';
 import { showToast } from '../../../lib/api';
 import { complianceErrorMessage } from '../utils/complianceErrors';
+import { AdminPageHeader } from '../../admin/components/common/AdminPageHeader';
 import { Link } from 'react-router-dom';
 import '../../../styles/shared-pages.css';
 
@@ -110,16 +111,15 @@ const ComplianceReportsPage = () => {
   return (
     <div className="spa-page">
       <div className="spa-container">
-        <div className="spa-page__header" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
-          <h1 className="spa-page__title">Compliance Reports</h1>
+        <AdminPageHeader icon="📄" title="Compliance Reports" subtitle="Generated compliance reports and exports." actions={(
+          <>
           <Link className="underline text-sm" to="/admin/compliance/audit-logs">Audit Logs</Link>
-          <div className="flex flex-wrap gap-2">
             <button type="button" className="px-3 py-2 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50" onClick={() => refetch()} disabled={isRefetching}>
               {isRefetching ? 'Refreshing…' : 'Refresh'}
             </button>
             <ExportButton onExport={handleExport} label="Export CSV" />
-          </div>
-        </div>
+          </>
+        )} />
 
         {error && <div className="spa-alert spa-alert--error" role="alert">{error} <button type="button" className="spa-btn" onClick={() => refetch()}>Retry</button></div>}
         {lastGeneration && (

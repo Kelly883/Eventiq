@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 /**
- * Sticky admin header: logo, global search (users/events/orders by ID
- * or email — parent routes it), date range, user menu.
- * onDateRangeChange(startDate, endDate) per PRD; legacy object shape
- * also emitted via second arg compatibility in handler below.
+ * Compact gradient admin chrome: EventIQ Admin brand + current
+ * section, global search (users/events/orders by ID or email —
+ * parent routes it), labelled date range, notification slot and
+ * user menu. Replaces the tall plain white card + giant
+ * "Admin Panel" heading that dominated phone screens.
+ * onDateRangeChange(startDate, endDate) per PRD.
  */
-export const AdminHeader = ({ onSearch, onDateRangeChange, user, onLogout, searchValue }) => {
+export const AdminHeader = ({ onSearch, onDateRangeChange, user, onLogout, searchValue, sectionLabel, children }) => {
   const [query, setQuery] = useState(searchValue ?? '');
   const [range, setRange] = useState({ start: '', end: '' });
   const [menuOpen, setMenuOpen] = useState(false);
@@ -20,44 +22,60 @@ export const AdminHeader = ({ onSearch, onDateRangeChange, user, onLogout, searc
     return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('mousedown', onClick); };
   }, [menuOpen]);
   const emitRange = (next) => { setRange(next); onDateRangeChange?.(next.start, next.end); };
+  const displayName = user?.name ?? user?.email ?? 'Admin';
   return (
-    <header className="sticky top-0 z-20 flex flex-col gap-3 rounded-lg bg-white p-4 shadow md:flex-row md:items-center">
-      <Link to="/admin" className="flex min-h-[44px] items-center gap-2 font-extrabold text-slate-900" aria-label="Eventiq admin home">
-        <span aria-hidden className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white">E</span>
-        Eventiq Admin
-      </Link>
-      <form className="min-w-0 flex-1" role="search" onSubmit={(e) => { e.preventDefault(); onSearch?.(query.trim()); }}>
-        <label className="sr-only" htmlFor="admin-global-search">Search users, events or orders by ID or email</label>
-        <input id="admin-global-search" type="search" value={query} maxLength={100}
-          placeholder="Search users, events, orders by ID or email…"
-          onChange={(e) => { setQuery(e.target.value); }}
-          className="min-h-[44px] w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-      </form>
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="sr-only" htmlFor="admin-range-start">Start date</label>
+    <header className="sticky top-2 z-20 overflow-visible rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 p-3 text-white shadow-lg shadow-indigo-200 sm:p-4">
+      <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+        <Link to="/admin" className="flex min-h-[44px] min-w-0 items-center gap-2.5 font-extrabold text-white" aria-label="EventIQ admin home">
+          <span aria-hidden className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-white/20 text-base ring-1 ring-white/40">E</span>
+          <span className="min-w-0 leading-tight">
+            <span className="block truncate">EventIQ Admin</span>
+            {sectionLabel ? (
+              <span className="block truncate text-xs font-semibold text-white/80">{sectionLabel}</span>
+            ) : null}
+          </span>
+        </Link>
+        <form className="order-3 min-w-0 basis-full md:order-none md:flex-1" role="search" onSubmit={(e) => { e.preventDefault(); onSearch?.(query.trim()); }}>
+          <label className="sr-only" htmlFor="admin-global-search">Search users, events or orders by ID or email</label>
+          <input id="admin-global-search" type="search" value={query} maxLength={100}
+            placeholder="Search users, events, orders by ID or email…"
+            onChange={(e) => { setQuery(e.target.value); }}
+            className="min-h-[44px] w-full rounded-xl border-0 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-white/70" />
+        </form>
+        <div className="ml-auto flex items-center gap-2 md:ml-0">
+          {children}
+          <div className="relative min-w-0 max-w-full" ref={menuRef}>
+            <button type="button" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}
+              className="flex min-h-[44px] max-w-full items-center gap-2 truncate rounded-xl border border-white/30 bg-white/15 px-3 py-2 text-sm font-semibold text-white hover:bg-white/25">
+              <span aria-hidden className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-white text-xs font-bold text-indigo-700">
+                {String(displayName).trim().charAt(0).toUpperCase() || 'A'}
+              </span>
+              <span className="max-w-[8rem] truncate">{displayName}</span>
+              <span aria-hidden>▾</span>
+            </button>
+            {menuOpen && (
+              <div role="menu" className="absolute right-0 z-30 mt-1 w-48 rounded-xl border border-slate-200 bg-white py-1 text-slate-700 shadow-lg">
+                <Link role="menuitem" to="/my/profile" className="block px-4 py-2.5 text-sm hover:bg-slate-50" onClick={() => setMenuOpen(false)}>Profile</Link>
+                <Link role="menuitem" to="/admin/settings" className="block px-4 py-2.5 text-sm hover:bg-slate-50" onClick={() => setMenuOpen(false)}>Settings</Link>
+                {onLogout && (
+                  <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); onLogout(); }}
+                    className="block w-full px-4 py-2.5 text-left text-sm text-red-600 hover:bg-red-50">Log out</button>)}
+              </div>)}
+          </div>
+        </div>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <span aria-hidden className="text-xs font-bold uppercase tracking-wider text-white/80">Date range</span>
+        <label className="text-xs font-semibold text-white/90" htmlFor="admin-range-start">Start date</label>
         <input id="admin-range-start" type="date" value={range.start} aria-label="Start date"
           onChange={(e) => emitRange({ ...range, start: e.target.value })}
-          className="min-h-[44px] min-w-0 max-w-full flex-1 rounded border px-2 py-2 text-sm sm:flex-none" />
-        <span aria-hidden className="text-slate-400">–</span>
-        <label className="sr-only" htmlFor="admin-range-end">End date</label>
+          className="min-h-[44px] min-w-0 max-w-full flex-1 rounded-xl border-0 bg-white px-2 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-white/70 sm:flex-none" />
+        <span aria-hidden className="text-white/70">–</span>
+        <label className="text-xs font-semibold text-white/90" htmlFor="admin-range-end">End date</label>
         <input id="admin-range-end" type="date" value={range.end} aria-label="End date"
           aria-invalid={Boolean(range.start && range.end && range.end < range.start)}
           onChange={(e) => emitRange({ ...range, end: e.target.value })}
-          className="min-h-[44px] min-w-0 max-w-full flex-1 rounded border px-2 py-2 text-sm sm:flex-none" />
-      </div>
-      <div className="relative min-w-0 max-w-full" ref={menuRef}>
-        <button type="button" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}
-          className="min-h-[44px] max-w-full truncate rounded-lg border px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
-          {user?.name ?? user?.email ?? 'Admin'} ▾
-        </button>
-        {menuOpen && (
-          <div role="menu" className="absolute right-0 z-30 mt-1 w-48 rounded-lg border bg-white py-1 shadow-lg">
-            <Link role="menuitem" to="/my/profile" className="block px-4 py-2 text-sm hover:bg-slate-50" onClick={() => setMenuOpen(false)}>Profile</Link>
-            <Link role="menuitem" to="/admin/settings" className="block px-4 py-2 text-sm hover:bg-slate-50" onClick={() => setMenuOpen(false)}>Settings</Link>
-            {onLogout && (
-              <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); onLogout(); }}
-                className="block w-full px-4 py-2 text-left text-sm text-red-600 hover:bg-red-50">Log out</button>)}
-          </div>)}
+          className="min-h-[44px] min-w-0 max-w-full flex-1 rounded-xl border-0 bg-white px-2 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-white/70 sm:flex-none" />
       </div>
     </header>);
 };

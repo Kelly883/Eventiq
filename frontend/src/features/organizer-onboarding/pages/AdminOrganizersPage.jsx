@@ -5,6 +5,7 @@ import {
   onboardingErrorMessage,
   verificationStatusLabel,
 } from '../services/organizerOnboardingApi';
+import { AdminPageHeader } from '../../admin/components/common/AdminPageHeader';
 
 const ACTIONS = [
   { action: 'revoke', label: 'Revoke verification', confirmLabel: 'Confirm revoke' },
@@ -100,11 +101,11 @@ const AdminOrganizersPage = () => {
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-      <h2 className="text-xl font-bold text-slate-900">Organizers</h2>
-      <p className="mt-1 text-sm text-slate-500">
-        Verification status for every organizer. Revoking verification or
-        placing a fraud hold blocks payouts until it is cleared.
-      </p>
+      <AdminPageHeader
+        icon="🎟️"
+        title="Organizers"
+        subtitle="Verification status for every organizer. Revoking verification or placing a fraud hold blocks payouts until it is cleared."
+      />
 
       {notice && (
         <p className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-700" role="status">

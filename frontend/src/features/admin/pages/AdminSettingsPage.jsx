@@ -10,6 +10,7 @@ import { validateSetting, validateFraudThresholdPair, settingHint } from '../uti
 import { normalizePagination } from '../utils/pagination';
 import { adminErrorMessage, adminErrorStatus, reportAdminError } from '../utils/adminErrors';
 import { AdminAccessDenied } from '../components/common/AdminAccessDenied';
+import { AdminPageHeader } from '../components/common/AdminPageHeader';
 
 const CATEGORIES = ['platform', 'fraud', 'payments', 'notifications', 'system'];
 
@@ -288,21 +289,16 @@ const AdminSettingsLandingPage = () => {
 
   return (
     <div className="max-w-3xl mx-auto">
-      <div className="mb-8">
-        <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Settings</h1>
-        <p className="mt-2 text-sm text-slate-500">
-          Manage platform configuration and notification templates.
-        </p>
-      </div>
+      <AdminPageHeader icon="⚙️" title="Settings" subtitle="Manage platform configuration and notification templates." />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
         {settingsCards.map((card) => (
           <Link
             key={card.to}
             to={card.to}
-            className="block bg-white rounded-xl border border-slate-200 p-6 shadow-sm hover:border-indigo-300 hover:shadow-md transition-all"
+            className="block rounded-3xl border border-slate-200 bg-white p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md"
           >
-            <div className="text-3xl mb-3">{card.icon}</div>
+            <div aria-hidden="true" className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 via-violet-600 to-rose-500 text-xl text-white shadow-md shadow-indigo-200">{card.icon}</div>
             <h2 className="text-lg font-semibold text-slate-800">{card.title}</h2>
             <p className="text-sm text-slate-500 mt-1">{card.description}</p>
           </Link>

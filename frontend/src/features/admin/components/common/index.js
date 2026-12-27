@@ -10,3 +10,4 @@ export * from './ExpandableRowDetails';
 export * from './BulkActionBar';
 export * from './PaginationControls';
 export * from './ConfirmDialog';
+export * from './AdminPageHeader';

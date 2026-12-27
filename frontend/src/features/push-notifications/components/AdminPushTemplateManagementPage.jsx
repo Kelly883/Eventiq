@@ -6,6 +6,7 @@ import { friendlyErrorMessage } from '../../../lib/friendlyError';
 import Skeleton from '../../../components/Skeleton';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import TemplateEditor from './TemplateEditor';
+import { AdminPageHeader } from '../../admin/components/common/AdminPageHeader';
 
 // Backend contract (routes/api.php, PushTemplateManagementController):
 //   GET    /admin/push-templates?page&search -> resource collection + meta
@@ -417,18 +418,14 @@ const AdminPushTemplateManagementPage = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Push Notification Templates</h1>
-          <p className="text-sm text-slate-500 mt-1">Manage templates used for push notifications.</p>
-        </div>
+      <AdminPageHeader icon="📱" title="Push Notification Templates" subtitle="Manage templates used for push notifications." actions={(
         <button
           onClick={() => setShowCreate(true)}
           className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 shrink-0"
         >
           + New Template
         </button>
-      </div>
+      )} />
 
       {deletedNotice && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">

@@ -10,6 +10,7 @@ import {
 } from '../types/fraud';
 import { formatFlaggedRate, formatRiskScore } from '../utils/fraudFormatters';
 import { FilterBar } from '../components/FilterBar';
+import { AdminPageHeader } from '../../admin/components/common/AdminPageHeader';
 import { FraudTransactionTable } from '../components/FraudTransactionTable';
 import { FraudMetricCard } from '../components/FraudMetricCard';
 import FraudAlertReviewModal from './FraudAlertReviewModal';
@@ -354,24 +355,19 @@ const FraudDetectionDashboardPage = () => {
   return (
     <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-7xl">
-        <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <div>
-            <h1
-              ref={headingRef}
-              tabIndex={-1}
-              className="text-3xl font-extrabold tracking-tight text-slate-900 focus:outline-none"
-            >
-              Fraud Detection Dashboard
-            </h1>
-            <p className="mt-2 text-sm text-slate-500">
-              Monitor and review flagged transactions to ensure platform security.
-            </p>
-          </div>
-          <span className="flex items-center gap-1.5 self-start rounded-full border border-indigo-100 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-600">
-            <span className="h-2 w-2 rounded-full bg-indigo-500" />
-            Admin view
-          </span>
-        </div>
+        <AdminPageHeader
+          icon="🕵️"
+          title="Fraud Detection Dashboard"
+          subtitle="Monitor and review flagged transactions to ensure platform security."
+          headingRef={headingRef}
+          headingTabIndex={-1}
+          actions={(
+            <span className="flex items-center gap-1.5 rounded-full border border-indigo-100 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-600">
+              <span className="h-2 w-2 rounded-full bg-indigo-500" />
+              Admin view
+            </span>
+          )}
+        />
 
         {/* Stats */}
         {statsLoading && !stats ? (

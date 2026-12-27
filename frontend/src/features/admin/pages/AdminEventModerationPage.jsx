@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useEventModeration } from '../hooks/useEventModeration';
 import { useUrlListState } from '../hooks/useUrlListState';
 import { PaginationControls } from '../components/common/PaginationControls';
+import { AdminPageHeader } from '../components/common/AdminPageHeader';
 import { adminApi } from '../services/apiClient';
 import { exportAdminList } from '../utils/exportList';
 import { datedFilename } from '../utils/csv';
@@ -128,9 +129,8 @@ const AdminEventModerationPage = () => {
   if (errorStatus === 403) return <AdminAccessDenied pageName="event moderation" />;
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold text-gray-900">Event Moderation</h1>
-        <div className="flex flex-wrap gap-2">
+      <AdminPageHeader icon="📅" title="Event Moderation" subtitle="Review, approve and moderate platform events." actions={(
+        <>
           <Link
             to="/admin/events?status=draft"
             className="px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50"
@@ -153,8 +153,8 @@ const AdminEventModerationPage = () => {
           >
             {isRefetching ? 'Refreshing…' : 'Refresh'}
           </button>
-        </div>
-      </div>
+        </>
+      )} />
 
       <EventFilters filters={filters} onFiltersChange={handleFiltersChange} />
 

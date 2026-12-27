@@ -10,6 +10,7 @@ import RefundFilterBar from '../components/RefundFilterBar';
 import AdminRefundTable from '../components/AdminRefundTable';
 import AdminMetricCard from '../components/AdminMetricCard';
 import { ConfirmDialog } from '../../admin/components/common/ConfirmDialog';
+import { AdminPageHeader } from '../../admin/components/common/AdminPageHeader';
 import { useUrlListState } from '../../admin/hooks/useUrlListState';
 import { BreakdownChart } from '../../../components/BreakdownChart';
 
@@ -188,12 +189,11 @@ const AdminRefundDashboardPage = () => {
 
   return (
     <div className="mx-auto max-w-7xl p-4 sm:p-6">
-      <header className="mb-6">
-        <h1 className="text-3xl font-bold text-slate-900">Admin Refund Dashboard</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          Oversee all refund requests across the platform. Approve, reject, or retry failed refunds.
-        </p>
-      </header>
+      <AdminPageHeader
+        icon="💰"
+        title="Admin Refund Dashboard"
+        subtitle="Oversee all refund requests across the platform. Approve, reject, or retry failed refunds."
+      />
 
       <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6">
         <AdminMetricCard name={`Pending${metrics.scope}`} value={metrics.pending} trend={metrics.pending ? 'up' : 'neutral'} />

@@ -8,6 +8,7 @@ import { SummaryCards, PayoutTable, FilterBar, ExportButton } from '../component
 import PayoutFailureDialog from '../components/PayoutFailureDialog';
 import { payoutErrorMessage } from '../utils/payoutErrors';
 import { BreakdownChart } from '../../../components/BreakdownChart';
+import { AdminPageHeader } from '../../admin/components/common/AdminPageHeader';
 
 const PER_PAGE = 20;
 
@@ -152,12 +153,8 @@ const AdminSettlementDashboardPage = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap justify-between items-center gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Platform Settlements</h1>
-          <p className="text-sm text-gray-500 mt-1">Organizer payouts across events. Approve, reject, cancel, process, or retry settlements.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
+      <AdminPageHeader icon="📊" title="Platform Settlements" subtitle="Organizer payouts across events. Approve, reject, cancel, process, or retry settlements." actions={(
+        <>
           <button
             type="button"
             onClick={() => setShowManualTrigger(true)}
@@ -170,8 +167,8 @@ const AdminSettlementDashboardPage = () => {
             filters={filters}
             onError={(err) => showToast('Export failed', payoutErrorMessage(err, 'Export failed.'), 'error')}
           />
-        </div>
-      </div>
+        </>
+      )} />
 
       {error && (
         <div className="p-4 text-red-700 bg-red-100 rounded-md" role="alert">
