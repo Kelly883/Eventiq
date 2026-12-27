@@ -56,65 +56,124 @@ class OrganizerOnboardingController extends Controller
         // Postgres transaction (25P02) when the insert collided on
         // the lagging roles id sequence in production. See
         // Role::ensureByName().
-        Role::ensureByName('organizer', 'Organizer');
+        $role = Role::ensureByName('organizer', 'Organizer');
 
-        [$organizer, $created] = DB::transaction(function () use ($user) {
-            // Serialize concurrent become calls for the same user so
-            // the profile is created exactly once.
-            $lockedUser = User::whereKey($user->id)->lockForUpdate()->first() ?? $user;
+        // Production 2026-12-27 (second 500): SQLSTATE[25P02]
+        // "current transaction is aborted" surfaced at the
+        // hasRoleRaw() check inside the transaction, i.e. the
+        // transaction was already poisoned before that query ran
+        // (the only prior statement is the user row lock; on the
+        // Neon pooler a lock wait/cancellation or a server
+        // connection returned in aborted state surfaces exactly
+        // like this, on the NEXT query). No statement inside the
+        // transaction may be allowed to fail-and-continue, and a
+        // poisoned attempt must not be user-visible: retry the
+        // whole idempotent transaction on aborted-transaction /
+        // concurrency SQLSTATEs, reconnecting between attempts so
+        // a poisoned pooled connection is discarded.
+        $attempt = 0;
+        while (true) {
+            $attempt++;
+            try {
+                [$organizer, $created] = DB::transaction(function () use ($user, $role) {
+                    // Serialize concurrent become calls for the same
+                    // user so the profile is created exactly once.
+                    $lockedUser = User::whereKey($user->id)->lockForUpdate()->first() ?? $user;
 
-            if (! $lockedUser->hasRoleRaw('organizer')) {
-                $lockedUser->assignRole('organizer');
+                    // Conflict-safe pivot grant: insertOrIgnore
+                    // (ON CONFLICT DO NOTHING) can never abort the
+                    // transaction, unlike assignRole()'s
+                    // syncWithoutDetaching + refreshRoles() chain.
+                    if (Schema::hasTable('role_user')) {
+                        DB::table('role_user')->insertOrIgnore([
+                            'role_id' => $role->id,
+                            'user_id' => $lockedUser->id,
+                        ]);
+                    }
+                    // Legacy primary role only when empty: an admin
+                    // stays admin.
+                    if (empty($lockedUser->role_id) && Schema::hasColumn('users', 'role_id')) {
+                        $lockedUser->forceFill([
+                            'role_id' => $role->id,
+                            'role' => $lockedUser->role ?: 'organizer',
+                        ])->save();
+                    }
+
+                    // withTrashed: a deleted organizer profile keeps
+                    // its row (soft-deleted, anonymized) and
+                    // user_id/userId are unique, so a plain lookup
+                    // misses it and the insert below 500s on the
+                    // unique index — re-onboarding after profile
+                    // deletion must restore that row instead.
+                    // Schema-aware: production schema has diverged
+                    // before (missing role/columns), so only query
+                    // the owner columns that actually exist.
+                    $ownerColumns = array_values(array_filter(
+                        ['user_id', 'userId'],
+                        fn ($col) => Schema::hasColumn('organizers', $col)
+                    ));
+                    $organizer = Organizer::withTrashed()
+                        ->where(function ($q) use ($lockedUser, $ownerColumns) {
+                            foreach ($ownerColumns as $i => $col) {
+                                $i === 0
+                                    ? $q->where($col, $lockedUser->id)
+                                    : $q->orWhere($col, $lockedUser->id);
+                            }
+                        })
+                        ->lockForUpdate()
+                        ->first();
+                    $created = false;
+                    if ($organizer && $organizer->trashed()) {
+                        // Fresh Tier 0 start: identity was anonymized
+                        // on deletion and the old verification
+                        // factors must not resurrect a verified tier.
+                        // Fraud hold, payout history and first-publish
+                        // approval are preserved.
+                        $organizer->forceFill(array_filter([
+                            'user_id' => $lockedUser->id,
+                            'userId' => $lockedUser->id,
+                            'displayName' => $lockedUser->name,
+                            'email' => $lockedUser->email,
+                            'verificationStatus' => 'unverified',
+                            'verified_at' => null,
+                            'verification_method' => null,
+                            'phone_verified_at' => null,
+                            'bank_verified_at' => null,
+                            'isPublic' => false,
+                        ], fn ($col) => Schema::hasColumn('organizers', $col), ARRAY_FILTER_USE_KEY));
+                        $organizer->restore();
+                        $created = true;
+                    } elseif (! $organizer) {
+                        $organizer = Organizer::create(array_filter([
+                            'user_id' => $lockedUser->id,
+                            'userId' => $lockedUser->id,
+                            'displayName' => $lockedUser->name,
+                            'email' => $lockedUser->email,
+                            'verificationStatus' => 'unverified',
+                            'isPublic' => false,
+                            'currency' => config('organizer.currency', 'NGN'),
+                            'country' => 'NG',
+                        ], fn ($col) => Schema::hasColumn('organizers', $col), ARRAY_FILTER_USE_KEY));
+                        $created = true;
+                    }
+
+                    return [$organizer, $created];
+                });
+                break;
+            } catch (\Illuminate\Database\QueryException $e) {
+                $state = (string) ($e->errorInfo[0] ?? $e->getCode());
+                $retryable = in_array($state, ['25P02', '40001', '40P01', '55P03', '57014'], true);
+                if (! $retryable || $attempt >= 3) {
+                    throw $e;
+                }
+                // Discard the possibly-poisoned pooled connection
+                // and retry the idempotent transaction.
+                if (DB::transactionLevel() === 0) {
+                    DB::reconnect();
+                }
+                usleep(200_000 * $attempt);
             }
-
-            // withTrashed: a deleted organizer profile keeps its row
-            // (soft-deleted, anonymized) and user_id/userId are unique,
-            // so a plain lookup misses it and the insert below 500s on
-            // the unique index — re-onboarding after profile deletion
-            // must restore that row instead.
-            $organizer = Organizer::withTrashed()
-                ->where(function ($q) use ($lockedUser) {
-                    $q->where('user_id', $lockedUser->id)
-                        ->orWhere('userId', $lockedUser->id);
-                })
-                ->lockForUpdate()
-                ->first();
-            $created = false;
-            if ($organizer && $organizer->trashed()) {
-                // Fresh Tier 0 start: identity was anonymized on
-                // deletion and the old verification factors must not
-                // resurrect a verified tier. Fraud hold, payout
-                // history and first-publish approval are preserved.
-                $organizer->forceFill([
-                    'user_id' => $lockedUser->id,
-                    'userId' => $lockedUser->id,
-                    'displayName' => $lockedUser->name,
-                    'email' => $lockedUser->email,
-                    'verificationStatus' => 'unverified',
-                    'verified_at' => null,
-                    'verification_method' => null,
-                    'phone_verified_at' => null,
-                    'bank_verified_at' => null,
-                    'isPublic' => false,
-                ]);
-                $organizer->restore();
-                $created = true;
-            } elseif (! $organizer) {
-                $organizer = Organizer::create([
-                    'user_id' => $lockedUser->id,
-                    'userId' => $lockedUser->id,
-                    'displayName' => $lockedUser->name,
-                    'email' => $lockedUser->email,
-                    'verificationStatus' => 'unverified',
-                    'isPublic' => false,
-                    'currency' => config('organizer.currency', 'NGN'),
-                    'country' => 'NG',
-                ]);
-                $created = true;
-            }
-
-            return [$organizer, $created];
-        });
+        }
 
         $user->refreshRoles();
 

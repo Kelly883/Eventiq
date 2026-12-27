@@ -239,6 +239,81 @@ class OrganizerOnboardingTest extends TestCase
         $this->assertNotNull(Role::where('name', 'organizer')->first());
     }
 
+    public function test_become_retries_when_transaction_poisoned_by_lock_timeout(): void
+    {
+        // Production 2026-12-27 (second 500): 25P02 at the
+        // hasRoleRaw() check inside the transaction — the
+        // transaction was poisoned before that query (lock
+        // wait/cancellation on the Neon pooler surfaces on the
+        // next query). A held user-row lock + lock_timeout
+        // reproduces the poisoned-attempt class: the first
+        // attempt must not be user-visible, become retries and
+        // succeeds once the lock clears.
+        if (DB::connection()->getDriverName() !== 'pgsql') {
+            $this->markTestSkipped('Postgres lock behaviour.');
+        }
+        $user = $this->makeUser('admin');
+        // Commit the RefreshDatabase transaction so a second
+        // connection can see and lock the user row; clean up
+        // manually afterwards.
+        DB::commit();
+        $cfg = config('database.connections.pgsql');
+        $sql = "BEGIN; SELECT id FROM users WHERE id = '{$user->id}' FOR UPDATE; SELECT pg_sleep(1); COMMIT;";
+        $env = array_merge(getenv(), ['PGPASSWORD' => (string) ($cfg['password'] ?? '')]);
+        $proc = proc_open(
+            ['psql', '-h', (string) $cfg['host'], '-p', (string) $cfg['port'],
+             '-U', (string) $cfg['username'], '-d', (string) $cfg['database'],
+             '-v', 'ON_ERROR_STOP=1', '-c', $sql],
+            [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']],
+            $pipes, null, $env
+        );
+        $this->assertIsResource($proc);
+        fclose($pipes[0]);
+        usleep(300_000); // let the holder take the lock
+        try {
+            DB::statement("SET lock_timeout = '250ms'");
+            $this->actingAs($user, 'sanctum')
+                ->postJson('/api/organizers/become')
+                ->assertCreated();
+            $this->assertTrue($user->fresh()->hasRoleRaw('organizer'));
+        } finally {
+            DB::statement("SET lock_timeout = '0'");
+            stream_get_contents($pipes[1]);
+            stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            proc_close($proc);
+            Organizer::withTrashed()->where('user_id', $user->id)->forceDelete();
+            DB::table('role_user')->where('user_id', $user->id)->delete();
+            DB::table('users')->where('id', $user->id)->delete();
+        }
+    }
+
+    public function test_become_after_onboarding_schema_self_heal_migration(): void
+    {
+        // Production schema divergence: role_user table and the
+        // organizers.userId column missing. The corrective
+        // migration must restore them (idempotently) and become
+        // must then succeed.
+        if (DB::connection()->getDriverName() !== 'pgsql') {
+            $this->markTestSkipped('Postgres schema divergence.');
+        }
+        $user = $this->makeUser('admin');
+        \Illuminate\Support\Facades\Schema::drop('role_user');
+        DB::statement(DB::connection()->getDriverName() === 'pgsql'
+            ? 'ALTER TABLE organizers DROP COLUMN "userId"'
+            : 'ALTER TABLE organizers DROP COLUMN userId');
+
+        $migration = require database_path('migrations/2026_12_27_000005_ensure_onboarding_schema.php');
+        $migration->up();
+        $migration->up(); // idempotent rerun
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/organizers/become')
+            ->assertCreated();
+        $this->assertTrue($user->fresh()->hasRoleRaw('organizer'));
+    }
+
     public function test_become_requires_authentication(): void
     {
         $this->postJson('/api/organizers/become')->assertUnauthorized();
