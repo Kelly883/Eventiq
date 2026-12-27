@@ -200,11 +200,13 @@ const AdminLayout = () => {
             <span aria-hidden="true" className="flex flex-shrink-0 items-center justify-center text-slate-700">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
             </span>
-            <span className="min-w-0">
+            <span className="min-w-0 flex-1 overflow-hidden">
               <span className="sr-only">Admin menu</span>
-              <span className="flex items-center gap-1.5 whitespace-nowrap text-[13px] font-semibold text-slate-700 min-[480px]:text-sm">
+              <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold text-slate-700 min-[480px]:text-sm">
                 <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className="hidden flex-shrink-0 min-[480px]:block"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
-                <span className="whitespace-nowrap">{sectionLabel}</span>
+                {/* Long labels (Compliance Reports) ellipsize inside the
+                    toggle instead of overflowing under the bell. */}
+                <span className="min-w-0 truncate">{sectionLabel}</span>
               </span>
             </span>
             <svg

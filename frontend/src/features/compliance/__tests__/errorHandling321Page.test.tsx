@@ -57,6 +57,16 @@ describe('PRD 321 compliance timeout + schedule errors', () => {
     expect(generateReport).toHaveBeenCalledWith('audit', {});
   });
 
+  it('load error does not also claim no definitions are available', () => {
+    hookState.current = baseState({
+      error: 'Something went wrong. Please try again later.',
+      definitions: [], selectedReportCode: null,
+    });
+    render(<MemoryRouter><ComplianceReportsPage /></MemoryRouter>);
+    expect(screen.getByRole('alert')).toHaveTextContent(/Something went wrong/);
+    expect(screen.queryByText(/No compliance report definitions are available/)).not.toBeInTheDocument();
+  });
+
   it('scheduling failure shows inside the modal and keeps it open', async () => {
     const createSchedule = vi.fn().mockRejectedValue(
       { response: { status: 500, data: { message: 'SQLSTATE boom' } } },

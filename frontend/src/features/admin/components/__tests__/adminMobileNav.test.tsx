@@ -122,15 +122,21 @@ describe('admin mobile navigation', () => {
     expect(toggle).toHaveTextContent('Dashboard');
   });
 
-  it('notifications toggle labels Notifications, not Dashboard, without truncation classes', () => {
+  it('notifications toggle labels Notifications, not Dashboard; long labels ellipsize inside the toggle', () => {
     renderAdmin('/admin/notifications');
     const toggle = screen.getByRole('button', { name: /admin menu, current section Notifications/i });
     expect(toggle).toHaveTextContent('Notifications');
     expect(toggle).not.toHaveTextContent('Dashboard');
     expect(toggle.className).toContain('flex-1');
     expect(toggle.className).toContain('min-w-0');
-    expect(toggle.innerHTML).not.toContain('truncate');
+    // Long section labels (Compliance Reports) must ellipsize within
+    // the toggle, never overflow under the bell; no hard max-w cap.
+    const labelSpans = [...toggle.querySelectorAll('span')].filter((s) => s.textContent === 'Notifications');
+    const label = labelSpans[labelSpans.length - 1];
+    expect(label?.className).toContain('truncate');
+    expect(label?.className).toContain('min-w-0');
     expect(toggle.innerHTML).not.toContain('max-w-[4.5rem]');
+    expect(toggle.innerHTML).not.toContain('whitespace-nowrap');
     const logo = screen.getByAltText(/eventIQ — Tickets, Events, Experiences/);
     expect(logo.className).toContain('w-[86px]');
     expect(logo.className).toContain('shrink-0');

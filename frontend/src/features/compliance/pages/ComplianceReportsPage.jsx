@@ -155,7 +155,7 @@ const ComplianceReportsPage = () => {
             </div>
           </div>
         )}
-        {!loading && definitions.length === 0 && (
+        {!loading && !error && definitions.length === 0 && (
           <div className="spa-alert spa-alert--info" role="note">
             No compliance report definitions are available from the API yet, so nothing can be
             generated. Export CSV still downloads the current checklist state.
