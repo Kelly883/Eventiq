@@ -77,7 +77,17 @@ const FALLBACK_ICON = (
   </svg>
 );
 
-const getCategoryIcon = (slug) => ICONS[(slug || '').toLowerCase()] || FALLBACK_ICON;
+const svg = (children) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>
+);
+ICONS.networking = svg(<><circle cx="9" cy="8" r="3" /><path d="M3 20a6 6 0 0 1 12 0M16 5a3 3 0 0 1 0 6M18 14a6 6 0 0 1 3 6" /></>);
+ICONS.workshop = svg(<path d="M14.5 6.5a4 4 0 0 0-5 5L3 18l3 3 6.500-6.500a4 4 0 0 0 5-5L15 12l-3-3z" />);
+
+// The API slugs are singular; the icon keys above are mostly plural.
+const getCategoryIcon = (slug) => {
+  const key = (slug || '').toLowerCase();
+  return ICONS[key] || ICONS[`${key}s`] || FALLBACK_ICON;
+};
 
 const CategorySection = () => {
   const { data: categories = [], isLoading, isError, refetch } = useCategories();
@@ -149,11 +159,11 @@ const CategorySection = () => {
           </div>
         </div>
         <div className="categories-grid">
-          {categories.map((category) => (
+          {categories.map((category, index) => (
             <Link
               key={category.id}
               to={`/events?category=${encodeURIComponent(category.slug)}`}
-              className="category-card"
+              className={`category-card category-tile tint-${index % 5}`}
             >
               <span className="category-icon-wrap" aria-hidden="true">
                 {getCategoryIcon(category.slug)}
