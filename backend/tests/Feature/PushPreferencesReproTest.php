@@ -26,6 +26,7 @@ class PushPreferencesReproTest extends TestCase
             'email' => $email,
             'password' => 'Password123!',
             'password_confirmation' => 'Password123!',
+            'terms_accepted' => true,
         ]);
 
         $response = $this->postJson('/api/auth/login', [

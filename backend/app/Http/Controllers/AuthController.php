@@ -174,8 +174,24 @@ class AuthController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'min:2', 'max:255'],
             'email' => ['required', 'string', 'email', 'max:255'],
-            'password' => ['required', 'string', 'min:8'],
+            // max:72 — bcrypt silently truncates beyond 72 bytes, so a
+            // longer password would not be the password the user typed.
+            'password' => ['required', 'string', 'min:8', 'max:72', 'confirmed'],
+            'terms_accepted' => ['required', 'accepted'],
+            'captcha_token' => ['nullable', 'string'],
         ]);
+        $validated['name'] = trim($validated['name']);
+
+        // Bot gate: when Turnstile is enabled, registration requires a
+        // verified token (login only challenges after failures; account
+        // creation is the abuse surface). Disabled = no-op, as login.
+        if (CaptchaService::isEnabled()
+            && ! CaptchaService::verify($validated['captcha_token'] ?? null, $request->ip())) {
+            return response()->json([
+                'message' => 'Please complete the verification to continue.',
+                'errors' => ['captcha_token' => ['Verification failed. Please try again.']],
+            ], 422);
+        }
 
         // Generic message used for both cases to avoid enumeration
         $email = self::normalizeEmail($validated['email']);

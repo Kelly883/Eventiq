@@ -569,13 +569,15 @@ export const AuthProvider = ({ children }) => {
     return { user: res.data, remember_me: response.data?.remember_me ?? false };
   }, [resolveOrganizerId]);
 
-  const register = useCallback(async (email, password, name, passwordConfirmation = null) => {
+  const register = useCallback(async (email, password, name, passwordConfirmation = null, options = {}) => {
     await refreshCsrf();
     const res = await api.post('/auth/register', {
       email,
       password,
       password_confirmation: passwordConfirmation ?? password,
       name,
+      terms_accepted: options.termsAccepted === true,
+      ...(options.captchaToken ? { captcha_token: options.captchaToken } : {}),
     });
     // Register now returns generic 200 to avoid email enumeration (same
     // response whether email existed or was created). Do not auto-login;

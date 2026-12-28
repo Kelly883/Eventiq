@@ -49,14 +49,14 @@ class SecurityStep278Test extends TestCase
     {
         Notification::fake();
         $fresh = $this->postJson('/api/auth/register',['name'=>'New User','email'=>'new278@example.com',
-            'password'=>'long-enough-1'])->assertOk();
+            'password'=>'long-enough-1','password_confirmation'=>'long-enough-1','terms_accepted'=>true])->assertOk();
         $user = User::where('email','new278@example.com')->firstOrFail();
         $this->assertTrue(AuditLog::where('action','auth.registered')
             ->where('user_id',$user->id)->exists());
         // Duplicate register: identical generic response (anti-enumeration
         // deviation from PRD 409, kept deliberately).
         $dup = $this->postJson('/api/auth/register',['name'=>'New User','email'=>'new278@example.com',
-            'password'=>'long-enough-1'])->assertOk();
+            'password'=>'long-enough-1','password_confirmation'=>'long-enough-1','terms_accepted'=>true])->assertOk();
         $this->assertSame($fresh->json('message'), $dup->json('message'));
         $known = $this->postJson('/api/auth/forgot-password',['email'=>'new278@example.com'])->assertOk();
         $unknown = $this->postJson('/api/auth/forgot-password',['email'=>'ghost@example.com'])->assertOk();

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuthContext } from '../context/AuthContext';
 import { showToast, clearToasts } from '../../../lib/api';
@@ -18,6 +18,10 @@ const RegisterPage = () => {
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [intent, setIntent] = useState('attendee');
+  const [captchaToken, setCaptchaToken] = useState('');
+  const formRef = useRef(null);
+  const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY;
   const navigate = useNavigate();
   const location = useLocation();
   const { register } = useAuthContext();
@@ -30,29 +34,64 @@ const RegisterPage = () => {
     clearToasts();
   }, []);
 
+  // Turnstile widget when configured (backend enforces when
+  // TURNSTILE_ENABLED; without a site key the form still submits and a
+  // backend 422 explains verification is required).
+  useEffect(() => {
+    if (!turnstileSiteKey) return undefined;
+    window.onRegisterTurnstile = (token) => setCaptchaToken(token);
+    window.onRegisterTurnstileExpired = () => setCaptchaToken('');
+    if (!document.querySelector('script[src*="challenges.cloudflare.com/turnstile"]')) {
+      const script = document.createElement('script');
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js';
+      script.async = true;
+      document.head.appendChild(script);
+    }
+    return () => {
+      delete window.onRegisterTurnstile;
+      delete window.onRegisterTurnstileExpired;
+    };
+  }, [turnstileSiteKey]);
+
+  const clearFieldError = (field) =>
+    setFieldErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev));
+
   const handleSubmit = async (e) => {
     e.preventDefault();
 
     const errors = {};
-    if (!name.trim()) errors.name = 'Please enter your full name.';
+    if (name.trim().length < 2) errors.name = 'Please enter your full name (at least 2 characters).';
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) errors.email = 'Enter a valid email address.';
     if (password.length < 8) errors.password = 'Password must be at least 8 characters.';
+    else if (password.length > 72) errors.password = 'Password must be at most 72 characters.';
     else if (password !== passwordConfirm) errors.passwordConfirm = 'Passwords do not match.';
     if (!termsAccepted) errors.terms = 'Please accept the Terms & Conditions.';
+    if (turnstileSiteKey && !captchaToken) errors.captcha = 'Please complete the verification.';
     setFieldErrors(errors);
-    if (Object.keys(errors).length) return;
+    if (Object.keys(errors).length) {
+      // Move focus to the first invalid field for keyboard/SR users.
+      const first = ['name', 'email', 'password', 'passwordConfirm'].find((f) => errors[f]);
+      if (first) formRef.current?.querySelector(`[name="${first}"]`)?.focus();
+      return;
+    }
 
     setLoading(true);
     setError('');
 
     try {
-      const res = await register(email, password, name, passwordConfirm);
+      const res = await register(email.trim(), password, name.trim(), passwordConfirm, {
+        termsAccepted,
+        captchaToken: captchaToken || undefined,
+      });
       setPassword(''); setPasswordConfirm(''); // PRD 278
       // Backend returns generic message to avoid enumeration — same whether
       // email was new or already existed
       const msg = res?.message || 'If this email is not already registered, an account has been created. You can now sign in.';
+      // Host intent: after sign-in land on become-organizer (account is
+      // created as attendee; organizer is granted there, Tier 0).
+      const from = returnFrom || (intent === 'organizer' ? { pathname: '/dashboard/become-organizer' } : null);
       navigate('/login', {
-        state: { message: msg, messageType: 'success', ...(returnFrom ? { from: returnFrom } : {}) },
+        state: { message: msg, messageType: 'success', ...(from ? { from } : {}) },
       });
     } catch (err) {
       // Distinct handling for network vs validation vs rate-limit vs CSRF.
@@ -79,8 +118,11 @@ const RegisterPage = () => {
           name: errors.name?.[0],
           email: errors.email?.[0],
           password: errors.password?.[0],
+          terms: errors.terms_accepted?.[0],
+          captcha: errors.captcha_token?.[0],
         });
-        if (!errors.name && !errors.email && !errors.password) {
+        if (errors.captcha_token) setCaptchaToken('');
+        if (!errors.name && !errors.email && !errors.password && !errors.terms_accepted && !errors.captcha_token) {
           setError(friendlyErrorMessage(err, 'Please check your details and try again.'));
         }
       } else {
@@ -93,8 +135,8 @@ const RegisterPage = () => {
 
   return (
     <div className="register-page">
-      <div aria-hidden="true" className="register-page__orb register-page__orb--coral" />
-      <div aria-hidden="true" className="register-page__orb register-page__orb--teal" />
+      <div aria-hidden="true" className="register-page__orb register-page__orb--indigo" />
+      <div aria-hidden="true" className="register-page__orb register-page__orb--violet" />
 
       <section className="register-page__content">
         <div className="register-page__brand-row">
@@ -113,7 +155,19 @@ const RegisterPage = () => {
             <p>Find events and manage your tickets, or host and run your own events.</p>
           </div>
 
-          <form onSubmit={handleSubmit} className="register-page__form" aria-busy={loading}>
+          <form ref={formRef} onSubmit={handleSubmit} className="register-page__form" aria-busy={loading} noValidate>
+            <fieldset className="register-page__intent">
+              <legend>I want to</legend>
+              <label className={intent === 'attendee' ? 'is-selected' : ''}>
+                <input type="radio" name="intent" value="attendee" checked={intent === 'attendee'} onChange={() => setIntent('attendee')} disabled={loading} />
+                Buy tickets
+              </label>
+              <label className={intent === 'organizer' ? 'is-selected' : ''}>
+                <input type="radio" name="intent" value="organizer" checked={intent === 'organizer'} onChange={() => setIntent('organizer')} disabled={loading} />
+                Host events
+              </label>
+            </fieldset>
+
             <div className="register-page__field">
               <label htmlFor="register-name">
                 Full Name
@@ -123,16 +177,18 @@ const RegisterPage = () => {
                 name="name"
                 type="text"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
-                onBlur={() => setFieldErrors((prev) => ({ ...prev, name: name.trim() ? undefined : 'Please enter your full name.' }))}
+                onChange={(e) => { setName(e.target.value); clearFieldError('name'); }}
+                onBlur={() => setFieldErrors((prev) => ({ ...prev, name: name.trim().length >= 2 ? undefined : 'Please enter your full name (at least 2 characters).' }))}
                 aria-invalid={Boolean(fieldErrors.name)}
+                aria-describedby={fieldErrors.name ? 'register-name-error' : undefined}
                 disabled={loading}
                 className="register-page__input"
                 required
+                maxLength={255}
                 autoComplete="name"
                 placeholder="Jane Doe"
               />
-              {fieldErrors.name && <p role="alert" className="register-page__error">{fieldErrors.name}</p>}
+              {fieldErrors.name && <p id="register-name-error" role="alert" className="register-page__error">{fieldErrors.name}</p>}
             </div>
 
             <div className="register-page__field">
@@ -144,16 +200,20 @@ const RegisterPage = () => {
                 name="email"
                 type="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => { setEmail(e.target.value); clearFieldError('email'); }}
                 onBlur={() => setFieldErrors((prev) => ({ ...prev, email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? undefined : 'Enter a valid email address.' }))}
                 aria-invalid={Boolean(fieldErrors.email)}
+                aria-describedby={fieldErrors.email ? 'register-email-error' : undefined}
                 disabled={loading}
                 className="register-page__input"
                 required
+                maxLength={255}
+                inputMode="email"
+                spellCheck={false}
                 autoComplete="email"
                 placeholder="you@example.com"
               />
-              {fieldErrors.email && <p role="alert" className="register-page__error">{fieldErrors.email}</p>}
+              {fieldErrors.email && <p id="register-email-error" role="alert" className="register-page__error">{fieldErrors.email}</p>}
             </div>
 
             <div className="register-page__field">
@@ -168,13 +228,15 @@ const RegisterPage = () => {
                   name="password"
                   type={showPassword ? 'text' : 'password'}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  onBlur={() => setFieldErrors((prev) => ({ ...prev, password: password.length >= 8 ? undefined : 'Password must be at least 8 characters.' }))}
+                  onChange={(e) => { setPassword(e.target.value); clearFieldError('password'); }}
+                  onBlur={() => setFieldErrors((prev) => ({ ...prev, password: password.length < 8 ? 'Password must be at least 8 characters.' : password.length > 72 ? 'Password must be at most 72 characters.' : undefined }))}
                   aria-invalid={Boolean(fieldErrors.password)}
+                  aria-describedby={fieldErrors.password ? 'register-password-error' : 'register-password-hint'}
                   disabled={loading}
                   className="register-page__input"
                   required
                   minLength={8}
+                  maxLength={72}
                   autoComplete="new-password"
                   placeholder="Create a password"
                 />
@@ -192,9 +254,9 @@ const RegisterPage = () => {
             </div>
 
             <PasswordStrengthMeter password={password} />
-            {fieldErrors.password && <p role="alert" className="register-page__error">{fieldErrors.password}</p>}
+            <p id="register-password-hint" className="register-page__hint">8–72 characters.</p>
+            {fieldErrors.password && <p id="register-password-error" role="alert" className="register-page__error">{fieldErrors.password}</p>}
 
-            {password.length >= 8 && (
             <div className="register-page__field">
               <div className="register-page__field-header">
                 <label htmlFor="register-password-confirm">
@@ -207,13 +269,15 @@ const RegisterPage = () => {
                   name="passwordConfirm"
                   type={showPasswordConfirm ? 'text' : 'password'}
                   value={passwordConfirm}
-                  onChange={(e) => setPasswordConfirm(e.target.value)}
+                  onChange={(e) => { setPasswordConfirm(e.target.value); clearFieldError('passwordConfirm'); }}
                   onBlur={() => setFieldErrors((prev) => ({ ...prev, passwordConfirm: password === passwordConfirm ? undefined : 'Passwords do not match.' }))}
                   aria-invalid={Boolean(fieldErrors.passwordConfirm)}
+                  aria-describedby={fieldErrors.passwordConfirm ? 'register-password-confirm-error' : undefined}
                   disabled={loading}
                   className="register-page__input"
                   required
                   minLength={8}
+                  maxLength={72}
                   autoComplete="new-password"
                   placeholder="Repeat your password"
                 />
@@ -222,27 +286,42 @@ const RegisterPage = () => {
                   onClick={() => setShowPasswordConfirm((visible) => !visible)}
                   disabled={loading}
                   className="register-page__password-toggle"
-                  aria-label={showPasswordConfirm ? 'Hide password' : 'Show password'}
+                  aria-label={showPasswordConfirm ? 'Hide confirm password' : 'Show confirm password'}
                   aria-pressed={showPasswordConfirm}
                 >
                   {showPasswordConfirm ? 'Hide' : 'Show'}
                 </button>
               </div>
-              {fieldErrors.passwordConfirm && <p role="alert" className="register-page__error">{fieldErrors.passwordConfirm}</p>}
+              {fieldErrors.passwordConfirm && <p id="register-password-confirm-error" role="alert" className="register-page__error">{fieldErrors.passwordConfirm}</p>}
             </div>
-            )}
 
             <label className="register-page__terms">
               <input
                 type="checkbox"
                 checked={termsAccepted}
-                onChange={(e) => setTermsAccepted(e.target.checked)}
+                onChange={(e) => { setTermsAccepted(e.target.checked); clearFieldError('terms'); }}
                 disabled={loading}
                 aria-invalid={Boolean(fieldErrors.terms)}
+                aria-describedby={fieldErrors.terms ? 'register-terms-error' : undefined}
               />{' '}
-              I agree to the <Link to="/terms" className="register-page__text-link">Terms &amp; Conditions</Link>
+              <span>I agree to the <Link to="/terms" target="_blank" rel="noopener noreferrer" className="register-page__text-link">Terms &amp; Conditions</Link> (opens in a new tab)</span>
             </label>
-            {fieldErrors.terms && <p role="alert" className="register-page__error">{fieldErrors.terms}</p>}
+            {fieldErrors.terms && <p id="register-terms-error" role="alert" className="register-page__error">{fieldErrors.terms}</p>}
+
+            {turnstileSiteKey && (
+              <div className="register-page__captcha">
+                <div
+                  className="cf-turnstile"
+                  data-sitekey={turnstileSiteKey}
+                  data-callback="onRegisterTurnstile"
+                  data-expired-callback="onRegisterTurnstileExpired"
+                />
+                {fieldErrors.captcha && <p role="alert" className="register-page__error">{fieldErrors.captcha}</p>}
+              </div>
+            )}
+            {!turnstileSiteKey && fieldErrors.captcha && (
+              <p role="alert" className="register-page__error">{fieldErrors.captcha}</p>
+            )}
 
             {error && (
               <p id="register-error" role="alert" className="register-page__error">

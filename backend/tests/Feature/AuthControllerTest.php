@@ -32,6 +32,8 @@ class AuthControllerTest extends TestCase
             'name' => 'Jane Organizer',
             'email' => 'jane@example.test',
             'password' => self::PASSWORD,
+            'password_confirmation' => self::PASSWORD,
+            'terms_accepted' => true,
         ], $overrides);
     }
 

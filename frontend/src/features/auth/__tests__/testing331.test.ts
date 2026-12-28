@@ -48,7 +48,7 @@ describe('step 331 auth testing gaps', () => {
     await authService.register('a@b.co', 'Str0ng!pw', 'Ada');
     expect(apiPost).toHaveBeenCalledWith('/auth/register', {
       email: 'a@b.co', password: 'Str0ng!pw',
-      password_confirmation: 'Str0ng!pw', name: 'Ada',
+      password_confirmation: 'Str0ng!pw', name: 'Ada', terms_accepted: false,
     });
 
     await authService.resetPassword('tok', 'N3w!pass');

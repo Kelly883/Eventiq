@@ -15,13 +15,15 @@ export const authService = {
     return res.data;
   },
 
-  async register(email, password, name, passwordConfirmation = null) {
+  async register(email, password, name, passwordConfirmation = null, options = {}) {
     await refreshCsrf();
     const res = await api.post('/auth/register', {
       email,
       password,
       password_confirmation: passwordConfirmation ?? password,
       name,
+      terms_accepted: options.termsAccepted === true,
+      ...(options.captchaToken ? { captcha_token: options.captchaToken } : {}),
     });
     return res.data;
   },

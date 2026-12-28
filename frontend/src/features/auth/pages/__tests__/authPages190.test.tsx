@@ -65,10 +65,10 @@ describe('step 190 auth pages', () => {
     expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
 
-  it('register: strength meter, confirm gated on valid password, terms required, generic success', async () => {
+  it('register: strength meter, confirm always visible, terms required, generic success', async () => {
     auth.register.mockResolvedValue({ message: 'If this email is not already registered, an account has been created. You can now sign in.' });
     wrap(<RegisterPage />, '/register');
-    expect(screen.queryByLabelText(/Confirm Password/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Confirm Password/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/Full Name/), { target: { value: 'Jane' } });
     fireEvent.change(screen.getByLabelText(/Email address/), { target: { value: 'j@b.com' } });
     fireEvent.change(screen.getByLabelText('Password', { exact: true }), { target: { value: 'Str0ng!pass' } });
