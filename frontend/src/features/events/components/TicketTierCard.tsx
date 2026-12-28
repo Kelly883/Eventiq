@@ -141,7 +141,7 @@ const TicketTierCard = ({ tier, onSelect, onClick, loading = false, showEarlyBir
           onError={(e) => { e.currentTarget.style.display = 'none'; }} />
       ) : null}
       <div className="ticket-tier-card__info">
-        <h3 className="ticket-tier-card__name font-semibold text-slate-800">{name}</h3>
+        <h3 className="ticket-tier-card__name font-semibold">{name}</h3>
         <span className="ticket-tier-card__price">{effectivePrice === 0 ? 'Free' : formatPrice(effectivePrice, currency)}</span>
         {earlyBirdActive && (
           <span className="ticket-tier-card__early-bird">
@@ -150,7 +150,7 @@ const TicketTierCard = ({ tier, onSelect, onClick, loading = false, showEarlyBir
           </span>
         )}
       </div>
-      {unitNote && <p className="ticket-tier-card__unit-note text-sm text-slate-500">{unitNote}</p>}
+      {unitNote && <p className="ticket-tier-card__unit-note text-sm">{unitNote}</p>}
       {benefits && (
         <div className="ticket-tier-card__benefits">
           <p>{benefitsExpanded || benefits.length <= 160 ? benefits : `${benefits.slice(0, 160).trimEnd()}…`}</p>
@@ -171,7 +171,7 @@ const TicketTierCard = ({ tier, onSelect, onClick, loading = false, showEarlyBir
       )}
       {quantity != null && quantity > 0 && availableCount != null && (
         <>
-          <div className="h-2 w-full overflow-hidden rounded bg-slate-100" role="progressbar"
+          <div className="ticket-tier-card__progress h-2 w-full overflow-hidden rounded" role="progressbar"
             aria-label={`${name} tickets sold`} aria-valuemin={0} aria-valuemax={quantity}
             aria-valuenow={Math.min(quantity, Math.max(0, quantity - availableCount))}>
             <div className="h-full bg-indigo-500" style={{ width: `${Math.min(100, Math.max(0, ((quantity - availableCount) / quantity) * 100))}%` }} />
@@ -189,33 +189,33 @@ const TicketTierCard = ({ tier, onSelect, onClick, loading = false, showEarlyBir
       )}
       {error && <p role="alert" className="ticket-tier-card__error">{error}</p>}
       {disabledReason ? (
-        <p className="mt-3 text-sm font-medium text-red-600">{disabledReason}</p>
+        <p className="ticket-tier-card__disabled mt-3 text-sm font-medium">{disabledReason}</p>
       ) : quantityProp != null && onQuantityChange ? (
         <div className="mt-3 flex flex-wrap items-end gap-3">
           <div>
-            <label htmlFor={`tier-${tier.id ?? name}-quantity`} className="mb-1 block text-xs font-medium text-slate-600">
+            <label htmlFor={`tier-${tier.id ?? name}-quantity`} className="ticket-tier-card__quantity-label mb-1 block text-xs font-medium">
               {unitSingular === 'ticket' ? 'Quantity' : `Number of ${unitPlural}`}{minQuantity > 1 ? ` (min ${minQuantity})` : ''}{maxQuantity != null && Number.isFinite(maxQuantity) ? ` (max ${maxQuantity})` : ''}
             </label>
             <div className="flex items-center gap-1">
               <button type="button" aria-label={`Decrease quantity for ${name}`} disabled={quantityProp <= minQuantity}
                 onClick={() => onQuantityChange(Math.max(minQuantity, quantityProp - 1))}
-                className="h-9 w-9 rounded border border-slate-300 disabled:opacity-40">−</button>
+                className="ticket-tier-card__stepper h-11 w-11 rounded-lg border disabled:opacity-40">−</button>
               <input id={`tier-${tier.id ?? name}-quantity`} type="number" min={minQuantity}
                 max={maxQuantity != null && Number.isFinite(maxQuantity) ? maxQuantity : undefined}
                 value={quantityProp}
                 onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) onQuantityChange(v); }}
-                className="h-9 w-16 rounded border border-slate-300 text-center" />
+                className="ticket-tier-card__quantity-input h-11 w-16 rounded-lg border text-center" />
               <button type="button" aria-label={`Increase quantity for ${name}`}
                 disabled={maxQuantity != null && quantityProp >= maxQuantity}
                 onClick={() => onQuantityChange(quantityProp + 1)}
-                className="h-9 w-9 rounded border border-slate-300 disabled:opacity-40">+</button>
+                className="ticket-tier-card__stepper h-11 w-11 rounded-lg border disabled:opacity-40">+</button>
             </div>
           </div>
           {Number.isFinite(effectivePrice) && (
-            <p className="text-sm text-slate-500">Total{unitSingular !== 'ticket' ? ` for ${quantityProp} ${quantityProp === 1 ? unitSingular : unitPlural}` : ''}: {formatPrice(effectivePrice * quantityProp, currency)}</p>
+            <p className="ticket-tier-card__total text-sm">Total{unitSingular !== 'ticket' ? ` for ${quantityProp} ${quantityProp === 1 ? unitSingular : unitPlural}` : ''}: {formatPrice(effectivePrice * quantityProp, currency)}</p>
           )}
           {quantityMessage && (
-            <p role="status" className="w-full text-sm font-medium text-amber-700">{quantityMessage}</p>
+            <p role="status" className="ticket-tier-card__quantity-message w-full text-sm font-medium">{quantityMessage}</p>
           )}
         </div>
       ) : null}

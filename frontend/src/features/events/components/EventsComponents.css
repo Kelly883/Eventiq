@@ -1416,17 +1416,18 @@
 .ticket-tier-card__select { display: flex; justify-content: center; }
 .ticket-tier-card__select-button {
   width: 100%;
+  min-height: 44px;
   padding: var(--space-2) var(--space-4);
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
-  color: var(--color-text-on-primary);
-  background: var(--color-primary);
+  color: #ffffff;
+  background: linear-gradient(90deg, #4f46e5, #7c3aed);
   border: none;
   border-radius: var(--radius-md);
   cursor: pointer;
   transition: background var(--transition-fast);
 }
-.ticket-tier-card__select-button:hover:not(:disabled) { background: var(--color-primary-hover); }
+.ticket-tier-card__select-button:hover:not(:disabled) { background: linear-gradient(90deg, #4338ca, #6d28d9); }
 .ticket-tier-card__select-button:disabled { opacity: 0.5; cursor: not-allowed; }
 .ticket-tier-card__select-loading {
   width: 100%;
@@ -1437,6 +1438,32 @@
   text-align: center;
   background: var(--color-bg-tertiary);
   border-radius: var(--radius-md);
+}
+
+/* Tier-card secondary text follows the card's theme tokens: in dark
+   mode the card background flips dark, so fixed slate utilities left
+   remaining/quantity/total text near-invisible (mobile screenshot
+   2026-12-28). These var-based colours flip with the card. */
+.ticket-tier-card { color: var(--color-text-primary); }
+.ticket-tier-card__remaining,
+.ticket-tier-card__sales-window,
+.ticket-tier-card__limit,
+.ticket-tier-card__unit-note,
+.ticket-tier-card__total { color: var(--color-text-secondary); margin: 0; }
+.ticket-tier-card__benefits { color: var(--color-text-secondary); }
+.ticket-tier-card__quantity-label { color: var(--color-text-secondary); }
+.ticket-tier-card__quantity-message { color: var(--color-warning); }
+.ticket-tier-card__disabled { color: var(--color-error); }
+.ticket-tier-card__progress { background: var(--color-bg-tertiary); }
+.ticket-tier-card__stepper {
+  border-color: var(--color-border-medium);
+  background: var(--color-bg-input);
+  color: var(--color-text-primary);
+}
+.ticket-tier-card__quantity-input {
+  border-color: var(--color-border-medium);
+  background: var(--color-bg-input);
+  color: var(--color-text-primary);
 }
 
 /* SearchBar */

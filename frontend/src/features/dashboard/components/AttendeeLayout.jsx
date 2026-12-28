@@ -75,9 +75,9 @@ const AttendeeLayout = ({ children }) => {
   return (
     <div className="attendee-layout min-h-screen max-w-full overflow-x-clip flex flex-col bg-[#F7F8FA]">
       <header className="sticky top-0 z-40 bg-white border-b border-slate-200">
-        <div className="mx-auto flex w-full max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-6 py-3">
+        <div className="mx-auto flex w-full max-w-[1600px] items-center justify-between gap-2 px-3 py-3 sm:gap-4 sm:px-6">
           <Link to="/" className="shrink-0" aria-label={t('nav.homeLabel', { defaultValue: 'EventIQ home' })}>
-            <BrandLogo className="block h-auto w-[118px] lg:w-[160px]" />
+            <BrandLogo className="block h-auto w-[96px] sm:w-[118px] lg:w-[160px]" />
           </Link>
           <nav aria-label={t('nav.dashboard', { defaultValue: 'Dashboard' })} className="hidden min-w-0 flex-1 items-center justify-center gap-1 lg:flex">
             {links.map((link) => (
@@ -100,7 +100,7 @@ const AttendeeLayout = ({ children }) => {
           <CartNavLink
             showLabel
             className={({ isActive }) =>
-              `ml-auto shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+              `ml-auto shrink-0 whitespace-nowrap rounded-lg px-2 py-2 text-sm font-medium transition-colors sm:px-3 ${
                 isActive ? 'bg-indigo-50 text-indigo-700' : 'text-slate-700 hover:bg-slate-100'
               }`
             }

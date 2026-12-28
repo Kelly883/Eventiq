@@ -474,11 +474,11 @@ const EventDetailPage = () => {
                     )}
                   </div>
                 )}
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <h1 className="min-w-0 flex-1 break-words text-2xl font-extrabold tracking-tight sm:text-3xl">
+                <div className="flex flex-col items-start gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+                  <h1 className="w-full min-w-0 break-words text-[1.65rem] font-extrabold leading-tight tracking-tight sm:w-auto sm:flex-1 sm:text-3xl">
                     {eventTitle(event)}
                   </h1>
-                  <div className="flex shrink-0 flex-wrap gap-2">
+                  <div className="flex flex-wrap gap-2 sm:shrink-0">
                     <button
                       type="button"
                       onClick={handleShare}
@@ -753,9 +753,9 @@ const EventDetailPage = () => {
             </section>
 
             {/* Sticky buy bar: only claims availability the tiers support. */}
-            <div className="sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] md:bottom-0 z-40 -mx-4 mt-8 border-t border-slate-200 bg-white/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] backdrop-blur">
+            <div className="sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] md:bottom-0 z-40 -mx-4 mt-8 border-t border-slate-200 bg-white/95 px-4 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] backdrop-blur">
               <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0 text-sm">
+                <div className="min-w-0 flex-1 text-[13px] leading-snug sm:text-sm">
                   <p className="truncate font-semibold text-slate-900">{eventTitle(event)}</p>
                   <p className="break-words text-slate-500">
                     {!canBuy
@@ -774,7 +774,7 @@ const EventDetailPage = () => {
                       e.preventDefault();
                       document.getElementById('tickets')?.scrollIntoView({ behavior: 'smooth' });
                     }}
-                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-90">
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-90 sm:px-5">
                     Buy Tickets
                   </a>
                 ) : (

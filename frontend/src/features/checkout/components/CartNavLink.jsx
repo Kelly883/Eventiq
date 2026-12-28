@@ -117,7 +117,7 @@ const CartNavLink = ({ className, activeClassName, onClick, label, showLabel = f
           <span
             data-testid="cart-count-badge"
             aria-hidden="true"
-            className="cart-3d-badge absolute -right-2 -top-2 inline-flex min-w-[1.25rem] items-center justify-center rounded-full px-1 text-xs font-semibold leading-5 text-white"
+            className={`cart-3d-badge inline-flex min-w-[1.25rem] items-center justify-center rounded-full px-1 text-xs font-semibold leading-5 text-white ${showLabel ? 'relative ml-1.5 self-center' : 'absolute -right-2 -top-2'}`}
           >
             {count}
           </span>
