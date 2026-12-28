@@ -36,6 +36,7 @@ interface PaymentFormProps {
   onEmailChange?: (email: string) => void;
   disabled?: boolean;
   submitLabel?: string;
+  beforeSubmit?: React.ReactNode;
 }
 
 interface PaymentInitiator {
@@ -111,6 +112,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
   onEmailChange,
   disabled = false,
   submitLabel,
+  beforeSubmit,
 }) => {
   const [formError, setFormError] = useState<string | null>(null);
   const [errorAnnouncement, setErrorAnnouncement] = useState<string | null>(null);
@@ -231,7 +233,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
             return (
               <label
                 key={gw}
-                className={`flex min-h-[64px] cursor-pointer items-center gap-2.5 rounded-xl border px-3.5 py-3 transition ${checked ? 'border-indigo-600 bg-indigo-50 ring-1 ring-indigo-600' : 'border-slate-200 bg-white hover:border-indigo-300'}`}
+                className={`gateway-card gateway-card--${gw} flex min-h-[64px] cursor-pointer items-center gap-2.5 rounded-xl border px-3.5 py-3 transition ${checked ? 'border-indigo-600 bg-indigo-50 ring-1 ring-indigo-600' : 'border-slate-200 bg-white hover:border-indigo-300'}`}
               >
                 <input
                   type="radio"
@@ -241,10 +243,17 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
                   disabled={isLoading || disabled || (!onSubmitProp && !inc.isConfigured())}
                   aria-label={inc.label}
                 />
+                <span className="gateway-card__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    {gw === 'paystack'
+                      ? <path d="M3 6h18v12H3zM3 10h18M7 15h4" />
+                      : <path d="M13 2 4 14h7l-1 8 10-13h-7z" />}
+                  </svg>
+                </span>
                 <span className="min-w-0">
                   <span className="block text-sm font-semibold capitalize text-slate-900">{gw}</span>
                   <span className="block text-xs text-slate-600">
-                    Secure checkout{!onSubmitProp && !inc.isConfigured() ? ' (not configured)' : ''}
+                    {!onSubmitProp && !inc.isConfigured() ? 'Not configured' : 'Secure checkout'}
                   </span>
                 </span>
               </label>
@@ -252,6 +261,8 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
           })}
         </div>
       </div>
+
+      {beforeSubmit}
 
       <button
         type="submit"

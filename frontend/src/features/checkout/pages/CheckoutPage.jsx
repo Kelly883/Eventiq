@@ -564,10 +564,12 @@ const CheckoutPage = () => {
                 Secure checkout · total confirmed before you pay
               </p>
             </div>
-            <div className="checkout-header__total" aria-label={`Total ${formatMoney(displayTotal, displayCurrency)}`}>
-              <span>Total due</span>
-              <strong>{formatMoney(displayTotal, displayCurrency)}</strong>
-            </div>
+            {step !== 3 && (
+              <div className="checkout-header__total" aria-label={`Total ${formatMoney(displayTotal, displayCurrency)}`}>
+                <span>Total due</span>
+                <strong>{formatMoney(displayTotal, displayCurrency)}</strong>
+              </div>
+            )}
           </div>
           <ol className="checkout-stepper" aria-label="Checkout progress">
             {['Summary', 'Details', 'Payment'].map((label, i) => {
@@ -584,7 +586,7 @@ const CheckoutPage = () => {
           <p className="sr-only">Step {step} of 3</p>
         </div>
 
-        <div className="spa-card spa-card--padded">
+        <div className={`spa-card spa-card--padded${step === 3 ? ' checkout-card--payment' : ''}`}>
           {mixedEvents && (
             <div className="spa-alert spa-alert--warning" role="alert" style={{ marginBottom: 16 }}>
               <strong>Checkout is one event at a time.</strong> Your cart has tickets for{' '}
@@ -729,7 +731,7 @@ const CheckoutPage = () => {
 
           {step === 3 && !pendingCharge && (
             <>
-              <h2 style={{ margin: '0 0 8px', fontSize: '1.125rem', fontWeight: 700 }}>Payment Information</h2>
+              <h2 style={{ margin: '0 0 8px', fontSize: '1.125rem', fontWeight: 700 }}>Payment</h2>
               {renderSummary(true)}
               {priceChangeNotice}
               {verifyError && (
@@ -741,10 +743,6 @@ const CheckoutPage = () => {
                   </button>
                 </div>
               )}
-              <p style={{ fontSize: 14, color: '#475569', marginBottom: 16 }}>
-                Pay with a saved method, or securely through Paystack or Flutterwave. No card details are stored on our servers.
-              </p>
-
               {error && <div className="spa-alert spa-alert--error" role="alert">{error}</div>}
 
               {unknownOutcome && (
@@ -785,15 +783,17 @@ const CheckoutPage = () => {
                 </>
               )}
 
-              <label style={{
-                display: 'flex', gap: 10, alignItems: 'flex-start', padding: 12, marginBottom: 16,
-                border: `1px solid ${selection === 'new' ? '#4f46e5' : '#e2e8f0'}`, borderRadius: 10, cursor: 'pointer',
-              }}>
-                <input type="radio" name="saved-payment-method" checked={selection === 'new'}
-                  onChange={() => setSelection('new')} style={{ marginTop: 3 }}
-                  aria-label="Pay with a new payment method" />
-                <span style={{ fontSize: 14, fontWeight: 600 }}>Pay with a new card / method</span>
-              </label>
+              {methods.length > 0 && (
+                <label style={{
+                  display: 'flex', gap: 10, alignItems: 'flex-start', padding: 12, marginBottom: 16,
+                  border: `1px solid ${selection === 'new' ? '#4f46e5' : '#e2e8f0'}`, borderRadius: 10, cursor: 'pointer',
+                }}>
+                  <input type="radio" name="saved-payment-method" checked={selection === 'new'}
+                    onChange={() => setSelection('new')} style={{ marginTop: 3 }}
+                    aria-label="Pay with a new payment method" />
+                  <span style={{ fontSize: 14, fontWeight: 600 }}>Pay with a new card / method</span>
+                </label>
+              )}
 
               {selection === 'new' && (
                 <div style={{ marginBottom: 16 }}>
@@ -805,6 +805,15 @@ const CheckoutPage = () => {
                     isLoading={loading}
                     disabled={payDisabled}
                     submitLabel={`Pay ${formatMoney(displayTotal, displayCurrency)} and Complete Order`}
+                    beforeSubmit={(
+                  <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 14 }}>
+                    <input type="checkbox" checked={saveConsent}
+                      onChange={(e) => setSaveConsent(e.target.checked)} style={{ marginTop: 3 }} />
+                    <span>
+                      Save this method for next time. Your card number is never stored.
+                    </span>
+                  </label>
+                    )}
                     onSuccess={() => {}}
                     onError={(message) => setError(message)}
                     onGatewayChange={setGateway}
@@ -814,18 +823,10 @@ const CheckoutPage = () => {
                       void handleSubmit(chosen);
                     }}
                   />
-                  <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 14 }}>
-                    <input type="checkbox" checked={saveConsent}
-                      onChange={(e) => setSaveConsent(e.target.checked)} style={{ marginTop: 3 }} />
-                    <span>
-                      Save this payment method for faster checkout next time.
-                      Only a gateway token is stored — never your card number.
-                    </span>
-                  </label>
                 </div>
               )}
 
-              <div className="checkout-actions">
+              <div className="checkout-actions checkout-actions--payment">
                 <button type="button" onClick={() => setStep(2)} disabled={loading} className="spa-btn spa-btn--secondary">
                   ← Back to details
                 </button>

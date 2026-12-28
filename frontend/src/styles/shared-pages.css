@@ -522,3 +522,30 @@
   .checkout-actions .spa-btn{flex:1 1 100%;min-height:52px;font-size:15px}
   .checkout-actions .spa-btn--secondary{order:2;min-height:44px}
 }
+
+/* Payment step: actions sit in the flow so they never cover the form */
+@media (max-width:640px){
+  .checkout-actions.checkout-actions--payment{position:static;margin:16px 0 0;padding:0;background:none;border:0;box-shadow:none;backdrop-filter:none}
+}
+.checkout-actions--payment .spa-btn--secondary{order:2;border:0;background:none;box-shadow:none;color:#4338ca}
+
+/* Checkout colour and depth */
+.checkout-page .spa-page__header{background:linear-gradient(135deg,#312e81,#6d28d9 60%,#a21caf);border-radius:24px;padding:20px 16px;box-shadow:0 12px 28px rgba(76,29,149,.28)}
+.checkout-page .spa-page__header .spa-page__title,.checkout-page .spa-page__header .checkout-header__trust,.checkout-page .spa-page__header .checkout-header__trust svg,.checkout-page .spa-page__header .checkout-stepper li{color:#fff}
+.checkout-page .spa-page__header .checkout-stepper{margin-bottom:0}
+.checkout-page .spa-page__header .checkout-stepper .checkout-stepper__dot{background:#fff;border-color:#fff;color:#5b21b6}
+.checkout-page .spa-page__header .checkout-stepper li::after{background:rgba(255,255,255,.45)}
+.checkout-page .spa-card{border-radius:24px;box-shadow:0 10px 30px rgba(30,27,75,.10)}
+.checkout-card--payment details{background:linear-gradient(135deg,#fff7ed,#fdf2f8 55%,#eef2ff);border:2px dashed #c4b5fd;border-radius:18px}
+.checkout-card--payment form button[type=submit]:not(:disabled){box-shadow:0 10px 22px rgba(91,33,182,.35);border-radius:999px}
+
+/* Gateway choice cards */
+.checkout-page .gateway-card{position:relative;flex-direction:column;align-items:flex-start;gap:10px;padding:14px;border-radius:18px;border-width:2px;box-shadow:none}
+.checkout-page .gateway-card--paystack{--gw:#0369a1;--gw-bg:#e0f6fd}
+.checkout-page .gateway-card--flutterwave{--gw:#b45309;--gw-bg:#fff4dc}
+.checkout-page .gateway-card input{position:absolute;top:12px;right:12px;width:18px;height:18px;accent-color:var(--gw)}
+.checkout-page .gateway-card__icon{display:grid;place-items:center;width:40px;height:40px;border-radius:12px;background:var(--gw-bg);color:var(--gw)}
+.checkout-page .gateway-card__icon svg{width:22px;height:22px}
+.checkout-page .gateway-card:has(input:checked){border-color:var(--gw);background:linear-gradient(160deg,var(--gw-bg),#fff);box-shadow:0 8px 18px rgba(15,23,42,.12)}
+.checkout-page .gateway-card:has(input:checked) .gateway-card__icon{background:var(--gw);color:#fff}
+.checkout-page .gateway-card:focus-within{outline:3px solid var(--gw);outline-offset:2px}
