@@ -84,7 +84,7 @@ class ApiKeyMiddleware
         try {
             // Savepoint-wrapped: audit failure must not poison
             // a caller transaction (25P02 class, prod 2026-12-28).
-            \Illuminate\Support\Facades\DB::transaction(fn () => AuditLog::create([
+            \App\Support\SafeSavepoint::run('api_key.audit_log', fn () => AuditLog::create([
                 'user_id' => $apiKey->organizer->user_id,
                 'action' => 'api_call',
                 'target_type' => ApiKey::class,

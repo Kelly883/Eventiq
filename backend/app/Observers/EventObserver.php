@@ -46,7 +46,7 @@ class EventObserver
 
         $this->refreshCalendar($event);
 
-        AdminDashboardCacheService::invalidateOverview();
+        $this->invalidateCache($event);
     }
 
     private function refreshCalendar(Event $event, bool $includeOriginal = false): void
@@ -64,26 +64,30 @@ class EventObserver
 
     private function bestEffort(string $step, Event $event, callable $fn): void
     {
-        try {
-            // Nested transaction = savepoint on Postgres/SQLite, so a
-            // failure rolls back only this step, not the caller's work.
-            DB::transaction($fn);
-        } catch (\Throwable $e) {
-            Log::warning('event_observer.best_effort_failed', [
-                'step' => $step,
-                'event_id' => $event->id,
-                'sqlstate' => $e instanceof \PDOException ? ($e->errorInfo[0] ?? null) : null,
-                'error' => $e->getMessage(),
-            ]);
-        }
+        // Explicit savepoint, not nested DB::transaction(): Laravel's
+        // nested transaction skips savepoint rollback on concurrency
+        // errors and desyncs its level counter when rollback fails,
+        // leaving the publish transaction aborted (prod 2026-12-28:
+        // analytics + calendar both 25P02, tiers insert 25P02).
+        \App\Support\SafeSavepoint::run(
+            'event_observer.' . $step,
+            $fn,
+            ['event_id' => $event->id],
+        );
     }
 
     public function updated(Event $event): void
     {
-        $analytics = AnalyticsEventsMetric::where('event_id', $event->id)->first();
-        if ($analytics) {
-            $analytics->update(['last_updated_at' => now()]);
-        }
+        // Tier creation touches the parent event (updated_at), so
+        // this also runs inside the publish transaction: the
+        // analytics read/write must be savepoint best-effort like
+        // created(), never a poison source.
+        $this->bestEffort('analytics_touch', $event, function () use ($event) {
+            $analytics = AnalyticsEventsMetric::where('event_id', $event->id)->first();
+            if ($analytics) {
+                $analytics->update(['last_updated_at' => now()]);
+            }
+        });
 
         $this->refreshCalendar($event, includeOriginal: true);
 
@@ -91,7 +95,7 @@ class EventObserver
             $this->forgetDashboardForTicketOwners($event);
         }
 
-        AdminDashboardCacheService::invalidateOverview();
+        $this->invalidateCache($event);
     }
 
     public function deleted(Event $event): void
@@ -105,7 +109,7 @@ class EventObserver
 
         $this->forgetDashboardForTicketOwners($event);
 
-        AdminDashboardCacheService::invalidateOverview();
+        $this->invalidateCache($event);
     }
 
     public function restored(Event $event): void
@@ -114,7 +118,21 @@ class EventObserver
 
         $this->forgetDashboardForTicketOwners($event);
 
-        AdminDashboardCacheService::invalidateOverview();
+        $this->invalidateCache($event);
+    }
+
+    private function invalidateCache(Event $event): void
+    {
+        // Cache store may be database-backed; a diverged cache
+        // table inside the caller's transaction must not poison it.
+        try {
+            AdminDashboardCacheService::invalidateOverview();
+        } catch (\Throwable $e) {
+            Log::warning('event_observer.cache_invalidate_failed', [
+                'event_id' => $event->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     private function forgetDashboardForTicketOwners(Event $event): void
@@ -123,6 +141,11 @@ class EventObserver
             ->distinct()
             ->pluck('user_id')
             ->filter()
-            ->each(fn ($userId) => Cache::forget('dashboard-overview:' . $userId));
+            ->each(function ($userId) {
+                try {
+                    Cache::forget('dashboard-overview:' . $userId);
+                } catch (\Throwable) {
+                }
+            });
     }
 }

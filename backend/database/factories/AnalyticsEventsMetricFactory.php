@@ -30,4 +30,17 @@ class AnalyticsEventsMetricFactory extends Factory
             'last_updated_at' => now(),
         ];
     }
+
+    public function configure(): static
+    {
+        // EventObserver already inserts a metric row for every
+        // created event, and analytics_events_metrics.event_id is
+        // unique (migration 2026_12_28_000001): replace the
+        // observer's zero row instead of colliding with it.
+        return $this->afterMaking(function (AnalyticsEventsMetric $metric) {
+            if ($metric->event_id !== null) {
+                AnalyticsEventsMetric::where('event_id', $metric->event_id)->delete();
+            }
+        });
+    }
 }

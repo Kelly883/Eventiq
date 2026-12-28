@@ -89,9 +89,15 @@ class AuditLogger
         // write. Primary SQLSTATE/query logged, unsaved model
         // returned so the typed contract holds.
         try {
-            return \Illuminate\Support\Facades\DB::transaction(
-                fn () => ComplianceAuditLog::create($attributes)
+            $created = \App\Support\SafeSavepoint::run(
+                'audit_logger',
+                fn () => ComplianceAuditLog::create($attributes),
+                ['action' => $actionValue],
             );
+            if ($created instanceof ComplianceAuditLog) {
+                return $created;
+            }
+            throw new \RuntimeException('audit write failed (see best_effort.failed log)');
         } catch (\Throwable $e) {
             Log::channel('audit')->error('audit_logger_write_failed', [
                 'action' => $actionValue,

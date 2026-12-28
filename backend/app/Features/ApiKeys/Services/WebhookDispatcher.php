@@ -20,6 +20,19 @@ class WebhookDispatcher
     /** Returns number of deliveries queued. */
     public function dispatch(string $event, ?int $organizerId, array $data, ?string $eventId = null): int
     {
+        // Savepoint-wrapped: after-commit callbacks can still run
+        // inside an outer transaction (nested commit), where a
+        // failed webhooks/delivery-log query would otherwise
+        // poison that transaction with 25P02.
+        return \App\Support\SafeSavepoint::run(
+            'webhook.dispatch',
+            fn () => $this->dispatchInner($event, $organizerId, $data, $eventId),
+            ['event' => $event, 'organizer_id' => $organizerId],
+        ) ?? 0;
+    }
+
+    private function dispatchInner(string $event, ?int $organizerId, array $data, ?string $eventId = null): int
+    {
         if (! config('webhooks.enabled', true) || $organizerId === null) {
             return 0;
         }
@@ -34,15 +47,11 @@ class WebhookDispatcher
             $payload['data'] = ['truncated' => true];
         }
 
-        try {
-            $webhooks = Webhook::query()
-                ->where('organizer_id', $organizerId)
-                ->where('status', 'active')
-                ->get()
-                ->filter(fn (Webhook $w) => $w->hasSubscribed($event));
-        } catch (\Illuminate\Database\QueryException) {
-            return 0; // table absent in partial/test schemas — never break domain writes
-        }
+        $webhooks = Webhook::query()
+            ->where('organizer_id', $organizerId)
+            ->where('status', 'active')
+            ->get()
+            ->filter(fn (Webhook $w) => $w->hasSubscribed($event));
 
         $queued = 0;
         foreach ($webhooks as $webhook) {

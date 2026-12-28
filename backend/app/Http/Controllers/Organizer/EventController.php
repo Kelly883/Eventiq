@@ -178,12 +178,15 @@ class EventController extends Controller
             $baseSlug = Str::slug($eventData['title']);
             // Try base slug first (clean URLs for unique titles), then add random suffix
             $slug = $baseSlug;
-            if (Event::where('slug', $slug)->exists()) {
+            // withTrashed: the unique slug index covers soft-deleted
+            // rows too, so an exists() that excludes them can pick a
+            // slug the insert then rejects (23505).
+            if (Event::withTrashed()->where('slug', $slug)->exists()) {
                 $suffix = Str::random(6);
                 $slug = $baseSlug . '-' . $suffix;
                 // Safety net: if by some chance the random suffix collides, append counter
                 $attempt = 1;
-                while (Event::where('slug', $slug)->exists() && $attempt < 50) {
+                while (Event::withTrashed()->where('slug', $slug)->exists() && $attempt < 50) {
                     $slug = $baseSlug . '-' . $suffix . '-' . $attempt++;
                 }
             }
@@ -191,28 +194,92 @@ class EventController extends Controller
         }
 
         try {
-            $event = DB::transaction(function () use ($validated, $eventData, $request, $user) {
-                $event = Event::create($eventData);
+            // Essential writes only (event + tiers); every
+            // non-essential write in the path is savepoint
+            // best-effort (observer bookkeeping, audit) or
+            // after-commit guarded (webhooks). Retry on unique
+            // violations (slug race / sequence lag): each failed
+            // insert advances the sequence, and a fresh slug
+            // suffix clears slug collisions.
+            // Clear any inherited aborted/open transaction state
+            // immediately before the essential writes, whatever
+            // upstream middleware did.
+            \App\Support\AbortedConnectionGuard::clear('POST /api/organizer/events store', (string) $user->id);
+            $event = null;
+            for ($attempt = 1; $attempt <= 3; $attempt++) {
+                try {
+                    $event = DB::transaction(function () use ($validated, $eventData, $request, $user, $organizer) {
+                        $event = Event::create($eventData);
 
-                $tiers = $validated['ticket_tiers'] ?? [];
-                foreach ($tiers as $index => $tierData) {
-                    $tierPayload = $this->mapTierData($tierData, $event->id, $index);
-                    TicketTier::create($tierPayload);
+                        $createdTiers = collect();
+                        foreach ($validated['ticket_tiers'] ?? [] as $index => $tierData) {
+                            $createdTiers->push(TicketTier::create(
+                                $this->mapTierData($tierData, $event->id, $index)
+                            ));
+                        }
+                        // No relation reads inside the transaction:
+                        // relations come from the models just written.
+                        $event->setRelation('ticketTiers', $createdTiers);
+                        $event->setRelation('organizer', $organizer);
+
+                        AuditLogger::forEvent(
+                            action: 'event.created',
+                            user: $user,
+                            eventId: (string) $event->id,
+                            newValues: $event->attributesToArray(),
+                            request: $request,
+                            description: "Event '{$event->title}' created with " . $createdTiers->count() . " ticket tiers"
+                        );
+
+                        return $event;
+                    });
+                    break;
+                } catch (QueryException $e) {
+                    $sqlstate = (string) ($e->errorInfo[0] ?? $e->getCode());
+                    $isUniqueViolation = $sqlstate === '23505'
+                        || str_contains($e->getMessage(), 'UNIQUE constraint failed');
+                    // Aborted/concurrency/connection states: the
+                    // transaction was already aborted before the
+                    // observer savepoints could establish (prod
+                    // 2026-12-28: analytics+calendar 25P02, tiers
+                    // insert 25P02) or a concurrency error skipped
+                    // savepoint rollback. No savepoint can recover
+                    // that; roll back, reconnect, retry the whole
+                    // essential write — nothing committed yet.
+                    $isAbortedState = in_array($sqlstate, [
+                        '25P02', '40001', '40P01', '57P01', '08006', '08003',
+                    ], true) || str_contains($e->getMessage(), 'deadlock detected');
+                    if ((! $isUniqueViolation && ! $isAbortedState) || $attempt === 3) {
+                        throw $e;
+                    }
+                    Log::warning('Event store transaction failed, retrying', [
+                        'attempt' => $attempt,
+                        'sqlstate' => $sqlstate,
+                        'error' => $e->getMessage(),
+                        'sql' => $e->getSql(),
+                    ]);
+                    if ($isUniqueViolation && isset($eventData['slug'])) {
+                        $eventData['slug'] .= '-' . Str::random(6);
+                    }
+                    if ($isAbortedState) {
+                        try {
+                            while (DB::transactionLevel() > 0) {
+                                DB::rollBack();
+                            }
+                        } catch (\Throwable) {
+                        }
+                        try {
+                            DB::connection()->getPdo()->exec('ROLLBACK');
+                        } catch (\Throwable) {
+                        }
+                        DB::reconnect();
+                        \App\Support\AbortedConnectionGuard::clear(
+                            'POST /api/organizer/events store retry',
+                            (string) $user->id,
+                        );
+                    }
                 }
-
-                $event->load(['ticketTiers', 'organizer']);
-
-                AuditLogger::forEvent(
-                    action: 'event.created',
-                    user: $user,
-                    eventId: (string) $event->id,
-                    newValues: $event->toArray(),
-                    request: $request,
-                    description: "Event '{$event->title}' created with " . count($event->ticketTiers) . " ticket tiers"
-                );
-
-                return $event;
-            });
+            }
 
             $response = (new EventResource($event))->response()->setStatusCode(201);
             // Store idempotency cache for 24h
@@ -913,7 +980,16 @@ AuditLogger::forEvent(
                 } elseif ($organizer && isset($organizer->userId)) {
                     $map['user_id'] = $organizer->userId;
                 }
-            } catch (\Throwable $e) {}
+            } catch (\Throwable $e) {
+                // Logged: a swallowed DB error here can be the
+                // primary that poisons the store transaction.
+                Log::warning('event.map_organizer_lookup_failed', [
+                    'organizer_id' => $organizerId,
+                    'sqlstate' => $e instanceof QueryException
+                        ? (string) ($e->errorInfo[0] ?? $e->getCode()) : null,
+                    'error' => $e->getMessage(),
+                ]);
+            }
         }
 
         return $map;

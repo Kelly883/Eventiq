@@ -41,7 +41,30 @@ class AbortedConnectionGuard
                 DB::statement('SAVEPOINT aborted_state_probe');
                 DB::statement('RELEASE SAVEPOINT aborted_state_probe');
             } else {
-                DB::select('SELECT 1');
+                // Inherited HEALTHY open transaction (pooled server
+                // connection returned mid-transaction): SELECT 1
+                // passes, Laravel level is 0, so the controller's
+                // BEGIN becomes a no-op warning and any swallowed
+                // failure inside poisons the whole request with
+                // 25P02 (publish, prod 2026-12-28). An assigned
+                // xid at level 0 proves server-side transaction
+                // state we do not own: roll it back + reconnect.
+                $xid = DB::selectOne(
+                    'SELECT pg_current_xact_id_if_assigned() AS xid'
+                )?->xid;
+                if ($xid !== null) {
+                    Log::warning('db.inherited_transaction_cleared', [
+                        'context' => $context,
+                        'user_id' => $userId,
+                        'xid' => (string) $xid,
+                    ]);
+                    try {
+                        DB::connection()->getPdo()->exec('ROLLBACK');
+                    } catch (\Throwable) {
+                    }
+                    DB::reconnect();
+                    DB::select('SELECT 1');
+                }
             }
         } catch (QueryException $e) {
             $state = (string) ($e->errorInfo[0] ?? $e->getCode());

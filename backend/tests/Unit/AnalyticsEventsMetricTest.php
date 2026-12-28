@@ -58,7 +58,9 @@ class AnalyticsEventsMetricTest extends TestCase
         $results = AnalyticsEventsMetric::forEvent($event->id)->get();
 
         $this->assertTrue($results->contains($matching));
-        $this->assertCount(2, $results);
+        // One metric row per event (unique event_id): the factory
+        // row replaces the observer's zero row.
+        $this->assertCount(1, $results);
     }
 
     // -------------------------------------------------------------------------

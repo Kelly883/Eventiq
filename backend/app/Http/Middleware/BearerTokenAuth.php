@@ -171,8 +171,9 @@ class BearerTokenAuth
     private function recordActivityBestEffort(Session $session): void
     {
         try {
-            \Illuminate\Support\Facades\DB::transaction(
-                fn () => $session->recordActivity()
+            \App\Support\SafeSavepoint::run(
+                'bearer.record_activity',
+                fn () => $session->recordActivity(),
             );
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('bearer.record_activity_failed', [
