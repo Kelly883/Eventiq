@@ -59,11 +59,20 @@ trait CompletesVerifiedPayment
         // keep order/payment observers firing (reservation release,
         // confirmation inbox, dashboard cache).
         if ($order) {
+            // Acquire FIRST, run second: a catch around lock->block()
+            // would also catch exceptions from the completion itself
+            // (e.g. fulfilment failure) and retry it unlocked,
+            // double-running side effects (CI #847).
+            $lock = null;
             try {
-                return \Illuminate\Support\Facades\Cache::lock('complete-order:' . $order->id, 30)
-                    ->block(5, fn () => $this->applyVerifiedStatusLocked(
-                        $gateway, $client, $payment, $order, $verification, $status, $reference, $webhookEventId
-                    ));
+                $lock = \Illuminate\Support\Facades\Cache::lock('complete-order:' . $order->id, 30);
+                $deadline = microtime(true) + 5;
+                while (! $lock->acquire()) {
+                    if (microtime(true) >= $deadline) {
+                        throw new \Illuminate\Contracts\Cache\LockTimeoutException;
+                    }
+                    usleep(50_000);
+                }
             } catch (\Illuminate\Contracts\Cache\LockTimeoutException $e) {
                 throw $e; // caller retry/poll converges
             } catch (\Throwable $e) {
@@ -71,6 +80,15 @@ trait CompletesVerifiedPayment
                 Log::warning('CompletesVerifiedPayment: cache lock unavailable, completing unlocked', [
                     'order_id' => $order->id, 'error' => $e->getMessage(),
                 ]);
+                $lock = null;
+            }
+
+            try {
+                return $this->applyVerifiedStatusLocked(
+                    $gateway, $client, $payment, $order, $verification, $status, $reference, $webhookEventId
+                );
+            } finally {
+                $lock?->release();
             }
         }
 

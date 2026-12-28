@@ -59,21 +59,34 @@ class OrderFulfilmentService
         // concurrent fulfilment (poll + webhook), every statement
         // is its own implicit transaction, and issuance is
         // shortfall-only so any crash heals on the next call.
+        // Acquire FIRST, run second: a catch around lock->block()
+        // would also catch issuance failures and retry them
+        // unlocked, double-running side effects (CI #847).
+        $lock = null;
         try {
-            return Cache::lock('fulfil-order:' . $order->id, 30)
-                ->block(5, fn () => $this->issueShortfall($order));
-        } catch (\Illuminate\Contracts\Cache\LockTimeoutException) {
-            // Another request is fulfilling; the next poll/redelivery
-            // heals any shortfall. Never double-issue.
-            return 0;
+            $lock = Cache::lock('fulfil-order:' . $order->id, 30);
+            $deadline = microtime(true) + 5;
+            while (! $lock->acquire()) {
+                if (microtime(true) >= $deadline) {
+                    // Another request is fulfilling; the next
+                    // poll/redelivery heals any shortfall.
+                    return 0;
+                }
+                usleep(50_000);
+            }
         } catch (\Throwable $e) {
             // Lock store unavailable must not strand a paid order:
             // issuance is shortfall-only/idempotent, proceed unlocked.
             Log::warning('OrderFulfilmentService: cache lock unavailable, fulfilling unlocked', [
                 'order_id' => $order->id, 'error' => $e->getMessage(),
             ]);
+            $lock = null;
+        }
 
+        try {
             return $this->issueShortfall($order);
+        } finally {
+            $lock?->release();
         }
     }
 

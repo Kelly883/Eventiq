@@ -40,6 +40,20 @@ class CheckoutAutocommitCompensationTest extends TestCase
         parent::setUp();
     }
 
+    protected function tearDown(): void
+    {
+        // DatabaseTruncation only truncates BEFORE each test; rows
+        // committed here would leak into later RefreshDatabase
+        // tests, whose rollback cannot remove them and whose
+        // exact-count assertions then fail (CI #846/#847 Postgres:
+        // 22 failures). Truncate after, too.
+        if (! ((getenv('DB_CONNECTION') ?: 'sqlite') === 'sqlite'
+            && (getenv('DB_DATABASE') ?: ':memory:') === ':memory:')) {
+            $this->truncateTablesForAllConnections();
+        }
+        parent::tearDown();
+    }
+
     private function makeTier(): TicketTier
     {
         $ev = Event::factory()->create([
