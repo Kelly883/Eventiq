@@ -1904,3 +1904,30 @@
     animation-duration: 0.01ms;
   }
 }
+/* Live-fix: neutral loading, legible kicker, cropped logo tagline */
+.homepage .brand-logo {
+  height: 38px;
+  object-fit: cover;
+  object-position: top left;
+}
+.homepage .hero-kicker {
+  color: #e0e7ff;
+  text-shadow: 0 1px 3px rgba(15, 17, 27, 0.65);
+}
+.homepage .hero-inner { max-width: 840px; }
+.homepage .hero-overlay {
+  background:
+    radial-gradient(circle at 78% 24%, rgba(99, 102, 241, 0.30), transparent 46%),
+    linear-gradient(180deg, rgba(15,17,27,0.58) 0%, rgba(15,17,27,0.34) 40%, rgba(15,17,27,0.78) 100%),
+    linear-gradient(90deg, rgba(15,17,27,0.62) 0%, rgba(15,17,27,0.28) 55%, rgba(15,17,27,0.10) 100%);
+}
+.homepage .hero--loading .skeleton-text { background: rgba(255,255,255,0.28); border-radius: 8px; }
+.homepage .hero-skeleton-kicker { width: 180px; height: 14px; margin-bottom: 20px; }
+.homepage .hero-skeleton-headline { width: min(560px, 90%); height: 56px; margin-bottom: 18px; }
+.homepage .hero-skeleton-sub { width: min(440px, 80%); height: 20px; }
+.homepage .hero-loading-label { color: rgba(255,255,255,0.9); margin-top: 22px; font-size: 14px; font-weight: 600; }
+.homepage .homepage-loading { padding-top: 40px; padding-bottom: 8px; }
+.homepage #newsletter { scroll-margin-top: 84px; }
+@media (max-width: 768px) {
+  .homepage .brand-logo { height: 33px; }
+}

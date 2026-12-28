@@ -67,7 +67,8 @@ describe('homepage mobile UX brief', () => {
   });
 
   it('1. Categories nav scrolls to the category section, Discover opens /events', () => {
-    wrap(<Header />);
+    hooks.categories.data = [{ id: 1, slug: 'music', name: 'Music', events_count: 1 }];
+    wrap(<Header hasCategories />);
     expect(screen.getByRole('link', { name: 'Discover' })).toHaveAttribute('href', '/events');
     const categories = screen.getAllByRole('link', { name: 'Categories' });
     expect(categories.length).toBeGreaterThanOrEqual(1);

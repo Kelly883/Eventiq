@@ -1,0 +1,65 @@
+/* 3D cart ticket (Kelechi 2026-12-28: "have more, it should be 3d").
+   Layered depth on the shared CartNavLink so every surface (attendee
+   dashboard, App header, homepage header) matches: perspective stage,
+   extruded ticket with gradient face + gloss in the SVG, soft depth
+   shadow under it, hover lift/tilt, press-down on active, raised badge. */
+
+.cart-3d-link {
+  perspective: 320px;
+}
+
+.cart-3d-stage {
+  position: relative;
+  display: inline-flex;
+  transform-style: preserve-3d;
+  transition: transform 180ms ease;
+  /* Depth shadow cast by the ticket onto the header surface. */
+  filter:
+    drop-shadow(0 1px 1px rgba(30, 27, 75, 0.35))
+    drop-shadow(0 4px 6px rgba(79, 70, 229, 0.35));
+}
+
+.cart-3d-link:hover .cart-3d-stage,
+.cart-3d-link:focus-visible .cart-3d-stage {
+  transform: translateY(-2px) rotateX(14deg) rotateY(-10deg) scale(1.06);
+  filter:
+    drop-shadow(0 2px 2px rgba(30, 27, 75, 0.35))
+    drop-shadow(0 8px 10px rgba(79, 70, 229, 0.45));
+}
+
+.cart-3d-link:active .cart-3d-stage {
+  transform: translateY(0) rotateX(4deg) scale(0.97);
+  filter:
+    drop-shadow(0 1px 1px rgba(30, 27, 75, 0.4))
+    drop-shadow(0 2px 3px rgba(79, 70, 229, 0.35));
+}
+
+.cart-3d-link:focus-visible {
+  outline: 2px solid #4f46e5;
+  outline-offset: 2px;
+  border-radius: 0.5rem;
+}
+
+/* Raised count badge: gradient dome, top highlight, cast shadow, ring
+   separating it from the ticket face underneath. */
+.cart-3d-badge {
+  background: linear-gradient(145deg, #818cf8 0%, #4f46e5 55%, #4338ca 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -2px 3px rgba(30, 27, 75, 0.45),
+    0 2px 5px rgba(30, 27, 75, 0.45);
+  border: 1.5px solid #ffffff;
+  transform: translateZ(10px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cart-3d-stage {
+    transition: none;
+  }
+
+  .cart-3d-link:hover .cart-3d-stage,
+  .cart-3d-link:focus-visible .cart-3d-stage,
+  .cart-3d-link:active .cart-3d-stage {
+    transform: none;
+  }
+}

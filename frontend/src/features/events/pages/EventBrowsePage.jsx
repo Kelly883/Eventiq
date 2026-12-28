@@ -74,6 +74,9 @@ const EventBrowsePage = () => {
   const cooldownTimerRef = useRef(null);
   const loadedFilterKeyRef = useRef(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  // Zero total inventory (unfiltered load returned nothing): collapse
+  // search/sort/filters instead of offering controls over an empty shop.
+  const [zeroInventory, setZeroInventory] = useState(false);
   const isOrganizer = getUserRoles(user).includes('organizer');
   // PRD 217: Zustand discovery store is the cross-page copy of filters
   // (URL stays shareable source of truth) and owns wishlist state.
@@ -182,7 +185,12 @@ const EventBrowsePage = () => {
           setEvents(rows);
         }
         loadedFilterKeyRef.current = filterKey;
-        setMeta(parsePaginationMeta(eventsRes.data, rows.length));
+        const nextMeta = parsePaginationMeta(eventsRes.data, rows.length);
+        setMeta(nextMeta);
+        if (!q && !category && !validFilter && !dateRange && !location
+          && !minPriceParam && !maxPriceParam) {
+          setZeroInventory(nextMeta.total === 0);
+        }
         lastGoodSearchRef.current = searchParams.toString();
       })
       .catch((err) => {
@@ -412,7 +420,8 @@ const EventBrowsePage = () => {
           </nav>
         )}
 
-        {/* Search + sort */}
+        {/* Search + sort — collapsed when there is no inventory at all */}
+        {!zeroInventory && (
         <div className="mb-4 flex flex-col gap-3 sm:mb-6 sm:flex-row sm:items-end">
           <div className="min-w-0 flex-1">
             <SearchBar
@@ -441,8 +450,10 @@ const EventBrowsePage = () => {
             </select>
           </div>
         </div>
+        )}
 
         <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+          {!zeroInventory && (
           <div className="w-full shrink-0 lg:w-72">
             <FilterSidebar
               availableCategories={categories}
@@ -459,6 +470,7 @@ const EventBrowsePage = () => {
               onChange={handleFiltersChange}
             />
           </div>
+          )}
           <div className="min-w-0 flex-1">
         {/* Result summary + clear filters */}
         {!loading && !error && (

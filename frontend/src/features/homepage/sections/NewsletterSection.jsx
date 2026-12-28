@@ -27,7 +27,7 @@ const NewsletterSection = () => {
   };
 
   return (
-    <section className="newsletter-section" aria-labelledby="newsletter-heading">
+    <section className="newsletter-section" id="newsletter" aria-labelledby="newsletter-heading">
       <div className="section-container">
         <div className="newsletter-panel">
           <div className="newsletter-copy">

@@ -92,7 +92,8 @@ describe('homepage fix: empty-aware, dedupe, honest trust', () => {
   });
 
   it('header nav: Discover opens /events, Categories scrolls to the section', () => {
-    wrap(<Header />);
+    hooks.categories.data = [{ id: 1, slug: 'music', name: 'Music', events_count: 2 }];
+    wrap(<Header hasCategories />);
     expect(screen.getByRole('link', { name: 'Discover' })).toHaveAttribute('href', '/events');
     screen
       .getAllByRole('link', { name: 'Categories' })

@@ -56,6 +56,7 @@ const Footer = () => {
           <div className="footer-column">
             <h4 className="footer-heading">For Organizers</h4>
             <ul className="footer-links">
+              <li><Link to="/dashboard/become-organizer">Become an Organizer</Link></li>
               <li><Link to="/dashboard/become-organizer?intent=create">Create an Event</Link></li>
               {isOrganizer && (
                 <>
@@ -72,7 +73,6 @@ const Footer = () => {
               <li><Link to="/trust">Trust &amp; Safety</Link></li>
               <li><Link to="/refund-policy">Refund Policy</Link></li>
               <li><Link to="/help">Help Center</Link></li>
-              <li><Link to="/contact">Contact Us</Link></li>
             </ul>
           </div>
 
@@ -80,6 +80,7 @@ const Footer = () => {
             <h4 className="footer-heading">Company</h4>
             <ul className="footer-links">
               <li><Link to="/about">About</Link></li>
+              <li><Link to="/contact">Contact Us</Link></li>
               <li><Link to="/terms">Terms of Service</Link></li>
             </ul>
           </div>

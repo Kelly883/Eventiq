@@ -10,7 +10,20 @@ const ArrowIcon = () => (
 // catalogueEmpty: no events are listed yet, so the hero leads with the
 // organizer invitation instead of promising events that do not exist,
 // and renders in the compact height variant.
-const HeroSection = ({ catalogueEmpty = false }) => {
+const HeroSection = ({ catalogueEmpty = false, catalogueLoading = false }) => {
+  if (catalogueLoading) {
+    return (
+      <section className="hero hero--compact hero--loading" aria-busy="true" aria-label="Loading events">
+        <div className="hero-background"><div className="hero-overlay" /></div>
+        <div className="hero-inner">
+          <div className="skeleton-text hero-skeleton-kicker" />
+          <div className="skeleton-text hero-skeleton-headline" />
+          <div className="skeleton-text hero-skeleton-sub" />
+          <p className="hero-loading-label">Loading events…</p>
+        </div>
+      </section>
+    );
+  }
   if (catalogueEmpty) {
     return (
       <section className="hero hero--compact">
@@ -32,9 +45,9 @@ const HeroSection = ({ catalogueEmpty = false }) => {
               Create an event
               <ArrowIcon />
             </Link>
-            <Link to="/events" className="btn-hero-secondary">
-              Browse events
-            </Link>
+            <a href="#newsletter" className="btn-hero-secondary">
+              Notify me when events launch
+            </a>
           </div>
         </div>
       </section>

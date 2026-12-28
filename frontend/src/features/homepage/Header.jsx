@@ -7,7 +7,7 @@ import { organizerEntry } from '../organizer-onboarding/utils/organizerEntry';
 import NotificationBell from '../notifications/components/NotificationBell';
 import CartNavLink from '../checkout/components/CartNavLink';
 
-const Header = () => {
+const Header = ({ hasCategories = false }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const { user } = useAuthContext();
@@ -35,6 +35,8 @@ const Header = () => {
   }, []);
 
   const location = useLocation();
+  // Categories link only when a category section actually exists
+  // (Homepage passes hasCategories); otherwise it scrolls nowhere useful.
 
   const handleNavClick = () => {
     setMobileMenuOpen(false);
@@ -64,7 +66,7 @@ const Header = () => {
 
         <nav className="nav-desktop" aria-label="Primary">
           <Link to="/events" className="nav-link">Discover</Link>
-          <Link to="/#categories" className="nav-link" onClick={handleCategoriesClick}>Categories</Link>
+          {hasCategories && <Link to="/#categories" className="nav-link" onClick={handleCategoriesClick}>Categories</Link>}
           <Link to="/events/calendar" className="nav-link">Calendar</Link>
           <Link to={entry.to} className="nav-link">{entry.label}</Link>
           <CartNavLink className="nav-link" />
@@ -109,7 +111,7 @@ const Header = () => {
       {mobileMenuOpen && (
         <nav className="mobile-menu" id="mobile-menu" aria-label="Mobile">
           <Link to="/events" className="mobile-nav-link" onClick={handleNavClick}>Discover</Link>
-          <Link to="/#categories" className="mobile-nav-link" onClick={handleCategoriesClick}>Categories</Link>
+          {hasCategories && <Link to="/#categories" className="mobile-nav-link" onClick={handleCategoriesClick}>Categories</Link>}
           <Link to="/events/calendar" className="mobile-nav-link" onClick={handleNavClick}>Calendar</Link>
           <Link to={entry.to} className="mobile-nav-link" onClick={handleNavClick}>{entry.label}</Link>
           <CartNavLink className="mobile-nav-link" onClick={handleNavClick} />

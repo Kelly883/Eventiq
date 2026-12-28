@@ -311,6 +311,16 @@ const NAV_ITEMS = [
   },
 ];
 
+// Route changes start at the top; hash links (e.g. /#categories) keep
+// their target and are handled by the destination page.
+const ScrollToTop = () => {
+  const location = useLocation();
+  useEffect(() => {
+    if (!location.hash) window.scrollTo(0, 0);
+  }, [location.pathname, location.hash]);
+  return null;
+};
+
 function App() {
   const { t } = useTranslation();
   useFCMTokenSync();
@@ -450,6 +460,8 @@ function App() {
     ) : null;
 
   return (
+    <>
+      <ScrollToTop />
     <div className="app-shell">
       <noscript>
         <div className="app-noscript">
@@ -765,6 +777,7 @@ function App() {
           </ErrorBoundary>
         </main>
       </div>
+    </>
   );
 }
 

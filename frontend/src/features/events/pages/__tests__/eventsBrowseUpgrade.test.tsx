@@ -46,7 +46,10 @@ describe('EventBrowsePage upgrade', () => {
     expect(screen.getByRole('link', { name: 'View event calendar' })).toHaveAttribute('href', '/events/calendar');
     expect(screen.queryByText('Browse all events')).not.toBeInTheDocument();
     expect(screen.queryByText(/Clear search/)).not.toBeInTheDocument();
-    expect(await screen.findByText(/No categories yet/)).toBeInTheDocument();
+    // Zero inventory: search/sort/filter controls collapse entirely.
+    expect(screen.queryByLabelText(/Search events/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Sort by/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No categories yet/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Categories unavailable/)).not.toBeInTheDocument();
   });
 
@@ -60,7 +63,7 @@ describe('EventBrowsePage upgrade', () => {
 
   it('mobile: filters toggle opens drawer', async () => {
     Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
-    mockApi(0);
+    mockApi(7, [{ id: 1, slug: 'music', name: 'Music', events_count: 7 }]);
     render(<MemoryRouter initialEntries={['/events']}><EventBrowsePage /></MemoryRouter>);
     const toggle = await screen.findByRole('button', { name: /^Filters/ });
     expect(screen.queryByRole('dialog', { name: 'Filters' })).not.toBeInTheDocument();

@@ -10,17 +10,24 @@ import UpcomingEventsSection from './sections/UpcomingEventsSection';
 import OrganizerCTASection from './sections/OrganizerCTASection';
 import TrustSection from './sections/TrustSection';
 import NewsletterSection from './sections/NewsletterSection';
-import { useTrendingEvents, useUpcomingEvents } from './hooks/useHomepageData';
+import { useTrendingEvents, useUpcomingEvents, useCategories } from './hooks/useHomepageData';
 
 const Homepage = () => {
   const trending = useTrendingEvents();
   const upcoming = useUpcomingEvents();
+  const categories = useCategories();
   const location = useLocation();
 
   // Empty catalogue is a different homepage, not the populated funnel with
   // dead sections: only when both event queries succeeded and returned
   // nothing do we switch to the shorter organizer-first framing. Loading
   // keeps skeletons; errors keep their retry states.
+  // Until inventory is known, show a neutral skeleton — never flash the
+  // populated funnel (search + sections) and then swap to empty mode.
+  const catalogueLoading =
+    (trending.isLoading || upcoming.isLoading) &&
+    !trending.data?.length &&
+    !upcoming.data?.length;
   const catalogueEmpty =
     !trending.isLoading &&
     !upcoming.isLoading &&
@@ -52,19 +59,32 @@ const Homepage = () => {
   return (
     <div className="homepage">
       <a className="skip-link" href="#homepage-main">Skip to content</a>
-      <Header />
+      <Header hasCategories={Boolean(categories.data?.length)} />
       <main id="homepage-main">
-        <HeroSection catalogueEmpty={catalogueEmpty} />
-        {!catalogueEmpty && (
+        <HeroSection catalogueEmpty={catalogueEmpty} catalogueLoading={catalogueLoading} />
+        {catalogueLoading ? (
+          <section className="section-container homepage-loading" aria-busy="true" aria-label="Loading events">
+            <div className="skeleton-text" />
+            <div className="categories-grid">
+              {[1, 2, 3].map((i) => <div key={i} className="category-card skeleton" />)}
+            </div>
+          </section>
+        ) : (
           <>
-            <DiscoverySection />
-            <TrendingSection />
+            {!catalogueEmpty && (
+              <>
+                <DiscoverySection />
+                <TrendingSection />
+              </>
+            )}
+            {(categories.data?.length > 0 || categories.isError) && (
+              <div id="categories">
+                <CategorySection />
+              </div>
+            )}
+            {!catalogueEmpty && <UpcomingEventsSection />}
           </>
         )}
-        <div id="categories">
-          <CategorySection />
-        </div>
-        {!catalogueEmpty && <UpcomingEventsSection />}
         {/* Empty catalogue: the compact hero is the single "Be the first to
             host an event" block; repeating the organizer CTA below it would
             say the same thing twice. */}
