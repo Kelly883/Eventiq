@@ -83,17 +83,37 @@ const LoginPage = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Load Turnstile when challenged
+  // Load + explicitly render Turnstile when challenged. The widget div
+  // mounts after the script may already be loaded (returning visitor),
+  // and cf-turnstile auto-render only runs on script load — without an
+  // explicit turnstile.render the challenge area stays blank forever.
+  const captchaRef = useRef(null);
   useEffect(() => {
     if (!captchaRequired) return;
     const siteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY;
     if (!siteKey) return; // dev with TURNSTILE_ENABLED=false
-    if (document.querySelector('script[src*="challenges.cloudflare.com/turnstile"]')) return;
-    const s = document.createElement('script');
-    s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js';
-    s.async = true;
-    s.defer = true;
-    document.head.appendChild(s);
+    const renderWidget = () => {
+      if (window.turnstile && captchaRef.current && !captchaRef.current.hasChildNodes()) {
+        try {
+          window.turnstile.render(captchaRef.current, {
+            sitekey: siteKey,
+            callback: (token) => setCaptchaToken(token),
+            'expired-callback': () => setCaptchaToken(''),
+          });
+        } catch { /* already rendered */ }
+      }
+    };
+    if (window.turnstile) { renderWidget(); return; }
+    if (document.querySelector('script[src*="challenges.cloudflare.com/turnstile"]')) {
+      const t = setInterval(() => { if (window.turnstile) { clearInterval(t); renderWidget(); } }, 200);
+      return () => clearInterval(t);
+    }
+    const script = document.createElement('script');
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js';
+    script.async = true;
+    script.defer = true;
+    script.onload = renderWidget;
+    document.head.appendChild(script);
   }, [captchaRequired]);
 
   useEffect(() => {
@@ -105,6 +125,8 @@ const LoginPage = () => {
     };
   }, []);
 
+  const emailRef = useRef(null);
+  const passwordRef = useRef(null);
   const validateEmail = () => {
     const valid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
     setFieldErrors((prev) => ({ ...prev, email: valid ? undefined : 'Enter a valid email address.' }));
@@ -113,9 +135,10 @@ const LoginPage = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!validateEmail()) return;
+    if (!validateEmail()) { emailRef.current?.focus(); return; }
     if (!password) {
       setFieldErrors((prev) => ({ ...prev, password: 'Enter your password.' }));
+      passwordRef.current?.focus();
       return;
     }
     setLoading(true);
@@ -124,7 +147,7 @@ const LoginPage = () => {
     setNetworkError(false);
 
     try {
-      const { user: authenticatedUser } = await login(email, password, rememberMe, captchaToken || undefined);
+      const { user: authenticatedUser } = await login(email.trim(), password, rememberMe, captchaToken || undefined);
       setPassword(''); // PRD 278: never keep the password in state after success
       // Fresh login is not a session extension: no modal.
       // Ref snapshot: the mount effect already removed the stored flag,
@@ -186,8 +209,8 @@ const LoginPage = () => {
 
   return (
     <div className="login-page">
-      <div aria-hidden="true" className="login-page__orb login-page__orb--coral" />
-      <div aria-hidden="true" className="login-page__orb login-page__orb--teal" />
+      <div aria-hidden="true" className="login-page__orb login-page__orb--indigo" />
+      <div aria-hidden="true" className="login-page__orb login-page__orb--violet" />
 
       <section className="login-page__content">
         <div className="login-page__brand-row">
@@ -206,7 +229,7 @@ const LoginPage = () => {
             <p>Sign in to find events and manage your tickets, or to host and run your own events.</p>
           </div>
 
-          <form onSubmit={handleSubmit} className="login-page__form" aria-busy={loading}>
+          <form onSubmit={handleSubmit} className="login-page__form" aria-busy={loading} noValidate>
             <div className="login-page__field">
               <label htmlFor="login-email">
                 Email address
@@ -216,8 +239,9 @@ const LoginPage = () => {
                 name="email"
                 type="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                onBlur={validateEmail}
+                ref={emailRef}
+                onChange={(e) => { setEmail(e.target.value); setFieldErrors((prev) => ({ ...prev, email: undefined })); }}
+                onBlur={() => { if (email.trim()) validateEmail(); }}
                 className="login-page__input"
                 required
                 disabled={loading}
@@ -247,7 +271,8 @@ const LoginPage = () => {
                   name="password"
                   type={showPassword ? 'text' : 'password'}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  ref={passwordRef}
+                  onChange={(e) => { setPassword(e.target.value); setFieldErrors((prev) => ({ ...prev, password: undefined })); setError(''); }}
                   className={`login-page__input ${error ? 'login-page__input--error' : ''}`}
                   required
                   disabled={loading}
@@ -289,12 +314,7 @@ const LoginPage = () => {
             {captchaRequired && (
               <div className="login-page__captcha" style={{ margin: '12px 0' }}>
                 {import.meta.env.VITE_TURNSTILE_SITE_KEY ? (
-                  <div
-                    className="cf-turnstile"
-                    data-sitekey={import.meta.env.VITE_TURNSTILE_SITE_KEY}
-                    data-callback="onTurnstileCallback"
-                    data-expired-callback="onTurnstileExpired"
-                  />
+                  <div ref={captchaRef} className="cf-turnstile" />
                 ) : import.meta.env.DEV ? (
                   <p style={{ fontSize: 12, color: '#666' }}>
                     Captcha required after 2 fails (dev: set <code>TURNSTILE_ENABLED=false</code> to disable, or set <code>VITE_TURNSTILE_SITE_KEY</code> for prod).
