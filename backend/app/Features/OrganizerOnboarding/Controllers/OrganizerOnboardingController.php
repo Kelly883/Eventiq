@@ -81,6 +81,20 @@ class OrganizerOnboardingController extends Controller
         //    reconnect between attempts (discard a pooled
         //    connection returned in aborted state), each retry
         //    logged with its SQLSTATE.
+        //
+        // Fix5 (prod 2026-12-28): fix4 still 500ed — retries 3-5
+        // all 25P02, final error on SET LOCAL, the first statement
+        // inside become's transaction. The connection therefore
+        // arrived ALREADY inside an aborted transaction (outer
+        // transaction + swallowed DB error upstream, or a pooled
+        // server connection returned aborted): retrying become's
+        // own transaction can never clear that. So become first
+        // probes and clears aborted connection state, and every
+        // best-effort write upstream (auth activity, audit,
+        // settings) is savepoint-wrapped and logged instead of
+        // silently swallowed.
+        DB::connection()->enableQueryLog();
+        $this->clearAbortedConnectionState($user->id);
         $role = Role::ensureByName('organizer', 'Organizer');
 
         $hasRoleUser = Schema::hasTable('role_user');
@@ -93,6 +107,9 @@ class OrganizerOnboardingController extends Controller
         while (true) {
             $attempt++;
             try {
+                if ($attempt > 1) {
+                    $this->clearAbortedConnectionState($user->id);
+                }
                 // Pre-transaction read (autocommit, no lock): decide
                 // create vs restore vs replay. Races are resolved
                 // by the conditional writes below, not by locking.
@@ -108,8 +125,10 @@ class OrganizerOnboardingController extends Controller
                     $user, $role, $hasRoleUser, $usersHasRoleId, $pick, $existing
                 ) {
                     if (DB::connection()->getDriverName() === 'pgsql') {
-                        DB::statement("SET LOCAL lock_timeout = '750ms'");
-                        DB::statement("SET LOCAL statement_timeout = '3000ms'");
+                        // One statement, not two SET LOCALs: fewer
+                        // pooler round-trips inside the transaction.
+                        DB::select("SELECT set_config('lock_timeout', '750ms', true), "
+                            ."set_config('statement_timeout', '3000ms', true)");
                     }
 
                     if ($hasRoleUser) {
@@ -208,6 +227,16 @@ class OrganizerOnboardingController extends Controller
                     'attempt' => $attempt,
                     'sqlstate' => $state,
                     'user_id' => $user->id,
+                    // Primary-error evidence: 25P02 alone names the
+                    // reporting statement, not the cause. Log the
+                    // failing SQL + recent query trail (SQL only,
+                    // no bindings) so the next prod log shows it.
+                    'error' => $e->getMessage(),
+                    'sql' => $e->getSql(),
+                    'recent_queries' => array_slice(array_column(
+                        DB::connection()->getQueryLog(), 'query'
+                    ), -8),
+                    'transaction_level' => DB::transactionLevel(),
                 ]);
                 if (DB::transactionLevel() === 0) {
                     DB::reconnect();
@@ -235,6 +264,10 @@ class OrganizerOnboardingController extends Controller
                     'verificationStatus' => $organizer->verificationStatus,
                 ], $user->id);
             } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('organizer.become.audit_failed', [
+                    'user_id' => $user->id,
+                    'error' => $e->getMessage(),
+                ]);
             }
         }
 
@@ -250,6 +283,59 @@ class OrganizerOnboardingController extends Controller
             ],
             'roles' => $user->roles->pluck('name')->values()->all(),
         ], $created ? 201 : 200);
+    }
+
+    /**
+     * Detect and clear an aborted-transaction connection state
+     * inherited from upstream (outer transaction + swallowed DB
+     * error, or a pooled server connection returned aborted while
+     * Laravel believes level 0). A healthy outer transaction is
+     * left alone — become then nests via savepoint as before.
+     * Only an ABORTED state is rolled back: it can never commit,
+     * so clearing it loses nothing and is the only way forward.
+     */
+    private function clearAbortedConnectionState(string $userId): void
+    {
+        if (DB::connection()->getDriverName() !== 'pgsql') {
+            return;
+        }
+        $level = DB::transactionLevel();
+        try {
+            if ($level > 0) {
+                DB::statement('SAVEPOINT become_health_probe');
+                DB::statement('RELEASE SAVEPOINT become_health_probe');
+            } else {
+                DB::select('SELECT 1');
+            }
+        } catch (\Illuminate\Database\QueryException $e) {
+            $state = (string) ($e->errorInfo[0] ?? $e->getCode());
+            if ($state !== '25P02') {
+                throw $e;
+            }
+            \Illuminate\Support\Facades\Log::warning('organizer.become.aborted_connection_cleared', [
+                'user_id' => $userId,
+                'transaction_level' => $level,
+                'error' => $e->getMessage(),
+                'recent_queries' => array_slice(array_column(
+                    DB::connection()->getQueryLog(), 'query'
+                ), -8),
+            ]);
+            if ($level > 0) {
+                while (DB::transactionLevel() > 0) {
+                    DB::rollBack();
+                }
+            } else {
+                // Laravel level 0 but server-side aborted: raw
+                // ROLLBACK clears it; reconnect as belt-and-braces
+                // so a poisoned pooled connection is discarded.
+                try {
+                    DB::connection()->getPdo()->exec('ROLLBACK');
+                } catch (\Throwable) {
+                }
+                DB::reconnect();
+            }
+            DB::select('SELECT 1'); // prove healthy before proceeding
+        }
     }
 
     /** GET /api/organizers/me/verification */

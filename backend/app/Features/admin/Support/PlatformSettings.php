@@ -40,7 +40,14 @@ class PlatformSettings
             );
 
             return ($value['found'] ?? false) ? $value['value'] : $default;
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            // Logged: silent DB errors here run on EVERY api
+            // request (maintenance middleware) and hide primaries.
+            \Illuminate\Support\Facades\Log::warning('platform_settings.read_failed', [
+                'key' => $key,
+                'error' => $e->getMessage(),
+            ]);
+
             return $default;
         }
     }

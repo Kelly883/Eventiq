@@ -68,7 +68,10 @@ class MaintenanceMode
             if ($sanctumUser instanceof User) {
                 return $sanctumUser;
             }
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('maintenance.resolve_user_failed', [
+                'error' => $e->getMessage(),
+            ]);
         }
 
         $header = $request->header('Authorization', '');
@@ -81,7 +84,10 @@ class MaintenanceMode
                         && $token->tokenable instanceof User) {
                         return $token->tokenable;
                     }
-                } catch (\Throwable) {
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::warning('maintenance.resolve_user_failed', [
+                        'error' => $e->getMessage(),
+                    ]);
                 }
             }
             if ($plain !== '' && ! str_contains($plain, '|') && strlen($plain) <= 256) {
@@ -92,7 +98,10 @@ class MaintenanceMode
                     if ($session && $session->expiresAt?->isFuture()) {
                         return $session->user;
                     }
-                } catch (\Throwable) {
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::warning('maintenance.resolve_user_failed', [
+                        'error' => $e->getMessage(),
+                    ]);
                 }
             }
         }

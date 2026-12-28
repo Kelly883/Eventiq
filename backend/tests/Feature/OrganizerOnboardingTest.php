@@ -380,6 +380,83 @@ public function test_become_not_blocked_by_held_user_row_lock(): void
         }
     }
 
+    public function test_become_recovers_from_poisoned_outer_transaction(): void
+    {
+        // Fix5 (prod 2026-12-28): retries 3-5 all 25P02 and the
+        // final error was on SET LOCAL, the first statement inside
+        // become's transaction — the connection was ALREADY in an
+        // aborted transaction before become began. Shape: an outer
+        // transaction + a swallowed DB error (best-effort write)
+        // poisons everything after it. Become must detect the
+        // aborted outer state, clear it, and succeed.
+        if (DB::connection()->getDriverName() !== 'pgsql') {
+            $this->markTestSkipped('Postgres aborted-transaction behaviour.');
+        }
+        $user = $this->makeUser('admin');
+        DB::commit(); // leave RefreshDatabase txn; user row is real
+        try {
+            DB::beginTransaction();
+            try {
+                DB::statement('SELECT * FROM table_that_does_not_exist_xyz');
+            } catch (\Throwable) {
+                // Swallowed best-effort error — the poison.
+            }
+            $this->assertSame(1, DB::transactionLevel());
+
+            $this->actingAs($user, 'sanctum')
+                ->postJson('/api/organizers/become')
+                ->assertCreated();
+            $this->assertTrue($user->fresh()->hasRoleRaw('organizer'));
+            $this->assertSame(1, Organizer::withTrashed()->where('user_id', $user->id)->count());
+        } finally {
+            while (DB::transactionLevel() > 0) {
+                DB::rollBack();
+            }
+            Organizer::withTrashed()->where('user_id', $user->id)->forceDelete();
+            DB::table('role_user')->where('user_id', $user->id)->delete();
+            DB::table('users')->where('id', $user->id)->delete();
+            DB::beginTransaction(); // restore RefreshDatabase level
+        }
+    }
+
+    public function test_become_recovers_from_pooled_aborted_connection(): void
+    {
+        // Fix5 variant: Laravel thinks level 0 but the pooled
+        // server connection is still inside an aborted transaction
+        // (pooler leftover). Become must probe, clear, succeed.
+        if (DB::connection()->getDriverName() !== 'pgsql') {
+            $this->markTestSkipped('Postgres aborted-transaction behaviour.');
+        }
+        $user = $this->makeUser('admin');
+        DB::commit();
+        try {
+            $pdo = DB::connection()->getPdo();
+            $pdo->exec('BEGIN');
+            try {
+                $pdo->exec('SELECT * FROM table_that_does_not_exist_xyz');
+            } catch (\Throwable) {
+            }
+            $this->assertSame(0, DB::transactionLevel());
+
+            $this->actingAs($user, 'sanctum')
+                ->postJson('/api/organizers/become')
+                ->assertCreated();
+            $this->assertTrue($user->fresh()->hasRoleRaw('organizer'));
+        } finally {
+            try {
+                DB::connection()->getPdo()->exec('ROLLBACK');
+            } catch (\Throwable) {
+            }
+            while (DB::transactionLevel() > 0) {
+                DB::rollBack();
+            }
+            Organizer::withTrashed()->where('user_id', $user->id)->forceDelete();
+            DB::table('role_user')->where('user_id', $user->id)->delete();
+            DB::table('users')->where('id', $user->id)->delete();
+            DB::beginTransaction();
+        }
+    }
+
     public function test_become_after_onboarding_schema_self_heal_migration(): void
     {
         // Production schema divergence: role_user table and the

@@ -129,7 +129,13 @@ class AuditLogService
                 $attributes['description'] = $description;
             }
 
-            return AuditLog::create($attributes);
+            // Savepoint-wrapped: an audit write failure inside a
+            // caller's transaction must not poison it (25P02 on
+            // every later statement); rollback to the savepoint
+            // keeps the outer transaction usable.
+            return \Illuminate\Support\Facades\DB::transaction(
+                fn () => AuditLog::create($attributes)
+            );
         } catch (\Throwable $e) {
             Log::channel('audit')->error('audit_log_db_write_failed', [
                 'error' => $e->getMessage(),

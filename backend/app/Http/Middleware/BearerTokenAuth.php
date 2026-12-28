@@ -63,7 +63,7 @@ class BearerTokenAuth
                             $session->revoke();
                             return response()->json(['message' => 'Session expired'], 401);
                         }
-                        $session->recordActivity();
+                        $this->recordActivityBestEffort($session);
                     }
                 }
 
@@ -84,6 +84,16 @@ class BearerTokenAuth
             }
         } catch (\Throwable $e) {
             // Fall through to the custom Bearer check below.
+            // Logged, not silent: a swallowed DB error inside an
+            // outer transaction poisons every later statement with
+            // 25P02 (become-organizer prod 500s, 2026-12-27/28) and
+            // this catch is where the primary error would hide.
+            \Illuminate\Support\Facades\Log::warning('bearer.sanctum_path_failed', [
+                'error' => $e->getMessage(),
+                'class' => get_class($e),
+                'sqlstate' => $e instanceof \Illuminate\Database\QueryException
+                    ? (string) ($e->errorInfo[0] ?? $e->getCode()) : null,
+            ]);
         }
 
         // 2. Try the custom Bearer token issued by POST /api/auth/login.
@@ -135,7 +145,7 @@ class BearerTokenAuth
                 }
 
                 // Record activity on successful auth (sliding expiration)
-                $session->recordActivity();
+                $this->recordActivityBestEffort($session);
 
                 $request->setUserResolver(fn () => $user);
                 $request->attributes->set('auth_session', $session);
@@ -149,6 +159,27 @@ class BearerTokenAuth
         }
 
         return response()->json(['message' => 'Unauthorized'], 401);
+    }
+
+
+    /**
+     * Best-effort activity stamp, savepoint-wrapped: if the write
+     * fails inside an outer transaction, rolling back to the
+     * savepoint keeps the outer transaction usable instead of
+     * poisoning every later statement with 25P02.
+     */
+    private function recordActivityBestEffort(Session $session): void
+    {
+        try {
+            \Illuminate\Support\Facades\DB::transaction(
+                fn () => $session->recordActivity()
+            );
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('bearer.record_activity_failed', [
+                'error' => $e->getMessage(),
+                'class' => get_class($e),
+            ]);
+        }
     }
 
     /**
