@@ -174,7 +174,7 @@ class AdminSetupController extends Controller
     {
         $expected = config('setup.setup_token');
         if (! is_string($expected) || $expected === '') {
-            return true;
+            return ! app()->environment('production');
         }
 
         $provided = $request->header('X-Admin-Setup-Token') ?? $request->input('setup_token');

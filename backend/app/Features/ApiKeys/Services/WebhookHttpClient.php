@@ -43,6 +43,10 @@ class WebhookHttpClient
         if ($scheme !== 'https' && ! ($scheme === 'http' && config('webhooks.allow_http'))) {
             return $this->fail('Webhook URL must use https and must not point to a private or internal address.');
         }
+        $port = $parts['port'] ?? ($scheme === 'https' ? 443 : 80);
+        if (! in_array($port, $scheme === 'https' ? [443] : [80, 443], true)) {
+            return $this->fail('Webhook URL port is not allowed.');
+        }
         if (isset($parts['user']) || isset($parts['pass'])) {
             return $this->fail('Webhook URL must not contain credentials.');
         }

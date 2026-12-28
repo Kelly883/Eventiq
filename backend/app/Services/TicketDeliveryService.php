@@ -98,7 +98,7 @@ class TicketDeliveryService
             ]);
 
             if ($response->failed()) {
-                Log::error('Termii SMS send failed: ' . $response->body());
+                Log::error('Termii SMS send failed: ' . 'status '.$response->status());
 
                 return ['sent' => false, 'reason' => 'provider_error'];
             }

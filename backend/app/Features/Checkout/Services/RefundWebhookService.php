@@ -137,7 +137,7 @@ class RefundWebhookService
             ? (data_get($payload, 'data.comment') ?? data_get($payload, 'data.comments'))
             : data_get($payload, 'data.reference');
 
-        return is_string($ref) && $ref !== '' ? $ref : null;
+        return is_string($ref) && $ref !== '' ? (preg_split('/\s+/', trim($ref))[0] ?? null) : null; // Flutterwave comment = '<ref> <reason>'
     }
 
     public function handle(Order $order, array $payload, string $gateway, string $eventType): void
@@ -170,6 +170,17 @@ class RefundWebhookService
                 return;
             }
 
+            if ($dedupeId !== null && \Illuminate\Support\Facades\Schema::hasTable('processed_webhook_events')) {
+                $inserted = \Illuminate\Support\Facades\DB::table('processed_webhook_events')->insertOrIgnore([
+                    'id' => (string) \Illuminate\Support\Str::uuid(),
+                    'webhook_id' => $dedupeId, 'event' => $eventType, 'gateway_reference' => $gateway,
+                    'status' => 'processed', 'processed_at' => now(),
+                    'created_at' => now(), 'updated_at' => now(),
+                ]);
+                if ($inserted === 0) { return; }
+            } elseif ($dedupeId !== null && $payment->webhook_event_id === $dedupeId) {
+                return;
+            }
             $record = function (array $attrs) use ($payment, $payload, $dedupeId) {
                 $payment->forceFill(array_merge([
                     'gateway_response' => GatewayResponseRedactor::redact($payload),

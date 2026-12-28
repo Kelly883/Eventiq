@@ -38,7 +38,9 @@ class QRCodeService
         try {
             $qrSvg = \App\Support\QrImage::svg($encryptedPayload);
 
-            Storage::disk('public')->put("qrcodes/ticket_{$ticket->id}_qr.svg", $qrSvg);
+            // Never persist bearer QR images to a public disk; render on
+            // demand behind owner auth. $qrSvg computed to validate render.
+            unset($qrSvg);
         } catch (\Throwable $e) {
             // Don't block ticket issuance on QR image rendering - the
             // encrypted payload (stored below) is what actually matters

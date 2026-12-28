@@ -625,6 +625,15 @@ class EventController extends Controller
                     }
                     // Update event fields if present
                     $eventData = $this->mapEventData($validated, $lockedEvent->organizer_id, true);
+                    // Moderation guard: organizer may only move between
+                    // draft/published/pending_review; flagged/cancelled/
+                    // archived are admin-controlled and cannot be undone here.
+                    if (isset($eventData['status']) && $eventData['status'] !== $lockedEvent->status
+                        && ! in_array($lockedEvent->status, ['draft','published','pending_review'], true)) {
+                        throw ValidationException::withMessages([
+                            'status' => ['This event status can only be changed by an administrator.'],
+                        ]);
+                    }
                     // Tier 0 gate (same rule as store): publishing a
                     // not-yet-published event as an unverified organizer
                     // without an approved first publish lands in

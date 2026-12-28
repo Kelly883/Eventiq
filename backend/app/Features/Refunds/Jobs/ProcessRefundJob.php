@@ -168,7 +168,8 @@ class ProcessRefundJob implements ShouldQueue
                 $order->forceFill(['status' => 'refunded'])->save();
             }
         } catch (\Throwable $e) {
-            Log::warning('ProcessRefundJob: ticket/order status update failed: ' . $e->getMessage());
+            Log::error('ProcessRefundJob: ticket/order status update failed: ' . $e->getMessage());
+            throw $e; // never mark refund completed with a still-valid ticket
         }
     }
 

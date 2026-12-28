@@ -130,6 +130,15 @@ class CheckInService
                 return $this->result('duplicate', $locked->fresh(), 'Ticket already checked in.');
             }
 
+            if (in_array($event->status, ['cancelled','flagged','archived'], true)) {
+                return $this->result('invalid_status', $locked, 'Event is not open for check-in.');
+            }
+            if (! empty($locked->qr_revoked_at)) {
+                return $this->result('invalid_status', $locked, 'Ticket QR has been revoked.');
+            }
+            if ($scannedAt->gt(now()->addMinutes(15))) {
+                return $this->result('invalid_status', $locked, 'Scan time is in the future.');
+            }
             if ($locked->status !== 'valid') {
                 return $this->result('invalid_status', $locked, 'Ticket is not valid for check-in.');
             }

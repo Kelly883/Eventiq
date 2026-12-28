@@ -1,4 +1,5 @@
 <?php
+if (getenv('APP_ENV') === 'production') { fwrite(STDERR, "Refusing to run in production\n"); exit(1); }
 define('LARAVEL_START', microtime(true));
 require __DIR__.'/vendor/autoload.php';
 $app = require __DIR__.'/bootstrap/app.php';

@@ -41,3 +41,6 @@ verify_*.php
 
 .env.*
 !.env.example
+**/seed_*.php
+storage/app/*.json
+backend/storage/app/*.json

@@ -491,8 +491,14 @@ class OrganizerProfileController extends Controller
             if ($organizerRoleIds->isNotEmpty()) {
                 $user->roles()->detach($organizerRoleIds);
             }
-            if (strtolower((string) $user->role) === 'organizer') {
-                $user->forceFill(['role' => 'attendee'])->save();
+            $attrs = [];
+            if (strtolower((string) $user->role) === 'organizer') $attrs['role'] = 'attendee';
+            if ($organizerRoleIds->contains($user->role_id)) $attrs['role_id'] = null;
+            if ($attrs) $user->forceFill($attrs)->save();
+            // Revoke organizer credentials with the profile.
+            \App\Models\ApiKey::where('organizer_id', $locked->id)->update(['revoked_at' => now()]);
+            if (\Illuminate\Support\Facades\Schema::hasTable('webhooks')) {
+                \Illuminate\Support\Facades\DB::table('webhooks')->where('organizer_id', $locked->id)->update(['status' => 'inactive']);
             }
 
             try {

@@ -224,6 +224,13 @@ class PayoutService
         try {
             $result = $this->paymentGatewayService->checkTransferStatus($gateway, $payout->reference);
         } catch (\Throwable $e) {
+            if (! preg_match('/not found|no transfer|does not exist|404/i', $e->getMessage())) {
+                Log::warning('Payout reconcile ambiguous; failing closed (no retry transfer)', [
+                    'payout_id' => $payout->id, 'error' => $e->getMessage(),
+                ]);
+                $payout->forceFill(['status' => PaymentStatus::PENDING])->save();
+                return $payout;
+            }
             Log::info('Payout reconcile: gateway has no transfer for reference (safe to retry)', [
                 'payout_id' => $payout->id, 'reference' => $payout->reference,
             ]);

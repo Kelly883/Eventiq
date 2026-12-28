@@ -76,6 +76,9 @@ class PayoutTransferService
         $method = $payout->payoutMethod
             ?? OrganizerPayoutMethod::where('organizer_id', $organizer->id)
                 ->orderByDesc('is_default')->first();
+        if ($method && (int) $method->organizer_id !== (int) $organizer->id) {
+            throw new RuntimeException('Payout method does not belong to this organizer.');
+        }
         if (! $method) {
             throw new RuntimeException('Organizer has no payout method on file.');
         }

@@ -316,7 +316,7 @@ class AuthController extends Controller
     {
         $validated = $request->validate([
             'token' => ['required', 'string', 'max:256'],
-            'newPassword' => ['required', 'string', 'min:8'],
+            'newPassword' => ['required', 'string', 'min:8', 'max:72'],
         ]);
 
         $plainToken = $validated['token'];

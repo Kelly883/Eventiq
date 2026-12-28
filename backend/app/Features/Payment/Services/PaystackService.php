@@ -48,7 +48,7 @@ class PaystackService implements PaymentGatewayContract
                 return $response->json()['data'];
             }
 
-            Log::error('Paystack Initialization Failed: ' . $response->body());
+            Log::error('Paystack Initialization Failed: ' . 'status '.$response->status());
             throw new \Exception('Failed to initialize Paystack transaction: ' . ($response->json()['message'] ?? 'Unknown error'));
         } catch (\Exception $e) {
             Log::error('Paystack Initialization Exception: ' . $e->getMessage());
@@ -70,7 +70,7 @@ class PaystackService implements PaymentGatewayContract
                 return $response->json()['data'];
             }
 
-            Log::error('Paystack Verification Failed for ref ' . $reference . ': ' . $response->body());
+            Log::error('Paystack Verification Failed for ref ' . $reference . ': ' . 'status '.$response->status());
             throw new \Exception('Failed to verify Paystack transaction: ' . ($response->json()['message'] ?? 'Unknown error'));
         } catch (\Exception $e) {
             Log::error('Paystack Verification Exception: ' . $e->getMessage());
@@ -160,7 +160,7 @@ class PaystackService implements PaymentGatewayContract
                 return $response->json()['data'];
             }
 
-            Log::error('Paystack Refund Failed: ' . $response->body());
+            Log::error('Paystack Refund Failed: ' . 'status '.$response->status());
             throw new \Exception('Failed to process Paystack refund: ' . ($response->json()['message'] ?? 'Unknown error'));
         } catch (\Exception $e) {
             Log::error('Paystack Refund Exception: ' . $e->getMessage());
@@ -279,7 +279,7 @@ class PaystackService implements PaymentGatewayContract
                 return $response->json()['data'];
             }
 
-            Log::error('Paystack Get Customer Failed: ' . $response->body());
+            Log::error('Paystack Get Customer Failed: ' . 'status '.$response->status());
             return null;
         } catch (\Exception $e) {
             Log::error('Paystack Get Customer Exception: ' . $e->getMessage());

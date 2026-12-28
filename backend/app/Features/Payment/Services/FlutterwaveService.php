@@ -65,7 +65,7 @@ class FlutterwaveService implements PaymentGatewayContract
                 return $response->json()['data'];
             }
 
-            Log::error('Flutterwave Initialization Failed: ' . $response->body());
+            Log::error('Flutterwave Initialization Failed: ' . 'status '.$response->status());
             throw new \Exception('Failed to initialize Flutterwave payment: ' . ($response->json()['message'] ?? 'Unknown error'));
         } catch (\Exception $e) {
             Log::error('Flutterwave Initialization Exception: ' . $e->getMessage());
@@ -87,7 +87,7 @@ class FlutterwaveService implements PaymentGatewayContract
                 return $response->json()['data'];
             }
 
-            Log::error('Flutterwave Verification Failed for ID ' . $transactionId . ': ' . $response->body());
+            Log::error('Flutterwave Verification Failed for ID ' . $transactionId . ': ' . 'status '.$response->status());
             throw new \Exception('Failed to verify Flutterwave transaction: ' . ($response->json()['message'] ?? 'Unknown error'));
         } catch (\Exception $e) {
             Log::error('Flutterwave Verification Exception: ' . $e->getMessage());
@@ -185,7 +185,7 @@ class FlutterwaveService implements PaymentGatewayContract
                 return $response->json()['data'];
             }
 
-            Log::error('Flutterwave Refund Failed: ' . $response->body());
+            Log::error('Flutterwave Refund Failed: ' . 'status '.$response->status());
             throw new \Exception('Failed to process Flutterwave refund: ' . ($response->json()['message'] ?? 'Unknown error'));
         } catch (\Exception $e) {
             Log::error('Flutterwave Refund Exception: ' . $e->getMessage());
@@ -244,7 +244,7 @@ class FlutterwaveService implements PaymentGatewayContract
         ]);
 
         if ($response->failed()) {
-            Log::error('Flutterwave transfer failed: ' . $response->body());
+            Log::error('Flutterwave transfer failed: ' . 'status '.$response->status());
             throw new \Exception('Flutterwave transfer failed: ' . $response->body());
         }
 

@@ -89,7 +89,19 @@ class AttendeeAccountController extends Controller
 
         $user = $request->user();
         $file = $request->file('avatar');
-        $ext = $file->guessExtension() ?: 'jpg';
+        $info = @getimagesize($file->getRealPath());
+        if (! $info || ($info[0] * $info[1]) > 16000000) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['avatar' => ['Image dimensions are too large.']]);
+        }
+        // Re-encode to strip EXIF/GPS and any appended payload.
+        $src = @imagecreatefromstring(file_get_contents($file->getRealPath()));
+        if (! $src) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['avatar' => ['Invalid image.']]);
+        }
+        $scale = min(1, 400 / max($info[0], $info[1]));
+        $dst = imagescale($src, max(1,(int)($info[0]*$scale)), max(1,(int)($info[1]*$scale)));
+        ob_start(); imagejpeg($dst ?: $src, null, 85); $bytes = ob_get_clean();
+        $ext = 'jpg';
         $path = 'avatars/' . $user->id . '/' . time() . '_' . Str::random(8) . '.' . $ext;
 
         // Same storage pattern as organizer avatar/banner uploads:
@@ -98,7 +110,7 @@ class AttendeeAccountController extends Controller
             && ! empty(config('filesystems.disks.s3.bucket'));
         $disk = $s3Configured ? Storage::disk('s3') : Storage::disk('public');
 
-        $disk->put($path, file_get_contents($file->getRealPath()), 'public');
+        $disk->put($path, $bytes, 'public');
         try {
             $avatarUrl = $disk->url($path);
         } catch (\Throwable) {
@@ -244,7 +256,7 @@ class AttendeeAccountController extends Controller
     {
         $validated = $request->validate([
             'current_password' => ['required', 'string'],
-            'password' => ['required', 'string', 'min:8', 'confirmed'],
+            'password' => ['required', 'string', 'min:8', 'max:72', 'confirmed'],
         ]);
 
         $user = $request->user();

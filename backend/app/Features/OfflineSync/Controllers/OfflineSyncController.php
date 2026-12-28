@@ -80,6 +80,10 @@ class OfflineSyncController
             ], 422);
         }
 
+        $payloadTicket = $data['payload']['ticket_id'] ?? null;
+        if ($payloadTicket !== null && strtolower((string) $payloadTicket) !== strtolower($data['entity_id'])) {
+            return response()->json(['message' => 'Payload ticket_id must match entity_id.'], 422);
+        }
         $engine = new OfflineSyncEngine();
         $item = $engine->enqueue(
             $deviceToken,

@@ -21,7 +21,8 @@ class ApiKeyMiddleware
 
         $apiKey = $this->findMatchingKey($rawKey);
 
-        if (! $apiKey || ! $apiKey->organizer) {
+        $owner = $apiKey?->organizer?->user;
+        if (! $apiKey || ! $apiKey->organizer || ! $owner || (method_exists($owner,'isActiveAccount') && ! $owner->isActiveAccount())) {
             return $this->unauthorized();
         }
 
@@ -50,7 +51,7 @@ class ApiKeyMiddleware
     {
         // Hash index narrows the lookup; bcrypt verification decides.
         $apiKey = ApiKey::findByRawKey($rawKey);
-        $apiKey?->loadMissing('organizer');
+        $apiKey?->loadMissing('organizer.user');
 
         return $apiKey;
     }

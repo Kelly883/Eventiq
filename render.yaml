@@ -70,9 +70,9 @@ services:
       #   CORS_ALLOWED_ORIGINS: ...,https://<project>.vercel.app
       #   SANCTUM_STATEFUL_DOMAINS: ...,<project>.vercel.app
       - key: CORS_ALLOWED_ORIGINS
-        value: https://eventiq-frontend.onrender.com,http://localhost:3000,http://localhost:3001
+        value: https://eventiq-frontend.onrender.com
       - key: SANCTUM_STATEFUL_DOMAINS
-        value: eventiq-frontend.onrender.com,localhost:3000,localhost:3001
+        value: eventiq-frontend.onrender.com
       - key: TURNSTILE_ENABLED
         value: "false"
       - key: TURNSTILE_SECRET_KEY
@@ -488,6 +488,21 @@ services:
     staticPublishPath: ./frontend/dist
     autoDeploy: false
     headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(self), microphone=(), geolocation=()
+      - path: /*
+        name: Content-Security-Policy-Report-Only
+        value: "default-src 'self'; script-src 'self' https://checkout.flutterwave.com https://js.paystack.co https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; frame-src https://checkout.flutterwave.com https://checkout.paystack.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
       # index.html must never be cached: a stale copy references asset
       # hashes replaced by the next deploy -> 404 bundle -> white page.
       - path: /index.html

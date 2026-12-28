@@ -144,6 +144,9 @@ class ApiKeyController extends Controller
             ->where('organizer_id', $organizer->id)
             ->firstOrFail();
 
+        if (method_exists($apiKey,'isActive') && ! $apiKey->isActive()) {
+            return response()->json(['message' => 'Revoked or expired keys cannot be rotated.'], 422);
+        }
         $result = $this->apiKeyService->rotate($apiKey);
 
         AuditLog::create([
