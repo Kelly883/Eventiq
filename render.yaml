@@ -487,6 +487,11 @@ services:
       npm run build
     staticPublishPath: ./frontend/dist
     autoDeploy: false
+    # NOTE: these headers only reach the live static site if the service is
+    # blueprint-managed/synced. The manually-created production frontend
+    # ignored them (live 2026-12-28: no CSP/XFO/referrer) — add the same
+    # headers in Render dashboard > eventiq-frontend > Settings > Headers,
+    # or sync the blueprint, then verify with curl -I.
     headers:
       - path: /*
         name: X-Content-Type-Options
@@ -502,7 +507,7 @@ services:
         value: camera=(self), microphone=(), geolocation=()
       - path: /*
         name: Content-Security-Policy-Report-Only
-        value: "default-src 'self'; script-src 'self' https://checkout.flutterwave.com https://js.paystack.co https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; frame-src https://checkout.flutterwave.com https://checkout.paystack.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; report-uri https://eventiq-qvh2.onrender.com/api/csp-report"
+        value: "default-src 'self'; script-src 'self' https://js.paystack.co https://checkout.flutterwave.com https://challenges.cloudflare.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https: wss:; frame-src https://checkout.paystack.com https://checkout.flutterwave.com https://challenges.cloudflare.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' https://checkout.paystack.com https://checkout.flutterwave.com; frame-ancestors 'none'; report-uri https://eventiq-qvh2.onrender.com/api/csp-report"
       # HTML entry points must never be cached: a stale copy references
       # asset hashes replaced by the next deploy -> old design on first
       # visit, new design only after a manual reload. NOTE: these rules
