@@ -43,7 +43,7 @@ class CartValidationService
      * @return array{valid: bool, currency: string, total: float, event_id: ?int,
      *               lines: array<int, array>, errors: array<int, string>}
      */
-    public function validate(array $items, ?User $user = null, ?int $expectedEventId = null): array
+    public function validate(array $items, ?User $user = null, ?int $expectedEventId = null, ?\Illuminate\Support\Collection $preloadedTiers = null): array
     {
         $currency = $this->currency();
 
@@ -55,10 +55,15 @@ class CartValidationService
         }
         ksort($requested);
 
-        $tiers = TicketTier::with('event')
-            ->whereIn('id', array_keys($requested))
-            ->get()
-            ->keyBy('id');
+        // Checkout passes its lockForUpdate() rows so revalidation
+        // under lock needs no second ticket_tiers select (prod
+        // 2026-12-28: that select 25P02ed inside the transaction).
+        $tiers = $preloadedTiers !== null
+            ? $preloadedTiers->keyBy('id')
+            : TicketTier::with('event')
+                ->whereIn('id', array_keys($requested))
+                ->get()
+                ->keyBy('id');
 
         $eventIds = $tiers->filter(fn ($t) => ! $t->event || $t->event->is_public || $this->canAccessPrivateEvent($t->event, $user))->pluck('event_id')->unique()->values();
         $mixedEvents = $eventIds->count() > 1;

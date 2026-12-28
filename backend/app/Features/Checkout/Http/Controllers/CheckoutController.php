@@ -11,6 +11,8 @@ use App\Features\Payment\Services\FlutterwaveService;
 use App\Features\Payment\Services\PaystackService;
 use App\Http\Controllers\Controller;
 use App\Models\TicketTier;
+use App\Support\AbortedConnectionGuard;
+use App\Support\SafeSavepoint;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -165,6 +167,19 @@ class CheckoutController extends Controller
 
         $requiresVerification = $fraudScore['action'] === 'monitor';
 
+        // Whole-transaction retry on aborted/concurrency states:
+        // prod 2026-12-28 checkout 500ed 25P02 on the in-transaction
+        // CartValidationService ticket_tiers select right after a
+        // successful fraud score (approve) — the transaction arrived
+        // aborted server-side (same shape as publish). Nothing has
+        // committed when this fires, the idempotency key/reference
+        // are reused, and no gateway call has happened yet, so a
+        // fresh attempt cannot double-charge. Query trail is logged
+        // per attempt so the primary error is never masked again.
+        $order = null;
+        $total = null;
+        for ($attempt = 1; $attempt <= 3; $attempt++) {
+        DB::enableQueryLog();
         try {
             [$order, $total] = DB::transaction(function () use ($user, $validated, $reference, $idempotencyKey, $fraudScore) {
                 // Lock tiers in id order, then re-validate under lock so
@@ -172,10 +187,15 @@ class CheckoutController extends Controller
                 $tierIds = collect($validated['items'])
                     ->pluck('ticket_tier_id')->map(fn ($id) => (int) $id)
                     ->unique()->sort()->values()->all();
-                TicketTier::whereIn('id', $tierIds)->orderBy('id')->lockForUpdate()->get();
+                $lockedTiers = TicketTier::with('event')
+                    ->whereIn('id', $tierIds)->orderBy('id')->lockForUpdate()->get();
 
+                // Re-validate from the locked rows themselves: no
+                // second ticket_tiers select inside the transaction
+                // (the exact statement that 25P02ed in prod), and
+                // sold_count is the under-lock value.
                 $check = $this->cartValidator->validate(
-                    $validated['items'], $user, (int) $validated['event_id']
+                    $validated['items'], $user, (int) $validated['event_id'], $lockedTiers
                 );
                 if (! $check['valid']) {
                     throw ValidationException::withMessages([
@@ -266,7 +286,19 @@ class CheckoutController extends Controller
                 // pending-review alike) against the real order, atomically
                 // with order creation: a persistence failure rolls the
                 // order back instead of proceeding unrecorded.
-                $this->persistFraudCheck($fraudScore, $user, $order->id, $reference, $validated['gateway'], $total, $check['currency'], request()->ip(), (int) $validated['event_id']);
+                // Savepoint-isolated so a fraud_events failure
+                // surfaces its real SQLSTATE instead of poisoning
+                // the order transaction into a masked 25P02 on the
+                // next statement; still fail-closed — no recorded
+                // check, no order.
+                $persisted = SafeSavepoint::run('checkout.fraud_persist', function () use ($fraudScore, $user, $order, $reference, $validated, $total, $check) {
+                    $this->persistFraudCheck($fraudScore, $user, $order->id, $reference, $validated['gateway'], $total, $check['currency'], request()->ip(), (int) $validated['event_id']);
+
+                    return true;
+                }, ['order_reference' => $reference]);
+                if ($persisted !== true) {
+                    throw new \RuntimeException('Fraud check could not be recorded; checkout aborted.');
+                }
 
                 foreach ($lineItems as $line) {
                     OrderItem::create([
@@ -282,7 +314,35 @@ class CheckoutController extends Controller
 
                 return [$order, $total];
             });
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+            break;
         } catch (QueryException $e) {
+            $sqlstate = (string) ($e->errorInfo[0] ?? $e->getCode());
+            Log::error('checkout.query_trail', [
+                'attempt' => $attempt,
+                'order_reference' => $reference,
+                'sqlstate' => $sqlstate,
+                'failing_sql' => $e->getSql(),
+                'error' => $e->getMessage(),
+                'preceding_queries' => array_slice(array_column(
+                    DB::getQueryLog(), 'query'
+                ), -12),
+            ]);
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+            $isAbortedState = in_array($sqlstate, [
+                '25P02', '40001', '40P01', '57P01', '08006', '08003',
+            ], true) || str_contains($e->getMessage(), 'deadlock detected');
+            if ($isAbortedState && $attempt < 3) {
+                // Roll back any Laravel-level transaction state,
+                // clear/reconnect the poisoned connection, retry.
+                while (DB::transactionLevel() > 0) {
+                    DB::rollBack();
+                }
+                AbortedConnectionGuard::clear('checkout retry', (string) $user->id);
+                continue;
+            }
             // Concurrent same-key checkout won the unique(user_id,
             // idempotency_key) race: replay its order, never 500/double-charge.
             if ($idempotencyKey && $this->isUniqueViolation($e)) {
@@ -300,6 +360,7 @@ class CheckoutController extends Controller
                 }
             }
             throw $e;
+        }
         }
 
         if ($savedMethod) {
