@@ -204,6 +204,12 @@ describe('OrganizerPayoutDashboardPage verification + empty states', () => {
     expect(screen.getAllByRole('link', { name: /verification/i })[0])
       .toHaveAttribute('href', '/organizer/verification');
     expect(await screen.findByText('No payouts yet')).toBeInTheDocument();
+    // Organizer cards, not admin platform-fee cards (mapSummary
+    // zero-fills admin fields, which used to flip the variant).
+    expect(screen.getByText('Total Revenue')).toBeInTheDocument();
+    expect(screen.queryByText(/Platform Fee/)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Payout bank account' }))
+      .toHaveAttribute('href', '/organizer/settings/payments');
 
     fireEvent.click(screen.getByLabelText(/Failed/));
     expect(await screen.findByText('No payouts match these filters')).toBeInTheDocument();

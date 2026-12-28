@@ -127,10 +127,16 @@ const OrganizerPayoutDashboardPage = () => {
             </p>
           )}
         </div>
+        <div className="flex flex-wrap gap-2">
+          <Link to="/organizer/settings/payments"
+            className="rounded-lg border border-indigo-600 px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50">
+            Payout bank account
+          </Link>
         <button type="button" onClick={downloadStatement} disabled={downloading || !payouts.length}
           className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
           {downloading ? 'Generating…' : 'Download Statement'}
         </button>
+        </div>
       </div>
 
       {error && (
@@ -165,7 +171,7 @@ const OrganizerPayoutDashboardPage = () => {
         </div>
       )}
 
-      <SummaryCards summary={summary} />
+      <SummaryCards summary={summary} variant="organizer" />
 
       <FilterBar filters={filters} onFiltersChange={handleFiltersChange} />
       <div className="flex flex-wrap items-center gap-3">

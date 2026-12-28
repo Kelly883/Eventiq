@@ -12,7 +12,11 @@ const SummaryCards = ({ cards, summary, variant }) => {
   if (!list) {
     if (!summary) return null;
     const currency = summary.currency ?? 'NGN';
-    const isAdmin = variant === 'admin' || summary.total_settled != null || summary.total_platform_fee != null;
+    // Explicit variant only: mapSummary always fills total_settled /
+    // total_platform_fee (0 when absent), so field presence cannot
+    // distinguish organizer from admin — it made every organizer
+    // see the admin platform-fee cards.
+    const isAdmin = variant === 'admin';
     const fmtDate = (v) => (v ? new Date(v).toLocaleDateString() : '—');
     if (isAdmin) {
       list = [

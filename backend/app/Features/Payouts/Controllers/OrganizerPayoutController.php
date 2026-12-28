@@ -21,15 +21,16 @@ class OrganizerPayoutController extends Controller
         // organiser or admin (401 via bearer, 403 via authorize(), 400 via rules).
         $query = Payout::query();
 
-        // Scoping: organisers only see their own payouts; admins see all.
-        if (! $user->isAdmin()) {
-            $organizerId = $user->organizer ? $user->organizer->id : null;
-
-            if (! $organizerId) {
-                return response()->json(['message' => 'Forbidden — organizer profile required'], 403);
-            }
-
+        // Scoping: anyone with an organizer profile sees only their
+        // own payouts on this organizer surface — including a
+        // dual-role admin+organizer (platform-wide data lives on
+        // /admin/settlements). Only an admin with no organizer
+        // profile sees all.
+        $organizerId = $this->ownOrganizerId($user);
+        if ($organizerId !== null) {
             $query->where('organizer_id', $organizerId);
+        } elseif (! $user->isAdmin()) {
+            return response()->json(['message' => 'Forbidden — organizer profile required'], 403);
         }
 
         // --- Filtering (every param is validated by ListPayoutsRequest) ---
@@ -102,7 +103,7 @@ class OrganizerPayoutController extends Controller
         app(\App\Features\Compliance\Services\AuditLogService::class)->log(
             'payout_list_viewed',
             'payout',
-            $user->isAdmin() ? $user->id : $user->organizer?->id,
+            $organizerId ?? $user->id,
             [
                 'status' => $request->input('status'),
                 'start_date' => $request->input('start_date'),
@@ -124,13 +125,13 @@ class OrganizerPayoutController extends Controller
             return response()->json(['message' => 'Unauthorized'], 401);
         }
 
-        // Admins can view any payout; organizers only their own
-        if (! $user->isAdmin()) {
-            $organizerId = $user->organizer?->id;
-            if (!$organizerId || (string) $payout->organizer_id !== (string) $organizerId) {
-                // PRD 265: 404, not 403 — do not confirm another organizer's payout exists.
-                abort(404);
-            }
+        // Own payouts only on the organizer surface (dual-role
+        // admin+organizer included); an admin with no organizer
+        // profile may view any. Platform-wide access is
+        // /admin/settlements.
+        if (! $this->canAccessPayout($user, $payout)) {
+            // PRD 265: 404, not 403 — do not confirm another organizer's payout exists.
+            abort(404);
         }
 
                 $payout->load(['organizer', 'calculation', 'payoutMethod']);
@@ -145,13 +146,12 @@ class OrganizerPayoutController extends Controller
             return response()->json(['message' => 'Unauthorized'], 401);
         }
         $query = Payout::query();
-        $organizerId = null;
-        if (! $user->isAdmin()) {
-            $organizerId = $user->organizer?->id;
-            if (! $organizerId) {
-                return response()->json(['message' => 'Forbidden — organizer profile required'], 403);
-            }
+        // Dual-role admin+organizer: own totals only (see list()).
+        $organizerId = $this->ownOrganizerId($user);
+        if ($organizerId !== null) {
             $query->where('organizer_id', $organizerId);
+        } elseif (! $user->isAdmin()) {
+            return response()->json(['message' => 'Forbidden — organizer profile required'], 403);
         }
         $request->validate(['currency' => ['nullable', 'string', 'size:3']]);
         $currency = strtoupper((string) $request->input('currency', $user->organizer?->currency ?? 'NGN'));
@@ -161,7 +161,7 @@ class OrganizerPayoutController extends Controller
         // An unverified organizer's empty/held payouts need a clear
         // reason + CTA on the dashboard, not a silent zero. No
         // grandfathering: same verification rules for everyone.
-        if (! $user->isAdmin() && $user->organizer) {
+        if ($user->organizer) {
             $summary['verification'] = app(
                 \App\Features\OrganizerOnboarding\Services\OrganizerVerificationService::class
             )->statusPayload($user->organizer);
@@ -177,13 +177,13 @@ class OrganizerPayoutController extends Controller
             return response()->json(['message' => 'Unauthorized'], 401);
         }
 
-        // Admins can view any calculation; organizers only their own
-        if (! $user->isAdmin()) {
-            $organizerId = $user->organizer?->id;
-            if (!$organizerId || (string) $payout->organizer_id !== (string) $organizerId) {
-                // PRD 265: 404, not 403 — do not confirm another organizer's payout exists.
-                abort(404);
-            }
+        // Own payouts only on the organizer surface (dual-role
+        // admin+organizer included); an admin with no organizer
+        // profile may view any. Platform-wide access is
+        // /admin/settlements.
+        if (! $this->canAccessPayout($user, $payout)) {
+            // PRD 265: 404, not 403 — do not confirm another organizer's payout exists.
+            abort(404);
         }
 
         if (!$payout->calculation) {
@@ -210,12 +210,9 @@ class OrganizerPayoutController extends Controller
         if (! $user) {
             return response()->json(['message' => 'Unauthorized'], 401);
         }
-        if (! $user->isAdmin()) {
-            $organizerId = $user->organizer?->id;
-            if (! $organizerId || (string) $payout->organizer_id !== (string) $organizerId) {
-                // PRD 265: 404, not 403 — do not confirm another organizer's payout exists.
-                abort(404);
-            }
+        if (! $this->canAccessPayout($user, $payout)) {
+            // PRD 265: 404, not 403 — do not confirm another organizer's payout exists.
+            abort(404);
         }
         if (! $payout->canRetry()) {
             throw ValidationException::withMessages([
@@ -250,6 +247,22 @@ class OrganizerPayoutController extends Controller
             'message' => 'Retry dispatched.',
             'data' => new PayoutResource($payout->fresh()),
         ]);
+    }
+
+    /** Organizer profile id when the caller has one (dual-role included). */
+    private function ownOrganizerId($user): ?int
+    {
+        return $user->organizer ? (int) $user->organizer->id : null;
+    }
+
+    private function canAccessPayout($user, Payout $payout): bool
+    {
+        $organizerId = $this->ownOrganizerId($user);
+        if ($organizerId !== null) {
+            return (string) $payout->organizer_id === (string) $organizerId;
+        }
+
+        return $user->isAdmin();
     }
 
     /**

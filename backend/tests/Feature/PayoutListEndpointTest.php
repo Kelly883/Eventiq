@@ -666,6 +666,28 @@ class PayoutListEndpointTest extends TestCase
         $this->assertEquals(3000.0, $response->json('total_earned'));
     }
 
+    public function test_dual_role_admin_organizer_sees_only_own_payouts(): void
+    {
+        // Kelechi's shape: admin + organizer profile. The organizer
+        // surface (/organizer/payouts, "your events only") must scope
+        // to his own payouts; platform-wide data is /admin/settlements.
+        $admin = $this->makeAdminUser();
+        $own = Organizer::factory()->create(['user_id' => $admin->id, 'currency' => 'NGN']);
+        $other = $this->makeOrganizerUser();
+        $this->makePayout($own, ['status' => Payout::STATUS_COMPLETED, 'payout_amount' => 1000, 'completed_at' => now()]);
+        $foreign = $this->makePayout($other, ['status' => Payout::STATUS_COMPLETED, 'payout_amount' => 2000, 'completed_at' => now()]);
+
+        $list = $this->getJson('/api/organizer/payouts/list', $this->bearer($admin))->assertStatus(200);
+        $list->assertJsonPath('meta.total', 1);
+        $this->assertSame([$own->id], array_column($list->json('data'), 'organizerId'));
+
+        $summary = $this->getJson('/api/organizer/payouts/summary', $this->bearer($admin))->assertStatus(200);
+        $this->assertEquals(1000.0, $summary->json('total_processed'));
+        $this->assertNotNull($summary->json('verification'));
+
+        $this->getJson("/api/organizer/payouts/{$foreign->id}", $this->bearer($admin))->assertNotFound();
+    }
+
     // ------------------------------------------------------------------
     // Date-range boundary edge cases (validates the sargable range query)
     // ------------------------------------------------------------------
