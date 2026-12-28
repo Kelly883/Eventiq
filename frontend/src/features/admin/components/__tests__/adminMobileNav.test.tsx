@@ -52,7 +52,7 @@ describe('admin mobile navigation', () => {
     expect(header).not.toBeNull();
     expect(header!.className).toContain('bg-white');
     expect(header!.className).not.toContain('bg-gradient');
-    const logo = screen.getByAltText(/eventIQ — Tickets, Events, Experiences/);
+    const logo = screen.getByAltText('EventIQ');
     expect(header).toContainElement(logo);
     expect(logo.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const search = screen.getByLabelText(/Search users, events or orders/);
@@ -137,7 +137,7 @@ describe('admin mobile navigation', () => {
     expect(label?.className).toContain('min-w-0');
     expect(toggle.innerHTML).not.toContain('max-w-[4.5rem]');
     expect(toggle.innerHTML).not.toContain('whitespace-nowrap');
-    const logo = screen.getByAltText(/eventIQ — Tickets, Events, Experiences/);
+    const logo = screen.getByAltText('EventIQ');
     expect(logo.className).toContain('w-[86px]');
     expect(logo.className).toContain('shrink-0');
     expect(logo.className).toContain('min-[480px]:w-[118px]');

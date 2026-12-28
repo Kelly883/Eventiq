@@ -99,7 +99,7 @@ describe('admin chrome UI', () => {
         <AdminHeader user={{ name: 'kelechi' }} sectionLabel="Dashboard" onSearch={() => {}} onDateRangeChange={() => {}} onLogout={() => {}} />
       </MemoryRouter>,
     );
-    const logo = screen.getByAltText(/eventIQ — Tickets, Events, Experiences/);
+    const logo = screen.getByAltText('EventIQ');
     expect(logo).toHaveAttribute('src', '/brand/eventiq-logo-light.svg');
     // Exactly the AttendeeLayout logo sizing.
     expect(logo.className).toContain('w-[86px]');
