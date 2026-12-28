@@ -1009,4 +1009,48 @@ public function test_become_not_blocked_by_held_user_row_lock(): void
         $this->assertDatabaseHas('audit_logs', ['action' => 'organizer.verification_revoke']);
         $this->assertDatabaseHas('audit_logs', ['action' => 'organizer.verification_clear_fraud_hold']);
     }
+
+    public function test_become_pivot_failure_surfaces_primary_and_recovers(): void
+    {
+        if (DB::connection()->getDriverName() !== 'pgsql') {
+            $this->markTestSkipped('Postgres-only primary-error shape.');
+        }
+        // Fix6: prod role_user insert reported 25P02 every attempt
+        // inside an explicit transaction with lock/statement
+        // timeouts, masking the primary. Autocommit statements
+        // must surface the PRIMARY sqlstate, keep partial progress
+        // (organizer created), and recover idempotently on retry.
+        $user = $this->makeUser();
+        DB::commit(); // leave RefreshDatabase txn; rows are real
+        DB::statement('ALTER TABLE role_user ADD COLUMN tenant_id bigint NOT NULL DEFAULT 1');
+        DB::statement('ALTER TABLE role_user ALTER COLUMN tenant_id DROP DEFAULT');
+        try {
+            $this->actingAs($user, 'sanctum')
+                ->postJson('/api/organizers/become')
+                ->assertStatus(500);
+            // Organizer-first autocommit: profile persisted despite
+            // pivot failure; no explicit transaction to roll back.
+            $this->assertDatabaseHas('organizers', ['user_id' => $user->id]);
+            DB::statement('ALTER TABLE role_user DROP COLUMN tenant_id');
+            // Retry completes the sequence: replay 200, pivot present.
+            $this->actingAs($user, 'sanctum')
+                ->postJson('/api/organizers/become')->assertOk();
+            $this->assertDatabaseHas('role_user', [
+                'role_id' => Role::where('name', 'organizer')->value('id'),
+                'user_id' => $user->id,
+            ]);
+        } finally {
+            try {
+                DB::statement('ALTER TABLE role_user DROP COLUMN IF EXISTS tenant_id');
+            } catch (\Throwable) {
+            }
+            while (DB::transactionLevel() > 0) {
+                DB::rollBack();
+            }
+            Organizer::withTrashed()->where('user_id', $user->id)->forceDelete();
+            DB::table('role_user')->where('user_id', $user->id)->delete();
+            DB::table('users')->where('id', $user->id)->delete();
+            DB::beginTransaction(); // restore RefreshDatabase level
+        }
+    }
 }

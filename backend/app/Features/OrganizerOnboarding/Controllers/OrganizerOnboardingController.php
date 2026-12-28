@@ -121,69 +121,49 @@ class OrganizerOnboardingController extends Controller
                     })
                     ->first(array_values(array_intersect(['id', 'deletedAt'], $organizerColumns)));
 
-                $created = DB::transaction(function () use (
-                    $user, $role, $hasRoleUser, $usersHasRoleId, $pick, $existing
-                ) {
-                    if (DB::connection()->getDriverName() === 'pgsql') {
-                        // One statement, not two SET LOCALs: fewer
-                        // pooler round-trips inside the transaction.
-                        DB::select("SELECT set_config('lock_timeout', '750ms', true), "
-                            ."set_config('statement_timeout', '3000ms', true)");
-                    }
-
-                    if ($hasRoleUser) {
-                        DB::table('role_user')->insertOrIgnore([
-                            'role_id' => $role->id,
+                // Fix6 (prod 2026-12-28, fix5 deployed): the
+                // role_user insert itself reported 25P02 on every
+                // attempt, with set_config + SELECT 1 probe
+                // succeeding immediately before it and NOTHING
+                // between set_config and the insert. Local PG16
+                // reproduction: an FK KEY SHARE wait on the
+                // users/roles parent row + lock_timeout=750ms
+                // cancels the insert after exactly 0.75s (primary
+                // 55P03 locally; prod attempt cadence ~1.1s
+                // matches 750ms wait + round-trips, but the pooler
+                // surfaces it as 25P02). The timeouts fix4 added
+                // are therefore part of the failure, and an
+                // explicit transaction only masks the primary.
+                //
+                // New shape: NO explicit transaction, NO lock/
+                // statement timeouts. Each write is its own
+                // autocommit statement (own implicit transaction),
+                // organizer first, then pivot, then legacy role.
+                // A failure surfaces its PRIMARY sqlstate, partial
+                // progress persists, and the whole idempotent
+                // sequence retries safely: insertOrIgnore +
+                // conditional updates make every step replayable.
+                $created = false;
+                if ($existing && ($existing->deletedAt ?? null) !== null) {
+                    $affected = DB::table('organizers')
+                        ->where('id', $existing->id)
+                        ->whereNotNull('deletedAt')
+                        ->update($pick([
                             'user_id' => $user->id,
-                        ]);
-                    }
-                    // Legacy primary role only when empty: an admin
-                    // stays admin. Conditional update, no lock.
-                    if ($usersHasRoleId && empty($user->role_id)) {
-                        $values = ['role_id' => $role->id];
-                        if (empty($user->role)) {
-                            $values['role'] = 'organizer';
-                        }
-                        DB::table('users')->where('id', $user->id)
-                            ->whereNull('role_id')->update($values);
-                    }
-
-                    if ($existing && ($existing->deletedAt ?? null) !== null) {
-                        // Restore a deleted profile as a fresh Tier 0
-                        // start (identity was anonymized; old
-                        // verification factors must not resurrect a
-                        // verified tier; fraud hold / payout history /
-                        // first-publish approval preserved). The
-                        // deletedAt condition makes concurrent
-                        // restores single-winner.
-                        $affected = DB::table('organizers')
-                            ->where('id', $existing->id)
-                            ->whereNotNull('deletedAt')
-                            ->update($pick([
-                                'user_id' => $user->id,
-                                'userId' => $user->id,
-                                'displayName' => $user->name,
-                                'email' => $user->email,
-                                'verificationStatus' => 'unverified',
-                                'verified_at' => null,
-                                'verification_method' => null,
-                                'phone_verified_at' => null,
-                                'bank_verified_at' => null,
-                                'isPublic' => false,
-                                'deletedAt' => null,
-                                'updated_at' => now(),
-                            ]));
-
-                        return $affected > 0;
-                    }
-                    if ($existing) {
-                        return false; // replay
-                    }
-
-                    // insertOrIgnore: a concurrent become that won
-                    // the unique user_id/userId index makes this a
-                    // no-op (affected 0 -> 200 replay), never a
-                    // 23505 abort.
+                            'userId' => $user->id,
+                            'displayName' => $user->name,
+                            'email' => $user->email,
+                            'verificationStatus' => 'unverified',
+                            'verified_at' => null,
+                            'verification_method' => null,
+                            'phone_verified_at' => null,
+                            'bank_verified_at' => null,
+                            'isPublic' => false,
+                            'deletedAt' => null,
+                            'updated_at' => now(),
+                        ]));
+                    $created = $affected > 0;
+                } elseif (! $existing) {
                     $affected = DB::table('organizers')->insertOrIgnore($pick([
                         'user_id' => $user->id,
                         'userId' => $user->id,
@@ -196,9 +176,23 @@ class OrganizerOnboardingController extends Controller
                         'created_at' => now(),
                         'updated_at' => now(),
                     ]));
+                    $created = $affected > 0;
+                }
 
-                    return $affected > 0;
-                });
+                if ($hasRoleUser) {
+                    DB::table('role_user')->insertOrIgnore([
+                        'role_id' => $role->id,
+                        'user_id' => $user->id,
+                    ]);
+                }
+                if ($usersHasRoleId && empty($user->role_id)) {
+                    $values = ['role_id' => $role->id];
+                    if (empty($user->role)) {
+                        $values['role'] = 'organizer';
+                    }
+                    DB::table('users')->where('id', $user->id)
+                        ->whereNull('role_id')->update($values);
+                }
 
                 $organizer = $ownerColumns === [] ? null : Organizer::query()
                     ->where(function ($q) use ($user, $ownerColumns) {
@@ -324,6 +318,12 @@ class OrganizerOnboardingController extends Controller
                 while (DB::transactionLevel() > 0) {
                     DB::rollBack();
                 }
+                // Discard the connection outright: a rolled-back
+                // aborted transaction can still leave PDO/pooler
+                // prepared-statement state that re-poisons the
+                // next query (observed PG16: SELECT 1 probe ok,
+                // next select 25P02).
+                DB::reconnect();
             } else {
                 // Laravel level 0 but server-side aborted: raw
                 // ROLLBACK clears it; reconnect as belt-and-braces
