@@ -37,6 +37,8 @@ interface DashboardHeaderProps {
   filterOptions?: { value: string; label: string }[];
   /** Controlled category value (e.g. persisted filter); uncontrolled if omitted. */
   filterValue?: string;
+  /** Controlled date-range value in page vocabulary (all/today/this-month/90d). */
+  dateRangeValue?: string;
   /** Auto-refresh state for the live badge; defaults to live (feed polls/SSE). */
   isLive?: boolean;
   lastUpdatedAt?: string | number | Date;
@@ -81,6 +83,7 @@ export const DashboardHeader = ({
   onCreateEvent,
   filterOptions,
   filterValue,
+  dateRangeValue,
   isLive = true,
   lastUpdatedAt,
 }: DashboardHeaderProps) => {
@@ -93,6 +96,10 @@ export const DashboardHeader = ({
 
   const [selectedFilter, setSelectedFilter] = useState('all');
   const [selectedRange, setSelectedRange] = useState('');
+  const controlledRange = dateRangeValue === undefined ? undefined
+    : dateRangeValue === 'today' || dateRangeValue === 'this-week' ? '7d'
+    : dateRangeValue === 'this-month' ? '30d'
+    : dateRangeValue === '90d' ? '90d' : '';
 
   const eventFilters = filterOptions?.length ? filterOptions : DEFAULT_EVENT_FILTERS;
   // Controlled when the parent owns the category (persisted filters);
@@ -148,17 +155,17 @@ export const DashboardHeader = ({
     >
       <header className={isAttendee
         ? 'relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 p-5 text-white shadow-lg shadow-indigo-200 md:sticky md:top-0 md:z-10 md:p-6'
-        : 'rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:p-6'}>
-        {isAttendee && (<>
+        : 'relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 p-5 text-white shadow-lg shadow-indigo-200 md:p-6'}>
+        {(<>
           <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/15" />
           <div aria-hidden="true" className="pointer-events-none absolute -bottom-20 right-24 h-40 w-40 rounded-full bg-rose-300/25" />
         </>)}
         <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
-            <h1 className={`break-words text-2xl font-extrabold leading-tight md:text-3xl ${isAttendee ? 'text-white' : 'text-slate-900'}`}>
+            <h1 className={`break-words text-2xl font-extrabold leading-tight md:text-3xl text-white`}>
               {greeting}, {firstName}
             </h1>
-            <p className={`mt-1 max-w-md whitespace-normal break-words text-sm leading-relaxed ${isAttendee ? 'text-indigo-100' : 'text-slate-500'}`}>
+            <p className={`mt-1 max-w-md whitespace-normal break-words text-sm leading-relaxed text-indigo-100`}>
               {isAttendee
                 ? t('dashboard.attendeeSubtitle', {
                     defaultValue: 'Your tickets, upcoming events, and account in one place.',
@@ -207,7 +214,7 @@ export const DashboardHeader = ({
               <>
             <button
               onClick={handleCreateEvent}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold text-indigo-700 bg-white hover:bg-indigo-50 transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
               aria-label="Create new event"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -224,7 +231,7 @@ export const DashboardHeader = ({
                   id="header-filter"
                   value={effectiveFilter}
                   onChange={handleFilterChange}
-                  className="w-full appearance-none px-3 py-2 pr-10 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                  className="min-h-[44px] w-full appearance-none px-3 py-2 pr-10 border border-white/40 rounded-xl text-base sm:text-sm bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                 >
                   {eventFilters.map((item) => (
                     <option key={item.value} value={item.value}>{item.label}</option>
@@ -240,8 +247,8 @@ export const DashboardHeader = ({
                 <select
                 aria-label="Select date range"
                   id="header-date-range"
-                  value={selectedRange}
-                  className="w-full appearance-none px-3 py-2 pr-10 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                  value={controlledRange ?? selectedRange}
+                  className="min-h-[44px] w-full appearance-none px-3 py-2 pr-10 border border-white/40 rounded-xl text-base sm:text-sm bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                   onChange={handleDateRangeChange}
                 >
                   {DATE_RANGES.map((item) => (

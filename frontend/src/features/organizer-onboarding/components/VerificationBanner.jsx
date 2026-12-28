@@ -31,7 +31,7 @@ const VerificationBanner = () => {
     return (
       <div
         role="alert"
-        className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600 shadow-sm"
+        className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600 shadow-sm"
       >
         <span>Could not check your verification status.</span>
         <button
@@ -55,7 +55,7 @@ const VerificationBanner = () => {
   return (
     <div
       role="alert"
-      className={`mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 shadow-sm ${
+      className={`mt-6 flex flex-wrap items-center justify-between gap-3 rounded-3xl border px-4 py-3 shadow-sm ${
         blocked
           ? 'border-red-200 bg-red-50 text-red-800'
           : 'border-amber-200 bg-amber-50 text-amber-900'

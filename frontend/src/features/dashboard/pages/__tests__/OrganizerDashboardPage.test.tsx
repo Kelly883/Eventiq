@@ -237,7 +237,8 @@ describe('OrganizerDashboardPage', () => {
       pagination: { currentPage: 1, lastPage: 1, perPage: 20, total: 0 },
     });
     renderPage();
-    expect(screen.getByText(/No Events/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /No Events/i })).toBeInTheDocument();
+    expect(screen.getByText(/ticket inventory appears here/i)).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 

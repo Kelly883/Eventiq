@@ -8,6 +8,7 @@ import BottomNav from './dashboard/BottomNav';
 import BrandLogo from '../../common/components/BrandLogo';
 import { getUserRoles } from '../../../lib/authRoles';
 import NotificationBell from '../../notifications/components/NotificationBell';
+import CartNavLink from '../../checkout/components/CartNavLink';
 import '../dashboard.css';
 
 const DashboardLayout = () => {
@@ -174,10 +175,11 @@ const DashboardLayout = () => {
     <div className="dashboard-layout">
       {/* ── Mobile Header (< 768px) ── */}
       <header className="dashboard-mobile-header">
-        <NavLink to="/" className="dashboard-brand" aria-label="eventIQ home">
+        <NavLink to="/" className="dashboard-brand" aria-label="EventIQ home">
           <BrandLogo variant="light" />
         </NavLink>
         <div className="dashboard-mobile-header-actions">
+          <CartNavLink />
           <NotificationBell to="/dashboard/organizer/notifications" />
           <button
             type="button"
@@ -205,6 +207,7 @@ const DashboardLayout = () => {
       {/* ── Desktop Top Header (>= 768px) ── */}
       <header className="dashboard-top-header">
         <div className="dashboard-top-header-left">
+          <NavLink to="/" aria-label="EventIQ home" className="dashboard-brand shrink-0"><BrandLogo variant="light" /></NavLink>
           <nav className="dashboard-top-header-nav" aria-label="Primary">
             {desktopNavItems.map((item) => (
               <NavLink
@@ -224,6 +227,7 @@ const DashboardLayout = () => {
           </nav>
         </div>
         <div className="dashboard-top-header-right">
+          <CartNavLink />
           <NotificationBell to="/dashboard/organizer/notifications" />
           <AccountDropdown />
         </div>
@@ -233,20 +237,16 @@ const DashboardLayout = () => {
       <div className="dashboard-body">
         {/* ── Sidebar (desktop, >= 768px) ── */}
         <aside className="dashboard-sidebar" aria-label="Dashboard sections">
-          <div className="dashboard-sidebar-header">
-            <NavLink to="/" aria-label="eventIQ home">
-              <BrandLogo variant="light" />
-            </NavLink>
-          </div>
           <nav className="dashboard-sidebar-nav" aria-label="Dashboard">
             {sidebarNavItems.map((item) => {
-              const isActive = item.exact
+              const isActive = item.exact || item.to === '/dashboard/organizer' || item.to === '/dashboard'
                 ? location.pathname === item.to
-                : location.pathname.startsWith(item.to);
+                : location.pathname.startsWith(item.to + '/') || location.pathname === item.to;
               return (
                 <NavLink
                   key={item.to}
                   to={item.to}
+                  end={item.to === '/dashboard/organizer' || item.to === '/dashboard'}
                   className={({ isActive: active }) =>
                     `dashboard-sidebar-item ${active || isActive ? 'active' : ''}`
                   }
@@ -296,35 +296,17 @@ const DashboardLayout = () => {
         {/* ── Main Content ── */}
         <div className="dashboard-main">
           <div className="dashboard-container">
+            {location.pathname !== '/dashboard/organizer' && (
             <div className="dashboard-header">
-              <h1 className="dashboard-title">
-                {getPageTitle()}
-              </h1>
+              <h1 className="dashboard-title">{getPageTitle()}</h1>
               <p className="dashboard-subtitle">
                 {isOrganizer && 'Manage your events, track sales, and view analytics.'}
                 {isAdmin && !isOrganizer && 'Access platform management tools.'}
                 {!isOrganizer && !isAdmin && 'View your tickets and account activity.'}
               </p>
             </div>
-
-            {sidebarNavItems.length > 1 && (
-              <nav className="dashboard-tabs" aria-label="Dashboard sections">
-                {sidebarNavItems.map((item) => (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    className={({ isActive }) =>
-                      `dashboard-tab ${isActive ? 'active' : ''}`
-                    }
-                  >
-                    <span className="dashboard-tab-icon">
-                      <Icon name={item.icon} size={16} />
-                    </span>
-                    <span className="dashboard-tab-label">{item.label}</span>
-                  </NavLink>
-                ))}
-              </nav>
             )}
+
 
             <Outlet />
           </div>

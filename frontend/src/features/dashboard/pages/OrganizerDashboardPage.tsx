@@ -358,6 +358,7 @@ const OrganizerDashboardPage = () => {
           onCreateEvent={handleCreateEvent}
           filterOptions={categoryOptions}
           filterValue={filters.category}
+          dateRangeValue={effectiveDateRange}
         />
 
         <VerificationBanner />
@@ -409,7 +410,7 @@ const OrganizerDashboardPage = () => {
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 mt-8">
           <div className="lg:col-span-2 min-w-0 space-y-6">
-            <div className="bg-white p-4 sm:p-6 rounded-xl border border-slate-100 shadow-sm">
+            <div className="bg-white p-4 sm:p-6 rounded-3xl border border-slate-100 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                 <h2 className="text-lg font-bold text-slate-800">Your Events</h2>
                 {pagination && (
@@ -419,7 +420,7 @@ const OrganizerDashboardPage = () => {
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
                 <div className="sm:col-span-1">
                   <label
                     htmlFor="dashboard-event-search"
@@ -434,7 +435,7 @@ const OrganizerDashboardPage = () => {
                     maxLength={255}
                     value={rawSearch}
                     onChange={(e) => setFilters({ search: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-sm p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full bg-slate-50 border border-slate-200 min-h-[44px] text-slate-700 text-base sm:text-sm p-2.5 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                   {(searchPending || (eventsFetching && !eventsLoading && !isFetchingNextPage)) && (
                     <p role="status" className="mt-1 text-xs text-slate-400">
@@ -453,7 +454,7 @@ const OrganizerDashboardPage = () => {
                     id="dashboard-event-status"
                     value={effectiveStatus}
                     onChange={(e) => applyFilters({ status: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-sm p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full bg-slate-50 border border-slate-200 min-h-[44px] text-slate-700 text-base sm:text-sm p-2.5 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
                     {STATUS_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
@@ -462,40 +463,12 @@ const OrganizerDashboardPage = () => {
                     ))}
                   </select>
                 </div>
-                <div>
-                  <label
-                    htmlFor="dashboard-date-range"
-                    className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1"
-                  >
-                    Metrics Date Range
-                  </label>
-                  <select
-                    id="dashboard-date-range"
-                    value={effectiveDateRange === 'this-week' ? 'today' : effectiveDateRange}
-                    onChange={(e) => applyFilters({ dateRange: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-sm p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  >
-                    <option value="all">All Dates</option>
-                    <option value="today">Last 7 Days</option>
-                    <option value="this-month">Last 30 Days</option>
-                    <option value="90d">Last 90 Days</option>
-                  </select>
-                </div>
               </div>
 
               <div className="space-y-3">
                 <Link
-                  to="/organizer/events/create"
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium shadow-sm hover:bg-indigo-700 transition-colors"
-                >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                  </svg>
-                  Create New Event
-                </Link>
-                <Link
                   to="/organizer/analytics/compare"
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-slate-700 text-sm font-medium shadow-sm hover:text-indigo-700 transition-colors"
+                  className="min-h-[44px] w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 text-sm font-medium shadow-sm hover:text-indigo-700 transition-colors"
                 >
                   Compare Event Analytics
                 </Link>
@@ -533,7 +506,7 @@ const OrganizerDashboardPage = () => {
               )}
 
               {showEmptyState && (
-                <div className="bg-white p-4 sm:p-6 rounded-xl border border-slate-200 mt-6">
+                <div className="bg-slate-50 p-4 sm:p-6 rounded-3xl border border-dashed border-slate-200 mt-6">
                   <h2 className="text-center text-sm text-slate-500 mb-4">No Events</h2>
                   {hasActiveFilters ? (
                     <p className="text-center text-slate-400">
@@ -579,13 +552,16 @@ const OrganizerDashboardPage = () => {
           </div>
 
           <div className="min-w-0 space-y-6">
-            <div className="bg-white p-4 sm:p-6 rounded-xl border border-slate-100 shadow-sm">
+            <div className="bg-white p-4 sm:p-6 rounded-3xl border border-slate-100 shadow-sm">
               <h2 className="text-lg font-bold text-slate-800 mb-2">Ticket Inventory</h2>
               <p className="text-xs text-slate-500 mb-4">
                 {selectedEvent
                   ? `Manage ticket allocations and stock levels for ${selectedEvent.title}.`
-                  : 'Select an event to manage its ticket allocations and stock levels.'}
+                  : events.length === 0 && !eventsLoading
+                    ? 'No events yet — ticket inventory appears here after you create your first event.'
+                    : 'Select an event to manage its ticket allocations and stock levels.'}
               </p>
+              {(selectedEvent || events.length > 0) && (
               <Link
                 to={
                   selectedEvent
@@ -596,6 +572,7 @@ const OrganizerDashboardPage = () => {
               >
                 Manage Inventory
               </Link>
+              )}
             </div>
 
             <div>

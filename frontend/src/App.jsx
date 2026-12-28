@@ -592,7 +592,7 @@ function App() {
         {/* Page Content */}
         <main className="app-main" id="main-content" tabIndex={-1}>
           <ErrorBoundary>
-            <Suspense fallback={<LoadingSpinner message="Loading page..." />}>
+            <Suspense fallback={<div role="status" aria-busy="true" aria-label="Loading page" className="mx-auto max-w-md p-6"><div className="h-8 w-1/2 rounded bg-slate-100 animate-pulse mb-4" /><div className="h-12 rounded-xl bg-slate-100 animate-pulse mb-3" /><div className="h-12 rounded-xl bg-slate-100 animate-pulse" /><span className="sr-only">Loading page…</span></div>}>
               <Routes>
               <Route path="/" element={<Homepage />} />
               <Route path="/events" element={<AttendeeLayout><EventBrowsePage /></AttendeeLayout>} />

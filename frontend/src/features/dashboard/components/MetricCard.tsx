@@ -5,6 +5,13 @@ import { formatCurrency } from '../../../lib/currencyUtils';
 
 const formatNumber = (value: number): string => new Intl.NumberFormat('en-US').format(value);
 
+const METRIC_ICONS: Record<string, string> = {
+  'Total Revenue': 'M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6',
+  'Active Events': 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z',
+  'Tickets Sold': 'M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z',
+  'Page Views': 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
+};
+
 const TrendBadge = ({ trend }: { trend?: Trend | null }) => {
   // Null trend (all_time / untracked): hide the badge, never show 0%.
   if (!trend) return null;
@@ -39,7 +46,7 @@ const Card = ({
   error?: boolean;
 }) => (
   <div
-    className="bg-white border border-slate-100 rounded-xl p-6 shadow-sm flex flex-col items-start gap-3 min-w-0"
+    className="bg-white border border-slate-100 rounded-3xl p-5 shadow-sm flex flex-col items-start gap-3 min-w-0"
     role="group"
     aria-label={label}
     aria-busy={loading ? 'true' : 'false'}
@@ -51,9 +58,14 @@ const Card = ({
       </div>
     ) : (
       <>
-        <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider truncate w-full">
-          {label}
-        </p>
+        <div className="flex items-center gap-2.5 w-full min-w-0">
+          <span data-metric-icon={label} className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-sm" aria-hidden="true">
+            <svg className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d={METRIC_ICONS[label] ?? METRIC_ICONS['Active Events']} /></svg>
+          </span>
+          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider truncate">
+            {label}
+          </p>
+        </div>
         {error ? (
           <>
             <p className="text-2xl font-bold text-slate-500">N/A</p>
@@ -98,7 +110,7 @@ export function MetricCardRow({
         trend={showRevenueTrend ? metrics?.revenueTrend : undefined}
       >
         {revenue.length === 0 ? (
-          <span className="text-lg font-semibold text-slate-500">No sales yet</span>
+          <><span className="text-lg font-semibold text-slate-500">No sales yet</span><span className="block text-xs font-medium text-slate-400">Revenue appears after your first ticket sale</span></>
         ) : (
           <span className="flex flex-col gap-1">
             {revenue.map((row) => (

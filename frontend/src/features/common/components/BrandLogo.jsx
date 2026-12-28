@@ -7,7 +7,7 @@ const BrandLogo = ({ variant = 'light', className = '' }) => (
   <img
     className={`brand-logo ${className}`.trim()}
     src={LOGO_SOURCES[variant]}
-    alt="eventIQ — Tickets, Events, Experiences"
+    alt="EventIQ"
   />
 );
 
