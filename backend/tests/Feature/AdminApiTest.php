@@ -271,6 +271,7 @@ class AdminApiTest extends TestCase
             'end_datetime' => now()->addDays(2),
         ]);
         Event::factory()->create(['status' => 'draft']);
+        Event::factory()->create(['status' => 'pending_review']);
         $order = Order::factory()->create([
             'event_id' => Event::factory()->create(['status' => 'published'])->id,
             'status' => 'completed',

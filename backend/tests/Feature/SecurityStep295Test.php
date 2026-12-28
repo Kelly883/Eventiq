@@ -57,8 +57,13 @@ class SecurityStep295Test extends TestCase
         $u->getJson('/api/offline-sync/tickets?per_page=501', $this->headers())->assertStatus(422);
         $u->getJson('/api/offline-sync/tickets?per_page=abc', $this->headers())->assertStatus(422);
         $u->getJson('/api/offline-sync/tickets?since=not-a-date', $this->headers())->assertStatus(422);
-        $base = ['op_type' => 'check_in', 'entity_id' => fake()->uuid(),
-            'client_mutation_id' => 'm1', 'payload' => ['ticket_id' => fake()->uuid()]];
+        $ticketId = fake()->uuid();
+        $base = ['op_type' => 'check_in', 'entity_id' => $ticketId,
+            'client_mutation_id' => 'm1', 'payload' => ['ticket_id' => $ticketId]];
+        // Payload/entity binding: a mismatched payload ticket is rejected.
+        $u->postJson('/api/offline-sync/enqueue',
+            array_merge($base, ['payload' => ['ticket_id' => fake()->uuid()]]),
+            $this->headers())->assertStatus(422);
         $u->postJson('/api/offline-sync/enqueue', array_merge($base, ['op_type' => 'delete_everything']),
             $this->headers())->assertStatus(422);
         $u->postJson('/api/offline-sync/enqueue', array_merge($base, ['entity_id' => 'x']),

@@ -110,7 +110,7 @@ describe('PRD 301 discovery error handling', () => {
     expect(screen.queryByText(/does not exist/i)).not.toBeInTheDocument();
   });
 
-  it('pricing/related failures notify but keep event details visible', async () => {
+  it('pricing failure notifies, related failure is inline with retry, details stay visible', async () => {
     mocks.get.mockImplementation((url: string) => {
       if (url === '/events/5') return Promise.resolve({ data: { data: { ...EVENT, description: 'Live jazz.' } } });
       return Promise.reject(new Error('Network Error'));
@@ -124,7 +124,10 @@ describe('PRD 301 discovery error handling', () => {
     );
     expect(await screen.findByRole('heading', { name: 'Lagos Jazz Night' })).toBeInTheDocument();
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(expect.stringMatching(/pricing/i)));
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(expect.stringMatching(/related/i)));
+    // Related failures are inline (section persists with Retry), not a toast.
+    expect(await screen.findByText(/Could not load related events/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
+    expect(mocks.toastError).not.toHaveBeenCalledWith(expect.stringMatching(/related/i));
     expect(screen.getByText('Live jazz.')).toBeInTheDocument();
   });
 

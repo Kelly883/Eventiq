@@ -68,14 +68,15 @@ describe('step167 ticketing components', () => {
     expect(screen.getByText(/Max 5 per customer/)).toBeInTheDocument();
     expect(screen.getByText(/On sale until/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Add VIP ticket/ }));
-    expect(await screen.findByText('Added to cart!')).toBeInTheDocument();
+    expect(await screen.findByText('Added to cart ✓')).toBeInTheDocument();
+    expect(screen.queryByText('Added to cart!')).not.toBeInTheDocument();
   });
 
   it('TicketTierCard rejected select shows error, not stuck added state', async () => {
     render(<TicketTierCard tier={tier as never} onSelect={vi.fn().mockRejectedValue(new Error('no'))} />);
     fireEvent.click(screen.getByRole('button', { name: /Add VIP ticket/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/Could not add/);
-    expect(screen.queryByText('Added to cart!')).not.toBeInTheDocument();
+    expect(screen.queryByText('Added to cart ✓')).not.toBeInTheDocument();
   });
 
   it('single TicketTierForm validates then saves numeric payload', () => {
