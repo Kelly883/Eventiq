@@ -5,6 +5,10 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration {
+    // Autocommit like every other migration: a transactional DDL
+    // failure on Postgres masks the primary error as 25P02.
+    public $withinTransaction = false;
+
     public function up(): void
     {
         Schema::create('compliance_report_generations', function (Blueprint $table) {
