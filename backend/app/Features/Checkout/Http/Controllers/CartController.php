@@ -7,7 +7,9 @@ use App\Features\Checkout\Models\Ticket;
 use App\Http\Controllers\Controller;
 use App\Models\TicketTier;
 use App\Features\Inventory\Models\TicketInventory;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 class CartController extends Controller
 {
@@ -75,11 +77,30 @@ class CartController extends Controller
             'cvv' => ['prohibited'], 'cvc' => ['prohibited'], 'pan' => ['prohibited'],
         ]);
 
-        $result = $validator->validate(
-            $validated['items'],
-            $request->user(),
-            isset($validated['event_id']) ? (int) $validated['event_id'] : null,
-        );
+        try {
+            $result = $validator->validate(
+                $validated['items'],
+                $request->user(),
+                isset($validated['event_id']) ? (int) $validated['event_id'] : null,
+            );
+        } catch (QueryException $e) {
+            // Never an opaque 500 for a price/availability check:
+            // log the REAL sqlstate/query (prod 2026-12-28 verify
+            // 500 window was undiagnosable from the response) and
+            // return a retryable 503 with no items payload, so
+            // the frontend shows its retry banner instead of
+            // treating the cart as invalid. Prices are re-checked
+            // at checkout regardless; nothing is charged here.
+            Log::error('cart_verify.failed', [
+                'sqlstate' => (string) ($e->errorInfo[0] ?? $e->getCode()),
+                'query' => $e->getSql(),
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'message' => 'We could not verify prices and availability just now. Please retry.',
+            ], 503);
+        }
 
         return response()->json([
             'valid' => $result['valid'],

@@ -8,6 +8,9 @@ use App\Features\Pricing\Services\EffectivePricingService;
 use App\Models\Event;
 use App\Models\TicketTier;
 use App\Models\User;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Single eligibility/limit/pricing check shared by cart verification and
@@ -43,7 +46,43 @@ class CartValidationService
      * @return array{valid: bool, currency: string, total: float, event_id: ?int,
      *               lines: array<int, array>, errors: array<int, string>}
      */
+    /**
+     * Retry-once wrapper: cart verify is a read, so an inherited
+     * aborted/poisoned pooled connection (25P02 et al., prod
+     * 2026-12-28 verify 500 window) must self-heal instead of
+     * failing the buyer's price/availability check. Only outside
+     * a transaction — inside checkout's transaction the caller
+     * owns whole-transaction retry and a mid-transaction retry
+     * here could mask the primary error. The real SQLSTATE and
+     * failing query are logged so the primary error is never
+     * hidden behind the masked 25P02 again.
+     */
     public function validate(array $items, ?User $user = null, ?int $expectedEventId = null, ?\Illuminate\Support\Collection $preloadedTiers = null): array
+    {
+        try {
+            return $this->validateOnce($items, $user, $expectedEventId, $preloadedTiers);
+        } catch (QueryException $e) {
+            $state = (string) ($e->errorInfo[0] ?? $e->getCode());
+            if (DB::transactionLevel() > 0
+                || ! in_array($state, ['25P02', '40001', '40P01', '57P01', '08006', '08003'], true)) {
+                throw $e;
+            }
+            Log::warning('cart_validation.retry_after_connection_state', [
+                'sqlstate' => $state,
+                'query' => $e->getSql(),
+                'error' => $e->getMessage(),
+            ]);
+            \App\Support\AbortedConnectionGuard::clear('cart_validation_retry', $user?->id !== null ? (string) $user->id : null);
+            try {
+                DB::reconnect();
+            } catch (\Throwable) {
+            }
+
+            return $this->validateOnce($items, $user, $expectedEventId, $preloadedTiers);
+        }
+    }
+
+    private function validateOnce(array $items, ?User $user = null, ?int $expectedEventId = null, ?\Illuminate\Support\Collection $preloadedTiers = null): array
     {
         $currency = $this->currency();
 
@@ -58,9 +97,23 @@ class CartValidationService
         // Checkout passes its lockForUpdate() rows so revalidation
         // under lock needs no second ticket_tiers select (prod
         // 2026-12-28: that select 25P02ed inside the transaction).
+        // Explicit columns, never SELECT *: a diverged extra
+        // column (generated/policy-backed) on ticket_tiers must
+        // not break the buyer-facing price check (prod
+        // 2026-12-28 row-dependent verify 500 window).
         $tiers = $preloadedTiers !== null
             ? $preloadedTiers->keyBy('id')
-            : TicketTier::with('event')
+            : TicketTier::with(['event' => fn ($q) => $q->select([
+                    'id', 'organizer_id', 'status', 'is_public',
+                    'start_datetime', 'end_datetime', 'deleted_at',
+                ])])
+                ->select([
+                    'id', 'event_id', 'name', 'price', 'early_bird_price',
+                    'early_bird_end_date', 'quantity', 'sold_count',
+                    'min_purchase', 'max_purchase', 'max_per_customer',
+                    'sales_start_date', 'sales_end_date', 'status',
+                    'currency', 'is_active', 'is_visible', 'deleted_at',
+                ])
                 ->whereIn('id', array_keys($requested))
                 ->get()
                 ->keyBy('id');
