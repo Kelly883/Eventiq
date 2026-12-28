@@ -1,33 +1,41 @@
 import React from 'react';
 import { AVAILABILITY_COLORS, AvailabilityStatus } from '../../utils/dateConstants';
 
-const ICONS: Record<AvailabilityStatus, string> = {
+const ICONS: Record<string, string> = {
   available: '✓',
-  low_stock: '⚠',
-  sold_out: '✗',
+  low_stock: '!',
+  sold_out: '×',
   unavailable: '—',
-  low: '⚠',
+  low: '!',
+  unknown: '?',
 };
 
 const AvailabilityIndicator = ({
-  availability = 'available',
+  availability,
   ticketsRemaining,
 }: {
   // CalendarEventResource availability_status, plus the legacy 'low'
-  // alias the events browse card still passes.
-  availability: AvailabilityStatus;
+  // alias the events browse card still passes. Missing/unrecognised
+  // values are unknown — never claim tickets are available for them.
+  availability?: AvailabilityStatus | string | null;
   ticketsRemaining?: number;
 }) => {
-  const color = AVAILABILITY_COLORS[availability] ?? AVAILABILITY_COLORS.available;
+  const known = availability != null && availability in AVAILABILITY_COLORS;
+  const status = known ? availability : 'unknown';
+  const color = known
+    ? AVAILABILITY_COLORS[availability as AvailabilityStatus]
+    : AVAILABILITY_COLORS.unavailable;
   const remainingText = ticketsRemaining != null
     ? `${ticketsRemaining} ticket${ticketsRemaining === 1 ? '' : 's'} remaining`
     : null;
   const label =
-    availability === 'available'
-      ? remainingText ?? 'Tickets available'
-      : availability === 'low_stock' || availability === 'low'
+    status === 'unknown'
+      ? 'Check availability'
+      : status === 'available'
+        ? remainingText ?? 'Tickets available'
+        : status === 'low_stock' || status === 'low'
         ? remainingText ?? 'Few tickets remaining'
-        : availability === 'unavailable'
+        : status === 'unavailable'
           ? 'Tickets unavailable'
           : 'Sold Out';
 
@@ -42,7 +50,7 @@ const AvailabilityIndicator = ({
         className="inline-block h-2.5 w-2.5 rounded-full shrink-0"
       />
       <span className="font-medium" aria-hidden="true">
-        {ICONS[availability]}
+        {ICONS[status]}
       </span>
       <span>{label}</span>
     </span>

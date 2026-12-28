@@ -26,7 +26,7 @@ export const SyncStatusPill = () => {
       <span aria-hidden="true" className={`h-2 w-2 rounded-full ${status.dot}`} />
       {status.label}
       {pending > 0 && (
-        <span aria-hidden="true" className="rounded-full bg-white/70 px-1.5 py-0.5 text-[10px] font-bold">
+        <span aria-hidden="true" className="rounded-full bg-white/70 px-1.5 py-0.5 text-xs font-bold">
           {pending} pending
         </span>
       )}
@@ -40,7 +40,7 @@ export const CheckInHelpModal = ({ onClose }) => (
     <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
       <div className="flex items-start justify-between gap-3">
         <h2 className="text-lg font-bold text-slate-900">Check-in help</h2>
-        <button type="button" onClick={onClose} aria-label="Close help" className="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100">✕</button>
+        <button type="button" onClick={onClose} aria-label="Close help" className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100"><svg aria-hidden="true" className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
       </div>
       <div className="mt-4 space-y-4 text-sm text-slate-600">
         <section>
@@ -57,10 +57,10 @@ export const CheckInHelpModal = ({ onClose }) => (
         </section>
         <p>
           Still stuck?{' '}
-          <Link to="/help" className="font-semibold text-indigo-600 underline" onClick={onClose}>Contact support</Link>
+          <Link to="/help" className="inline-flex min-h-[44px] items-center font-semibold text-indigo-600 underline" onClick={onClose}>Contact support</Link>
         </p>
       </div>
-      <button type="button" onClick={onClose} className="mt-6 w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
+      <button type="button" onClick={onClose} className="mt-6 min-h-[44px] w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
         Back to check-in
       </button>
     </div>
@@ -89,32 +89,32 @@ const VenueDeskHeader = ({ eventId = null }) => {
   };
 
   const linkClass = ({ isActive }) =>
-    `px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+    `inline-flex min-h-[44px] items-center px-3 py-1.5 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
       isActive ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'
     }`;
 
   return (
     <header className="flex flex-wrap items-center gap-2 mb-6 pb-4 border-b border-slate-200">
-      <Link to="/" className="font-extrabold text-slate-900 mr-2">
+      <Link to="/" className="mr-2 inline-flex min-h-[44px] items-center font-extrabold text-slate-900">
         EventIQ
       </Link>
       <nav aria-label="Venue" className="flex flex-wrap items-center gap-1">
         <NavLink to="/" end className={linkClass}>Home</NavLink>
-        <NavLink to="/venue/events" className={linkClass}>Venue Events</NavLink>
+        <NavLink to="/venue/events" className={linkClass}>Venue events</NavLink>
         <NavLink
           to={eventId ? `/check-in?eventId=${eventId}` : '/check-in'}
           className={linkClass}
         >
-          Check-In
+          Check-in
         </NavLink>
-        <NavLink to="/venue/dashboard" className={linkClass}>Venue Dashboard</NavLink>
+        <NavLink to="/venue/dashboard" className={linkClass}>Venue dashboard</NavLink>
       </nav>
       <div className="ml-auto flex flex-wrap items-center gap-3">
         <SyncStatusPill />
         <button
           type="button"
           onClick={() => setShowHelp(true)}
-          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50"
+          className="min-h-[44px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50"
         >
           Help
         </button>
@@ -125,7 +125,7 @@ const VenueDeskHeader = ({ eventId = null }) => {
           type="button"
           onClick={handleSignOut}
           disabled={signingOut}
-          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          className="min-h-[44px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
         >
           {signingOut ? 'Signing out…' : 'Sign out'}
         </button>

@@ -15,12 +15,12 @@ const ProfileHeader = ({ organizer, isEditable = false, onEditClick }) => {
     );
   }
 
-  const displayName = organizer.displayName || organizer.user?.name || 'Unnamed Organizer';
+  const displayName = organizer.displayName || organizer.user?.name || 'Unnamed organizer';
   const bio = organizer.bio || '';
   const avatarUrl = organizer.avatarUrl || organizer.avatar_url;
   const safeColor = (value, fallback) => (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(value || '') ? value : fallback);
-  const primaryColor = safeColor(organizer.brandingColors?.primaryColor, '#4ecdc4');
-  const accentColor = safeColor(organizer.brandingColors?.accentColor, '#cc3838');
+  const primaryColor = safeColor(organizer.brandingColors?.primaryColor, '#4f46e5');
+  const accentColor = safeColor(organizer.brandingColors?.accentColor, '#f59e0b');
 
   return (
     <div

@@ -1,4 +1,7 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
+
+const linkClass = 'inline-flex min-h-[44px] items-center font-semibold text-indigo-700 underline underline-offset-4 hover:text-indigo-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2 rounded';
 
 const TermsPage = () => {
   return (
@@ -8,7 +11,7 @@ const TermsPage = () => {
         <div className="space-y-4 text-slate-600">
           <section>
             <h2 className="text-xl font-semibold text-slate-900 mb-2">Acceptance of Terms</h2>
-            <p>By using Eventiq, you agree to these terms. If you do not agree, please do not use our platform.</p>
+            <p>By using EventIQ, you agree to these terms. If you do not agree, please do not use our platform.</p>
           </section>
           <section>
             <h2 className="text-xl font-semibold text-slate-900 mb-2">User Accounts</h2>
@@ -16,12 +19,16 @@ const TermsPage = () => {
           </section>
           <section>
             <h2 className="text-xl font-semibold text-slate-900 mb-2">Event Listings</h2>
-            <p>Organizers must provide accurate event information. Eventiq reserves the right to remove listings that violate our policies.</p>
+            <p>Organizers must provide accurate event information. EventIQ reserves the right to remove listings that violate our policies.</p>
           </section>
           <section>
             <h2 className="text-xl font-semibold text-slate-900 mb-2">Limitation of Liability</h2>
-            <p>Eventiq is not liable for cancellations, changes, or issues arising from third-party events. Our liability is limited to the amount paid for tickets.</p>
+            <p>EventIQ is not liable for cancellations, changes, or issues arising from third-party events. Our liability is limited to the amount paid for tickets.</p>
           </section>
+          <nav aria-label="Terms links" className="flex flex-wrap gap-x-5">
+            <Link to="/refund-policy" className={linkClass}>Refund Policy</Link>
+            <Link to="/contact" className={linkClass}>Contact us</Link>
+          </nav>
         </div>
       </div>
     </div>

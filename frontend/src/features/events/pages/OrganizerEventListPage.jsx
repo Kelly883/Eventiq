@@ -9,6 +9,18 @@ import { useOrganizerEventListInfinite } from '../hooks/useEventList';
 import DeleteConfirmationModal from '../components/DeleteConfirmationModal.jsx';
 
 const PER_PAGE = 15;
+// Inline SVG icons (no emoji): decorative, text labels carry the meaning.
+const ListIcon = ({ children, className = 'h-4 w-4 shrink-0' }) => (
+  <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>{children}</svg>
+);
+const ICONS = {
+  search: <ListIcon className="h-8 w-8 text-[#4f46e5]"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></ListIcon>,
+  calendar: <ListIcon className="h-8 w-8 text-[#4f46e5]"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" /></ListIcon>,
+  ticket: <ListIcon><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6Z" /><path d="M13 5v2M13 11v2M13 17v2" /></ListIcon>,
+  money: <ListIcon><rect x="2" y="6" width="20" height="12" rx="2" /><circle cx="12" cy="12" r="2.5" /><path d="M6 12h.01M18 12h.01" /></ListIcon>,
+  chart: <ListIcon><path d="M3 3v18h18" /><path d="m7 14 4-4 3 3 5-6" /></ListIcon>,
+};
+
 const TABS = [
   { value: 'upcoming', label: 'Upcoming' },
   { value: 'past', label: 'Past' },
@@ -136,7 +148,7 @@ const OrganizerEventListPage = () => {
         <div className="bg-white rounded-xl p-4 md:p-6 shadow-sm mb-6 border border-[#E3E4E6] flex flex-col md:flex-row md:items-center gap-3">
           <Link
             to="/organizer/events/create"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545] transition-colors shrink-0"
+            className="inline-flex min-h-[44px] items-center gap-2 px-4 py-2 rounded-lg bg-[#4f46e5] text-white text-sm font-semibold hover:bg-[#4338ca] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f46e5] focus-visible:ring-offset-2"
           >
             + Create New Event
           </Link>
@@ -146,7 +158,7 @@ const OrganizerEventListPage = () => {
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Search events by title…"
             aria-label="Search events by title"
-            className="w-full md:max-w-sm rounded-lg border border-[#D1D2D4] bg-white py-2 px-3 text-sm text-[#333333] placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF6B6B]/20 focus:border-[#FF6B6B]"
+            className="w-full md:max-w-sm rounded-lg border border-[#D1D2D4] bg-white min-h-[44px] py-2 px-3 text-base sm:text-sm text-[#333333] placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#4f46e5]/20 focus:border-[#4f46e5]"
           />
         </div>
 
@@ -156,7 +168,8 @@ const OrganizerEventListPage = () => {
             <button
               key={tab.value}
               type="button"
-              className={`px-3 sm:px-4 py-2 rounded-md text-sm font-medium transition-colors ${statusFilter === tab.value ? 'bg-[#FF6B6B] text-white' : 'text-[#333333] hover:bg-[#F7F8FA]'}`}
+              aria-pressed={statusFilter === tab.value}
+              className={`inline-flex min-h-[44px] items-center px-3 sm:px-4 py-2 rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f46e5] ${statusFilter === tab.value ? 'bg-[#4f46e5] text-white' : 'text-[#333333] hover:bg-[#F7F8FA]'}`}
               onClick={() => selectTab(tab.value)}
             >
               {tab.label}
@@ -169,7 +182,7 @@ const OrganizerEventListPage = () => {
           {error && shownEvents.length > 0 && (
             <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
               {error}{' '}
-              <button type="button" onClick={() => refetch()} className="font-semibold underline">Retry</button>
+              <button type="button" onClick={() => refetch()} className="inline-flex min-h-[44px] items-center font-semibold underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f46e5] rounded">Retry</button>
             </div>
           )}
           {loading ? (
@@ -180,14 +193,14 @@ const OrganizerEventListPage = () => {
                 {errorCode === 403 ? 'Access Denied — only organizers can manage events.' : error}
               </p>
               {errorCode === 403 ? (
-                <Link to="/" className="mt-4 inline-flex px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]">
+                <Link to="/" className="mt-4 inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-[#4f46e5] text-white text-sm font-semibold hover:bg-[#4338ca] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f46e5] focus-visible:ring-offset-2">
                   Go home
                 </Link>
               ) : (
                 <button
                   type="button"
                   onClick={() => refetch()}
-                  className="mt-4 inline-flex px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]"
+                  className="mt-4 inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-[#4f46e5] text-white text-sm font-semibold hover:bg-[#4338ca] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f46e5] focus-visible:ring-offset-2"
                 >
                   Retry
                 </button>
@@ -196,7 +209,7 @@ const OrganizerEventListPage = () => {
           ) : shownEvents.length === 0 ? (
             search ? (
               <EmptyState
-                icon="🔍"
+                icon={ICONS.search}
                 title={`No events match “${search}”`}
                 description="Try a different search, or clear it to see all events in this tab."
                 actionLabel="Clear search"
@@ -204,7 +217,7 @@ const OrganizerEventListPage = () => {
               />
             ) : statusFilter === 'upcoming' ? (
               <EmptyState
-                icon="📅"
+                icon={ICONS.calendar}
                 title="No upcoming events"
                 description="Get started by creating your first event. It's quick and easy."
                 actionLabel="Create New Event"
@@ -212,7 +225,7 @@ const OrganizerEventListPage = () => {
               />
             ) : (
               <EmptyState
-                icon="📅"
+                icon={ICONS.calendar}
                 title="No events found"
                 description="Try adjusting the filters above or create a new event."
               />
@@ -228,7 +241,7 @@ const OrganizerEventListPage = () => {
                     className="border border-[#E3E4E6] rounded-lg p-4 md:p-6 hover:bg-[#F7F8FA] transition-colors"
                   >
                     <div className="flex justify-between items-start gap-3">
-                      <Link to={`/organizer/events/${event.id}`} className="text-lg font-semibold text-[#333333] hover:text-[#FF6B6B] hover:underline min-w-0 break-words">
+                      <Link to={`/organizer/events/${event.id}`} className="text-lg font-semibold text-[#333333] hover:text-[#4f46e5] hover:underline min-w-0 break-words focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f46e5] rounded">
                         {event.title}
                       </Link>
                       <span
@@ -237,7 +250,7 @@ const OrganizerEventListPage = () => {
                             ? 'bg-[#F7F8FA] text-[#999999] border border-[#E3E4E6]'
                             : label === 'Pending admin review'
                               ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                              : 'bg-[#FF9E9E] text-[#CC3838] border border-[#FF6B6B]/20'
+                              : 'bg-[#eef2ff] text-[#4338ca] border border-[#4f46e5]/20'
                         }`}
                       >
                         {label}
@@ -260,32 +273,32 @@ const OrganizerEventListPage = () => {
                     <div className="mt-3 flex flex-wrap gap-2">
                       <Link
                         to={`/organizer/events/${event.id}/edit`}
-                        className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium text-[#FF6B6B] border border-[#FF6B6B] hover:bg-[#FF6B6B] hover:text-white transition-colors"
+                        className="inline-flex items-center justify-center gap-1 min-h-[44px] px-3 py-1.5 rounded-md text-xs font-medium text-[#4f46e5] border border-[#4f46e5] hover:bg-[#4f46e5] hover:text-white transition-colors"
                       >
                         Edit
                       </Link>
                       <Link
                         to={`/organizer/events/${event.id}/ticketing`}
-                        className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium bg-[#FF6B6B] text-white hover:bg-[#D94545] transition-colors"
+                        className="inline-flex items-center justify-center gap-1 min-h-[44px] px-3 py-1.5 rounded-md text-xs font-medium bg-[#4f46e5] text-white hover:bg-[#4338ca] transition-colors"
                       >
-                        🎟️ Ticket Tiers
+                        {ICONS.ticket} Ticket Tiers
                       </Link>
                       <Link
                         to={`/organizer/events/${event.id}/pricing`}
-                        className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium text-[#333333] bg-white border border-[#E3E4E6] hover:bg-[#F7F8FA] transition-colors"
+                        className="inline-flex items-center justify-center gap-1 min-h-[44px] px-3 py-1.5 rounded-md text-xs font-medium text-[#333333] bg-white border border-[#E3E4E6] hover:bg-[#F7F8FA] transition-colors"
                       >
-                        💰 Pricing
+                        {ICONS.money} Pricing
                       </Link>
                       <Link
                         to={`/organizer/events/${event.id}/analytics`}
-                        className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium text-[#333333] bg-white border border-[#E3E4E6] hover:bg-[#F7F8FA] transition-colors"
+                        className="inline-flex items-center justify-center gap-1 min-h-[44px] px-3 py-1.5 rounded-md text-xs font-medium text-[#333333] bg-white border border-[#E3E4E6] hover:bg-[#F7F8FA] transition-colors"
                       >
-                        📈 Analytics
+                        {ICONS.chart} Analytics
                       </Link>
                       <button
                         type="button"
                         onClick={() => setDeleteTarget(event)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium text-[#999999] hover:bg-[#F7F8FA] border border-transparent hover:border-[#E3E4E6] transition-colors"
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium text-[#999999] hover:bg-[#F7F8FA] border border-transparent hover:border-[#E3E4E6] transition-colors"
                       >
                         Delete
                       </button>
@@ -307,7 +320,7 @@ const OrganizerEventListPage = () => {
                   type="button"
                   disabled={loadingMore}
                   onClick={() => void loadMore()}
-                  className="px-4 py-2 rounded-md text-sm font-semibold border border-[#D1D2D4] bg-white text-[#333333] hover:bg-[#F7F8FA] disabled:opacity-40"
+                  className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-md text-sm font-semibold border border-[#D1D2D4] bg-white text-[#333333] hover:bg-[#F7F8FA] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f46e5]"
                 >
                   {loadingMore ? 'Loading…' : 'Load more events'}
                 </button>

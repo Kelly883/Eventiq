@@ -4,6 +4,22 @@ import { api, showToast } from '../../../lib/api';
 import { publishToggleStatus, rawEventStatus, isPendingReview, eventStatusDisplayLabel } from '../utils/eventStatus';
 
 export const useEventContext = () => useOutletContext();
+// Inline SVG icons (no emoji): decorative, labels carry the meaning.
+const TabIcon = ({ children }) => (
+  <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4 shrink-0">{children}</svg>
+);
+const ICONS = {
+  overview: <TabIcon><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4a3 3 0 0 1 6 0" /><path d="M9 11h6M9 15h4" /></TabIcon>,
+  ticket: <TabIcon><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6Z" /><path d="M13 5v2M13 11v2M13 17v2" /></TabIcon>,
+  box: <TabIcon><path d="M21 8 12 3 3 8v8l9 5 9-5V8Z" /><path d="M3 8l9 5 9-5M12 13v8" /></TabIcon>,
+  money: <TabIcon><rect x="2" y="6" width="20" height="12" rx="2" /><circle cx="12" cy="12" r="2.5" /><path d="M6 12h.01M18 12h.01" /></TabIcon>,
+  chart: <TabIcon><path d="M3 3v18h18" /><path d="m7 14 4-4 3 3 5-6" /></TabIcon>,
+  pencil: <TabIcon><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></TabIcon>,
+  ban: <TabIcon><circle cx="12" cy="12" r="9" /><path d="m5.5 5.5 13 13" /></TabIcon>,
+  search: <TabIcon><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></TabIcon>,
+  alert: <TabIcon><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" /><path d="M12 9v4M12 17h.01" /></TabIcon>,
+};
+
 
 /**
  * Unknown subpaths under /organizer/events/:eventId (typos, stale links)
@@ -121,12 +137,12 @@ const OrganizerEventLayout = () => {
     return available != null && available > 0 && available <= 10;
   }).length;
   const tabs = [
-    { to: `/organizer/events/${eventId}`, label: 'Overview', icon: '📋', end: true },
-    { to: `/organizer/events/${eventId}/ticketing`, label: 'Ticket Tiers', icon: '🎟️', badge: tierCount, badgeLabel: `${tierCount} ticket tier${tierCount === 1 ? '' : 's'} configured` },
-    { to: `/organizer/events/${eventId}/inventory`, label: 'Inventory', icon: '📦', ...(lowStockCount > 0 ? { badge: lowStockCount, badgeLabel: `${lowStockCount} tier${lowStockCount === 1 ? '' : 's'} low on stock`, badgeTone: 'alert' } : {}) },
-    { to: `/organizer/events/${eventId}/pricing`, label: 'Pricing', icon: '💰' },
-    { to: `/organizer/events/${eventId}/analytics`, label: 'Analytics', icon: '📈' },
-    { to: `/organizer/events/${eventId}/edit`, label: 'Edit', icon: '✎' },
+    { to: `/organizer/events/${eventId}`, label: 'Overview', icon: ICONS.overview, end: true },
+    { to: `/organizer/events/${eventId}/ticketing`, label: 'Ticket Tiers', icon: ICONS.ticket, badge: tierCount, badgeLabel: `${tierCount} ticket tier${tierCount === 1 ? '' : 's'} configured` },
+    { to: `/organizer/events/${eventId}/inventory`, label: 'Inventory', icon: ICONS.box, ...(lowStockCount > 0 ? { badge: lowStockCount, badgeLabel: `${lowStockCount} tier${lowStockCount === 1 ? '' : 's'} low on stock`, badgeTone: 'alert' } : {}) },
+    { to: `/organizer/events/${eventId}/pricing`, label: 'Pricing', icon: ICONS.money },
+    { to: `/organizer/events/${eventId}/analytics`, label: 'Analytics', icon: ICONS.chart },
+    { to: `/organizer/events/${eventId}/edit`, label: 'Edit', icon: ICONS.pencil },
   ];
 
   const isActiveTab = (tab) => {
@@ -140,7 +156,7 @@ const OrganizerEventLayout = () => {
     return (
       <div className="min-h-screen bg-[#F7F8FA] p-4 sm:p-6 md:p-10">
         <div className="mx-auto max-w-4xl">
-          <div className="animate-pulse">
+          <div className="animate-pulse" role="status" aria-label="Loading event">
             <div className="h-8 bg-slate-200 rounded w-48 mb-4"></div>
             <div className="h-4 bg-slate-200 rounded w-64 max-w-full mb-8"></div>
             <div className="h-64 bg-slate-200 rounded-xl"></div>
@@ -159,8 +175,8 @@ const OrganizerEventLayout = () => {
     return (
       <div className="min-h-screen bg-[#F7F8FA] p-4 sm:p-6 md:p-10">
         <div className="mx-auto max-w-xl text-center bg-white rounded-xl border border-[#E3E4E6] p-6 sm:p-10 shadow-sm">
-          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#F7F8FA] border border-[#E3E4E6] text-2xl">
-            {is403 ? '🚫' : is404 ? '🔍' : '⚠️'}
+          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#F7F8FA] border border-[#E3E4E6] text-[#4f46e5] [&>svg]:h-7 [&>svg]:w-7">
+            {is403 ? ICONS.ban : is404 ? ICONS.search : ICONS.alert}
           </div>
           <h2 className="text-2xl font-bold text-[#333333]">
             {is403 ? 'Access Denied' : is404 ? 'Event Not Found' : 'Unable to load event'}
@@ -174,14 +190,14 @@ const OrganizerEventLayout = () => {
           <div className="mt-6 flex flex-wrap justify-center gap-3">
             <Link
               to="/organizer/events"
-              className="inline-flex px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold"
+              className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-[#4f46e5] text-white text-sm font-semibold hover:bg-[#4338ca] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f46e5] focus-visible:ring-offset-2"
             >
               ← Back to Events
             </Link>
             {!is403 && (
               <button
                 onClick={fetchEvent}
-                className="px-4 py-2 rounded-lg border border-[#D1D2D4] bg-white text-sm"
+                className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg border border-[#D1D2D4] bg-white text-sm font-medium hover:bg-[#F7F8FA] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f46e5]"
               >
                 Retry
               </button>
@@ -197,7 +213,7 @@ const OrganizerEventLayout = () => {
       <div className="mx-auto max-w-4xl">
         <Link
           to="/organizer/events"
-          className="inline-flex items-center gap-2 text-sm font-medium text-[#999999] hover:text-[#333333] mb-3"
+          className="inline-flex min-h-[44px] items-center gap-2 text-sm font-medium text-[#999999] hover:text-[#333333] mb-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f46e5] rounded-lg"
         >
           ← Back to Events
         </Link>
@@ -228,7 +244,7 @@ const OrganizerEventLayout = () => {
                 type="button"
                 onClick={togglePublish}
                 disabled={togglingStatus}
-                className="inline-flex items-center justify-center px-4 py-2 rounded-lg text-sm font-semibold bg-[#FF6B6B] text-white hover:bg-[#D94545] disabled:opacity-50 shadow-sm"
+                className="inline-flex min-h-[44px] items-center justify-center px-4 py-2 rounded-lg text-sm font-semibold bg-[#4f46e5] text-white hover:bg-[#4338ca] disabled:opacity-50 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f46e5] focus-visible:ring-offset-2"
               >
                 {togglingStatus
                   ? 'Updating...'
@@ -240,20 +256,23 @@ const OrganizerEventLayout = () => {
           </div>
         </div>
 
-        <div className="bg-white rounded-xl border border-[#E3E4E6] p-1.5 mb-6 shadow-sm flex flex-wrap gap-1">
+        <nav aria-label="Event management" className="bg-white rounded-xl border border-[#E3E4E6] p-1.5 mb-6 shadow-sm flex flex-wrap gap-1">
           {tabs.map((tab) => (
             <Link
               key={tab.to}
               to={tab.to}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+              aria-current={isActiveTab(tab) ? 'page' : undefined}
+              className={`inline-flex min-h-[44px] items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f46e5] ${
                 isActiveTab(tab)
-                  ? 'bg-[#FF6B6B] text-white shadow-sm'
+                  ? 'bg-[#4f46e5] text-white shadow-sm'
                   : 'text-[#333333] hover:bg-[#F7F8FA] border border-transparent'
               }`}
             >
-              {tab.icon} {tab.label}
+              {tab.icon}
+              {tab.label}
               {tab.badge != null && (
                 <span
+                  role="img"
                   aria-label={tab.badgeLabel}
                   className={`ml-1.5 inline-flex min-w-5 items-center justify-center rounded-full px-1 text-xs font-semibold ${tab.badgeTone === 'alert' ? 'bg-[#FFDA6B] text-[#7A5C00] border border-[#E6C34D]' : isActiveTab(tab) ? 'bg-white/25 text-white' : 'bg-[#F7F8FA] text-[#333333] border border-[#E3E4E6]'}`}
                 >
@@ -262,7 +281,7 @@ const OrganizerEventLayout = () => {
               )}
             </Link>
           ))}
-        </div>
+        </nav>
 
         <Outlet context={{ event, eventId, refreshEvent: fetchEvent, togglePublish, togglingStatus }} />
       </div>

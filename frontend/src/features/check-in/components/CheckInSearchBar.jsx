@@ -155,8 +155,8 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
 
   return (
     <div className="min-w-0 rounded-2xl border border-slate-100 bg-white p-4 shadow-sm sm:p-6">
-      <h3 className="text-base font-bold text-slate-800 mb-2">Attendee Lookup List</h3>
-      <p className="text-xs text-slate-500 mb-4 leading-relaxed">
+      <h3 className="text-base font-bold text-slate-800 mb-2">Attendee lookup</h3>
+      <p className="text-sm text-slate-500 mb-4 leading-relaxed">
         Search for ticket holders by name, email, or ticket code to manually complete check-ins.
       </p>
 
@@ -169,21 +169,21 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
           onChange={(e) => setQuery(e.target.value)}
           className="min-h-[48px] w-full bg-slate-50 border border-slate-200 text-slate-700 text-base font-semibold p-3 pl-10 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder-slate-400 transition-all" aria-label="Search attendees"
         />
-        <span className="absolute left-3.5 top-3.5 text-slate-400 text-sm">🔍</span>
+        <svg aria-hidden="true" className="absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg>
       </div>
 
       {query.trim().length > 0 && query.trim().length < minChars && (
-        <p role="status" className="mb-4 text-xs text-slate-500">
+        <p role="status" className="mb-4 text-sm text-slate-500">
           Search requires at least {minChars} characters.
         </p>
       )}
       {notice && (
-        <div role="status" className="mb-4 p-3 text-xs font-bold rounded-lg bg-indigo-50 border border-indigo-100 text-indigo-700">
+        <div role="status" className="mb-4 p-3 text-sm font-bold rounded-lg bg-indigo-50 border border-indigo-100 text-indigo-700">
           {notice}
         </div>
       )}
       {error && (
-        <div role="alert" className="mb-4 p-3 text-xs font-bold rounded-lg bg-rose-50 border border-rose-100 text-rose-700">
+        <div role="alert" className="mb-4 p-3 text-sm font-bold rounded-lg bg-rose-50 border border-rose-100 text-rose-700">
           {error}
         </div>
       )}
@@ -210,12 +210,12 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
           <p className="text-sm font-bold text-red-800">
             Mark ticket {voidTarget.ticketId || voidTarget.id} void?
           </p>
-          <label className="mt-2 block text-xs font-medium text-red-700" htmlFor="void-reason">Reason</label>
+          <label className="mt-2 block text-sm font-medium text-red-700" htmlFor="void-reason">Reason</label>
           <input
             id="void-reason" type="text" value={voidReason}
             onChange={(e) => setVoidReason(e.target.value)}
             placeholder="e.g. Fraudulent ticket presented at door"
-            className="mt-1 min-h-[48px] w-full rounded-lg border border-red-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+            className="mt-1 min-h-[48px] w-full rounded-lg border border-red-200 bg-white px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-red-500"
           />
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="submit" disabled={voidBusy || !voidReason.trim()}
@@ -232,16 +232,16 @@ export const CheckInSearchBar = ({ eventId = null, onScanSettled = null, disable
 
       {!loading && searched && results.length === 0 && !error && (
         <EmptyState
-          icon="🎫"
+          icon={<svg aria-hidden="true" className="h-8 w-8 text-indigo-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6Z" /><path d="M13 5v2M13 11v2M13 17v2" /></svg>}
           title="No tickets found. Try a different search."
           description="Verify spelling or enter a fresh ticket code."
-          actionLabel="Clear Search"
+          actionLabel="Clear search"
           onAction={() => setQuery('')}
         />
       )}
 
       {!query && (
-        <div className="text-center py-6 text-xs text-slate-400 italic">
+        <div className="text-center py-6 text-sm text-slate-500 italic">
           Start typing above to search attendee records
         </div>
       )}

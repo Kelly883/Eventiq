@@ -80,8 +80,8 @@ const VenueStaffManager = ({ eventId }) => {
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Door staff">
       <h3 className="text-sm font-semibold text-slate-800">Door staff</h3>
-      <p className="mt-1 text-xs text-slate-500">
-        Assign check-in staff by the email on their Eventiq account. They will see this
+      <p className="mt-1 text-sm text-slate-500">
+        Assign check-in staff by the email on their EventIQ account. They will see this
         event in their venue dashboard, including while it is private or draft.
       </p>
 
@@ -97,7 +97,7 @@ const VenueStaffManager = ({ eventId }) => {
             onChange={(e) => setEmail(e.target.value)}
             placeholder="staff@example.com"
             aria-invalid={Boolean(fieldError)}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+            className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 text-base focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
           {fieldError && (
             <p className="mt-1 text-sm text-red-700" role="alert">
@@ -108,7 +108,7 @@ const VenueStaffManager = ({ eventId }) => {
         <button
           type="submit"
           disabled={assigning || !email.trim()}
-          className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+          className="min-h-[44px] rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
         >
           {assigning ? 'Assigning…' : 'Assign staff'}
         </button>
@@ -122,12 +122,12 @@ const VenueStaffManager = ({ eventId }) => {
         ) : loadError ? (
           <p className="text-sm text-red-700" role="alert">
             {loadError}{' '}
-            <button type="button" className="font-semibold underline" onClick={load}>
+            <button type="button" className="inline-flex min-h-[44px] items-center font-semibold underline" onClick={load}>
               Try again
             </button>
           </p>
         ) : staff.length === 0 ? (
-          <p className="text-sm text-slate-500">No door staff assigned yet.</p>
+          <p role="status" className="text-sm text-slate-500">No door staff assigned yet. Assign staff by email above.</p>
         ) : (
           <ul className="divide-y divide-slate-100">
             {staff.map((member) => {
@@ -141,7 +141,7 @@ const VenueStaffManager = ({ eventId }) => {
                       {name || memberEmail || `User #${userId}`}
                     </p>
                     {name && memberEmail && (
-                      <p className="truncate text-xs text-slate-500">{memberEmail}</p>
+                      <p className="truncate text-sm text-slate-500">{memberEmail}</p>
                     )}
                   </div>
                   <button
@@ -149,7 +149,7 @@ const VenueStaffManager = ({ eventId }) => {
                     onClick={() => remove(member)}
                     disabled={removingId === userId}
                     aria-label={`Remove ${name || memberEmail || 'staff member'} from door staff`}
-                    className="shrink-0 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    className="min-h-[44px] shrink-0 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                   >
                     {removingId === userId ? 'Removing…' : 'Remove'}
                   </button>

@@ -185,11 +185,11 @@ const OrganizerProfileEditPage = () => {
   const header = (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '24px', flexWrap: 'wrap', gap: '12px' }}>
       <div>
-        <Link to="/my/profile" style={{ fontSize: '14px', fontWeight: 600, color: '#4f46e5' }}>← My Profile</Link>
-        <h1 className="spa-page__title" style={{ fontSize: '1.875rem', marginTop: '8px' }}>Edit Organizer Profile</h1>
+        <Link to="/my/profile" style={{ fontSize: '14px', fontWeight: 600, color: '#4f46e5', display: 'inline-flex', alignItems: 'center', minHeight: '44px' }}>← My profile</Link>
+        <h1 className="spa-page__title" style={{ fontSize: '1.875rem', marginTop: '8px' }}>Edit organizer profile</h1>
       </div>
       {organizerId && (
-        <Link to={`/o/${organizerId}`} style={{ fontSize: '14px', fontWeight: 600, color: '#4f46e5' }}>
+        <Link to={`/o/${organizerId}`} style={{ fontSize: '14px', fontWeight: 600, color: '#4f46e5', display: 'inline-flex', alignItems: 'center', minHeight: '44px' }}>
           View public profile →
         </Link>
       )}
@@ -211,7 +211,7 @@ const OrganizerProfileEditPage = () => {
         <div className="spa-card spa-card--padded">
           <h2>Organizer profile not set up yet</h2>
           <p>Your account has the organizer role, but no organizer profile exists yet, so there is nothing to edit. Finish organizer setup first, then come back here to edit your public details.</p>
-          <Link to="/organizer/settings" style={{ fontWeight: 600, color: '#4f46e5' }}>Go to organizer setup →</Link>
+          <Link to="/organizer/settings" style={{ fontWeight: 600, color: '#4f46e5', display: 'inline-flex', alignItems: 'center', minHeight: '44px' }}>Go to organizer setup →</Link>
         </div>
       </div></div>
     );
@@ -223,8 +223,8 @@ const OrganizerProfileEditPage = () => {
         {header}
         <div className="spa-card spa-card--padded">
           <p role="alert">{loadError}</p>
-          <button type="button" className="spa-btn spa-btn--primary" onClick={() => window.location.reload()}>Retry</button>{' '}
-          <Link to="/my/profile" style={{ fontWeight: 600, color: '#4f46e5' }}>Back to my profile</Link>
+          <button type="button" className="spa-btn spa-btn--primary" style={{ background: '#4f46e5', color: '#fff' }} onClick={() => window.location.reload()}>Retry</button>{' '}
+          <Link to="/my/profile" style={{ fontWeight: 600, color: '#4f46e5', display: 'inline-flex', alignItems: 'center', minHeight: '44px' }}>Back to my profile</Link>
         </div>
       </div></div>
     );
@@ -256,13 +256,13 @@ const OrganizerProfileEditPage = () => {
           {saveError && (
             <div role="alert" style={{ marginBottom: '16px', padding: '12px', border: '1px solid #fecaca', borderRadius: '8px', background: '#fef2f2', color: '#b91c1c', fontSize: '14px' }}>
               <span>{saveError}</span>{' '}
-              <button type="button" className="spa-btn spa-btn--primary" onClick={() => handleSubmit({ preventDefault: () => {} })}>Retry</button>{' '}
+              <button type="button" className="spa-btn spa-btn--primary" style={{ background: '#4f46e5', color: '#fff' }} onClick={() => handleSubmit({ preventDefault: () => {} })}>Retry</button>{' '}
               <button type="button" className="spa-btn spa-btn--secondary" onClick={() => setSaveError(null)}>Dismiss</button>
             </div>
           )}
           <form onSubmit={handleSubmit} noValidate>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 [&>*]:min-w-0">
-              {field('displayName', 'Display Name', { required: true, maxLength: 255 })}
+              {field('displayName', 'Display name', { required: true, maxLength: 255 })}
               <div className="spa-field">
                 <label htmlFor="bio">Bio</label>
                 <textarea id="bio" name="bio" value={form.bio} onChange={handleInputChange} className="spa-input" style={{ height: '96px', resize: 'vertical' }} rows={3} maxLength={500} aria-invalid={fieldErrors.bio ? 'true' : undefined} />
@@ -300,7 +300,7 @@ const OrganizerProfileEditPage = () => {
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                   <input id="primaryColor" name="primaryColor" type="color"
                     value={/^#[0-9a-f]{6}$/i.test(form.primaryColor) ? form.primaryColor : '#4f46e5'}
-                    onChange={handleInputChange} style={{ width: '48px', height: '36px', flexShrink: 0 }} />
+                    onChange={handleInputChange} style={{ width: '48px', height: '44px', flexShrink: 0 }} />
                   <input aria-label="Brand primary color hex" name="primaryColor"
                     value={form.primaryColor} onChange={handleInputChange}
                     placeholder="#4F46E5" className="spa-input" style={{ minWidth: 0, flex: 1 }} />
@@ -311,7 +311,7 @@ const OrganizerProfileEditPage = () => {
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                   <input id="accentColor" name="accentColor" type="color"
                     value={/^#[0-9a-f]{6}$/i.test(form.accentColor) ? form.accentColor : '#f59e0b'}
-                    onChange={handleInputChange} style={{ width: '48px', height: '36px', flexShrink: 0 }} />
+                    onChange={handleInputChange} style={{ width: '48px', height: '44px', flexShrink: 0 }} />
                   <input aria-label="Brand accent color hex" name="accentColor"
                     value={form.accentColor} onChange={handleInputChange}
                     placeholder="#F59E0B" className="spa-input" style={{ minWidth: 0, flex: 1 }} />
@@ -327,7 +327,7 @@ const OrganizerProfileEditPage = () => {
                   marginLeft: '12px', padding: '4px 10px', borderRadius: '6px', color: '#fff',
                   background: /^#[0-9a-f]{6}$/i.test(form.accentColor) ? form.accentColor : '#4f46e5',
                   fontSize: '13px', fontWeight: 600,
-                }}>Share Profile</span>
+                }}>Share profile</span>
               </div>
               {field('timezone', 'Timezone', { placeholder: 'Africa/Lagos' })}
               {field('currency', 'Currency (3-letter code)', { maxLength: 3, placeholder: 'NGN' })}
@@ -335,16 +335,16 @@ const OrganizerProfileEditPage = () => {
             </div>
             <p style={{ fontSize: '13px', color: '#64748b', marginTop: '16px' }}>
               Visibility and notification choices live in{' '}
-              <Link to="/organizer/profile/settings" style={{ color: '#4f46e5', fontWeight: 600 }}>Profile Settings</Link>.
-              Verification status and commission rate are managed by Eventiq and cannot be edited here.
+              <Link to="/organizer/profile/settings" style={{ color: '#4f46e5', fontWeight: 600, display: 'inline-flex', alignItems: 'center', minHeight: '44px' }}>Profile settings</Link>.
+              Verification status and commission rate are managed by EventIQ and cannot be edited here.
             </p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '8px', marginTop: '16px', flexWrap: 'wrap' }}>
               {dirty && <span style={{ fontSize: '13px', color: '#b45309', marginRight: 'auto' }}>Unsaved changes</span>}
               <button type="button" disabled={!dirty || saving} onClick={() => setForm(savedForm)} className="spa-btn spa-btn--secondary">
                 Discard changes
               </button>
-              <button type="submit" disabled={saving || !dirty} className="spa-btn spa-btn--primary">
-                {saving ? 'Saving…' : 'Save Profile'}
+              <button type="submit" disabled={saving || !dirty} className="spa-btn spa-btn--primary" style={{ background: '#4f46e5', color: '#fff' }}>
+                {saving ? 'Saving…' : 'Save profile'}
               </button>
             </div>
           </form>

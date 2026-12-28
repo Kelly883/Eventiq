@@ -153,7 +153,7 @@ const AdminSettlementDashboardPage = () => {
 
   return (
     <div className="space-y-6">
-      <AdminPageHeader icon="📊" title="Platform Settlements" subtitle="Organizer payouts across events. Approve, reject, cancel, process, or retry settlements." actions={(
+      <AdminPageHeader icon="chart" title="Platform Settlements" subtitle="Organizer payouts across events. Approve, reject, cancel, process, or retry settlements." actions={(
         <>
           <button
             type="button"

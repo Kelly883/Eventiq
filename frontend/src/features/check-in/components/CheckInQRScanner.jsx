@@ -103,9 +103,9 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
     <div className="flex min-w-0 flex-col gap-6 rounded-2xl border border-slate-100 bg-white p-4 shadow-sm sm:p-6 md:flex-row">
       {/* Live camera viewfinder (real jsQR scanning) */}
       <div className="mx-auto w-full min-w-0 max-w-sm flex-1">
-        <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 text-center">
-          Live Camera Scanner
-        </label>
+        <p className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-3 text-center">
+          Live camera scanner
+        </p>
         <CameraScanner ref={cameraRef} onScan={handleScan} />
       </div>
 
@@ -113,7 +113,7 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
       <div className="flex min-w-0 flex-1 flex-col justify-between">
         <div>
           <h3 className="text-base font-bold text-slate-800 mb-1">Manual ticket entry</h3>
-          <p className="text-xs text-slate-500 leading-relaxed mb-4">
+          <p className="text-sm text-slate-500 leading-relaxed mb-4">
             Type a ticket code (e.g. TCK-1234, case doesn&rsquo;t matter) when a QR code won&rsquo;t scan — it follows the exact same validation and offline queue as the camera.
           </p>
 
@@ -142,7 +142,7 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
           {scanMessage && (
             <div
               role="status"
-              className={`mb-4 p-3 text-xs font-bold rounded-lg animate-fadeIn flex items-center gap-2 border ${
+              className={`mb-4 p-3 text-sm font-bold rounded-lg animate-fadeIn flex flex-wrap items-center gap-2 border ${
                 scanMessage.type === 'error'
                   ? 'bg-rose-50 border-rose-100 text-rose-700'
                   : scanMessage.type === 'warning'
@@ -150,9 +150,9 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
                     : 'bg-emerald-50 border-emerald-100 text-emerald-700'
               }`}
             >
-              <span className="animate-ping h-1.5 w-1.5 bg-current rounded-full" />
+              <span aria-hidden="true" className="animate-ping h-1.5 w-1.5 shrink-0 bg-current rounded-full" />
               {scanMessage.kind && (
-                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                <span className={`rounded-full px-2 py-0.5 text-xs font-bold uppercase ${
                   scanMessage.kind === 'expired'
                     ? 'bg-gray-200 text-gray-700'
                     : scanMessage.kind === 'already-checked-in' || scanMessage.kind === 'queued' || scanMessage.kind === 'rate-limited'
@@ -168,7 +168,7 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
               {scanMessage.text}
               {cooldown > 0 && <span>Wait {cooldown}s</span>}
               {scanMessage.type === 'success' && eventId && (
-                <a href={`/organizer/events/${eventId}/analytics`} className="ml-2 font-bold underline">
+                <a href={`/organizer/events/${eventId}/analytics`} className="ml-2 inline-flex min-h-[44px] items-center font-bold underline">
                   View Analytics
                 </a>
               )}
@@ -176,8 +176,8 @@ export const CheckInQRScanner = ({ eventId = null, onScanSettled = null, disable
           )}
         </div>
 
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4 text-[10px] text-slate-400">
-          <span>Idempotency Protected</span>
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4 text-xs text-slate-500">
+          <span>Idempotency protected</span>
           <span className="font-mono">v1.3.0-offline</span>
         </div>
       </div>

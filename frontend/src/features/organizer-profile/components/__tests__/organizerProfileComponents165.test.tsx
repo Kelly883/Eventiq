@@ -32,13 +32,13 @@ describe('organizer profile components (PRD step 165)', () => {
     const onChange = vi.fn();
     const { rerender } = render(<BrandingColorPicker primaryColor="#112233" accentColor="#445566" onChange={onChange} />);
     expect(screen.getByText('Preview')).toBeInTheDocument();
-    const primaryText = screen.getAllByPlaceholderText('#4ecdc4')[0];
+    const primaryText = screen.getAllByPlaceholderText('#4f46e5')[0];
     fireEvent.change(primaryText, { target: { value: '#11223344' } }); // 8-digit: backend rejects
     expect(screen.getByRole('alert')).toHaveTextContent('Invalid hex color');
     fireEvent.change(primaryText, { target: { value: '#aabbcc' } });
     expect(onChange).toHaveBeenLastCalledWith({ primaryColor: '#aabbcc', accentColor: '#445566' });
     rerender(<BrandingColorPicker primaryColor="#000000" accentColor="#445566" onChange={onChange} />);
-    expect((screen.getAllByPlaceholderText('#4ecdc4')[0] as HTMLInputElement).value).toBe('#000000');
+    expect((screen.getAllByPlaceholderText('#4f46e5')[0] as HTMLInputElement).value).toBe('#000000');
   });
 
   it('AvatarUploadField mounts, rejects bad type and oversize, accepts image to crop', () => {

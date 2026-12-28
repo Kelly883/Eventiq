@@ -15,7 +15,7 @@ const OrganizerPublicProfilePage = () => {
   return (
     <div className="min-h-screen bg-slate-50 p-4 sm:p-6 md:p-10">
       <div className="mx-auto max-w-3xl">
-        <Link to="/events" className="inline-block mb-4 text-sm font-semibold text-indigo-600 hover:text-indigo-800 transition-colors">
+        <Link to="/events" className="mb-4 inline-flex min-h-[44px] items-center text-sm font-semibold text-indigo-600 hover:text-indigo-800 transition-colors">
           ← Browse events
         </Link>
         <OrganizerProfileView
@@ -25,16 +25,16 @@ const OrganizerPublicProfilePage = () => {
               {isOwnProfile && (
                 <Link
                   to="/organizer/profile/edit"
-                  className="inline-flex px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition-colors"
+                  className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition-colors"
                 >
-                  ✏️ Edit Profile
+                  Edit profile
                 </Link>
               )}
               <Link
                 to="/events"
-                className="inline-flex px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition-colors"
+                className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition-colors"
               >
-                Browse Events
+                Browse events
               </Link>
             </div>
           }

@@ -25,7 +25,7 @@ export const CheckInStatsDisplay = ({ total = 0, checkedIn = 0, stats = null, is
       {/* Percentage Circle Card */}
       <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
         <div className="relative flex items-center justify-center h-16 w-16 flex-shrink-0">
-          <svg className="h-full w-full transform -rotate-90">
+          <svg aria-hidden="true" className="h-full w-full transform -rotate-90">
             <circle
               cx="32"
               cy="32"
@@ -49,7 +49,7 @@ export const CheckInStatsDisplay = ({ total = 0, checkedIn = 0, stats = null, is
           <span className="absolute text-xs font-black text-slate-800">{percent}%</span>
         </div>
         <div>
-          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Attendance Rate</span>
+          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block">Attendance rate</span>
           <span className="text-xl font-extrabold text-slate-800">{liveCheckedIn} / {total}</span>
         </div>
       </div>
@@ -60,11 +60,11 @@ export const CheckInStatsDisplay = ({ total = 0, checkedIn = 0, stats = null, is
           {pendingSyncCount}
         </div>
         <div>
-          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Pending Offline Sync</span>
+          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block">Pending offline sync</span>
           <span className="text-lg font-bold text-slate-800">
             {pendingSyncCount > 0 ? `${pendingSyncCount} scan(s) queued — not admitted yet` : 'All synced'}
           </span>
-          <span className="text-[10px] text-slate-400 block mt-0.5">
+          <span className="text-sm text-slate-500 block mt-0.5">
             {admittedThisSession} admitted this session
           </span>
         </div>
@@ -73,12 +73,12 @@ export const CheckInStatsDisplay = ({ total = 0, checkedIn = 0, stats = null, is
       {/* Remaining Card — derived from the scoped event counts */}
       <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
         <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100 text-lg">
-          ⏱️
+          <svg aria-hidden="true" className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
         </div>
         <div>
-          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Still Expected</span>
+          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block">Still expected</span>
           <span className="text-lg font-bold text-slate-800">{remaining}</span>
-          <span className="text-[10px] text-emerald-600 font-semibold block mt-0.5">Tickets sold, not yet checked in{voidCount !== null ? ` · ${voidCount} void` : ''} · Capacity {total}</span>
+          <span className="text-sm text-emerald-700 font-semibold block mt-0.5">Tickets sold, not yet checked in{voidCount !== null ? ` · ${voidCount} void` : ''} · Capacity {total}</span>
         </div>
       </div>
     </div>

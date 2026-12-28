@@ -110,9 +110,9 @@ const CheckInSearchPage = () => {
         <div className="flex flex-col sm:flex-row sm:items-center gap-4">
           <Link
             to={eventId ? `/check-in?eventId=${eventId}` : '/check-in'}
-            className="text-slate-500 hover:text-slate-700 text-sm font-medium shrink-0"
+            className="inline-flex min-h-[44px] items-center text-slate-500 hover:text-slate-700 text-sm font-medium shrink-0"
           >
-            ← Back to Check-In
+            ← Back to check-in
           </Link>
           <div className="w-full min-w-0 max-w-xs flex-1">
             <EventSelector
@@ -134,7 +134,7 @@ const CheckInSearchPage = () => {
         />
 
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Search Attendees</h1>
+          <h1 className="text-2xl font-extrabold text-slate-900">Search attendees</h1>
           <p className="text-sm text-slate-500 mt-1">
             Find attendees by ticket code, email, or name.
           </p>
@@ -144,27 +144,28 @@ const CheckInSearchPage = () => {
         <form onSubmit={handleSearch} className="flex flex-wrap gap-3">
           <input
             type="text"
+            aria-label="Search attendees by ticket code, email, or name"
             disabled={venue.notFound}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Enter ticket code, email, or name..."
-            className="min-w-0 flex-1 rounded-lg border border-slate-300 px-4 py-2 focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+            placeholder="Enter ticket code, email, or name…"
+            className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-slate-300 px-4 py-2 text-base focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
           />
           <button
             type="submit"
             disabled={loading || venue.notFound}
-            className="px-6 py-2 bg-indigo-600 text-white font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50 transition-colors"
+            className="min-h-[44px] px-6 py-2 bg-indigo-600 text-white font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50 transition-colors"
           >
-            {loading ? 'Searching...' : 'Search'}
+            {loading ? 'Searching…' : 'Search'}
           </button>
         </form>
 
         {recentSearches.length > 0 && (
           <div className="flex flex-wrap items-center gap-2" aria-label="Recent searches">
-            <span className="text-xs text-slate-500">Recent:</span>
+            <span className="text-sm text-slate-500">Recent:</span>
             {recentSearches.map((r) => (
               <button key={r} type="button" onClick={() => setQuery(r)}
-                className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-700 hover:border-indigo-300">
+                className="min-h-[44px] rounded-full border border-slate-200 bg-white px-3 py-1 text-sm text-slate-700 hover:border-indigo-300">
                 {r}
               </button>
             ))}
@@ -172,13 +173,13 @@ const CheckInSearchPage = () => {
         )}
 
         {error && (
-          <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
+          <div role="alert" className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
             {error}
           </div>
         )}
 
         {loading && (
-          <div className="space-y-3">
+          <div className="space-y-3" role="status" aria-label="Loading search results">
             <Skeleton variant="card" className="h-16" />
             <Skeleton variant="card" className="h-16" />
           </div>
@@ -207,8 +208,8 @@ const CheckInSearchPage = () => {
           </div>
         )}
 
-        {!loading && query && results.length === 0 && (
-          <div className="text-center py-12 text-slate-400">
+        {!loading && !error && query.trim().length >= 2 && results.length === 0 && (
+          <div role="status" className="text-center py-12 text-slate-500">
             No attendees found matching "{query}"
           </div>
         )}

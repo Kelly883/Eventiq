@@ -191,7 +191,7 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
   };
 
   if (loading) {
-    return <LoadingSpinner message="Loading profile..." />;
+    return <LoadingSpinner message="Loading profile…" />;
   }
 
   if (failed) {
@@ -204,7 +204,7 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
         <button
           type="button"
           onClick={() => setProfileReload((n) => n + 1)}
-          className="mt-4 px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700"
+          className="mt-4 min-h-[44px] px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700"
         >
           Retry
         </button>
@@ -215,14 +215,14 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
   if (notFound || !organizer) {
     return (
       <div className="bg-white rounded-xl border border-slate-200 p-6 sm:p-12 text-center shadow-sm">
-        <div className="text-4xl mb-4">🔍</div>
+        <svg aria-hidden="true" className="mx-auto mb-4 h-10 w-10 text-indigo-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg>
         <h1 className="text-xl font-bold text-slate-900 mb-2">Organizer not found</h1>
         <p className="text-sm text-slate-500">
           This organizer profile doesn&apos;t exist or is no longer available.
         </p>
         <Link
           to="/events"
-          className="mt-4 inline-block px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700"
+          className="mt-4 inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700"
         >
           Back to browse events
         </Link>
@@ -233,8 +233,8 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
   if (!hasAnyProfileContent(organizer)) {
     return (
       <div className="bg-white rounded-xl border border-slate-200 p-6 sm:p-12 text-center shadow-sm">
-        <div className="text-4xl mb-4">🌱</div>
-        <h1 className="text-xl font-bold text-slate-900 mb-2">Profile Not Set Up Yet</h1>
+        <svg aria-hidden="true" className="mx-auto mb-4 h-10 w-10 text-indigo-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21v-8" /><path d="M12 13c0-4 3-7 8-7 0 5-3 8-8 7Z" /><path d="M12 13c0-4-3-7-8-7 0 5 3 8 8 7Z" /></svg>
+        <h1 className="text-xl font-bold text-slate-900 mb-2">Profile not set up yet</h1>
         <p className="text-sm text-slate-500 max-w-md mx-auto">
           {actions
             ? 'Your public profile is still empty. Add a display name and bio so attendees know who you are.'
@@ -279,16 +279,16 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
 
         <div className="mt-6 grid grid-cols-2 gap-4">
           <div className="bg-slate-50 border border-slate-100 rounded-lg p-4">
-            <span className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Events Created
+            <span className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Events created
             </span>
             <span className="block mt-1 text-2xl font-extrabold text-slate-900">
               {organizer.totalEventsCreated ?? 0}
             </span>
           </div>
           <div className="bg-slate-50 border border-slate-100 rounded-lg p-4">
-            <span className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Tickets Sold
+            <span className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Tickets sold
             </span>
             <span className="block mt-1 text-2xl font-extrabold text-slate-900">
               {organizer.totalTicketsSold ?? 0}
@@ -299,12 +299,12 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
         {(organizer.email || organizer.phone || safeHttpUrl(organizer.website)) && (
           <div className="mt-6 text-sm text-slate-600 space-y-1">
             {organizer.email && (
-              <p>Email: <a className="font-medium text-indigo-600 hover:underline break-all"
+              <p>Email: <a className="inline-flex min-h-[44px] items-center font-medium text-indigo-600 hover:underline break-all"
                 href={`mailto:${organizer.email}`}>{organizer.email}</a></p>
             )}
             {organizer.phone && <p>Phone: {organizer.phone}</p>}
             {safeHttpUrl(organizer.website) && (
-              <p>Website: <a className="font-medium text-indigo-600 hover:underline break-all"
+              <p>Website: <a className="inline-flex min-h-[44px] items-center font-medium text-indigo-600 hover:underline break-all"
                 href={safeHttpUrl(organizer.website)} target="_blank" rel="noreferrer">
                 {organizer.website}</a></p>
             )}
@@ -318,7 +318,7 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
               return url ? (
                 <a key={key} href={url} target="_blank" rel="noreferrer"
                   aria-label={`${label} profile`}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50">
+                  className="inline-flex min-h-[44px] items-center px-3 py-1.5 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50">
                   {label}
                 </a>
               ) : null;
@@ -328,14 +328,14 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
 
         <div className="mt-6 flex flex-wrap gap-2">
           <button type="button" onClick={shareProfile}
-            className="px-4 py-2 rounded-lg text-sm font-semibold text-white"
+            className="min-h-[44px] px-4 py-2 rounded-lg text-sm font-semibold text-white"
             style={{ background: safeColor(organizer.brandingColors?.accentColor) || '#4f46e5' }}>
-            Share Profile
+            Share profile
           </button>
           {!organizer.isOwner && (
             <button type="button" onClick={() => void toggleFollow()} disabled={followBusy}
               aria-pressed={Boolean(organizer.isFollowing)}
-              className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+              className="min-h-[44px] px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
               {organizer.isFollowing ? 'Following' : 'Follow'}
               {typeof organizer.followerCount === 'number' ? ` (${organizer.followerCount})` : ''}
             </button>
@@ -345,8 +345,8 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
               onClick={() => (user
                 ? setContactOpen(true)
                 : navigate('/login', { state: { from: window.location.pathname } }))}
-              className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-              Contact Organizer
+              className="min-h-[44px] px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+              Contact organizer
             </button>
           )}
         </div>
@@ -369,20 +369,20 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
             </label>
             <input id="contact-subject" required minLength={3} maxLength={150}
               value={contactSubject} onChange={(e) => setContactSubject(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 text-base" />
             <label className="mt-3 block text-sm font-medium text-slate-700" htmlFor="contact-message">
               Message
             </label>
             <textarea id="contact-message" required minLength={10} maxLength={2000} rows={5}
               value={contactMessage} onChange={(e) => setContactMessage(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 text-base" />
             <div className="mt-4 flex justify-end gap-2">
               <button type="button" disabled={contactBusy} onClick={() => setContactOpen(false)}
-                className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-700">
+                className="min-h-[44px] px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-700">
                 Cancel
               </button>
               <button type="submit" disabled={contactBusy}
-                className="px-4 py-2 rounded-lg bg-indigo-600 text-sm font-semibold text-white disabled:opacity-50">
+                className="min-h-[44px] px-4 py-2 rounded-lg bg-indigo-600 text-sm font-semibold text-white disabled:opacity-50">
                 {contactBusy ? 'Sending…' : 'Send message'}
               </button>
             </div>
@@ -398,7 +398,7 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
               {['upcoming', 'past'].map((status) => (
                 <button key={status} type="button" aria-pressed={eventStatus === status}
                   onClick={() => setEventStatus(status)}
-                  className={`px-3 py-1.5 rounded-lg text-sm font-medium capitalize ${
+                  className={`min-h-[44px] px-3 py-1.5 rounded-lg text-sm font-medium capitalize ${
                     eventStatus === status
                       ? 'bg-indigo-600 text-white' : 'bg-white border border-slate-200 text-slate-700'}`}>
                   {status}
@@ -410,7 +410,7 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
             <label className="text-sm text-slate-600">
               Category
               <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}
-                className="ml-2 max-w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm">
+                className="ml-2 min-h-[44px] max-w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-base">
                 <option value="">All categories</option>
                 {categories.map((cat) => {
                   const name = typeof cat === 'string' ? cat : (cat.name ?? cat.slug);
@@ -421,18 +421,18 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
             <label className="text-sm text-slate-600">
               From
               <input type="date" value={fromFilter} onChange={(e) => setFromFilter(e.target.value)}
-                className="ml-2 max-w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm" />
+                className="ml-2 min-h-[44px] max-w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-base" />
             </label>
             <label className="text-sm text-slate-600">
               To
               <input type="date" value={toFilter} min={fromFilter || undefined}
                 onChange={(e) => setToFilter(e.target.value)}
-                className="ml-2 max-w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm" />
+                className="ml-2 min-h-[44px] max-w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-base" />
             </label>
             {(categoryFilter || fromFilter || toFilter) && (
               <button type="button"
                 onClick={() => { setCategoryFilter(''); setFromFilter(''); setToFilter(''); }}
-                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700">
+                className="min-h-[44px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700">
                 Clear filters
               </button>
             )}
@@ -440,7 +440,7 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
           {eventsError && events === null ? (
             <p role="alert" className="text-sm text-red-600">
               {eventsError}{' '}
-              <button type="button" className="font-semibold underline"
+              <button type="button" className="inline-flex min-h-[44px] items-center font-semibold underline"
                 onClick={() => setEventsReload((n) => n + 1)}>
                 Retry
               </button>
@@ -448,8 +448,10 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
           ) : events === null ? (
             <p className="text-sm text-slate-500" role="status">Loading events…</p>
           ) : events.length === 0 ? (
-            <p className="text-sm text-slate-500">
-              No events yet.
+            <p role="status" className="text-sm text-slate-500">
+              {eventStatus === 'past'
+                ? 'No past events yet.'
+                : 'No events yet. Check back soon.'}
             </p>
           ) : (
             <div className="grid gap-4 sm:grid-cols-2">
@@ -478,7 +480,7 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
           {events && events.length < eventsTotal && (
             <button type="button" disabled={loadingMoreEvents}
               onClick={() => void loadMoreEvents()}
-              className="mt-4 px-4 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+              className="mt-4 min-h-[44px] px-4 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
               {loadingMoreEvents ? 'Loading…' : `Load more events (${events.length} of ${eventsTotal})`}
             </button>
           )}

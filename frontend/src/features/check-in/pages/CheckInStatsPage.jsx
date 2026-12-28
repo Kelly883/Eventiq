@@ -38,9 +38,9 @@ const CheckInStatsPage = () => {
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 mb-6">
           <Link
             to={eventId ? `/check-in?eventId=${eventId}` : '/check-in'}
-            className="text-slate-500 hover:text-slate-700 text-sm font-medium shrink-0"
+            className="inline-flex min-h-[44px] items-center text-slate-500 hover:text-slate-700 text-sm font-medium shrink-0"
           >
-            ← Back to Check-In
+            ← Back to check-in
           </Link>
           <div className="w-full min-w-0 max-w-xs flex-1">
             <EventSelector
@@ -58,7 +58,7 @@ const CheckInStatsPage = () => {
         />
 
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Check-In Statistics</h1>
+          <h1 className="text-2xl font-extrabold text-slate-900">Check-in statistics</h1>
           <p className="text-sm text-slate-500 mt-1">
             Real-time check-in metrics for your event.
           </p>
@@ -77,7 +77,7 @@ const CheckInStatsPage = () => {
         )}
 
         {!venue.notFound && !loading && error && (
-          <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
+          <div role="alert" className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
             {error}
           </div>
         )}
@@ -86,19 +86,19 @@ const CheckInStatsPage = () => {
           <>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-5">
               <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm">
-                <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">
+                <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block">
                   Total Tickets
                 </span>
                 <span className="text-3xl font-black block mt-1">{stats?.total ?? 0}</span>
               </div>
               <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm">
-                <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">
+                <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block">
                   Checked In
                 </span>
                 <span className="text-3xl font-black block mt-1 text-green-600">{stats?.checked_in ?? 0}</span>
               </div>
               <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm">
-                <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">
+                <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block">
                   Remaining
                 </span>
                 <span className="text-3xl font-black block mt-1 text-amber-600">
@@ -106,7 +106,7 @@ const CheckInStatsPage = () => {
                 </span>
               </div>
               <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm">
-                <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">
+                <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block">
                   Void
                 </span>
                 <span className="text-3xl font-black block mt-1 text-rose-600">{stats?.totalVoid ?? stats?.void ?? 0}</span>
@@ -114,8 +114,8 @@ const CheckInStatsPage = () => {
             </div>
 
             <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm">
-              <h2 className="font-bold text-slate-800 text-sm mb-4">Check-In Rate</h2>
-              <div className="w-full bg-slate-100 rounded-full h-4 overflow-hidden">
+              <h2 className="font-bold text-slate-800 text-sm mb-4">Check-in rate</h2>
+              <div role="progressbar" aria-label="Check-in rate" aria-valuemin={0} aria-valuemax={100} aria-valuenow={stats?.total ? Math.round(((stats?.checked_in ?? 0) / stats.total) * 100) : 0} className="w-full bg-slate-100 rounded-full h-4 overflow-hidden">
                 <div
                   className="bg-indigo-600 h-full rounded-full transition-all duration-500"
                   style={{

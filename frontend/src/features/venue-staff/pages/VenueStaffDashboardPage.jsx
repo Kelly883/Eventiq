@@ -26,9 +26,9 @@ const VenueStaffDashboardPage = () => {
   }
 
   const cards = [
-    { label: 'Total Events', value: summary?.total_events ?? events.length },
-    { label: 'Upcoming Events', value: summary?.upcoming_events ?? 0 },
-    { label: 'Events Today', value: summary?.today_events ?? 0 },
+    { label: 'Total events', value: summary?.total_events ?? events.length },
+    { label: 'Upcoming events', value: summary?.upcoming_events ?? 0 },
+    { label: 'Events today', value: summary?.today_events ?? 0 },
     { label: 'Checked In', value: summary?.total_checked_in ?? 0 },
     { label: 'Expected', value: summary?.total_expected ?? 0 },
   ];
@@ -40,7 +40,7 @@ const VenueStaffDashboardPage = () => {
         <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
             <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">
-              Venue Staff Dashboard
+              Venue staff dashboard
             </h1>
             <p className="mt-2 text-slate-600">
               Door check-in for events you own or are assigned to.
@@ -48,7 +48,7 @@ const VenueStaffDashboardPage = () => {
           </div>
           <Link
             to="/venue/events"
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+            className="inline-flex min-h-[44px] items-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
           >
             All check-in events
           </Link>
@@ -57,7 +57,7 @@ const VenueStaffDashboardPage = () => {
         {error ? (
           <div className="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert">
             {error}{' '}
-            <button type="button" className="font-semibold underline" onClick={refetch}>
+            <button type="button" className="inline-flex min-h-[44px] items-center font-semibold underline" onClick={refetch}>
               Try again
             </button>
           </div>
@@ -79,7 +79,7 @@ const VenueStaffDashboardPage = () => {
               <EmptyState
                 title="No events assigned"
                 description="You have no events to check in yet. An organizer can assign you as door staff by your account email."
-                actionLabel="View My Tickets"
+                actionLabel="View my tickets"
                 onAction={() => navigate('/my-tickets')}
               />
             ) : (

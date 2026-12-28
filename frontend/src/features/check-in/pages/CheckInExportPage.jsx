@@ -59,9 +59,9 @@ const CheckInExportPage = () => {
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 mb-6">
           <Link
             to={eventId ? `/check-in?eventId=${eventId}` : '/check-in'}
-            className="text-slate-500 hover:text-slate-700 text-sm font-medium shrink-0"
+            className="inline-flex min-h-[44px] items-center text-slate-500 hover:text-slate-700 text-sm font-medium shrink-0"
           >
-            ← Back to Check-In
+            ← Back to check-in
           </Link>
           <div className="w-full min-w-0 max-w-xs flex-1">
             <EventSelector
@@ -82,7 +82,7 @@ const CheckInExportPage = () => {
         />
 
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Export Check-In Data</h1>
+          <h1 className="text-2xl font-extrabold text-slate-900">Export check-in data</h1>
           <p className="text-sm text-slate-500 mt-1">
             Download check-in records for compliance and reporting.
           </p>
@@ -90,7 +90,7 @@ const CheckInExportPage = () => {
         <CheckInNavigation eventId={eventId} />
 
         {error && (
-          <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
+          <div role="alert" className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
             {error}
           </div>
         )}
@@ -108,14 +108,14 @@ const CheckInExportPage = () => {
                 type="button"
                 onClick={() => handleExport(pendingFormat)}
                 disabled={loading}
-                className="px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700 disabled:opacity-50"
+                className="min-h-[44px] px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700 disabled:opacity-50"
               >
                 Yes, export all events
               </button>
               <button
                 type="button"
                 onClick={() => setPendingFormat(null)}
-                className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50"
+                className="min-h-[44px] px-4 py-2 rounded-lg border border-slate-300 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50"
               >
                 Cancel
               </button>
@@ -129,24 +129,24 @@ const CheckInExportPage = () => {
             disabled={loading || venue.notFound}
             className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm hover:border-indigo-300 sm:p-6 hover:shadow-md transition-all text-left disabled:opacity-50"
           >
-            <span className="text-3xl block mb-3">📄</span>
+            <svg aria-hidden="true" className="mb-3 h-8 w-8 text-indigo-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M6 2.5h8L19 7v14.5H6v-19Z" /><path d="M14 2.5V7h5M9 13h6M9 17h6" /></svg>
             <h3 className="font-bold text-slate-900">Export as CSV</h3>
             <p className="text-sm text-slate-500 mt-1">
               Spreadsheet format compatible with Excel and Google Sheets.
             </p>
-            <p className="text-xs text-indigo-600 mt-1">Best for: Excel, Google Sheets, data analysis</p>
+            <p className="text-sm text-indigo-600 mt-1">Best for: Excel, Google Sheets, data analysis</p>
           </button>
           <button
             onClick={() => requestExport('json')}
             disabled={loading || venue.notFound}
             className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm hover:border-indigo-300 sm:p-6 hover:shadow-md transition-all text-left disabled:opacity-50"
           >
-            <span className="text-3xl block mb-3">📋</span>
+            <svg aria-hidden="true" className="mb-3 h-8 w-8 text-indigo-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4a3 3 0 0 1 6 0M9 11h6M9 15h4" /></svg>
             <h3 className="font-bold text-slate-900">Export as JSON</h3>
             <p className="text-sm text-slate-500 mt-1">
               Machine-readable format for integrations and analysis.
             </p>
-            <p className="text-xs text-indigo-600 mt-1">Best for: APIs, databases, automated processing</p>
+            <p className="text-sm text-indigo-600 mt-1">Best for: APIs, databases, automated processing</p>
           </button>
         </div>
       </div>

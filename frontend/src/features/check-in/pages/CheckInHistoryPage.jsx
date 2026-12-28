@@ -50,9 +50,9 @@ const CheckInHistoryPage = () => {
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 mb-6">
           <Link
             to={eventId ? `/check-in?eventId=${eventId}` : '/check-in'}
-            className="text-slate-500 hover:text-slate-700 text-sm font-medium shrink-0"
+            className="inline-flex min-h-[44px] items-center text-slate-500 hover:text-slate-700 text-sm font-medium shrink-0"
           >
-            ← Back to Check-In
+            ← Back to check-in
           </Link>
           <div className="w-full min-w-0 max-w-xs flex-1">
             <EventSelector
@@ -73,7 +73,7 @@ const CheckInHistoryPage = () => {
         />
 
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Check-In History</h1>
+          <h1 className="text-2xl font-extrabold text-slate-900">Check-in history</h1>
           <p className="text-sm text-slate-500 mt-1">
             Audit log of all check-in actions for compliance.
           </p>
@@ -89,14 +89,14 @@ const CheckInHistoryPage = () => {
         )}
 
         {!venue.notFound && !loading && error && (
-          <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
+          <div role="alert" className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
             {error}
           </div>
         )}
 
         {!venue.notFound && !loading && !error && history.length === 0 && (
           <EmptyState
-            icon="📋"
+            icon={<svg aria-hidden="true" className="h-8 w-8 text-indigo-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4a3 3 0 0 1 6 0M9 11h6M9 15h4" /></svg>}
             title="No check-in history"
             description="Check-in actions will appear here as they occur."
           />

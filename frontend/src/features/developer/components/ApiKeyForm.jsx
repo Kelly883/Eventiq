@@ -40,7 +40,7 @@ export default function ApiKeyForm({ scopes = [], reservedScopes = [], submittin
             </label>
           ))}
           {reservedScopes.map((scopeName) => (
-            <div key={scopeName} title="Not available yet — the Eventiq API is read-only today."
+            <div key={scopeName} title="Not available yet — the EventIQ API is read-only today."
               className="flex cursor-not-allowed items-start gap-2 rounded-lg border border-slate-100 bg-slate-50 p-2.5 text-sm opacity-60">
               <input type="checkbox" disabled className="mt-0.5" aria-label={`${scopeName} (coming soon)`} />
               <span><span className="block font-mono text-slate-500">{scopeName}</span>

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuthContext } from '../context/AuthContext';
 import BrandLogo from '../../common/components/BrandLogo';
 import { showToast } from '../../../lib/api';
@@ -14,12 +14,14 @@ const ForgotPasswordPage = () => {
   const [emailError, setEmailError] = useState('');
   const [networkError, setNetworkError] = useState(false);
   const navigate = useNavigate();
+  const emailRef = useRef(null);
   const { forgotPassword } = useAuthContext();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setEmailError('Enter a valid email address.');
+      emailRef.current?.focus();
       return;
     }
     setEmailError('');
@@ -30,7 +32,7 @@ const ForgotPasswordPage = () => {
     try {
       // Backend always returns the same generic success whether or not
       // the email exists (anti-enumeration) — mirror that here.
-      await forgotPassword(email);
+      await forgotPassword(email.trim());
       setSubmitted(true);
     } catch (err) {
       const status = err.response?.status;
@@ -51,14 +53,14 @@ const ForgotPasswordPage = () => {
 
   return (
     <div className="auth-page">
-      <div className="auth-page__orb auth-page__orb--coral" aria-hidden="true" />
-      <div className="auth-page__orb auth-page__orb--teal" aria-hidden="true" />
+      <div className="auth-page__orb auth-page__orb--indigo" aria-hidden="true" />
+      <div className="auth-page__orb auth-page__orb--violet" aria-hidden="true" />
 
       <section className="auth-page__content">
         <div className="auth-page__brand-row">
-          <a href="/" className="auth-page__brand" aria-label="EventIQ home">
+          <Link to="/" className="auth-page__brand" aria-label="EventIQ home">
             <BrandLogo />
-          </a>
+          </Link>
           <span className="auth-page__secure-badge">Password Recovery</span>
         </div>
 
@@ -77,10 +79,15 @@ const ForgotPasswordPage = () => {
 
           {submitted ? (
             <div className="auth-page__success" role="status">
-              <div aria-hidden="true" style={{ fontSize: 40, textAlign: 'center' }}>✉</div>
+              <div className="auth-page__success-icon" aria-hidden="true">
+                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" focusable="false">
+                  <rect x="3" y="5" width="18" height="14" rx="2" />
+                  <path d="m3 7 9 6 9-6" />
+                </svg>
+              </div>
               <h2 style={{ textAlign: 'center' }}>Check your email</h2>
               <div className="auth-page__alert auth-page__alert--success">
-                If an account exists for <strong>{email}</strong>, password reset instructions
+                If an account exists for <strong>{email.trim()}</strong>, password reset instructions
                 have been sent. Check your inbox and spam folder — the link expires in 1 hour.
               </div>
               <button
@@ -92,23 +99,25 @@ const ForgotPasswordPage = () => {
               </button>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="auth-page__form" aria-busy={loading}>
+            <form noValidate onSubmit={handleSubmit} className="auth-page__form" aria-busy={loading}>
               <div className="auth-page__field">
                 <label htmlFor="forgot-email">Email Address</label>
                 <input
+                  ref={emailRef}
                   id="forgot-email"
                   type="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  onBlur={() => setEmailError(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? '' : 'Enter a valid email address.')}
+                  onChange={(e) => { setEmail(e.target.value); if (emailError) setEmailError(''); }}
+                  onBlur={() => setEmailError(!email.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? '' : 'Enter a valid email address.')}
                   aria-invalid={Boolean(emailError)}
+                  aria-describedby={emailError ? 'forgot-email-error' : undefined}
                   className="auth-page__input"
                   required
                   autoComplete="email"
                   placeholder="you@example.com"
                   disabled={loading}
                 />
-                {emailError && <p role="alert" className="auth-page__alert auth-page__alert--error">{emailError}</p>}
+                {emailError && <p id="forgot-email-error" role="alert" className="auth-page__alert auth-page__alert--error">{emailError}</p>}
               </div>
 
               {networkError && (

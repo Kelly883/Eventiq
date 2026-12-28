@@ -152,11 +152,11 @@ const OrganizerProfileSettingsPage = () => {
   const header = (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '24px', flexWrap: 'wrap', gap: '12px' }}>
       <div>
-        <Link to="/my/profile" style={{ fontSize: '14px', fontWeight: 600, color: '#4f46e5' }}>← My Profile</Link>
-        <h1 className="spa-page__title" style={{ fontSize: '1.875rem', marginTop: '8px' }}>Organizer Profile Settings</h1>
+        <Link to="/my/profile" style={{ fontSize: '14px', fontWeight: 600, color: '#4f46e5', display: 'inline-flex', alignItems: 'center', minHeight: '44px' }}>← My profile</Link>
+        <h1 className="spa-page__title" style={{ fontSize: '1.875rem', marginTop: '8px' }}>Organizer profile settings</h1>
       </div>
       {organizerId && (
-        <Link to={`/o/${organizerId}`} style={{ fontSize: '14px', fontWeight: 600, color: '#4f46e5' }}>
+        <Link to={`/o/${organizerId}`} style={{ fontSize: '14px', fontWeight: 600, color: '#4f46e5', display: 'inline-flex', alignItems: 'center', minHeight: '44px' }}>
           View public profile →
         </Link>
       )}
@@ -166,7 +166,7 @@ const OrganizerProfileSettingsPage = () => {
   if (loading) {
     return (
       <div className="spa-page"><div className="spa-container" style={{ maxWidth: '768px' }}>
-        {header}<p>Loading your settings…</p>
+        {header}<p role="status">Loading your settings…</p>
       </div></div>
     );
   }
@@ -178,7 +178,7 @@ const OrganizerProfileSettingsPage = () => {
         <div className="spa-card spa-card--padded">
           <h2>Organizer profile not set up yet</h2>
           <p>Your account has the organizer role, but no organizer profile exists yet, so there are no settings to change. Finish organizer setup first.</p>
-          <Link to="/organizer/settings" style={{ fontWeight: 600, color: '#4f46e5' }}>Go to organizer setup →</Link>
+          <Link to="/organizer/settings" style={{ fontWeight: 600, color: '#4f46e5', display: 'inline-flex', alignItems: 'center', minHeight: '44px' }}>Go to organizer setup →</Link>
         </div>
       </div></div>
     );
@@ -190,7 +190,7 @@ const OrganizerProfileSettingsPage = () => {
         {header}
         <div className="spa-card spa-card--padded">
           <p role="alert">{loadError || 'Could not load your profile settings.'}</p>
-          <button type="button" className="spa-btn spa-btn--primary" onClick={() => window.location.reload()}>Retry</button>
+          <button type="button" className="spa-btn spa-btn--primary" style={{ background: '#4f46e5', color: '#fff' }} onClick={() => window.location.reload()}>Retry</button>
         </div>
       </div></div>
     );
@@ -210,7 +210,7 @@ const OrganizerProfileSettingsPage = () => {
                   type="checkbox"
                   checked={Boolean(settings[name])}
                   onChange={(e) => setToggle(name, e.target.checked)}
-                  style={{ width: '16px', height: '16px', marginTop: '3px' }}
+                  style={{ width: '20px', height: '20px', marginTop: '2px', flexShrink: 0 }}
                 />
                 <label htmlFor={name} style={{ marginBottom: 0 }}>
                   {label}
@@ -227,7 +227,7 @@ const OrganizerProfileSettingsPage = () => {
                 type="checkbox"
                 checked={settings.notificationPreferences?.ticketSales ?? true}
                 onChange={(e) => setTicketSales(e.target.checked)}
-                style={{ width: '16px', height: '16px', marginTop: '3px' }}
+                style={{ width: '20px', height: '20px', marginTop: '2px', flexShrink: 0 }}
               />
               <label htmlFor="ticketSales" style={{ marginBottom: 0 }}>
                 Ticket sale notifications
@@ -254,15 +254,15 @@ const OrganizerProfileSettingsPage = () => {
               Total tickets sold: <strong>{settings.totalTicketsSold ?? 0}</strong>
             </p>
             <p style={{ fontSize: '14px', marginTop: '8px' }}>
-              <Link to="/organizer/profile/edit" style={{ color: '#4f46e5', fontWeight: 600 }}>
+              <Link to="/organizer/profile/edit" style={{ color: '#4f46e5', fontWeight: 600, display: 'inline-flex', alignItems: 'center', minHeight: '44px' }}>
                 Edit profile →
               </Link>
             </p>
 
             <hr style={{ border: 'none', borderTop: '1px solid #E3E4E6', margin: '20px 0' }} />
             <button type="button" aria-expanded={auditOpen} onClick={() => void openAudit()}
-              style={{ fontSize: '15px', fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
-              {auditOpen ? '▾' : '▸'} Profile change history
+              style={{ fontSize: '15px', fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer', padding: 0, minHeight: '44px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              <span aria-hidden="true">{auditOpen ? '▾' : '▸'}</span> Profile change history
             </button>
             {auditOpen && (
               auditError ? (
@@ -298,7 +298,7 @@ const OrganizerProfileSettingsPage = () => {
               </p>
               {!deleteOpen ? (
                 <button type="button" onClick={() => { setDeleteOpen(true); setDeleteError(null); }}
-                  style={{ display: 'inline-block', marginTop: '8px', padding: '8px 16px', borderRadius: '8px', background: '#dc2626', color: '#fff', fontWeight: 600, fontSize: '14px', border: 'none', cursor: 'pointer' }}>
+                  style={{ display: 'inline-flex', alignItems: 'center', minHeight: '44px', marginTop: '8px', padding: '8px 16px', borderRadius: '8px', background: '#dc2626', color: '#fff', fontWeight: 600, fontSize: '14px', border: 'none', cursor: 'pointer' }}>
                   Delete my organizer profile…
                 </button>
               ) : (
@@ -312,7 +312,7 @@ const OrganizerProfileSettingsPage = () => {
                     value={deleteConfirm}
                     onChange={(e) => setDeleteConfirm(e.target.value)}
                     autoComplete="off"
-                    style={{ marginTop: '6px', padding: '8px 12px', borderRadius: '8px', border: '1px solid #fca5a5', fontSize: '14px', maxWidth: '100%', boxSizing: 'border-box' }}
+                    style={{ marginTop: '6px', padding: '8px 12px', borderRadius: '8px', border: '1px solid #fca5a5', fontSize: '16px', minHeight: '44px', maxWidth: '100%', boxSizing: 'border-box' }}
                   />
                   {deleteError && (
                     <p role="alert" style={{ fontSize: '14px', color: '#b91c1c', marginTop: '8px' }}>{deleteError}</p>
@@ -320,12 +320,12 @@ const OrganizerProfileSettingsPage = () => {
                   <div style={{ display: 'flex', gap: '8px', marginTop: '12px', flexWrap: 'wrap' }}>
                     <button type="button" disabled={deleteConfirm !== 'DELETE' || deleting}
                       onClick={() => void handleDeleteProfile()}
-                      style={{ padding: '8px 16px', borderRadius: '8px', background: '#dc2626', color: '#fff', fontWeight: 600, fontSize: '14px', border: 'none', cursor: deleteConfirm === 'DELETE' && !deleting ? 'pointer' : 'not-allowed', opacity: deleteConfirm === 'DELETE' && !deleting ? 1 : 0.5 }}>
+                      style={{ minHeight: '44px', padding: '8px 16px', borderRadius: '8px', background: '#dc2626', color: '#fff', fontWeight: 600, fontSize: '14px', border: 'none', cursor: deleteConfirm === 'DELETE' && !deleting ? 'pointer' : 'not-allowed', opacity: deleteConfirm === 'DELETE' && !deleting ? 1 : 0.5 }}>
                       {deleting ? 'Deleting…' : 'Permanently delete profile'}
                     </button>
                     <button type="button" disabled={deleting}
                       onClick={() => { setDeleteOpen(false); setDeleteConfirm(''); setDeleteError(null); }}
-                      style={{ padding: '8px 16px', borderRadius: '8px', background: '#fff', color: '#334155', fontWeight: 600, fontSize: '14px', border: '1px solid #cbd5e1', cursor: 'pointer' }}>
+                      style={{ minHeight: '44px', padding: '8px 16px', borderRadius: '8px', background: '#fff', color: '#334155', fontWeight: 600, fontSize: '14px', border: '1px solid #cbd5e1', cursor: 'pointer' }}>
                       Cancel
                     </button>
                   </div>
@@ -333,7 +333,7 @@ const OrganizerProfileSettingsPage = () => {
               )}
               <p style={{ fontSize: '13px', marginTop: '12px' }}>
                 Want to remove your whole account instead?{' '}
-                <Link to="/settings/account" style={{ color: '#b91c1c', fontWeight: 600 }}>
+                <Link to="/settings/account" style={{ color: '#b91c1c', fontWeight: 600, display: 'inline-flex', alignItems: 'center', minHeight: '44px' }}>
                   Delete my account and profile…
                 </Link>
               </p>
@@ -344,8 +344,8 @@ const OrganizerProfileSettingsPage = () => {
               <button type="button" disabled={!dirty || saving} onClick={() => setSettings(saved)} className="spa-btn spa-btn--secondary">
                 Discard changes
               </button>
-              <button type="submit" disabled={saving || !dirty} className="spa-btn spa-btn--primary">
-                {saving ? 'Saving…' : 'Save Settings'}
+              <button type="submit" disabled={saving || !dirty} className="spa-btn spa-btn--primary" style={{ background: '#4f46e5', color: '#fff' }}>
+                {saving ? 'Saving…' : 'Save settings'}
               </button>
             </div>
           </form>

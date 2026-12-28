@@ -32,7 +32,7 @@ const VenueStaffEventsPage = () => {
         <VenueDeskHeader />
         <div className="mb-8">
           <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">
-            Event Check-In
+            Event check-in
           </h1>
           <p className="mt-2 text-slate-600">
             Select an event to start scanning tickets and attendee check-ins.
@@ -42,15 +42,15 @@ const VenueStaffEventsPage = () => {
         {error ? (
           <div className="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert">
             {error}{' '}
-            <button type="button" className="font-semibold underline" onClick={refetch}>
+            <button type="button" className="inline-flex min-h-[44px] items-center font-semibold underline" onClick={refetch}>
               Try again
             </button>
           </div>
         ) : events.length === 0 ? (
           <EmptyState
-            title="No Events Available"
+            title="No events available"
             description="There are currently no events available for check-in. An organizer can assign you as door staff by your account email."
-            actionLabel="View My Tickets"
+            actionLabel="View my tickets"
             onAction={() => navigate('/my-tickets')}
           />
         ) : (
@@ -66,7 +66,7 @@ const VenueStaffEventsPage = () => {
                   type="button"
                   disabled={page <= 1}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                 >
                   Previous
                 </button>
@@ -77,7 +77,7 @@ const VenueStaffEventsPage = () => {
                   type="button"
                   disabled={page >= lastPage}
                   onClick={() => setPage((p) => Math.min(lastPage, p + 1))}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                 >
                   Next
                 </button>

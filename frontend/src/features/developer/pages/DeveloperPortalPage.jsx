@@ -20,8 +20,8 @@ const TABS = [
 ];
 
 const TAB_HINTS = {
-  'api-keys': 'Create a key, then send it in the Authorization: Bearer header to read your events, orders, and tickets over the Eventiq API.',
-  webhooks: 'Subscribe one of your endpoint URLs to events — Eventiq sends a JSON POST whenever one of them happens.',
+  'api-keys': 'Create a key, then send it in the Authorization: Bearer header to read your events, orders, and tickets over the EventIQ API.',
+  webhooks: 'Subscribe one of your endpoint URLs to events — EventIQ sends a JSON POST whenever one of them happens.',
   documentation: 'Authentication, scopes, and webhook events at a glance.',
   'api-logs': 'See which requests your API keys have made, whether they succeeded, and when.',
 };
@@ -237,7 +237,7 @@ const DeveloperPortalPage = () => {
                 </div>
                 <div>
                   <h3 className="font-semibold text-slate-900">Webhook events</h3>
-                  <p className="mt-1">Eventiq POSTs a signed JSON payload to your URL for: {EVENTS.join(', ')}. Verify the signature with your webhook secret, and return a 2xx response quickly — failed deliveries are retried and repeated failures disable the webhook.</p>
+                  <p className="mt-1">EventIQ POSTs a signed JSON payload to your URL for: {EVENTS.join(', ')}. Verify the signature with your webhook secret, and return a 2xx response quickly — failed deliveries are retried and repeated failures disable the webhook.</p>
                 </div>
                 <p className="text-slate-500">Use the API Logs tab to see recent requests made with your keys and whether they succeeded.</p>
               </div>
@@ -264,7 +264,7 @@ const DeveloperPortalPage = () => {
                 {keys.length === 0 ? (
                   <EmptyState
                     title="No API keys yet"
-                    description="Create your first key to start building with the Eventiq API."
+                    description="Create your first key to start building with the EventIQ API."
                     actionLabel="Create your first API key"
                     onAction={() => setCreatingKeyOpen(true)}
                   />
@@ -435,7 +435,7 @@ const DeveloperPortalPage = () => {
             <ApiKeyForm scopes={SCOPES} reservedScopes={RESERVED_SCOPES} submitting={creatingKey}
               onSubmit={submitCreateKey} onCancel={() => setCreatingKeyOpen(false)} />
             <p className="mt-2 text-xs text-slate-400">
-              The Eventiq API is read-only today. Write scopes are reserved for upcoming create/update
+              The EventIQ API is read-only today. Write scopes are reserved for upcoming create/update
               endpoints and cannot be granted yet.
             </p>
           </div>
@@ -452,7 +452,7 @@ const DeveloperPortalPage = () => {
             <WebhookForm events={EVENTS} submitting={webhookSubmitting}
               onSubmit={submitCreateWebhook} onCancel={() => setCreatingWebhook(false)} />
             <p className="mt-2 text-xs text-slate-400">
-              Eventiq POSTs a JSON payload to your URL whenever one of the selected events happens.
+              EventIQ POSTs a JSON payload to your URL whenever one of the selected events happens.
               Payloads are signed with the webhook secret so your server can verify them.
             </p>
           </div>

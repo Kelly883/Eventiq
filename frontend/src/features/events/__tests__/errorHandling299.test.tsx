@@ -61,7 +61,7 @@ describe('PRD 299 event list error handling', () => {
       'Could not load events', expect.any(String), 'error'));
     expect(screen.getByText('Lagos Jazz Night')).toBeTruthy();
     // Upcoming tab is active again after the revert.
-    await waitFor(() => expect(screen.getByRole('button', { name: /^upcoming$/i }).className).toContain('bg-[#FF6B6B]'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^upcoming$/i }).className).toContain('bg-[#4f46e5]'));
   });
 
   it('delete failure toasts exact message with Retry action', async () => {

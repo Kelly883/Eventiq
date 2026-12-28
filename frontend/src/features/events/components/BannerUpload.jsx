@@ -34,7 +34,7 @@ const BannerUpload = ({ value, onChange, error, onErrorClear, disabled = false, 
   const displayError = error || internalError; const busy = disabled || isUploading;
   return (
     <div className="banner-upload">
-      <div className={`banner-upload__dropzone${dragging ? ' banner-upload__dropzone--dragging' : ''}`}
+      <div className={`banner-upload__dropzone focus-within:ring-2 focus-within:ring-[#4f46e5]${dragging ? ' banner-upload__dropzone--dragging' : ''}`}
         onDragOver={(e) => { e.preventDefault(); if (!busy) setDragging(true); }}
         onDragLeave={() => setDragging(false)}
         onDrop={(e) => { e.preventDefault(); setDragging(false); processFile(e.dataTransfer.files?.[0]); }}>
@@ -42,19 +42,19 @@ const BannerUpload = ({ value, onChange, error, onErrorClear, disabled = false, 
           <div className="banner-upload__preview">
             <img src={preview} alt="Banner preview" className="banner-upload__image" />
             <div className="banner-upload__actions">
-              <button type="button" onClick={() => fileInputRef.current?.click()} className="banner-upload__replace" disabled={busy}>Replace</button>
-              <button type="button" onClick={handleRemove} className="banner-upload__remove" disabled={busy}>Remove</button>
+              <button type="button" onClick={() => fileInputRef.current?.click()} className="banner-upload__replace inline-flex min-h-[44px] items-center px-3" disabled={busy}>Replace</button>
+              <button type="button" onClick={handleRemove} className="banner-upload__remove inline-flex min-h-[44px] items-center" disabled={busy}>Remove</button>
             </div>
           </div>
         ) : (
           <label htmlFor={id} className="banner-upload__label">
-            <span className="banner-upload__icon" aria-hidden="true">📷</span>
+            <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="banner-upload__icon h-6 w-6 text-[#4f46e5]"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z" /><circle cx="12" cy="13" r="3.5" /></svg>
             <span className="banner-upload__text">Click to upload banner, or drag and drop an image here</span>
             <span className="banner-upload__hint">1200×628 JPG/PNG/GIF/WEBP, max 5MB</span>
           </label>
         )}
         <input ref={fileInputRef} id={id} type="file" accept="image/jpeg,image/png,image/gif,image/webp"
-          aria-label="Upload banner image" aria-describedby={displayError ? `${id}-error` : undefined}
+          aria-label="Upload banner image" aria-invalid={Boolean(displayError)} aria-describedby={displayError ? `${id}-error` : undefined}
           onChange={(e) => { processFile(e.target.files?.[0]); e.target.value = ''; }}
           disabled={busy} className="banner-upload__input" />
       </div>

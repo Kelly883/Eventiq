@@ -15,20 +15,20 @@ const MyOrganizerProfilePage = () => {
     <div className="flex flex-wrap items-center justify-center gap-3">
       <Link
         to="/organizer/profile/edit"
-        className="inline-flex px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition-colors"
+        className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition-colors"
       >
-        ✏️ Edit Profile
+        Edit profile
       </Link>
       <Link
         to="/organizer/profile/settings"
-        className="inline-flex px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 transition-colors"
+        className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 transition-colors"
       >
-        ⚙️ Settings
+        Settings
       </Link>
       {organizerId && (
         <Link
           to={`/o/${organizerId}`}
-          className="text-sm font-semibold text-indigo-600 hover:text-indigo-800 transition-colors"
+          className="inline-flex min-h-[44px] items-center text-sm font-semibold text-indigo-600 hover:text-indigo-800 transition-colors"
         >
           View public profile →
         </Link>

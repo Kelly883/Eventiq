@@ -4,7 +4,7 @@ import './OrganizerProfileComponents.css';
 // Backend (UpdateOrganizerProfileRequest) accepts 3/6-digit hex only.
 const isValidHex = (value) => /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(value);
 
-const BrandingColorPicker = ({ primaryColor = '#4ecdc4', accentColor = '#cc3838', onChange }) => {
+const BrandingColorPicker = ({ primaryColor = '#4f46e5', accentColor = '#f59e0b', onChange }) => {
   const [primary, setPrimary] = useState(primaryColor);
   const [accent, setAccent] = useState(accentColor);
   const [primaryError, setPrimaryError] = useState('');
@@ -58,7 +58,7 @@ const BrandingColorPicker = ({ primaryColor = '#4ecdc4', accentColor = '#cc3838'
             value={primary}
             onChange={handlePrimaryChange}
             className="branding-color-picker__text"
-            placeholder="#4ecdc4"
+            placeholder="#4f46e5"
             maxLength={7}
             aria-invalid={Boolean(primaryError)}
             aria-errormessage={primaryError ? `primary-color-error-${uid}` : undefined}
@@ -81,7 +81,7 @@ const BrandingColorPicker = ({ primaryColor = '#4ecdc4', accentColor = '#cc3838'
             value={accent}
             onChange={handleAccentChange}
             className="branding-color-picker__text"
-            placeholder="#cc3838"
+            placeholder="#f59e0b"
             maxLength={7}
             aria-invalid={Boolean(accentError)}
             aria-errormessage={accentError ? `accent-color-error-${uid}` : undefined}

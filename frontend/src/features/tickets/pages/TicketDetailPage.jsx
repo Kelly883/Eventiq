@@ -55,13 +55,9 @@ const TicketDetailPage = () => {
         <div className="mb-2 h-16 w-80 max-w-full rounded bg-slate-200 animate-pulse" />
         <div className="mb-2 h-10 w-60 max-w-full rounded bg-slate-200 animate-pulse" />
         <div className="h-8 w-40 bg-slate-200 rounded animate-pulse" />
-        <button
-          onClick={() => navigate('/my-tickets', { replace: true })}
-          className="mt-4 px-3 py-1 text-sm text-slate-400 cursor-not-allowed"
-          disabled
-        >
+        <p role="status" className="mt-4 text-sm text-slate-500">
           Loading ticket details…
-        </button>
+        </p>
       </div>
     );
   }
@@ -71,21 +67,21 @@ const TicketDetailPage = () => {
     const isForbidden = error?.response?.status === 403;
     return (
       <div className="text-center py-12 px-4 bg-white rounded-xl border border-slate-200">
-        <div className="text-5xl mb-4">{isNotFound ? '🔍' : '⚠️'}</div>
+        {isNotFound ? <svg aria-hidden="true" className="mx-auto mb-4 h-10 w-10 text-indigo-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg> : <svg aria-hidden="true" className="mx-auto mb-4 h-10 w-10 text-amber-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3 2.5 20h19L12 3Z" /><path d="M12 10v4M12 17.5h.01" /></svg>}
         <h2 className="text-xl font-bold text-slate-900 mb-2">
-          {isNotFound ? 'Ticket Not Found' : isForbidden ? 'Access Denied' : 'Something Went Wrong'}
+          {isNotFound ? 'Ticket not found' : isForbidden ? 'Access denied' : 'Something went wrong'}
         </h2>
         <p className="text-slate-500 mb-6 max-w-sm mx-auto">
           {isNotFound
-            ? 'Ticket not found'
+            ? 'This ticket does not exist, or the link is incorrect. Check the code and try again.'
             : isForbidden
-              ? "Access Denied — you don't own this ticket"
+              ? "Access denied — you don't own this ticket"
               : 'We were unable to load the ticket details. Please try again later.'}
         </p>
         <div className="flex flex-col sm:flex-row gap-3 justify-center">
           <Link
             to="/my-tickets"
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition-colors"
+            className="inline-flex min-h-[44px] items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition-colors"
           >
             ← Back to My Tickets
           </Link>
@@ -93,16 +89,16 @@ const TicketDetailPage = () => {
             <button
               type="button"
               onClick={() => refetch()}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-white border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-white border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
             >
               Retry
             </button>
           )}
           <Link
             to="/my-tickets/status"
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-white border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+            className="inline-flex min-h-[44px] items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-white border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
           >
-            🔍 Look Up by Code
+            Look up by code
           </Link>
         </div>
       </div>
@@ -159,13 +155,13 @@ const TicketDetailPage = () => {
   return (
     <div className="py-6 px-4 bg-white rounded-xl border border-slate-200">
       <nav aria-label="Ticket" className="mb-4 flex flex-wrap items-center gap-4 text-sm font-medium">
-        <Link to="/my-tickets" className="text-indigo-600 hover:text-indigo-800">
+        <Link to="/my-tickets" className="inline-flex min-h-[44px] items-center text-indigo-600 hover:text-indigo-800">
           ← Back to My Tickets
         </Link>
-        <Link to="/events" className="text-slate-600 hover:text-slate-900">
+        <Link to="/events" className="inline-flex min-h-[44px] items-center text-slate-600 hover:text-slate-900">
           Browse Events
         </Link>
-        <Link to="/cart" className="text-slate-600 hover:text-slate-900">
+        <Link to="/cart" className="inline-flex min-h-[44px] items-center text-slate-600 hover:text-slate-900">
           View Cart
         </Link>
       </nav>
@@ -211,7 +207,7 @@ const TicketDetailPage = () => {
           <a
             href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([ticket.eventVenue, raw.venue_address].filter(Boolean).join(', '))}`}
             target="_blank" rel="noreferrer"
-            className="text-sm font-medium text-indigo-600 hover:underline"
+            className="inline-flex min-h-[44px] items-center text-sm font-medium text-indigo-600 hover:underline"
           >
             Open in Maps
           </a>
@@ -246,15 +242,15 @@ const TicketDetailPage = () => {
 
       <div className="sticky bottom-0 mt-6 flex flex-wrap gap-3 bg-white py-3">
         <button type="button" onClick={() => { refetch(); deliveryQuery.refetch(); }} disabled={isFetching}
-          className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50">
+          className="min-h-[44px] px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50">
           {isFetching ? 'Refreshing…' : 'Refresh'}
         </button>
         <button type="button" onClick={handleShare}
-          className="px-4 py-2 rounded-lg border border-indigo-600 text-indigo-600 text-sm font-semibold hover:bg-indigo-50">
+          className="min-h-[44px] px-4 py-2 rounded-lg border border-indigo-600 text-indigo-600 text-sm font-semibold hover:bg-indigo-50">
           Share Ticket
         </button>
         <Link to="/help"
-          className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-sm font-semibold hover:bg-slate-50">
+          className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-sm font-semibold hover:bg-slate-50">
           Report Issue
         </Link>
         {shareNotice && <span role="status" className="self-center text-sm text-slate-600">{shareNotice}</span>}
@@ -276,7 +272,7 @@ const TicketDetailPage = () => {
               <div className="mt-2 rounded-lg border border-red-200 bg-red-50 p-3" role="alert">
                 <p className="text-red-700">{delivery.error_message || 'Delivery failed.'}</p>
                 <button type="button" onClick={handleResend} disabled={resendBusy}
-                  className="mt-2 px-3 py-1.5 rounded-lg bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50">
+                  className="mt-2 min-h-[44px] px-3 py-1.5 rounded-lg bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50">
                   {resendBusy ? 'Resending…' : 'Resend Ticket'}
                 </button>
               </div>
@@ -289,7 +285,7 @@ const TicketDetailPage = () => {
         ) : deliveryQuery.isError ? (
           <div role="alert" className="text-sm text-red-700">
             <p>Couldn't load delivery history.</p>
-            <button type="button" onClick={() => deliveryQuery.refetch()} className="mt-1 font-semibold underline">Retry</button>
+            <button type="button" onClick={() => deliveryQuery.refetch()} className="mt-1 inline-flex min-h-[44px] items-center font-semibold underline">Retry</button>
           </div>
         ) : (
           <DeliveryTimeline deliveryHistory={Array.isArray(deliveryQuery.data?.delivery_history) ? deliveryQuery.data.delivery_history : []} />
@@ -302,7 +298,7 @@ const TicketDetailPage = () => {
           <ul className="space-y-2">
             {related.map((r) => (
               <li key={r.id}>
-                <Link to={`/my-tickets/${r.id}`} className="text-sm font-medium text-indigo-600 hover:underline">
+                <Link to={`/my-tickets/${r.id}`} className="inline-flex min-h-[44px] items-center text-sm font-medium text-indigo-600 hover:underline">
                   {r.ticket_id || r.id}{r.status ? ` · ${r.status}` : ''}
                 </Link>
               </li>
@@ -318,7 +314,7 @@ const TicketDetailPage = () => {
         <div className="mt-6 pt-4 border-t border-slate-100">
           <Link
             to={`/my-tickets/${ticketId}/refund-status?refundRequestId=${encodeURIComponent(ticket.refundRequestId)}`}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-indigo-600 hover:text-indigo-700 transition-colors"
+            className="inline-flex min-h-[44px] items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-indigo-600 hover:text-indigo-700 transition-colors"
           >
             View Refund Status{ticket.refundStatus ? ` (${ticket.refundStatus})` : ''}
           </Link>
@@ -331,7 +327,7 @@ const TicketDetailPage = () => {
         <div className="mt-6 pt-4 border-t border-slate-100">
           <button
             onClick={() => navigate(`/my-tickets/${ticketId}/refund-request`)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-indigo-600 hover:text-indigo-700 transition-colors"
+            className="inline-flex min-h-[44px] items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-indigo-600 hover:text-indigo-700 transition-colors"
           >
             Request Refund
           </button>

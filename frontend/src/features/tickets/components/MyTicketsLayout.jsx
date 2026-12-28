@@ -15,9 +15,9 @@ const MyTicketsLayout = () => {
   const getPageTitle = () => {
     if (isRefundRequestView) return 'Request Refund';
     if (isRefundStatusView) return 'Refund Status';
-    if (isDeliveryView) return 'Delivery Status';
-    if (isStatusView) return 'Ticket Status';
-    if (isDetailView) return 'Ticket Details';
+    if (isDeliveryView) return 'Delivery status';
+    if (isStatusView) return 'Ticket status';
+    if (isDetailView) return 'Ticket details';
     return 'My Tickets';
   };
 
@@ -26,7 +26,7 @@ const MyTicketsLayout = () => {
 
     if (isDetailView || isStatusView || isDeliveryView || isRefundRequestView || isRefundStatusView) {
       if (isStatusView && !ticketId) {
-        crumbs.push({ to: null, label: 'Status Lookup' });
+        crumbs.push({ to: null, label: 'Status lookup' });
       } else {
         crumbs.push({
           to: `/my-tickets/${ticketId}`,
@@ -56,16 +56,16 @@ const MyTicketsLayout = () => {
         <nav className="mb-4 flex flex-wrap items-center gap-2 text-sm" aria-label="Breadcrumb">
           {breadcrumbs.map((crumb, index) => (
             <React.Fragment key={index}>
-              {index > 0 && <span className="text-slate-400">/</span>}
+              {index > 0 && <span aria-hidden="true" className="text-slate-400">/</span>}
               {crumb.to ? (
                 <Link
                   to={crumb.to}
-                  className="min-w-0 break-all text-slate-500 hover:text-slate-700 transition-colors"
+                  className="inline-flex min-h-[44px] min-w-0 items-center break-all text-slate-500 hover:text-slate-700 transition-colors"
                 >
                   {crumb.label}
                 </Link>
               ) : (
-                <span className="min-w-0 break-all font-medium text-slate-900">{crumb.label}</span>
+                <span aria-current="page" className="inline-flex min-h-[44px] min-w-0 items-center break-all font-medium text-slate-900">{crumb.label}</span>
               )}
             </React.Fragment>
           ))}
@@ -80,7 +80,7 @@ const MyTicketsLayout = () => {
           {!isDetailView && (
             <Link
               to="/dashboard"
-              className="px-3 py-1.5 rounded-lg text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+              className="inline-flex min-h-[44px] items-center px-3 py-1.5 rounded-lg text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
             >
               ← Dashboard
             </Link>
@@ -88,9 +88,9 @@ const MyTicketsLayout = () => {
           {isDetailView && (
             <Link
               to="/my-tickets"
-              className="px-3 py-1.5 rounded-lg text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+              className="inline-flex min-h-[44px] items-center px-3 py-1.5 rounded-lg text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
             >
-              ← All Tickets
+              ← All tickets
             </Link>
           )}
         </div>
@@ -101,15 +101,15 @@ const MyTicketsLayout = () => {
           <div className="mb-6 flex flex-wrap gap-2">
             <Link
               to={`/my-tickets/${ticketId}/status`}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors"
+              className="inline-flex min-h-[44px] items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors"
             >
-              🔍 View Status
+              View status
             </Link>
             <Link
               to={`/my-tickets/${ticketId}/delivery`}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors"
+              className="inline-flex min-h-[44px] items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors"
             >
-              📦 Delivery Status
+              Delivery status
             </Link>
           </div>
         )}

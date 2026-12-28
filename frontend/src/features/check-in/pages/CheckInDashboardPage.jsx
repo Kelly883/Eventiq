@@ -161,7 +161,7 @@ const CheckInDashboardPage = () => {
               type="button"
               onClick={dismissFirstTimeBanner}
               className="spa-btn"
-              style={{ background: '#4f46e5', color: '#fff', fontSize: '12px', padding: '6px 16px' }}
+              style={{ background: '#4f46e5', color: '#fff', fontSize: '14px', padding: '6px 16px', minHeight: '44px' }}
             >
               Got it — start checking in
             </button>
@@ -193,7 +193,7 @@ const CheckInDashboardPage = () => {
           <div>
             <span
               style={{
-                fontSize: '10px',
+                fontSize: '12px',
                 fontWeight: 700,
                 color: '#4f46e5',
                 background: '#eef2ff',
@@ -206,10 +206,10 @@ const CheckInDashboardPage = () => {
                 marginBottom: '8px',
               }}
             >
-              On-Site Venue Logistics
+              On-site venue logistics
             </span>
             <h1 className="spa-page__title" style={{ fontSize: '1.875rem' }}>
-              Ticket Check-In Desk
+              Ticket check-in desk
             </h1>
             <p className="spa-page__subtitle">
               Unified check-in desk — scan QR codes, search attendees, view stats, export records & audit history. Select your event to begin.
@@ -252,17 +252,14 @@ const CheckInDashboardPage = () => {
               }}
             />
             <span style={{ fontWeight: 700, minWidth: 0, overflowWrap: 'anywhere' }}>
-              {eventLoading ? 'Loading event...' : eventDetails?.name || eventDetails?.title || 'Selected event'}
+              {eventLoading ? 'Loading event…' : eventDetails?.name || eventDetails?.title || 'Selected event'}
             </span>
             <span style={{ color: '#6366f1' }}>·</span>
-            <Link to="/check-in" style={{ color: '#4f46e5', textDecoration: 'underline', fontSize: '12px' }}>
+            <Link to="/check-in" style={{ color: '#4f46e5', textDecoration: 'underline', fontSize: '14px', display: 'inline-flex', alignItems: 'center', minHeight: '44px' }}>
               Clear
             </Link>
-            <span
-              style={{ marginLeft: '16px', color: '#6366f1', cursor: 'pointer', fontSize: '12px' }}
-              title="Works offline - scans save locally and sync when back online"
-            >
-              ⓘ
+            <span style={{ marginLeft: '16px', color: '#4f46e5', fontSize: '14px' }}>
+              Works offline — scans save locally and sync when back online
             </span>
           </div>
         )}
@@ -300,8 +297,8 @@ const CheckInDashboardPage = () => {
               marginBottom: '24px',
             }}
           >
-            <span>⚠️ {eventDetails.name || eventDetails.title || 'This event'} has ended — check-ins are closed.</span>
-            <Link to="/events" style={{ color: '#4f46e5', fontSize: '12px', fontWeight: 500 }}>
+            <span role="status">{eventDetails.name || eventDetails.title || 'This event'} has ended — check-ins are closed.</span>
+            <Link to="/events" style={{ color: '#4f46e5', fontSize: '14px', fontWeight: 500, display: 'inline-flex', alignItems: 'center', minHeight: '44px' }}>
               Browse events →
             </Link>
           </div>
@@ -326,10 +323,10 @@ const CheckInDashboardPage = () => {
             }}
             role="alert"
           >
-            <span>⚠️ {eventError}</span>
+            <span>{eventError}</span>
             <Link
               to="/check-in"
-              style={{ color: '#dc2626', textDecoration: 'underline', fontSize: '12px', fontWeight: 500, flexShrink: 0, marginLeft: '16px' }}
+              style={{ color: '#dc2626', textDecoration: 'underline', fontSize: '14px', fontWeight: 500, flexShrink: 0, marginLeft: '16px', display: 'inline-flex', alignItems: 'center', minHeight: '44px' }}
             >
               Choose a valid event →
             </Link>
@@ -338,12 +335,12 @@ const CheckInDashboardPage = () => {
 
         <CheckInNavigation eventId={eventId} />
         {/* PRD 262: explicit report entry (export page calls the venue export API). */}
-        <p style={{ marginTop: '12px', fontSize: '13px' }}>
+        <p style={{ marginTop: '12px', fontSize: '14px' }}>
           <Link
             to={eventId ? `/check-in/export?eventId=${eventId}` : '/check-in/export'}
-            style={{ color: '#4f46e5', fontWeight: 600, textDecoration: 'underline' }}
+            style={{ color: '#4f46e5', fontWeight: 600, textDecoration: 'underline', display: 'inline-flex', alignItems: 'center', minHeight: '44px' }}
           >
-            Download Report
+            Download report
           </Link>
         </p>
 
@@ -403,18 +400,18 @@ const CheckInDashboardPage = () => {
                     margin: 0,
                   }}
                 >
-                  <span>📥 Queued Scans — Not Admitted Yet</span>
+                  <span>Queued scans — not admitted yet</span>
                   <span
                     className="spa-badge spa-badge--warning"
                   >
                     {queue.length} awaiting upload
                   </span>
                 </h3>
-                <span style={{ fontSize: '10px', color: '#94a3b8' }}>offline scans</span>
+                <span style={{ fontSize: '12px', color: '#64748b' }}>Offline scans</span>
               </div>
 
               {queue.length === 0 ? (
-                <div className="spa-empty" style={{ fontSize: '12px' }}>
+                <div className="spa-empty" role="status" style={{ fontSize: '14px' }}>
                   No pending offline scans in queue
                 </div>
               ) : (
@@ -432,7 +429,7 @@ const CheckInDashboardPage = () => {
                         gap: '8px',
                         alignItems: 'center',
                         justifyContent: 'space-between',
-                        fontSize: '12px',
+                        fontSize: '14px',
                       }}
                     >
                       <div>
@@ -447,13 +444,13 @@ const CheckInDashboardPage = () => {
                         >
                           {item.ticketCode}
                         </span>
-                        <span style={{ fontSize: '10px', color: '#94a3b8' }}>
+                        <span style={{ fontSize: '12px', color: '#64748b' }}>
                           Scanned at {new Date(item.scannedAt).toLocaleTimeString()}
                         </span>
                       </div>
                       <span
                         className="spa-badge spa-badge--warning"
-                        style={{ fontSize: '9px' }}
+                        style={{ fontSize: '12px' }}
                       >
                         queued — not admitted
                       </span>
@@ -481,28 +478,29 @@ const CheckInDashboardPage = () => {
                 }}
               >
                 <h3 style={{ fontWeight: 700, color: '#333', fontSize: '14px', margin: 0 }}>
-                  Recent Scans — admitted & rejected
+                  Recent scans — admitted & rejected
                 </h3>
                 {history.length > 0 && (
                   <button
                     onClick={clearSyncedHistory}
                     style={{
-                      fontSize: '10px',
-                      color: '#94a3b8',
+                      fontSize: '14px',
+                      color: '#475569',
                       background: 'none',
                       border: 'none',
                       cursor: 'pointer',
+                      minHeight: '44px',
+                      padding: '0 8px',
                     }}
                   >
-                    Clear Synced
+                    Clear synced
                   </button>
                 )}
               </div>
 
               {history.length === 0 ? (
-                <div className="spa-empty">
-                  <span style={{ fontSize: '24px', display: 'block', marginBottom: '8px', filter: 'grayscale(100%)' }}>📋</span>
-                  <p style={{ fontSize: '12px', color: '#94a3b8' }}>No tickets processed in this session</p>
+                <div className="spa-empty" role="status">
+                  <p style={{ fontSize: '14px', color: '#64748b' }}>No tickets processed in this session yet. Scans you make will appear here.</p>
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '384px', overflowY: 'auto', paddingRight: '4px' }}>
@@ -513,7 +511,7 @@ const CheckInDashboardPage = () => {
                         padding: '12px',
                         borderRadius: '12px',
                         border: '1px solid',
-                        fontSize: '12px',
+                        fontSize: '14px',
                         display: 'flex',
                         flexDirection: 'column',
                         gap: '6px',
@@ -544,7 +542,7 @@ const CheckInDashboardPage = () => {
                       {item.error && (
                         <p
                           style={{
-                            fontSize: '10px',
+                            fontSize: '14px',
                             color: '#dc2626',
                             fontWeight: 500,
                             background: '#fef2f2',
@@ -554,7 +552,7 @@ const CheckInDashboardPage = () => {
                             margin: 0,
                           }}
                         >
-                          ⚠️ {item.error}
+                          {item.error}
                         </p>
                       )}
 
@@ -563,8 +561,8 @@ const CheckInDashboardPage = () => {
                           display: 'flex',
                           justifyContent: 'space-between',
                           alignItems: 'center',
-                          fontSize: '9px',
-                          color: '#94a3b8',
+                          fontSize: '12px',
+                          color: '#64748b',
                         }}
                       >
                         <span>{new Date(item.scannedAt).toLocaleTimeString()}</span>

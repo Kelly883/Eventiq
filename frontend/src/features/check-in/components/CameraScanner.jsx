@@ -172,7 +172,7 @@ const CameraScanner = forwardRef(({ onScan, debounceMs = 1500 }, ref) => {
             {['top-3 left-3 border-t-4 border-l-4 rounded-tl-xl','top-3 right-3 border-t-4 border-r-4 rounded-tr-xl','bottom-3 left-3 border-b-4 border-l-4 rounded-bl-xl','bottom-3 right-3 border-b-4 border-r-4 rounded-br-xl'].map((c) => (
               <div key={c} aria-hidden="true" className={`absolute h-10 w-10 border-white pointer-events-none ${c}`} />
             ))}
-            <div className="absolute left-0 right-0 h-1 bg-rose-500 opacity-80 shadow-md shadow-rose-500/50 animate-bounce top-1/2 pointer-events-none" />
+            <div aria-hidden="true" className="absolute left-0 right-0 h-1 bg-rose-500 opacity-80 shadow-md shadow-rose-500/50 animate-bounce top-1/2 pointer-events-none" />
           </>
         )}
 
@@ -182,8 +182,8 @@ const CameraScanner = forwardRef(({ onScan, debounceMs = 1500 }, ref) => {
         {/* Idle: invite the staff member to start scanning */}
         {!activeCamera && hasPermission !== false && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-6">
-            <span className="text-4xl opacity-70 select-none">📷</span>
-            <p className="text-[10px] font-mono text-slate-400 uppercase tracking-widest text-center">
+            <svg aria-hidden="true" className="h-10 w-10 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>
+            <p className="text-xs font-mono text-slate-400 uppercase tracking-widest text-center">
               {hasPermission === true ? 'Camera paused' : 'Camera ready'}
             </p>
             <button
@@ -191,7 +191,7 @@ const CameraScanner = forwardRef(({ onScan, debounceMs = 1500 }, ref) => {
               onClick={() => setActiveCamera(true)}
               className="min-h-[48px] px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white text-base font-bold rounded-lg shadow transition-colors"
             >
-              ▶ Start Camera
+              Start Camera
             </button>
           </div>
         )}
@@ -199,12 +199,12 @@ const CameraScanner = forwardRef(({ onScan, debounceMs = 1500 }, ref) => {
         {/* Denied / unavailable: point staff at manual entry instead of a dead end */}
         {hasPermission === false && (
           <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto p-6 text-center">
-            <span className="text-4xl opacity-70 select-none">🚫</span>
-            <p className="text-xs text-amber-300 font-medium leading-relaxed">
+            <svg aria-hidden="true" className="h-10 w-10 text-amber-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="12" cy="12" r="9" /><path d="m6 6 12 12" /></svg>
+            <p className="text-sm text-amber-300 font-medium leading-relaxed">
               {cameraError || cameraErrorMessage(null)}
             </p>
             {(permissionDenied || permissionState === 'denied') && (
-              <div className="max-w-sm text-left text-[11px] leading-relaxed text-slate-300">
+              <div className="max-w-sm text-left text-sm leading-relaxed text-slate-300">
                 <p className="font-semibold text-slate-100">How to allow camera access</p>
                 {/* Browsers do not let websites deep-link into site
                     settings, so give the exact taps instead of a dead
@@ -220,7 +220,7 @@ const CameraScanner = forwardRef(({ onScan, debounceMs = 1500 }, ref) => {
                 )}
               </div>
             )}
-            <p className="text-[10px] text-slate-400">
+            <p className="text-sm text-slate-400">
               Use manual ticket entry below — it works exactly the same.
             </p>
             <button
@@ -236,11 +236,11 @@ const CameraScanner = forwardRef(({ onScan, debounceMs = 1500 }, ref) => {
         {/* Live status strip */}
         {activeCamera && hasPermission && (
           <div className="absolute bottom-4 left-4 right-4 bg-slate-950/80 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-800 flex items-center justify-between">
-            <span className="text-[10px] text-slate-300 font-medium">Scanning for ticket QR codes…</span>
+            <span role="status" className="text-sm text-slate-300 font-medium">Scanning for ticket QR codes…</span>
             <button
               type="button"
               onClick={() => setActiveCamera(false)}
-              className="text-[10px] font-bold text-rose-300 hover:text-rose-200 uppercase tracking-wider"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center px-2 text-sm font-bold text-rose-300 hover:text-rose-200 uppercase tracking-wider"
             >
               Stop
             </button>

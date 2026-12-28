@@ -41,7 +41,7 @@ const VenueEventCard = ({ event }) => {
       <div className="mb-3 flex items-start justify-between gap-3">
         <h3 className="min-w-0 break-words text-lg font-semibold text-slate-900">{title}</h3>
         <span
-          className={`inline-flex flex-shrink-0 rounded-full px-2 py-1 text-xs font-medium capitalize ${statusClass(event.status)}`}
+          className={`inline-flex flex-shrink-0 rounded-full px-2 py-1 text-sm font-medium capitalize ${statusClass(event.status)}`}
         >
           {event.status || 'unknown'}
         </span>
@@ -74,16 +74,16 @@ const VenueEventCard = ({ event }) => {
         <button
           type="button"
           onClick={() => navigate(`/check-in?eventId=${event.id}`)}
-          className="inline-flex items-center rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+          className="inline-flex min-h-[44px] items-center rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
         >
-          Start Check-In
+          Start check-in
         </button>
         {canManageStaff(event.access) && (
           <button
             type="button"
             aria-expanded={managing}
             onClick={() => setManaging((v) => !v)}
-            className="inline-flex items-center rounded-md border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            className="inline-flex min-h-[44px] items-center rounded-md border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
           >
             {managing ? 'Hide door staff' : 'Manage door staff'}
           </button>

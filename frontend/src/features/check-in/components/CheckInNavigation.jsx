@@ -1,7 +1,7 @@
 import { NavLink } from 'react-router-dom';
 
 const CHECK_IN_TABS = [
-  { to: '/check-in', label: 'Scan / Check-In', end: true },
+  { to: '/check-in', label: 'Scan / check-in', end: true },
   { to: '/check-in/search', label: 'Search' },
   { to: '/check-in/stats', label: 'Statistics' },
   { to: '/check-in/export', label: 'Export' },
@@ -20,7 +20,7 @@ const CheckInNavigation = ({ eventId }) => {
           to={withEventId(to)}
           end={end}
           className={({ isActive }) =>
-            `px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+            `inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
               isActive
                 ? 'bg-indigo-600 text-white'
                 : 'text-slate-600 hover:bg-slate-100'

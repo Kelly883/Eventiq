@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useAuthContext } from '../context/AuthContext';
 import { showToast } from '../../../lib/api';
 import { LoadingSpinner } from '../../common';
@@ -77,16 +77,21 @@ export const ProtectedRoute = ({ children, requiredRole = null, requiredRoles = 
       const isCheckInRoute = location.pathname.startsWith('/check-in') || location.pathname.startsWith('/venue');
       if (isCheckInRoute) {
         return (
-          <div className="min-h-[60vh] flex items-center justify-center p-6 md:p-10 bg-slate-50">
-            <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-8 shadow-sm text-center">
-              <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-amber-50 border border-amber-100 text-2xl">🔒</div>
-              <h2 className="text-xl font-bold text-slate-900">Not Authorized</h2>
-              <p className="mt-2 text-sm text-slate-500">You don&apos;t have permission to access check-in. VenueStaff or Organizer role required.</p>
-              <div className="mt-6 flex justify-center gap-3">
-                <a href="/" className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700">← Back to Home</a>
-                <a href="/dashboard" className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-sm">Go to Dashboard</a>
+          <div className="min-h-[60vh] flex items-center justify-center p-4 sm:p-6 md:p-10 bg-slate-50">
+            <section aria-labelledby="check-in-denied-heading" className="max-w-md w-full min-w-0 bg-white rounded-2xl border border-slate-200 p-5 sm:p-8 shadow-sm text-center">
+              <div aria-hidden="true" className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-indigo-50 border border-indigo-100 text-indigo-700">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" focusable="false">
+                  <rect x="4" y="11" width="16" height="10" rx="2" />
+                  <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                </svg>
               </div>
-            </div>
+              <h1 id="check-in-denied-heading" className="text-xl font-bold text-slate-900">Not Authorized</h1>
+              <p className="mt-2 text-sm text-slate-600">You don&apos;t have permission to access check-in. A venue staff or organizer role is required.</p>
+              <div className="mt-6 flex flex-wrap justify-center gap-3">
+                <Link to="/" className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2">Back to Home</Link>
+                <Link to="/dashboard" className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2">Go to Dashboard</Link>
+              </div>
+            </section>
           </div>
         );
       }

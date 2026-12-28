@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useRef } from 'react';
+import { Link, useSearchParams, useNavigate } from 'react-router-dom';
 import { useAuthContext } from '../context/AuthContext';
 import BrandLogo from '../../common/components/BrandLogo';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter';
@@ -25,6 +25,8 @@ const ResetPasswordPage = () => {
   const [linkInvalid, setLinkInvalid] = useState(false);
   const [networkError, setNetworkError] = useState(false);
   const [validating, setValidating] = useState(Boolean(token));
+  const passwordRef = useRef(null);
+  const passwordConfirmRef = useRef(null);
 
   // PRD step 190: validate the link on mount so an expired token is
   // reported before the user types a new password.
@@ -55,7 +57,10 @@ const ResetPasswordPage = () => {
     if (password.length < 8) errors.password = 'Password must be at least 8 characters.';
     else if (password !== passwordConfirm) errors.passwordConfirm = 'Passwords do not match.';
     setFieldErrors(errors);
-    if (Object.keys(errors).length) return;
+    if (Object.keys(errors).length) {
+      (errors.password ? passwordRef : passwordConfirmRef).current?.focus();
+      return;
+    }
 
     setLoading(true);
     setError('');
@@ -95,14 +100,14 @@ const ResetPasswordPage = () => {
   if (!token) {
     return (
       <div className="auth-page">
-        <div className="auth-page__orb auth-page__orb--coral" aria-hidden="true" />
-        <div className="auth-page__orb auth-page__orb--teal" aria-hidden="true" />
+        <div className="auth-page__orb auth-page__orb--indigo" aria-hidden="true" />
+        <div className="auth-page__orb auth-page__orb--violet" aria-hidden="true" />
 
         <section className="auth-page__content">
           <div className="auth-page__brand-row">
-            <a href="/" className="auth-page__brand" aria-label="EventIQ home">
+            <Link to="/" className="auth-page__brand" aria-label="EventIQ home">
               <BrandLogo />
-            </a>
+            </Link>
           </div>
 
           <div className="auth-page__card">
@@ -126,14 +131,14 @@ const ResetPasswordPage = () => {
 
   return (
     <div className="auth-page">
-      <div className="auth-page__orb auth-page__orb--coral" aria-hidden="true" />
-      <div className="auth-page__orb auth-page__orb--teal" aria-hidden="true" />
+      <div className="auth-page__orb auth-page__orb--indigo" aria-hidden="true" />
+      <div className="auth-page__orb auth-page__orb--violet" aria-hidden="true" />
 
       <section className="auth-page__content">
         <div className="auth-page__brand-row">
-          <a href="/" className="auth-page__brand" aria-label="EventIQ home">
+          <Link to="/" className="auth-page__brand" aria-label="EventIQ home">
             <BrandLogo />
-          </a>
+          </Link>
           <span className="auth-page__secure-badge">Password Reset</span>
         </div>
 
@@ -157,7 +162,7 @@ const ResetPasswordPage = () => {
           )}
 
           {success ? (
-            <div className="auth-page__success">
+            <div className="auth-page__success" role="status">
               <div className="auth-page__alert auth-page__alert--success">
                 Your password has been reset successfully.
               </div>
@@ -170,7 +175,7 @@ const ResetPasswordPage = () => {
               </button>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="auth-page__form" aria-busy={loading}>
+            <form noValidate onSubmit={handleSubmit} className="auth-page__form" aria-busy={loading}>
               <ul className="auth-page__requirements">
                 <li>Minimum 8 characters</li>
                 <li>Use a mix of letters, numbers, and symbols for a stronger password</li>
@@ -178,11 +183,13 @@ const ResetPasswordPage = () => {
               <div className="auth-page__field">
                 <label htmlFor="reset-password">New Password</label>
                 <input
+                  ref={passwordRef}
                   id="reset-password"
                   type={showPassword ? 'text' : 'password'}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => { setPassword(e.target.value); if (fieldErrors.password) setFieldErrors((prev) => ({ ...prev, password: undefined })); }}
                   aria-invalid={Boolean(fieldErrors.password)}
+                  aria-describedby={fieldErrors.password ? 'reset-password-error' : undefined}
                   className="auth-page__input"
                   required
                   minLength={8}
@@ -191,21 +198,23 @@ const ResetPasswordPage = () => {
                   disabled={loading}
                 />
                 <button type="button" onClick={() => setShowPassword((v) => !v)} disabled={loading}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword}
+                  aria-label={showPassword ? 'Hide new password' : 'Show new password'} aria-pressed={showPassword}
                   className="auth-page__text-link">{showPassword ? 'Hide' : 'Show'}</button>
                 <PasswordStrengthMeter password={password} />
-                {fieldErrors.password && <p role="alert" className="auth-page__alert auth-page__alert--error">{fieldErrors.password}</p>}
+                {fieldErrors.password && <p id="reset-password-error" role="alert" className="auth-page__alert auth-page__alert--error">{fieldErrors.password}</p>}
               </div>
 
               <div className="auth-page__field">
                 <label htmlFor="reset-password-confirm">Confirm New Password</label>
                 <input
+                  ref={passwordConfirmRef}
                   id="reset-password-confirm"
                   type={showPasswordConfirm ? 'text' : 'password'}
                   value={passwordConfirm}
-                  onChange={(e) => setPasswordConfirm(e.target.value)}
+                  onChange={(e) => { setPasswordConfirm(e.target.value); if (fieldErrors.passwordConfirm) setFieldErrors((prev) => ({ ...prev, passwordConfirm: undefined })); }}
                   onBlur={() => setFieldErrors((prev) => ({ ...prev, passwordConfirm: password === passwordConfirm ? undefined : 'Passwords do not match.' }))}
                   aria-invalid={Boolean(fieldErrors.passwordConfirm)}
+                  aria-describedby={fieldErrors.passwordConfirm ? 'reset-password-confirm-error' : undefined}
                   className="auth-page__input"
                   required
                   minLength={8}
@@ -214,9 +223,9 @@ const ResetPasswordPage = () => {
                   disabled={loading}
                 />
                 <button type="button" onClick={() => setShowPasswordConfirm((v) => !v)} disabled={loading}
-                  aria-label={showPasswordConfirm ? 'Hide password' : 'Show password'} aria-pressed={showPasswordConfirm}
+                  aria-label={showPasswordConfirm ? 'Hide confirm password' : 'Show confirm password'} aria-pressed={showPasswordConfirm}
                   className="auth-page__text-link">{showPasswordConfirm ? 'Hide' : 'Show'}</button>
-                {fieldErrors.passwordConfirm && <p role="alert" className="auth-page__alert auth-page__alert--error">{fieldErrors.passwordConfirm}</p>}
+                {fieldErrors.passwordConfirm && <p id="reset-password-confirm-error" role="alert" className="auth-page__alert auth-page__alert--error">{fieldErrors.passwordConfirm}</p>}
               </div>
 
               {linkInvalid && (

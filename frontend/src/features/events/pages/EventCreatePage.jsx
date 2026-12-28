@@ -249,7 +249,7 @@ const EventCreatePage = () => {
       <div className="mx-auto max-w-3xl">
         {/* Header */}
         <div className="mb-8 text-center md:text-left">
-          <Link to="/organizer/events" className="inline-flex items-center gap-2 text-sm font-medium text-[#999999] hover:text-[#333333] mb-3">
+          <Link to="/organizer/events" className="inline-flex min-h-[44px] items-center gap-2 text-sm font-medium text-[#999999] hover:text-[#333333] mb-1 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f46e5]">
             ← Back to Events
           </Link>
           <h1 className="text-3xl font-bold text-[#333333] tracking-tight" style={{ fontFamily: 'Inter, system-ui, sans-serif', lineHeight: '1.2' }}>
@@ -260,7 +260,7 @@ const EventCreatePage = () => {
 
         {/* Progress indicator */}
         <div className="bg-white rounded-xl p-4 shadow-sm mb-6 border border-[#E3E4E6] flex flex-wrap items-center gap-2 text-xs font-semibold">
-          <span className="px-3 py-1 rounded-full bg-[#FF6B6B] text-white">Basic Info</span>
+          <span aria-current="step" className="px-3 py-1 rounded-full bg-[#4f46e5] text-white">Basic Info</span>
           <span className="text-[#D1D2D4]">—</span>
           <span className="px-3 py-1 rounded-full bg-[#F7F8FA] text-[#999999] border border-[#E3E4E6]">Venue</span>
           <span className="text-[#D1D2D4]">—</span>
@@ -277,28 +277,31 @@ const EventCreatePage = () => {
 
             <div className="grid md:grid-cols-2 gap-4 [&>*]:min-w-0">
               <div className="md:col-span-2">
-                <label className="block text-sm font-medium text-[#333333] mb-1">Event Title *</label>
+                <label className="block text-sm font-medium text-[#333333] mb-1" htmlFor="event-title">Event Title *</label>
                 <input
+                  id="event-title"
                   name="title"
+                  aria-invalid={Boolean(errors.title)} aria-describedby={errors.title ? 'event-title-error' : undefined}
                   value={form.title}
                   onChange={handleInputChange}
                   onBlur={handleBlur}
                   disabled={isSaving}
                   placeholder="e.g. Summer Concert 2025"
-                  className={`w-full rounded-lg border bg-white py-2.5 px-3 text-sm text-[#333333] placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF6B6B]/20 focus:border-[#FF6B6B] ${errors.title ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`}
+                  className={`w-full rounded-lg border bg-white min-h-[44px] py-2.5 px-3 text-base sm:text-sm text-[#333333] placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#4f46e5]/20 focus:border-[#4f46e5] ${errors.title ? 'border-[#dc2626]' : 'border-[#D1D2D4]'}`}
                   required
                 />
-                {errors.title && <p className="mt-1 text-xs text-[#FF6B6B]">{errors.title}</p>}
+                {errors.title && <p id="event-title-error" role="alert" className="mt-1 text-xs text-[#dc2626]">{errors.title}</p>}
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-[#333333] mb-1">Category</label>
+                <label className="block text-sm font-medium text-[#333333] mb-1" htmlFor="event-category">Category</label>
                 <select
+                  id="event-category"
                   name="category"
                   value={form.category}
                   onChange={handleInputChange}
                   disabled={isSaving}
-                  className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2.5 px-3 text-sm text-[#333333] focus:outline-none focus:border-[#FF6B6B] focus:ring-2 focus:ring-[#FF6B6B]/20"
+                  className="w-full rounded-lg border border-[#D1D2D4] bg-white min-h-[44px] py-2.5 px-3 text-base sm:text-sm text-[#333333] focus:outline-none focus:border-[#4f46e5] focus:ring-2 focus:ring-[#4f46e5]/20"
                 >
                   <option value="concert">Concert</option>
                   <option value="festival">Festival</option>
@@ -309,14 +312,14 @@ const EventCreatePage = () => {
               </div>
 
               <div className="flex items-center gap-3 pt-6">
-                <label className="flex items-center gap-2 text-sm font-medium text-[#333333] cursor-pointer">
+                <label htmlFor="event-public" className="flex min-h-[44px] items-center gap-2 text-sm font-medium text-[#333333] cursor-pointer">
                   <input
                     type="checkbox"
-                    name="isPublic"
+                    id="event-public" name="isPublic"
                     checked={form.isPublic}
                     onChange={handleInputChange}
                     disabled={isSaving}
-                    className="h-4 w-4 rounded border-[#D1D2D4] text-[#FF6B6B] focus:ring-[#FF6B6B]"
+                    className="h-4 w-4 rounded border-[#D1D2D4] text-[#4f46e5] focus:ring-[#4f46e5]"
                   />
                   Public Event
                 </label>
@@ -324,56 +327,58 @@ const EventCreatePage = () => {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-[#333333] mb-1">Start Date *</label>
+                <label className="block text-sm font-medium text-[#333333] mb-1" htmlFor="event-start-date">Start Date *</label>
                 <input
-                  name="startDate"
+                  id="event-start-date" name="startDate"
+                  aria-invalid={Boolean(errors.startDate)} aria-describedby={errors.startDate ? 'event-start-date-error' : undefined}
                   type="date"
                   value={form.startDate}
                   onChange={handleInputChange}
                   onBlur={handleBlur}
                   disabled={isSaving}
-                  className={`w-full rounded-lg border bg-white py-2.5 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B6B]/20 focus:border-[#FF6B6B] ${errors.startDate ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`}
+                  className={`w-full rounded-lg border bg-white min-h-[44px] py-2.5 px-3 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#4f46e5]/20 focus:border-[#4f46e5] ${errors.startDate ? 'border-[#dc2626]' : 'border-[#D1D2D4]'}`}
                 />
-                {errors.startDate && <p className="mt-1 text-xs text-[#FF6B6B]">{errors.startDate}</p>}
+                {errors.startDate && <p id="event-start-date-error" role="alert" className="mt-1 text-xs text-[#dc2626]">{errors.startDate}</p>}
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-[#333333] mb-1">Start Time *</label>
+                <label className="block text-sm font-medium text-[#333333] mb-1" htmlFor="event-start-time">Start Time *</label>
                 <input
-                  name="startTime"
+                  id="event-start-time" name="startTime"
+                  aria-invalid={Boolean(errors.startTime)} aria-describedby={errors.startTime ? 'event-start-time-error' : undefined}
                   type="time"
                   value={form.startTime}
                   onChange={handleInputChange}
                   onBlur={handleBlur}
                   disabled={isSaving}
-                  className={`w-full rounded-lg border bg-white py-2.5 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B6B]/20 focus:border-[#FF6B6B] ${errors.startTime ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`}
+                  className={`w-full rounded-lg border bg-white min-h-[44px] py-2.5 px-3 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#4f46e5]/20 focus:border-[#4f46e5] ${errors.startTime ? 'border-[#dc2626]' : 'border-[#D1D2D4]'}`}
                 />
-                {errors.startTime && <p className="mt-1 text-xs text-[#FF6B6B]">{errors.startTime}</p>}
+                {errors.startTime && <p id="event-start-time-error" role="alert" className="mt-1 text-xs text-[#dc2626]">{errors.startTime}</p>}
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-[#333333] mb-1">End Date</label>
+                <label className="block text-sm font-medium text-[#333333] mb-1" htmlFor="event-end-date">End Date</label>
                 <input
-                  name="endDate"
+                  id="event-end-date" name="endDate"
                   type="date"
                   value={form.endDate}
                   onChange={handleInputChange}
                   disabled={isSaving}
-                  aria-invalid={Boolean(errors.endDate)}
-                  className={`w-full rounded-lg border bg-white py-2.5 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] focus:ring-2 focus:ring-[#FF6B6B]/20 ${errors.endDate ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`}
+                  aria-invalid={Boolean(errors.endDate)} aria-describedby={errors.endDate ? 'event-end-date-error' : undefined}
+                  className={`w-full rounded-lg border bg-white min-h-[44px] py-2.5 px-3 text-base sm:text-sm focus:outline-none focus:border-[#4f46e5] focus:ring-2 focus:ring-[#4f46e5]/20 ${errors.endDate ? 'border-[#dc2626]' : 'border-[#D1D2D4]'}`}
                 />
-                {errors.endDate && <p className="mt-1 text-xs text-[#FF6B6B]" role="alert">{errors.endDate}</p>}
+                {errors.endDate && <p id="event-end-date-error" className="mt-1 text-xs text-[#dc2626]" role="alert">{errors.endDate}</p>}
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-[#333333] mb-1">End Time</label>
+                <label className="block text-sm font-medium text-[#333333] mb-1" htmlFor="event-end-time">End Time</label>
                 <input
-                  name="endTime"
+                  id="event-end-time" name="endTime"
                   type="time"
                   value={form.endTime}
                   onChange={handleInputChange}
                   disabled={isSaving}
-                  className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2.5 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] focus:ring-2 focus:ring-[#FF6B6B]/20"
+                  className="w-full rounded-lg border border-[#D1D2D4] bg-white min-h-[44px] py-2.5 px-3 text-base sm:text-sm focus:outline-none focus:border-[#4f46e5] focus:ring-2 focus:ring-[#4f46e5]/20"
                 />
               </div>
 
@@ -398,20 +403,21 @@ const EventCreatePage = () => {
             <p className="text-sm text-[#999999] mb-6">Where will the event take place?</p>
             <div className="grid md:grid-cols-2 gap-4 [&>*]:min-w-0">
               <div>
-                <label className="block text-sm font-medium text-[#333333] mb-1">Venue Name</label>
+                <label className="block text-sm font-medium text-[#333333] mb-1" htmlFor="event-venue-name">Venue Name</label>
                 <input
-                  name="venueName"
+                  id="event-venue-name" name="venueName"
                   value={form.venueName}
                   onChange={handleInputChange}
                   disabled={isSaving}
                   placeholder="e.g. Central Park Arena"
-                  className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2.5 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] focus:ring-2 focus:ring-[#FF6B6B]/20"
+                  className="w-full rounded-lg border border-[#D1D2D4] bg-white min-h-[44px] py-2.5 px-3 text-base sm:text-sm focus:outline-none focus:border-[#4f46e5] focus:ring-2 focus:ring-[#4f46e5]/20"
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-[#333333] mb-1">Total Capacity *</label>
+                <label className="block text-sm font-medium text-[#333333] mb-1" htmlFor="event-capacity">Total Capacity *</label>
                 <input
-                  name="capacity"
+                  id="event-capacity" name="capacity"
+                  aria-invalid={Boolean(errors.capacity)} aria-describedby={errors.capacity ? 'event-capacity-error' : undefined}
                   type="number"
                   min="1"
                   value={form.capacity}
@@ -420,19 +426,19 @@ const EventCreatePage = () => {
                   disabled={isSaving}
                   placeholder="e.g. 500"
                   required
-                  className={`w-full rounded-lg border bg-white py-2.5 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B6B]/20 focus:border-[#FF6B6B] ${errors.capacity ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`}
+                  className={`w-full rounded-lg border bg-white min-h-[44px] py-2.5 px-3 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#4f46e5]/20 focus:border-[#4f46e5] ${errors.capacity ? 'border-[#dc2626]' : 'border-[#D1D2D4]'}`}
                 />
-                {errors.capacity && <p className="mt-1 text-xs text-[#FF6B6B]">{errors.capacity}</p>}
+                {errors.capacity && <p id="event-capacity-error" role="alert" className="mt-1 text-xs text-[#dc2626]">{errors.capacity}</p>}
               </div>
               <div className="md:col-span-2">
-                <label className="block text-sm font-medium text-[#333333] mb-1">Venue Address</label>
+                <label className="block text-sm font-medium text-[#333333] mb-1" htmlFor="event-venue-address">Venue Address</label>
                 <input
-                  name="venueAddress"
+                  id="event-venue-address" name="venueAddress"
                   value={form.venueAddress}
                   onChange={handleInputChange}
                   disabled={isSaving}
                   placeholder="e.g. 123 Main St, City — map preview appears as you type"
-                  className="w-full rounded-lg border border-[#D1D2D4] bg-white py-2.5 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] focus:ring-2 focus:ring-[#FF6B6B]/20"
+                  className="w-full rounded-lg border border-[#D1D2D4] bg-white min-h-[44px] py-2.5 px-3 text-base sm:text-sm focus:outline-none focus:border-[#4f46e5] focus:ring-2 focus:ring-[#4f46e5]/20"
                 />
                 <div className="mt-3 h-32 rounded-lg bg-[#F7F8FA] border border-dashed border-[#D1D2D4] flex items-center justify-center text-xs text-[#999999]">
                   Map placeholder — location preview
@@ -455,8 +461,9 @@ const EventCreatePage = () => {
               {tiers.map((tier, i) => (
                 <div key={i} className="grid grid-cols-1 md:grid-cols-12 gap-3 p-4 bg-[#F7F8FA] rounded-lg border border-[#E3E4E6]">
                   <div className="md:col-span-5">
-                    <label className="block text-xs font-medium text-[#333333] mb-1">Tier Name *</label>
+                    <label className="block text-xs font-medium text-[#333333] mb-1" htmlFor={`tier-name-${i}`}>Tier Name *</label>
                     <input
+                      id={`tier-name-${i}`} aria-invalid={Boolean(errors[`tierName-${i}`])} aria-describedby={errors[`tierName-${i}`] ? `tier-name-${i}-error` : undefined}
                       value={tier.name}
                       onChange={(e) => updateTier(i, 'name', e.target.value)}
                       onBlur={() => {
@@ -465,44 +472,46 @@ const EventCreatePage = () => {
                       }}
                       disabled={isSaving}
                       placeholder="e.g. Regular, VIP"
-                      className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B6B]/20 focus:border-[#FF6B6B] ${errors[`tierName-${i}`] ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`}
+                      className={`w-full rounded-lg border bg-white min-h-[44px] py-2 px-3 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#4f46e5]/20 focus:border-[#4f46e5] ${errors[`tierName-${i}`] ? 'border-[#dc2626]' : 'border-[#D1D2D4]'}`}
                     />
-                    {errors[`tierName-${i}`] && <p className="mt-1 text-xs text-[#FF6B6B]">{errors[`tierName-${i}`]}</p>}
+                    {errors[`tierName-${i}`] && <p id={`tier-name-${i}-error`} role="alert" className="mt-1 text-xs text-[#dc2626]">{errors[`tierName-${i}`]}</p>}
                   </div>
                   <div className="md:col-span-3">
-                    <label className="block text-xs font-medium text-[#333333] mb-1">Price *</label>
+                    <label className="block text-xs font-medium text-[#333333] mb-1" htmlFor={`tier-price-${i}`}>Price *</label>
                         <p className="text-xs text-[#999999] mb-1">Free tiers are not supported — price must be greater than 0.</p>
                     <input
                       type="number"
                       min="0.01"
                       step="0.01"
+                      id={`tier-price-${i}`} aria-invalid={Boolean(errors[`tierPrice-${i}`])} aria-describedby={errors[`tierPrice-${i}`] ? `tier-price-${i}-error` : undefined}
                       value={tier.price}
                       onChange={(e) => updateTier(i, 'price', e.target.value)}
                       disabled={isSaving}
                       placeholder="25.00"
-                      className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B6B]/20 focus:border-[#FF6B6B] ${errors[`tierPrice-${i}`] ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`}
+                      className={`w-full rounded-lg border bg-white min-h-[44px] py-2 px-3 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#4f46e5]/20 focus:border-[#4f46e5] ${errors[`tierPrice-${i}`] ? 'border-[#dc2626]' : 'border-[#D1D2D4]'}`}
                     />
-                    {errors[`tierPrice-${i}`] && <p className="mt-1 text-xs text-[#FF6B6B]">{errors[`tierPrice-${i}`]}</p>}
+                    {errors[`tierPrice-${i}`] && <p id={`tier-price-${i}-error`} role="alert" className="mt-1 text-xs text-[#dc2626]">{errors[`tierPrice-${i}`]}</p>}
                   </div>
                   <div className="md:col-span-3">
-                    <label className="block text-xs font-medium text-[#333333] mb-1">Quantity *</label>
+                    <label className="block text-xs font-medium text-[#333333] mb-1" htmlFor={`tier-quantity-${i}`}>Quantity *</label>
                     <input
                       type="number"
                       min="1"
+                      id={`tier-quantity-${i}`} aria-invalid={Boolean(errors[`tierQuantity-${i}`])} aria-describedby={errors[`tierQuantity-${i}`] ? `tier-quantity-${i}-error` : undefined}
                       value={tier.quantity}
                       onChange={(e) => updateTier(i, 'quantity', e.target.value)}
                       disabled={isSaving}
                       placeholder="100"
-                      className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B6B]/20 focus:border-[#FF6B6B] ${errors[`tierQuantity-${i}`] ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'}`}
+                      className={`w-full rounded-lg border bg-white min-h-[44px] py-2 px-3 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#4f46e5]/20 focus:border-[#4f46e5] ${errors[`tierQuantity-${i}`] ? 'border-[#dc2626]' : 'border-[#D1D2D4]'}`}
                     />
-                    {errors[`tierQuantity-${i}`] && <p className="mt-1 text-xs text-[#FF6B6B]">{errors[`tierQuantity-${i}`]}</p>}
+                    {errors[`tierQuantity-${i}`] && <p id={`tier-quantity-${i}-error`} role="alert" className="mt-1 text-xs text-[#dc2626]">{errors[`tierQuantity-${i}`]}</p>}
                   </div>
                   <div className="md:col-span-1 flex items-end">
                     <button
                       type="button"
                       onClick={() => removeTier(i)}
                       disabled={isSaving || tiers.length <= 1}
-                      className="w-full rounded-lg border border-[#E3E4E6] bg-white py-2 text-xs font-medium text-[#FF6B6B] hover:bg-[#FF6B6B] hover:text-white hover:border-[#FF6B6B] disabled:opacity-40 transition-colors"
+                      className="w-full min-h-[44px] rounded-lg border border-[#E3E4E6] bg-white py-2 text-xs font-medium text-[#4f46e5] hover:bg-[#4f46e5] hover:text-white hover:border-[#4f46e5] disabled:opacity-40 transition-colors"
                     >
                       Remove
                     </button>
@@ -515,7 +524,7 @@ const EventCreatePage = () => {
               type="button"
               onClick={addTier}
               disabled={isSaving}
-              className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-[#FF6B6B] border border-[#FF6B6B] hover:bg-[#FF6B6B] hover:text-white transition-colors disabled:opacity-50"
+              className="mt-4 inline-flex min-h-[44px] items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-[#4f46e5] border border-[#4f46e5] hover:bg-[#4f46e5] hover:text-white transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f46e5]"
             >
               + Add Tier
             </button>
@@ -532,7 +541,7 @@ const EventCreatePage = () => {
                 <button
                   type="button"
                   onClick={() => { setBannerFile(null); setBannerPreview(''); if (fileInputRef.current) fileInputRef.current.value = ''; }}
-                  className="absolute top-2 right-2 bg-white/90 backdrop-blur px-3 py-1 rounded-full text-xs font-medium text-[#333333] border border-[#E3E4E6] hover:bg-white"
+                  className="absolute top-2 right-2 inline-flex min-h-[44px] items-center bg-white/90 backdrop-blur px-3 py-1 rounded-full text-xs font-medium text-[#333333] border border-[#E3E4E6] hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f46e5]"
                 >
                   Replace
                 </button>
@@ -543,15 +552,15 @@ const EventCreatePage = () => {
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isSaving}
-              className="w-full border-2 border-dashed rounded-xl p-8 text-center hover:border-[#FF6B6B] hover:bg-[#FF6B6B]/5 transition-colors group"
+              className="w-full min-h-[44px] border-2 border-dashed rounded-xl p-8 text-center hover:border-[#4f46e5] hover:bg-[#4f46e5]/5 transition-colors group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f46e5]"
             >
-              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#F7F8FA] border border-[#E3E4E6] group-hover:border-[#FF6B6B]/30">
-                <span className="text-xl">📷</span>
+              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#F7F8FA] border border-[#E3E4E6] group-hover:border-[#4f46e5]/30">
+                <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-6 w-6 text-[#4f46e5]"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z" /><circle cx="12" cy="13" r="3.5" /></svg>
               </div>
               <p className="text-sm font-medium text-[#333333]">Add Cover Image</p>
               <p className="text-xs text-[#999999] mt-1">Click to upload banner image</p>
             </button>
-            <input ref={fileInputRef} type="file" className="hidden" accept="image/jpeg,image/png,image/gif,image/webp" onChange={handleBannerChange} />
+            <input ref={fileInputRef} type="file" className="hidden" accept="image/jpeg,image/png,image/gif,image/webp" aria-label="Upload banner image" onChange={handleBannerChange} />
           </div>
 
           {saveError && (
@@ -563,7 +572,7 @@ const EventCreatePage = () => {
                   const retry = saveError.kind === 'draft' ? handleSaveDraft : handlePublish;
                   void retry({ preventDefault() {} });
                 }}
-                className="mt-2 font-semibold underline disabled:opacity-50">
+                className="mt-2 inline-flex min-h-[44px] items-center font-semibold underline disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f46e5] rounded">
                 Retry
               </button>
             </div>
@@ -576,7 +585,7 @@ const EventCreatePage = () => {
                 type="button"
                 onClick={handleSaveDraft}
                 disabled={isSaving}
-                className="flex-1 min-w-0 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg text-sm font-semibold bg-white text-[#333333] border border-[#D1D2D4] hover:bg-[#F7F8FA] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                className="flex-1 min-w-0 inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-3 rounded-lg text-sm font-semibold bg-white text-[#333333] border border-[#D1D2D4] hover:bg-[#F7F8FA] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {savingDraft ? (
                   <>
@@ -588,7 +597,7 @@ const EventCreatePage = () => {
               <button
                 type="submit"
                 disabled={isSaving}
-                className="flex-1 min-w-0 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg text-sm font-semibold bg-[#FF6B6B] text-white hover:bg-[#D94545] shadow-sm disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                className="flex-1 min-w-0 inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-3 rounded-lg text-sm font-semibold bg-[#4f46e5] text-white hover:bg-[#4338ca] shadow-sm disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {publishing ? (
                   <>

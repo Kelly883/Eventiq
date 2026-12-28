@@ -273,7 +273,7 @@ const AvatarUploadField = ({ currentAvatarUrl, onUpload, isLoading = false }) =>
             <canvas ref={canvasRef} style={{ display: 'none' }} />
             <div className="avatar-upload__crop-actions">
               <button type="button" onClick={handleCancelCrop} className="avatar-upload__crop-cancel">Cancel</button>
-              <button type="button" onClick={handleConfirmCrop} className="avatar-upload__crop-confirm">Confirm Crop</button>
+              <button type="button" onClick={handleConfirmCrop} className="avatar-upload__crop-confirm">Confirm crop</button>
             </div>
           </div>
         </div>

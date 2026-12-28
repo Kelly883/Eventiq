@@ -147,8 +147,8 @@ const BulkCheckInPage = () => {
       <div className="mx-auto max-w-4xl space-y-6">
         <VenueDeskHeader eventId={eventId} />
         <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-          <Link to={eventId ? `/check-in?eventId=${eventId}` : '/check-in'} className="text-slate-500 hover:text-slate-700 text-sm font-medium shrink-0">
-            ← Back to Events / Check-In
+          <Link to={eventId ? `/check-in?eventId=${eventId}` : '/check-in'} className="inline-flex min-h-[44px] items-center text-slate-500 hover:text-slate-700 text-sm font-medium shrink-0">
+            ← Back to events / check-in
           </Link>
           <div className="w-full min-w-0 max-w-xs flex-1">
             <EventSelector compact selectedEventId={eventId}
@@ -159,7 +159,7 @@ const BulkCheckInPage = () => {
           actionLabel="Bulk check-in for"
           noEventLabel="select an event above before bulk check-in." />
         <div>
-          <h1 className="break-words text-2xl font-extrabold text-slate-900">Bulk Check-In{venue.eventName ? ` — ${venue.eventName}` : ''}</h1>
+          <h1 className="break-words text-2xl font-extrabold text-slate-900">Bulk check-in{venue.eventName ? ` — ${venue.eventName}` : ''}</h1>
           <p className="text-sm text-slate-500 mt-1">
             Paste ticket codes, one per line or comma-separated. Each code gets the same
             server verdict as a door scan; offline codes queue and sync when connection returns
@@ -179,7 +179,7 @@ const BulkCheckInPage = () => {
         {exportError && (
           <div role="alert" className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
             Export failed. Try again.{' '}
-            <button type="button" onClick={downloadReport} className="font-semibold underline">Retry</button>
+            <button type="button" onClick={downloadReport} className="inline-flex min-h-[44px] items-center font-semibold underline">Retry</button>
           </div>
         )}
 
@@ -190,7 +190,7 @@ const BulkCheckInPage = () => {
           <textarea id="bulk-ticket-codes" value={text} disabled={processing || locked}
             onChange={(e) => setText(e.target.value)} rows={8}
             placeholder={'TCK-1234\nTCK-5678, TCK-9012'}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50" />
+            className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-base focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50" />
           <div className="flex flex-wrap gap-3">
             <button type="button" onClick={handleBulk} disabled={processing || locked || cooldown > 0 || codes.length === 0}
               className="min-h-[48px] rounded-lg bg-indigo-600 px-6 font-bold text-white hover:bg-indigo-700 disabled:opacity-50">
@@ -203,7 +203,7 @@ const BulkCheckInPage = () => {
           </div>
           {processing && progress && (
             <div role="status" aria-label="Bulk check-in progress">
-              <div className="h-3 w-full overflow-hidden rounded-full bg-slate-100">
+              <div role="progressbar" aria-label="Bulk check-in progress" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done} className="h-3 w-full overflow-hidden rounded-full bg-slate-100">
                 <div className="h-full bg-indigo-600 transition-all" style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }} />
               </div>
               <p className="mt-1 text-sm text-slate-500">Processing {progress.done} of {progress.total}…</p>
