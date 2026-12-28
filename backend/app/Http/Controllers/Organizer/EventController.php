@@ -1046,67 +1046,64 @@ AuditLogger::forEvent(
         $bannerPersisted = false;
 
         try {
-            // Stream file to storage instead of loading entire file into memory
-            $stream = fopen($file->getRealPath(), 'rb');
-            if ($stream === false) {
-                return response()->json(['message' => 'Failed to read uploaded file'], 500);
-            }
-            // Disks are configured throw=false, so a failed write
-            // returns false instead of throwing. Ignoring that
-            // result persisted a banner_image_url pointing at a
-            // file that was never stored.
-            try {
-                $stored = $disk->put($path, $stream, 'public');
-            } finally {
-                if (is_resource($stream)) {
-                    fclose($stream);
+            // Durable storage first choice is S3/R2 when fully
+            // configured. Render's local public disk is EPHEMERAL:
+            // banners uploaded to it (events 13/15/16/17 on
+            // 2026-12-28) returned 404 after the next deploy
+            // replaced the container, and uploads racing a deploy
+            // reported failure while persisting a dead URL. When
+            // S3 is not fully configured — or its write fails —
+            // store the bytes in Postgres (event_banners) and
+            // serve them from /api/events/{id}/banner, which
+            // survives deploys/restarts with no owner env step.
+            $url = null;
+            $s3Configured = !empty(config('filesystems.disks.s3.key'))
+                && !empty(config('filesystems.disks.s3.secret'))
+                && !empty(config('filesystems.disks.s3.bucket'));
+            if ($s3Configured) {
+                $stream = fopen($file->getRealPath(), 'rb');
+                if ($stream === false) {
+                    return response()->json(['message' => 'Failed to read uploaded file'], 500);
+                }
+                try {
+                    $stored = $disk->put($path, $stream, 'public');
+                } finally {
+                    if (is_resource($stream)) {
+                        fclose($stream);
+                    }
+                }
+                if ($stored === true) {
+                    try {
+                        $candidate = $disk->url($path);
+                    } catch (\Throwable $e) {
+                        $candidate = Storage::url($path);
+                    }
+                    if (!filter_var($candidate, FILTER_VALIDATE_URL)) {
+                        $candidate = rtrim(config('app.url') ?? env('APP_URL', 'http://localhost'), '/') . '/storage/' . ltrim($path, '/');
+                    }
+                    $allowedHosts = array_filter([
+                        parse_url(config('app.url'), PHP_URL_HOST),
+                        parse_url(config('filesystems.disks.s3.url') ?? '', PHP_URL_HOST),
+                        parse_url(config('filesystems.disks.s3.endpoint') ?? '', PHP_URL_HOST),
+                        parse_url(env('AWS_URL', ''), PHP_URL_HOST),
+                    ]);
+                    $urlHost = parse_url($candidate, PHP_URL_HOST);
+                    if (empty($allowedHosts) || !$urlHost || in_array($urlHost, $allowedHosts, true)) {
+                        $url = $candidate;
+                    } else {
+                        \Illuminate\Support\Facades\Log::warning('Banner URL host not in allowlist, falling back to DB storage', [
+                            'url' => $candidate, 'allowed' => $allowedHosts, 'event_id' => $event->id,
+                        ]);
+                        try { $disk->delete($path); } catch (\Throwable $e) {}
+                    }
+                } else {
+                    \Illuminate\Support\Facades\Log::error('Banner S3 put failed, falling back to DB storage', [
+                        'event_id' => $event->id, 'path' => $path,
+                    ]);
                 }
             }
-            if ($stored !== true) {
-                \Illuminate\Support\Facades\Log::error('Banner storage put failed', [
-                    'event_id' => $event->id,
-                    'path' => $path,
-                ]);
-
-                return response()->json([
-                    'message' => 'Failed to upload banner',
-                    'error' => 'Storage write failed.',
-                ], 500);
-            }
-
-            // Generate URL
-            try {
-                $url = $disk->url($path);
-            } catch (\Throwable $e) {
-                $url = Storage::url($path);
-            }
-
-            // Fallback if url doesn't look like URL, prepend APP_URL/storage
-            if (!filter_var($url, FILTER_VALIDATE_URL)) {
-                $url = rtrim(config('app.url') ?? env('APP_URL', 'http://localhost'), '/') . '/storage/' . ltrim($path, '/');
-            }
-
-            // Allowlist check: ensure generated URL is from our storage host (prevent external URL injection)
-            $allowedHosts = array_filter([
-                parse_url(config('app.url'), PHP_URL_HOST),
-                parse_url(config('filesystems.disks.s3.url') ?? '', PHP_URL_HOST),
-                parse_url(config('filesystems.disks.s3.endpoint') ?? '', PHP_URL_HOST),
-                parse_url(env('AWS_URL', ''), PHP_URL_HOST),
-            ]);
-            $urlHost = parse_url($url, PHP_URL_HOST);
-            if (!empty($allowedHosts) && $urlHost && !in_array($urlHost, $allowedHosts, true)) {
-                \Illuminate\Support\Facades\Log::warning('Banner URL host not in allowlist, rejecting upload', [
-                    'url' => $url,
-                    'allowed' => $allowedHosts,
-                    'event_id' => $event->id,
-                    'user_id' => $user->id,
-                ]);
-                try { $disk->delete($path); } catch (\Throwable $e) {}
-
-                return response()->json([
-                    'message' => 'Failed to upload banner',
-                    'error' => 'Invalid storage host.',
-                ], 500);
+            if ($url === null) {
+                $url = $this->storeBannerInDatabase($event, $file, $mime);
             }
 
             // Single-statement autocommit update (no explicit
@@ -1122,6 +1119,9 @@ AuditLogger::forEvent(
                 throw new \RuntimeException('Banner URL update affected no rows');
             }
             $bannerPersisted = true;
+            if (!str_contains($url, '/banner?v=')) {
+                try { DB::table('event_banners')->where('event_id', $event->id)->delete(); } catch (\Throwable $e) {}
+            }
             $event->forceFill(['banner_image_url' => $url])->syncOriginal();
 
             // Best-effort only after the banner is persisted:
@@ -1292,6 +1292,70 @@ AuditLogger::forEvent(
         }
 
         return $payload;
+    }
+
+    /**
+     * Store banner bytes in Postgres and return the serving URL.
+     * Single upsert statement (autocommit; no transaction/lock).
+     */
+    private function storeBannerInDatabase($event, $file, string $mime): string
+    {
+        $bytes = file_get_contents($file->getRealPath());
+        if ($bytes === false || $bytes === '') {
+            throw new \RuntimeException('Failed to read uploaded banner');
+        }
+        $hash = hash('sha256', $bytes);
+        // PDO_PGSQL binds strings as text; raw JPEG bytes (NULs)
+        // into bytea need the hex format + cast.
+        $data = DB::connection()->getDriverName() === 'pgsql'
+            ? DB::raw("'\\x" . bin2hex($bytes) . "'::bytea")
+            : $bytes;
+        DB::table('event_banners')->upsert(
+            [[
+                'event_id' => $event->id,
+                'mime_type' => $mime,
+                'data' => $data,
+                'sha256' => $hash,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]],
+            ['event_id'],
+            ['mime_type', 'data', 'sha256', 'updated_at']
+        );
+
+        return rtrim(config('app.url') ?? env('APP_URL', 'http://localhost'), '/')
+            . "/api/events/{$event->id}/banner?v=" . substr($hash, 0, 12);
+    }
+
+    /**
+     * GET /api/events/{event}/banner — serve DB-stored banner bytes.
+     * Public: only for published/public events, mirroring discovery.
+     */
+    public function showBanner($eventId)
+    {
+        $row = DB::table('event_banners')
+            ->join('events', 'events.id', '=', 'event_banners.event_id')
+            ->where('event_banners.event_id', $eventId)
+            ->where('events.status', 'published')
+            ->where('events.is_public', true)
+            ->whereNull('events.deleted_at')
+            ->select(['event_banners.mime_type', 'event_banners.data', 'event_banners.sha256'])
+            ->first();
+        if (!$row) {
+            return response()->json(['message' => 'Banner not found'], 404);
+        }
+        $data = is_resource($row->data) ? stream_get_contents($row->data) : $row->data;
+        if (is_string($data) && str_starts_with($data, '\\x')) {
+            $data = hex2bin(substr($data, 2));
+        }
+
+        return response($data, 200, [
+            'Content-Type' => $row->mime_type,
+            'Content-Length' => strlen($data),
+            'Cache-Control' => 'public, max-age=31536000, immutable',
+            'ETag' => '"' . $row->sha256 . '"',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     private function resolveDisk()

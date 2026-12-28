@@ -377,7 +377,8 @@ class OrganizerEventControllerTest extends TestCase
         $response->assertStatus(200);
         $event->refresh();
         $this->assertNotNull($event->banner_image_url);
-        $this->assertNotEmpty(Storage::disk('public')->allFiles('events'));
+        $this->assertDatabaseHas('event_banners', ['event_id' => $event->id]);
+        $this->assertStringContainsString('/api/events/' . $event->id . '/banner?v=', $event->banner_image_url);
     }
 
     public function test_upload_banner_rejects_non_image_file(): void
@@ -696,7 +697,7 @@ class OrganizerEventControllerTest extends TestCase
     }
 
     // BANNER URL ALLOWLIST: if storage returns an external host, reject the upload
-    public function test_upload_banner_rejects_external_storage_url(): void
+    public function test_upload_banner_external_storage_url_falls_back_to_db(): void
     {
         $event = Event::factory()->create(['organizer_id' => $this->organizer->id]);
         $file = UploadedFile::fake()->image('banner.jpg', 800, 600)->size(500);
@@ -707,9 +708,9 @@ class OrganizerEventControllerTest extends TestCase
 
         $originalAppUrl = config('app.url');
         config(['app.url' => 'http://localhost']);
-        config(['filesystems.disks.s3.key' => null]);
-        config(['filesystems.disks.s3.secret' => null]);
-        config(['filesystems.disks.s3.bucket' => null]);
+        config(['filesystems.disks.s3.key' => 'key']);
+        config(['filesystems.disks.s3.secret' => 'secret']);
+        config(['filesystems.disks.s3.bucket' => 'eventiq']);
         config(['filesystems.disks.s3.url' => null]);
         config(['filesystems.disks.s3.endpoint' => null]);
         putenv('AWS_URL=');
@@ -722,14 +723,17 @@ class OrganizerEventControllerTest extends TestCase
         $mockAdapter->shouldReceive('url')->andReturn('https://evil.example.com/malicious.jpg');
         $mockAdapter->shouldReceive('delete')->once()->andReturn(true);
         $mockAdapter->shouldReceive('getConfig')->andReturn(['driver' => 'local']);
-        Storage::set('public', $mockAdapter);
+        Storage::set('s3', $mockAdapter);
 
         $response = $this->withHeader('Authorization', 'Bearer ' . $this->token)
             ->post("/api/organizer/events/{$event->id}/upload-banner", ['banner' => $file]);
 
-        $response->assertStatus(500);
-        $response->assertJsonPath('message', 'Failed to upload banner');
-        $this->assertNull($event->refresh()->banner_image_url);
+        // External host is never persisted; upload falls back to
+        // durable DB storage instead of failing.
+        $response->assertStatus(200);
+        $this->assertStringNotContainsString('evil.example.com', (string) $event->refresh()->banner_image_url);
+        $this->assertStringContainsString('/api/events/' . $event->id . '/banner?v=', $event->banner_image_url);
+        $this->assertDatabaseHas('event_banners', ['event_id' => $event->id]);
         \Mockery::close();
         $this->app->forgetInstance(\App\Services\VirusScanning\VirusScanner::class);
         config(['app.url' => $originalAppUrl]);

@@ -104,10 +104,11 @@ class BannerUploadProdFixTest extends TestCase
 
         $response->assertStatus(200);
         $this->assertNotNull($event->refresh()->banner_image_url);
-        $this->assertNotEmpty(Storage::disk('public')->allFiles('events'));
+        $this->assertStringContainsString('/api/events/' . $event->id . '/banner?v=', $event->refresh()->banner_image_url);
+        $this->assertDatabaseHas('event_banners', ['event_id' => $event->id]);
     }
 
-    public function test_partial_s3_config_without_secret_falls_back_to_public_disk(): void
+    public function test_partial_s3_config_without_secret_falls_back_to_db_storage(): void
     {
         Storage::fake('public');
         Storage::fake('s3');
@@ -124,11 +125,12 @@ class BannerUploadProdFixTest extends TestCase
             ]);
 
         $response->assertStatus(200);
-        $this->assertNotEmpty(Storage::disk('public')->allFiles('events'), 'file must land on public disk');
+        $this->assertEmpty(Storage::disk('public')->allFiles('events'), 'ephemeral public disk must not be used');
+        $this->assertDatabaseHas('event_banners', ['event_id' => $event->id]);
         $this->assertEmpty(Storage::disk('s3')->allFiles('events'), 'partial S3 config must not be chosen');
     }
 
-    public function test_failed_storage_put_returns_500_and_keeps_old_banner_url(): void
+    public function test_failed_s3_put_falls_back_to_db_storage(): void
     {
         $disk = Mockery::mock(FilesystemAdapter::class);
         $disk->shouldReceive('put')->andReturn(false);
@@ -137,10 +139,11 @@ class BannerUploadProdFixTest extends TestCase
         $disk->shouldReceive('getConfig')->andReturn(['driver' => 'local']);
         Storage::set('public', $disk);
         config([
-            'filesystems.disks.s3.key' => null,
-            'filesystems.disks.s3.secret' => null,
-            'filesystems.disks.s3.bucket' => null,
+            'filesystems.disks.s3.key' => 'key',
+            'filesystems.disks.s3.secret' => 'secret',
+            'filesystems.disks.s3.bucket' => 'eventiq',
         ]);
+        Storage::set('s3', $disk);
 
         $oldUrl = 'https://eventiq-qvh2.onrender.com/storage/events/1/banner_old.jpg';
         $event = Event::factory()->create([
@@ -154,8 +157,26 @@ class BannerUploadProdFixTest extends TestCase
                 'banner' => UploadedFile::fake()->image('banner.jpg', 1200, 628),
             ]);
 
-        $response->assertStatus(500);
-        $this->assertSame($oldUrl, $event->refresh()->banner_image_url);
+        $response->assertStatus(200);
+        $this->assertStringContainsString('/api/events/' . $event->id . '/banner?v=', $event->refresh()->banner_image_url);
+        $this->assertDatabaseHas('event_banners', ['event_id' => $event->id]);
+    }
+
+    public function test_db_banner_is_served_publicly_and_hidden_for_drafts(): void
+    {
+        config(['filesystems.disks.s3.key' => null, 'filesystems.disks.s3.secret' => null, 'filesystems.disks.s3.bucket' => null]);
+        $event = Event::factory()->create(['organizer_id' => $this->organizer->id, 'status' => 'published', 'is_public' => true]);
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->post("/api/organizer/events/{$event->id}/upload-banner", ['banner' => UploadedFile::fake()->image('banner.jpg', 1200, 628)])
+            ->assertStatus(200);
+
+        $served = $this->get("/api/events/{$event->id}/banner");
+        $served->assertStatus(200);
+        $this->assertSame('image/jpeg', $served->headers->get('Content-Type'));
+        $this->assertNotEmpty($served->getContent());
+
+        $event->update(['status' => 'draft']);
+        $this->get("/api/events/{$event->id}/banner")->assertStatus(404);
     }
 
     public function test_upload_banner_path_has_no_explicit_transaction_or_lock(): void

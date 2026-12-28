@@ -192,6 +192,10 @@ Route::get('/events/{event}/pricing', [PricingController::class, 'show'])
 // event-ticketing-prd-export's EventBrowsePage/CategoryBrowsePage specs
 // both call for "Rate limit 30/min per IP to prevent scraping" -- applied
 // here via the 'discovery' limiter registered in AppServiceProvider.
+Route::get('/events/{event}/banner', [\App\Http\Controllers\Organizer\EventController::class, 'showBanner'])
+    ->where('event', '[0-9]{1,18}')
+    ->middleware('throttle:discovery');
+
 Route::middleware('throttle:discovery')->group(function () {
     Route::get('/events', [PublicEventController::class, 'index']);
     Route::get('/categories', [PublicEventController::class, 'categories']);
