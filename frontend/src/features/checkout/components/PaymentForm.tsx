@@ -173,9 +173,9 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
 
   const buttonClass = {
     default:
-      'w-full py-3 rounded-md font-medium transition-colors bg-indigo-600 text-white hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500',
+      'min-h-[52px] w-full rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-3 text-[15px] font-semibold text-white shadow-sm transition hover:opacity-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50',
     loading:
-      'w-full py-3 rounded-md font-medium text-sm bg-slate-300 text-slate-500 cursor-not-allowed disabled:pointer-events-none',
+      'min-h-[52px] w-full rounded-xl bg-slate-200 px-4 py-3 text-[15px] font-semibold text-slate-500 cursor-not-allowed disabled:pointer-events-none',
   };
 
   return (
@@ -197,7 +197,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
           type="email"
           autoComplete="email"
           required
-          className={`w-full px-3 py-2 rounded-md border text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
+          className={`min-h-[48px] w-full rounded-xl border px-3.5 py-2.5 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
             errors.email ? 'border-red-500 focus:ring-red-500' : 'border-slate-300'
           }`}
           placeholder="you@example.com"
@@ -223,7 +223,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
           id="payment-gateway"
           role="radiogroup"
           aria-label="Payment gateway"
-          className="flex gap-3"
+          className="grid grid-cols-2 gap-3"
         >
           {(['paystack', 'flutterwave'] as PaymentGateway[]).map((gw) => {
             const inc = initiators[gw];
@@ -231,7 +231,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
             return (
               <label
                 key={gw}
-                className="flex items-center gap-2 cursor-pointer"
+                className={`flex min-h-[64px] cursor-pointer items-center gap-2.5 rounded-xl border px-3.5 py-3 transition ${checked ? 'border-indigo-600 bg-indigo-50 ring-1 ring-indigo-600' : 'border-slate-200 bg-white hover:border-indigo-300'}`}
               >
                 <input
                   type="radio"
@@ -241,8 +241,11 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
                   disabled={isLoading || disabled || (!onSubmitProp && !inc.isConfigured())}
                   aria-label={inc.label}
                 />
-                <span className="text-sm text-slate-700">
-                  {inc.label}{!onSubmitProp && !inc.isConfigured() ? ' (not configured)' : ''}
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold capitalize text-slate-900">{gw}</span>
+                  <span className="block text-xs text-slate-600">
+                    Secure checkout{!onSubmitProp && !inc.isConfigured() ? ' (not configured)' : ''}
+                  </span>
                 </span>
               </label>
             );

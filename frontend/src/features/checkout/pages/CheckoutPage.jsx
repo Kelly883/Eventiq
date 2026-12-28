@@ -504,9 +504,10 @@ const CheckoutPage = () => {
     };
   });
   const summarySubtotal = summaryItems.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
-  const summary = (
+  const renderSummary = (compact = false) => (
     <div style={{ marginBottom: 20 }}>
       <OrderSummary
+        compact={compact}
         items={summaryItems}
         subtotal={summarySubtotal}
         fees={verify ? Math.max(0, displayTotal - summarySubtotal) : 0}
@@ -515,9 +516,9 @@ const CheckoutPage = () => {
         isLoading={verifyLoading && !verify}
         footer={
           <>
-            {!verify && <p style={{ fontSize: 13, color: '#666' }}>Estimated — server total confirmed before payment.</p>}
+            {!verify && <p style={{ fontSize: 13, color: '#475569' }}>Estimated — server total confirmed before payment.</p>}
             {orderResponse?.total != null && (
-              <p style={{ fontSize: 13, color: '#666' }}>
+              <p style={{ fontSize: 13, color: '#475569' }}>
                 Order total from server: {formatMoney(orderResponse.total, orderResponse.currency || displayCurrency)}
               </p>
             )}
@@ -555,7 +556,19 @@ const CheckoutPage = () => {
     <div className="spa-page checkout-page">
       <div className="spa-container" style={{ maxWidth: 640 }}>
         <div className="spa-page__header">
-          <h1 className="spa-page__title">Checkout</h1>
+          <div className="checkout-header">
+            <div>
+              <h1 className="spa-page__title">Checkout</h1>
+              <p className="checkout-header__trust">
+                <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+                Secure checkout · total confirmed before you pay
+              </p>
+            </div>
+            <div className="checkout-header__total" aria-label={`Total ${formatMoney(displayTotal, displayCurrency)}`}>
+              <span>Total due</span>
+              <strong>{formatMoney(displayTotal, displayCurrency)}</strong>
+            </div>
+          </div>
           <ol className="checkout-stepper" aria-label="Checkout progress">
             {['Summary', 'Details', 'Payment'].map((label, i) => {
               const n = i + 1;
@@ -612,33 +625,35 @@ const CheckoutPage = () => {
           {step === 1 && (
             <>
               <h2 style={{ margin: '0 0 8px', fontSize: '1.125rem', fontWeight: 700 }}>Cart Summary</h2>
-              {summary}
+              {renderSummary()}
               {priceChangeNotice}
+              <div className="checkout-actions">
               <button onClick={() => setStep(2)} disabled={mixedEvents} className="spa-btn spa-btn--gradient">
                 Continue
               </button>
+              </div>
             </>
           )}
 
           {step === 2 && (
             <>
               <h2 style={{ margin: '0 0 8px', fontSize: '1.125rem', fontWeight: 700 }}>Billing Information</h2>
-              {summary}
+              {renderSummary(true)}
               <div className="spa-field">
                 <label htmlFor="checkout-full-name">Full Name</label>
                 <input id="checkout-full-name" name="fullName" type="text"
                   value={billingDetails.fullName}
                   onChange={(e) => setBillingDetails((d) => ({ ...d, fullName: e.target.value }))}
-                  className="spa-input" placeholder="Full name" required />
+                  className="spa-input" placeholder="Full name" autoComplete="name" required />
               </div>
               <div className="spa-field">
                 <label htmlFor="checkout-email">Email</label>
                 <input id="checkout-email" name="email" type="email"
                   value={billingDetails.email}
                   onChange={(e) => setBillingDetails((d) => ({ ...d, email: e.target.value }))}
-                  className="spa-input" placeholder="name@example.com" required />
+                  className="spa-input" placeholder="name@example.com" autoComplete="email" inputMode="email" required />
               </div>
-              <div style={{ display: 'flex', gap: 12, marginTop: 8, flexWrap: 'wrap' }}>
+              <div className="checkout-actions">
                 <button type="button" onClick={() => setStep(1)} className="spa-btn spa-btn--secondary">
                   ← Back to summary
                 </button>
@@ -654,11 +669,11 @@ const CheckoutPage = () => {
           {step === 3 && pendingCharge && (
             <>
               <h2 style={{ margin: '0 0 8px', fontSize: '1.125rem', fontWeight: 700 }}>Payment pending</h2>
-              {summary}
-              <p style={{ fontSize: 14, color: '#666', marginBottom: 16 }}>
+              {renderSummary(true)}
+              <p style={{ fontSize: 14, color: '#475569', marginBottom: 16 }}>
                 {pendingCharge.message || 'Your bank needs one more step to authorize this payment.'}
               </p>
-              <p style={{ fontSize: 14, color: '#666' }} role="status">
+              <p style={{ fontSize: 14, color: '#475569' }} role="status">
                 {pollTimedOut
                   ? 'Automatic checking timed out. Your payment may still complete — check the status manually below. Do not pay again.'
                   : 'Checking your order status automatically… Do not pay again while this is pending.'}
@@ -683,23 +698,23 @@ const CheckoutPage = () => {
                     value={actionValue}
                     onChange={(e) => setActionValue(e.target.value)}
                     className="spa-input" />
-                  <p style={{ fontSize: 12, color: '#666', marginTop: 4 }}>{actionCopy.hint}</p>
+                  <p style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>{actionCopy.hint}</p>
                 </div>
               )}
 
               {actionError && <div className="spa-alert spa-alert--error" role="alert">{actionError}</div>}
               {error && <div className="spa-alert spa-alert--error" role="alert">{error}</div>}
 
-              <div style={{ display: 'flex', gap: 12, marginTop: 16, flexWrap: 'wrap' }}>
+              <div className="checkout-actions">
                 {actionCopy ? (
                   <button type="button" onClick={handleActionSubmit}
                     disabled={actionSubmitting || !actionValue.trim()}
-                    className="spa-btn spa-btn--primary">
+                    className="spa-btn spa-btn--gradient">
                     {actionSubmitting ? 'Confirming…' : 'Confirm payment'}
                   </button>
                 ) : (
                   <button type="button" onClick={handleActionSubmit} disabled={actionSubmitting}
-                    className="spa-btn spa-btn--primary">
+                    className="spa-btn spa-btn--gradient">
                     {actionSubmitting ? 'Checking…' : 'Check status now'}
                   </button>
                 )}
@@ -715,7 +730,7 @@ const CheckoutPage = () => {
           {step === 3 && !pendingCharge && (
             <>
               <h2 style={{ margin: '0 0 8px', fontSize: '1.125rem', fontWeight: 700 }}>Payment Information</h2>
-              {summary}
+              {renderSummary(true)}
               {priceChangeNotice}
               {verifyError && (
                 <div className="spa-alert spa-alert--warning" role="alert" style={{ marginBottom: 12 }}>
@@ -726,7 +741,7 @@ const CheckoutPage = () => {
                   </button>
                 </div>
               )}
-              <p style={{ fontSize: 14, color: '#666', marginBottom: 16 }}>
+              <p style={{ fontSize: 14, color: '#475569', marginBottom: 16 }}>
                 Pay with a saved method, or securely through Paystack or Flutterwave. No card details are stored on our servers.
               </p>
 
@@ -739,7 +754,7 @@ const CheckoutPage = () => {
                   payment reference.
                   <div style={{ marginTop: 8 }}>
                     <button type="button" onClick={() => void handleManualCheck()} disabled={loading}
-                      className="spa-btn spa-btn--primary">
+                      className="spa-btn spa-btn--gradient">
                       {loading ? 'Checking…' : 'Check safely (same reference)'}
                     </button>
                   </div>
@@ -747,7 +762,7 @@ const CheckoutPage = () => {
               )}
 
               {methodsLoading ? (
-                <p style={{ fontSize: 14, color: '#666' }} role="status">Loading saved payment methods…</p>
+                <p style={{ fontSize: 14, color: '#475569' }} role="status">Loading saved payment methods…</p>
               ) : (
                 <>
                   {methodsError && (
@@ -810,18 +825,18 @@ const CheckoutPage = () => {
                 </div>
               )}
 
-              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+              <div className="checkout-actions">
                 <button type="button" onClick={() => setStep(2)} disabled={loading} className="spa-btn spa-btn--secondary">
                   ← Back to details
                 </button>
                 {selection !== 'new' && (
-                  <button type="button" onClick={() => void handleSubmit()} disabled={payDisabled} className="spa-btn spa-btn--primary">
+                  <button type="button" onClick={() => void handleSubmit()} disabled={payDisabled} className="spa-btn spa-btn--gradient">
                     {loading ? 'Processing payment...' : `Pay ${formatMoney(displayTotal, displayCurrency)} and Complete Order`}
                   </button>
                 )}
               </div>
               {!priceChangeConfirmed && (
-                <p style={{ fontSize: 13, color: '#666', marginTop: 8 }}>
+                <p style={{ fontSize: 13, color: '#475569', marginTop: 8 }}>
                   Confirm the new price above to enable payment.
                 </p>
               )}

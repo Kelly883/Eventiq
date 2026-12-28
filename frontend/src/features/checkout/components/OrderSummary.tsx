@@ -31,6 +31,7 @@ interface OrderSummaryProps {
   error?: string | null;
   onRetry?: () => void;
   footer?: React.ReactNode;
+  compact?: boolean;
 }
 
 const OrderSummary: React.FC<OrderSummaryProps> = ({
@@ -46,6 +47,7 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
   error = null,
   onRetry,
   footer,
+  compact = false,
 }) => {
   const money = (amount: number) =>
     currency ? formatCurrency(amount, currency, locale) : formatMoney(amount, null);
@@ -111,9 +113,44 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
     );
   }
 
+  if (compact) {
+    const ticketCount = items.reduce((s, i) => s + i.quantity, 0);
+    return (
+      <details className="group rounded-xl border border-indigo-100 bg-indigo-50/60 px-4 py-3">
+        <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-3 [&::-webkit-details-marker]:hidden">
+          <span className="min-w-0">
+            <span className="block text-sm font-semibold text-slate-900">Order Summary</span>
+            <span className="block truncate text-xs text-slate-600">
+              {ticketCount} ticket{ticketCount === 1 ? '' : 's'}
+              {items[0]?.eventTitle ? ` · ${items[0].eventTitle}` : ''} — tap to view
+            </span>
+          </span>
+          <span className="shrink-0 text-lg font-bold tabular-nums text-indigo-700">{formattedTotal}</span>
+        </summary>
+        <div className="mt-3 space-y-2 border-t border-indigo-100 pt-3 text-sm">
+          {items.map((item) => (
+            <div key={item.id} className="flex justify-between gap-3">
+              <span className="min-w-0 text-slate-700">{item.quantity}x {item.tierName || item.ticketTierId}</span>
+              <span className="shrink-0 tabular-nums text-slate-900">{money(item.quantity * item.unitPrice)}</span>
+            </div>
+          ))}
+          {breakdown.map((fee) => (
+            <div key={fee.label} className="flex justify-between gap-3 text-slate-600">
+              <span>{fee.label}</span><span className="shrink-0 tabular-nums">{money(fee.amount)}</span>
+            </div>
+          ))}
+          <div className="flex justify-between gap-3 border-t border-indigo-100 pt-2 font-semibold text-slate-900">
+            <span>Total</span><span className="tabular-nums">{formattedTotal}</span>
+          </div>
+          {footer}
+        </div>
+      </details>
+    );
+  }
+
   return (
-    <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm sm:p-6">
-      <h2 className="text-xl font-bold text-slate-900 mb-6">
+    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+      <h2 className="mb-4 text-lg font-bold text-slate-900">
         Order Summary
       </h2>
 
