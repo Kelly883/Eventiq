@@ -1043,6 +1043,7 @@ AuditLogger::forEvent(
         $disk = $this->resolveDisk();
 
         $oldUrl = $event->banner_image_url;
+        $bannerPersisted = false;
 
         try {
             // Stream file to storage instead of loading entire file into memory
@@ -1050,10 +1051,27 @@ AuditLogger::forEvent(
             if ($stream === false) {
                 return response()->json(['message' => 'Failed to read uploaded file'], 500);
             }
-            // Use put to allow overwrite; close stream after write
-            $disk->put($path, $stream, 'public');
-            if (is_resource($stream)) {
-                fclose($stream);
+            // Disks are configured throw=false, so a failed write
+            // returns false instead of throwing. Ignoring that
+            // result persisted a banner_image_url pointing at a
+            // file that was never stored.
+            try {
+                $stored = $disk->put($path, $stream, 'public');
+            } finally {
+                if (is_resource($stream)) {
+                    fclose($stream);
+                }
+            }
+            if ($stored !== true) {
+                \Illuminate\Support\Facades\Log::error('Banner storage put failed', [
+                    'event_id' => $event->id,
+                    'path' => $path,
+                ]);
+
+                return response()->json([
+                    'message' => 'Failed to upload banner',
+                    'error' => 'Storage write failed.',
+                ], 500);
             }
 
             // Generate URL
@@ -1083,31 +1101,62 @@ AuditLogger::forEvent(
                     'event_id' => $event->id,
                     'user_id' => $user->id,
                 ]);
+                try { $disk->delete($path); } catch (\Throwable $e) {}
+
                 return response()->json([
                     'message' => 'Failed to upload banner',
                     'error' => 'Invalid storage host.',
                 ], 500);
             }
 
-            // Update event
-            $event->update(['banner_image_url' => $url]);
-            $event->load(['ticketTiers', 'organizer']);
+            // Single-statement autocommit update (no explicit
+            // transaction/lock/observer fan-out — the Neon pooler
+            // 25P02 class that broke publish/checkout/edit). If it
+            // fails, the catch below deletes the stored file so no
+            // orphan remains and the old banner stays live.
+            $updated = DB::table('events')->where('id', $event->id)->update([
+                'banner_image_url' => $url,
+                'updated_at' => now(),
+            ]);
+            if ($updated < 1) {
+                throw new \RuntimeException('Banner URL update affected no rows');
+            }
+            $bannerPersisted = true;
+            $event->forceFill(['banner_image_url' => $url])->syncOriginal();
 
-            AuditLogger::forEvent(
-                action: 'event.banner_uploaded',
-                user: $user,
-                eventId: (string) $event->id,
-                newValues: ['banner_image_url' => $url],
-                request: $request,
-                description: "Banner uploaded for event '{$event->title}'"
-            );
+            // Best-effort only after the banner is persisted:
+            // relations/audit/cache must never turn a successful
+            // upload into a 500.
+            try { $event->load(['ticketTiers', 'organizer']); } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Banner upload relation load failed', ['event_id' => $event->id, 'error' => $e->getMessage()]);
+            }
+            try {
+                \App\Services\AdminDashboardCacheService::invalidateOverview();
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Banner upload cache invalidate failed', ['event_id' => $event->id, 'error' => $e->getMessage()]);
+            }
+            try {
+                AuditLogger::forEvent(
+                    action: 'event.banner_uploaded',
+                    user: $user,
+                    eventId: (string) $event->id,
+                    newValues: ['banner_image_url' => $url],
+                    request: $request,
+                    description: "Banner uploaded for event '{$event->title}'"
+                );
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Banner upload audit failed', ['event_id' => $event->id, 'error' => $e->getMessage()]);
+            }
 
             // Optionally delete old if different path
             if ($oldUrl && $oldUrl !== $url) {
                 $oldPath = $this->extractStoragePath($oldUrl);
                 if ($oldPath && $oldPath !== $path) {
                     try { $disk->delete($oldPath); } catch (\Throwable $e) {}
-                    if ($disk->getConfig()['driver'] !== 's3') {
+                    if (($disk->getConfig()['driver'] ?? null) !== 's3'
+                        && !empty(config('filesystems.disks.s3.key'))
+                        && !empty(config('filesystems.disks.s3.secret'))
+                        && !empty(config('filesystems.disks.s3.bucket'))) {
                         try { Storage::disk('s3')->delete($oldPath); } catch (\Throwable $e) {}
                     }
                 }
@@ -1115,6 +1164,9 @@ AuditLogger::forEvent(
 
             return new EventResource($event);
         } catch (\Throwable $e) {
+            if (!$bannerPersisted) {
+                try { $disk->delete($path); } catch (\Throwable $ignored) {}
+            }
             \Illuminate\Support\Facades\Log::error('Banner upload failed', ['event_id' => $event->id, 'error' => $e->getMessage()]);
             $debug = app()->hasDebugModeEnabled();
             return response()->json([
@@ -1245,7 +1297,12 @@ AuditLogger::forEvent(
     private function resolveDisk()
     {
         try {
-            $s3Configured = !empty(config('filesystems.disks.s3.key')) && !empty(config('filesystems.disks.s3.bucket'));
+            // Full credentials required: key+bucket without the
+            // secret chose a broken S3 disk over working public
+            // storage, and throw=false hid the failed writes.
+            $s3Configured = !empty(config('filesystems.disks.s3.key'))
+                && !empty(config('filesystems.disks.s3.secret'))
+                && !empty(config('filesystems.disks.s3.bucket'));
             return $s3Configured ? Storage::disk('s3') : Storage::disk('public');
         } catch (\Throwable $e) {
             return Storage::disk('public');

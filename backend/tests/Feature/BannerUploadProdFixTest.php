@@ -1,0 +1,174 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Event;
+use App\Models\Organizer;
+use App\Models\User;
+use App\Services\VirusScanning\VirusScanner;
+use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Mockery;
+use Tests\TestCase;
+
+/**
+ * Prod 2026-12-28: banner uploads for events 13-18 could not complete.
+ * Root causes pinned here:
+ *  1. The Docker image ships the clamscan binary, so VirusScanner
+ *     auto-selected ClamAV even with CLAMAV_ENABLED=false (the
+ *     documented prod default; entrypoint only starts clamd/freshclam
+ *     when enabled). Without signatures clamscan exits 2, the result
+ *     is "unavailable", and the controller fail-closed 503s every
+ *     upload. Locally/CI there is no binary, so tests passed.
+ *  2. resolveDisk() chose S3 with only key+bucket set (no secret),
+ *     and $disk->put()'s result was ignored on throw=false disks:
+ *     a failed write still updated banner_image_url to a dead URL.
+ */
+class BannerUploadProdFixTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $user;
+    private Organizer $organizer;
+    private string $token;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->user = User::factory()->create(['role' => 'organizer']);
+        $this->organizer = Organizer::factory()->create(['user_id' => $this->user->id]);
+        $this->token = $this->user->createToken('test-token')->plainTextToken;
+    }
+
+    protected function tearDown(): void
+    {
+        Mockery::close();
+        parent::tearDown();
+    }
+
+    /** Fake clamscan: --version OK, any scan errors (no signatures). */
+    private function fakeClamscanPath(): string
+    {
+        $path = tempnam(sys_get_temp_dir(), 'clamscan-');
+        file_put_contents($path, "#!/bin/sh\nif [ \"\$1\" = \"--version\" ]; then echo 'ClamAV 1.0'; exit 0; fi\necho 'ERROR: No supported database files found'; exit 2\n");
+        chmod($path, 0755);
+
+        return $path;
+    }
+
+    public function test_disabled_clamav_with_binary_present_uses_basic_scanner(): void
+    {
+        config([
+            'services.clamav.enabled' => false,
+            'services.clamav.path' => $this->fakeClamscanPath(),
+            'services.virustotal.api_key' => null,
+        ]);
+
+        $result = (new VirusScanner())->scan(UploadedFile::fake()->image('banner.jpg', 800, 600));
+
+        $this->assertTrue($result->isClean, 'disabled ClamAV must not block uploads: ' . ($result->rawOutput ?? ''));
+        $this->assertNotSame('unavailable', $result->scannerEngine);
+    }
+
+    public function test_enabled_but_broken_clamav_still_fails_closed(): void
+    {
+        config([
+            'services.clamav.enabled' => true,
+            'services.clamav.path' => $this->fakeClamscanPath(),
+            'services.virustotal.api_key' => null,
+        ]);
+
+        $result = (new VirusScanner())->scan(UploadedFile::fake()->image('banner.jpg', 800, 600));
+
+        // unavailable() carries isClean=true; the controller fail-closes
+        // on scannerEngine === 'unavailable'.
+        $this->assertSame('unavailable', $result->scannerEngine);
+    }
+
+    public function test_upload_succeeds_with_clamav_binary_present_but_disabled(): void
+    {
+        Storage::fake('public');
+        config([
+            'services.clamav.enabled' => false,
+            'services.clamav.path' => $this->fakeClamscanPath(),
+            'services.virustotal.api_key' => null,
+        ]);
+        $event = Event::factory()->create(['organizer_id' => $this->organizer->id, 'status' => 'published']);
+
+        $response = $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->post("/api/organizer/events/{$event->id}/upload-banner", [
+                'banner' => UploadedFile::fake()->image('banner.jpg', 1200, 628),
+            ]);
+
+        $response->assertStatus(200);
+        $this->assertNotNull($event->refresh()->banner_image_url);
+        $this->assertNotEmpty(Storage::disk('public')->allFiles('events'));
+    }
+
+    public function test_partial_s3_config_without_secret_falls_back_to_public_disk(): void
+    {
+        Storage::fake('public');
+        Storage::fake('s3');
+        config([
+            'filesystems.disks.s3.key' => 'some-key',
+            'filesystems.disks.s3.secret' => null,
+            'filesystems.disks.s3.bucket' => 'eventiq',
+        ]);
+        $event = Event::factory()->create(['organizer_id' => $this->organizer->id, 'status' => 'published']);
+
+        $response = $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->post("/api/organizer/events/{$event->id}/upload-banner", [
+                'banner' => UploadedFile::fake()->image('banner.jpg', 1200, 628),
+            ]);
+
+        $response->assertStatus(200);
+        $this->assertNotEmpty(Storage::disk('public')->allFiles('events'), 'file must land on public disk');
+        $this->assertEmpty(Storage::disk('s3')->allFiles('events'), 'partial S3 config must not be chosen');
+    }
+
+    public function test_failed_storage_put_returns_500_and_keeps_old_banner_url(): void
+    {
+        $disk = Mockery::mock(FilesystemAdapter::class);
+        $disk->shouldReceive('put')->andReturn(false);
+        $disk->shouldReceive('exists')->andReturn(false);
+        $disk->shouldReceive('delete')->andReturn(true);
+        $disk->shouldReceive('getConfig')->andReturn(['driver' => 'local']);
+        Storage::set('public', $disk);
+        config([
+            'filesystems.disks.s3.key' => null,
+            'filesystems.disks.s3.secret' => null,
+            'filesystems.disks.s3.bucket' => null,
+        ]);
+
+        $oldUrl = 'https://eventiq-qvh2.onrender.com/storage/events/1/banner_old.jpg';
+        $event = Event::factory()->create([
+            'organizer_id' => $this->organizer->id,
+            'status' => 'published',
+            'banner_image_url' => $oldUrl,
+        ]);
+
+        $response = $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->post("/api/organizer/events/{$event->id}/upload-banner", [
+                'banner' => UploadedFile::fake()->image('banner.jpg', 1200, 628),
+            ]);
+
+        $response->assertStatus(500);
+        $this->assertSame($oldUrl, $event->refresh()->banner_image_url);
+    }
+
+    public function test_upload_banner_path_has_no_explicit_transaction_or_lock(): void
+    {
+        $source = file_get_contents(app_path('Http/Controllers/Organizer/EventController.php'));
+        $start = strpos($source, 'function uploadBanner');
+        $end = strpos($source, 'function resolveOrganizer');
+        $this->assertNotFalse($start);
+        $this->assertNotFalse($end);
+        $body = substr($source, $start, $end - $start);
+
+        $this->assertStringNotContainsString('DB::transaction', $body);
+        $this->assertStringNotContainsString('lockForUpdate', $body);
+        $this->assertStringNotContainsString('SET LOCAL', $body);
+    }
+}

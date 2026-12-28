@@ -75,27 +75,28 @@ class VirusScanner
             return;
         }
 
-        // 2. ClamAV when its binary is present (existing deployments
-        // rely on presence); when explicitly enabled but missing,
+        // 2. ClamAV only when explicitly enabled. The production
+        // Docker image ships the clamscan binary unconditionally,
+        // while the entrypoint only runs freshclam/clamd when
+        // CLAMAV_ENABLED=true — auto-selecting on binary presence
+        // made every prod upload fail closed (clamscan exits 2
+        // without signatures) despite the documented disabled
+        // default. When explicitly enabled but missing/broken,
         // same fail-closed rule as VirusTotal.
         $clamAvEnabled = filter_var(config('services.clamav.enabled', false), FILTER_VALIDATE_BOOLEAN);
-        try {
-            $clamAvScanner = new ClamAvVirusScanner();
-            if ($clamAvScanner->isAvailable()) {
-                $this->scanner = $clamAvScanner;
-                Log::info('Using ClamAV scanner');
+        if ($clamAvEnabled) {
+            try {
+                $clamAvScanner = new ClamAvVirusScanner();
+                if ($clamAvScanner->isAvailable()) {
+                    $this->scanner = $clamAvScanner;
+                    Log::info('Using ClamAV scanner');
 
-                return;
-            }
-            if ($clamAvEnabled) {
+                    return;
+                }
                 $this->configuredButUnavailable = 'ClamAV is enabled but unavailable';
-            }
-        } catch (\Throwable $e) {
-            if ($clamAvEnabled) {
+            } catch (\Throwable $e) {
                 $this->configuredButUnavailable = 'ClamAV is enabled but failed to initialise: ' . $e->getMessage();
             }
-        }
-        if ($this->configuredButUnavailable !== null) {
             Log::alert('ClamAV enabled but unavailable — uploads will be rejected', [
                 'reason' => $this->configuredButUnavailable,
             ]);
