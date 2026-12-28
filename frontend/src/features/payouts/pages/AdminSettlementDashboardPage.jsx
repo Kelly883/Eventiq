@@ -4,7 +4,7 @@ import { showToast } from '../../../lib/api';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { useSettlementData, useDeepLinkPayout, withDeepLinkPayout } from '../hooks';
 import { payoutService } from '../services';
-import { SummaryCards, PayoutTable, FilterBar, ExportButton } from '../components';
+import { SummaryCards, PayoutTable, FilterBar, ExportButton, CommissionRateCard } from '../components';
 import PayoutFailureDialog from '../components/PayoutFailureDialog';
 import { payoutErrorMessage } from '../utils/payoutErrors';
 import { BreakdownChart } from '../../../components/BreakdownChart';
@@ -177,6 +177,8 @@ const AdminSettlementDashboardPage = () => {
       )}
 
       <SummaryCards summary={summary} variant="admin" />
+
+      <CommissionRateCard />
 
       <FilterBar
         filters={filters}
