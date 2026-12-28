@@ -19,9 +19,11 @@ use Illuminate\Support\Facades\Schema;
  * organizer supplied. Completing the second factor flips the tier;
  * either order works. fraud_hold blocks payouts independently of tier.
  *
- * No BVN/NIN is collected. The organizers row stores only masked bank
- * details (last4 + bank code + resolved name); a full account number
- * is stored only as an encrypted organizer_payout_methods destination.
+ * Tier 2 adds BVN/NIN identity verification and Tier 3 KYB
+ * (CAC + TIN) via OrganizerKycService; raw numbers are never stored
+ * (last4 + HMAC hash only). AML hit/review blocks payouts at any tier.
+ * The organizers row stores only masked bank details; a full account
+ * number lives only as an encrypted organizer_payout_methods row.
  */
 class OrganizerVerificationService
 {
@@ -46,27 +48,138 @@ class OrganizerVerificationService
         return $organizer->bank_verified_at !== null;
     }
 
-    /**
-     * Why payouts are blocked for this organizer, or null when eligible.
-     * Single definition used by settlement generation, manual settlement
-     * creation and payout dispatch so the gates cannot drift.
-     */
-    public function payoutBlockReason(Organizer $organizer): ?string
+    public function identityVerified(Organizer $organizer): bool
     {
-        if ($organizer->fraud_hold) {
-            return 'organizer_fraud_hold';
-        }
+        return ($organizer->kyc_status ?? null) === 'verified'
+            && $organizer->identity_verified_at !== null
+            && ($organizer->identity_expires_at === null || $organizer->identity_expires_at->isFuture());
+    }
+
+    public function kybVerified(Organizer $organizer): bool
+    {
+        return ($organizer->kyb_status ?? null) === 'verified'
+            && $organizer->kyb_verified_at !== null
+            && ($organizer->kyb_expires_at === null || $organizer->kyb_expires_at->isFuture());
+    }
+
+    public function amlClear(Organizer $organizer): bool
+    {
+        return ($organizer->aml_status ?? null) === 'clear'
+            && ($organizer->aml_expires_at === null || $organizer->aml_expires_at->isFuture());
+    }
+
+    /**
+     * Derived tier — factors are the source of truth, the
+     * verification_tier column is a synced cache for listing/filtering.
+     * Losing phone/bank drops straight to 0; expired identity/KYB
+     * drops to the tier below until re-verified.
+     */
+    public function tier(Organizer $organizer): int
+    {
+        // Verified status is the Tier 1 baseline: it is only set when
+        // phone+bank complete, and every revocation path (phone change,
+        // bank deletion, admin revoke) resets it to unverified. Legacy
+        // verified rows without factor timestamps keep Tier 1.
         if (! $this->isVerified($organizer)) {
-            return 'organizer_unverified';
+            return 0;
+        }
+        if (! $this->identityVerified($organizer)) {
+            return 1;
         }
 
-        return null;
+        return $this->kybVerified($organizer) ? 3 : 2;
+    }
+
+    /** Persist the derived tier cache when the column exists. */
+    public function syncTier(Organizer $organizer): int
+    {
+        $tier = $this->tier($organizer);
+        if (Schema::hasColumn('organizers', 'verification_tier')
+            && (int) ($organizer->verification_tier ?? 0) !== $tier) {
+            $organizer->forceFill(['verification_tier' => $tier])->save();
+        }
+
+        return $tier;
+    }
+
+    /** Single-payout ceiling for a tier in minor units; null = unlimited. */
+    public function payoutLimitMinor(int $tier): ?int
+    {
+        $limits = (array) config('organizer.tier_payout_limit_minor', []);
+        $limit = $limits[$tier] ?? null;
+
+        return $limit === null ? null : (int) $limit;
+    }
+
+    /** Lowest tier whose limit covers $amountMinor (3 when unlimited needed). */
+    public function requiredTierForAmount(int $amountMinor): int
+    {
+        foreach ([1, 2, 3] as $tier) {
+            $limit = $this->payoutLimitMinor($tier);
+            if ($limit === null || $amountMinor <= $limit) {
+                return $tier;
+            }
+        }
+
+        return 3;
+    }
+
+    /**
+     * Central payout eligibility (phase E) — the ONE definition used by
+     * settlement generation, manual settlement, organizer retry and
+     * transfer dispatch. $amountMinor null = amount not yet known
+     * (generation): tier/AML/fraud gates apply, limit check deferred
+     * to dispatch where the amount is known.
+     *
+     * @return array{eligible:bool,reasons:string[],tier:int,requiredTier:?int,payoutLimitMinor:?int}
+     */
+    public function payoutEligibility(Organizer $organizer, ?int $amountMinor = null): array
+    {
+        $tier = $this->tier($organizer);
+        $reasons = [];
+        if ($organizer->fraud_hold) {
+            $reasons[] = 'organizer_fraud_hold';
+        }
+        $aml = (string) ($organizer->aml_status ?? 'not_screened');
+        if ($aml === 'hit') {
+            $reasons[] = 'aml_hit';
+        } elseif ($aml === 'review') {
+            $reasons[] = 'aml_review_pending';
+        }
+        if ($tier === 0) {
+            $reasons[] = 'organizer_unverified';
+        }
+        // Tier 2+ money requires a current AML clearance; Tier 1 keeps
+        // working unscreened (existing organizers) unless hit/review.
+        if ($tier >= 2 && ! $this->amlClear($organizer) && $aml !== 'hit' && $aml !== 'review') {
+            $reasons[] = 'aml_screening_required';
+        }
+        $requiredTier = $amountMinor === null ? null : $this->requiredTierForAmount($amountMinor);
+        if ($requiredTier !== null && $tier < $requiredTier) {
+            $reasons[] = 'payout_limit_exceeded_for_tier';
+        }
+
+        return [
+            'eligible' => $reasons === [],
+            'reasons' => $reasons,
+            'tier' => $tier,
+            'requiredTier' => $requiredTier,
+            'payoutLimitMinor' => $this->payoutLimitMinor($tier),
+        ];
+    }
+
+    /** First blocking reason, or null when eligible. See payoutEligibility. */
+    public function payoutBlockReason(Organizer $organizer, ?int $amountMinor = null): ?string
+    {
+        return $this->payoutEligibility($organizer, $amountMinor)['reasons'][0] ?? null;
     }
 
     /** API payload for GET /api/organizers/me/verification. */
     public function statusPayload(Organizer $organizer): array
     {
         $verified = $this->isVerified($organizer);
+        $tier = $this->tier($organizer);
+        $eligibility = $this->payoutEligibility($organizer);
         $reasons = [];
         if (! $this->phoneVerified($organizer)) {
             $reasons[] = 'phone_not_verified';
@@ -74,20 +187,52 @@ class OrganizerVerificationService
         if (! $this->bankVerified($organizer)) {
             $reasons[] = 'bank_not_verified';
         }
+        if ($tier === 1) {
+            $reasons[] = 'identity_not_verified';
+        }
+        if ($tier === 2) {
+            $reasons[] = 'kyb_not_verified';
+        }
+        if (($organizer->aml_status ?? null) === 'review') {
+            $reasons[] = 'aml_review_pending';
+        }
+        if (($organizer->aml_status ?? null) === 'hit') {
+            $reasons[] = 'aml_hit';
+        }
         if ($organizer->fraud_hold) {
             $reasons[] = 'fraud_hold';
         }
 
         return [
             'verificationStatus' => $verified ? 'verified' : 'unverified',
+            'tier' => $tier,
+            'tierLabel' => ['Tier 0 — Unverified', 'Tier 1 — Phone + bank verified',
+                'Tier 2 — Identity verified (BVN/NIN)', 'Tier 3 — Business verified (KYB)'][$tier],
             'phoneVerified' => $this->phoneVerified($organizer),
             'bankVerified' => $this->bankVerified($organizer),
+            'identityVerified' => $this->identityVerified($organizer),
+            'identityType' => $organizer->identity_type ?? null,
+            'identityLast4' => $organizer->identity_last4 ?? null,
+            'kycStatus' => $organizer->kyc_status ?? 'not_started',
+            'kybVerified' => $this->kybVerified($organizer),
+            'kybStatus' => $organizer->kyb_status ?? 'not_started',
+            'businessName' => $organizer->business_name ?? null,
+            'amlStatus' => $organizer->aml_status ?? 'not_screened',
+            'amlScreenedAt' => $organizer->aml_screened_at?->toISO8601String(),
             'verifiedAt' => $organizer->verified_at?->toISO8601String(),
-            // Cap applies only while unverified; null once verified.
-            'salesCapMinor' => $verified ? null : $this->salesCapMinor(),
+            // Cap applies only at Tier 0; null from Tier 1 up.
+            'salesCapMinor' => $tier === 0 ? $this->salesCapMinor() : null,
+            'payoutLimitMinor' => $this->payoutLimitMinor($tier),
             'currency' => config('organizer.currency', 'NGN'),
-            'payoutEligible' => $this->payoutBlockReason($organizer) === null,
+            'payoutEligible' => $eligibility['eligible'],
+            'payoutBlockReasons' => $eligibility['reasons'],
             'reasons' => $reasons,
+            'nextStep' => match ($tier) {
+                0 => 'Verify phone + bank account to reach Tier 1 and unlock payouts.',
+                1 => 'Verify BVN or NIN to reach Tier 2 and raise your payout limit.',
+                2 => 'Complete business verification (CAC + TIN) to reach Tier 3.',
+                default => null,
+            },
         ];
     }
 
@@ -115,6 +260,7 @@ class OrganizerVerificationService
             'verification_method' => self::METHOD,
         ])->save();
 
+        $this->syncTier($organizer->fresh() ?? $organizer);
         $this->auditLogService->log('organizer.verified', 'organizer', $organizer->id, [
             'verification_method' => self::METHOD,
             'bank_verification_gateway' => $organizer->bank_verification_gateway,
@@ -320,6 +466,7 @@ class OrganizerVerificationService
             'verification_method' => null,
         ] : []))->save();
 
+        $this->syncTier($organizer->fresh() ?? $organizer);
         $this->auditLogService->log('organizer.bank_factor_revoked', 'organizer', $organizer->id, [
             'reason' => 'no_verified_payout_method_remaining',
             'tier_downgraded' => $wasVerified,

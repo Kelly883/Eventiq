@@ -3,6 +3,8 @@
 namespace App\Features\OrganizerOnboarding\Controllers;
 
 use App\Features\Compliance\Services\AuditLogService;
+use App\Features\OrganizerOnboarding\Models\OrganizerVerificationCheck;
+use App\Features\OrganizerOnboarding\Services\OrganizerKycService;
 use App\Features\OrganizerOnboarding\Services\OrganizerVerificationService;
 use App\Http\Controllers\Controller;
 use App\Models\Organizer;
@@ -24,6 +26,7 @@ class AdminOrganizerVerificationController extends Controller
     public function __construct(
         private OrganizerVerificationService $verification,
         private AuditLogService $auditLogService,
+        private OrganizerKycService $kyc,
     ) {
     }
 
@@ -32,6 +35,8 @@ class AdminOrganizerVerificationController extends Controller
     {
         $validated = $request->validate([
             'verificationStatus' => ['nullable', 'string', 'in:verified,unverified'],
+            'tier' => ['nullable', 'integer', 'min:0', 'max:3'],
+            'aml_status' => ['nullable', 'string', 'in:not_screened,clear,review,hit'],
             'fraud_hold' => ['nullable', 'boolean'],
             'search' => ['nullable', 'string', 'max:255'],
             'page' => ['nullable', 'integer', 'min:1'],
@@ -46,6 +51,12 @@ class AdminOrganizerVerificationController extends Controller
                 $q->whereNull('verificationStatus')
                     ->orWhere('verificationStatus', '!=', 'verified');
             });
+        }
+        if (isset($validated['tier']) && \Illuminate\Support\Facades\Schema::hasColumn('organizers', 'verification_tier')) {
+            $query->where('verification_tier', (int) $validated['tier']);
+        }
+        if (! empty($validated['aml_status']) && \Illuminate\Support\Facades\Schema::hasColumn('organizers', 'aml_status')) {
+            $query->where('aml_status', $validated['aml_status']);
         }
         if (array_key_exists('fraud_hold', $validated) && $validated['fraud_hold'] !== null) {
             $query->where('fraud_hold', (bool) $validated['fraud_hold']);
@@ -82,10 +93,25 @@ class AdminOrganizerVerificationController extends Controller
     public function action(Request $request, int $id): JsonResponse
     {
         $validated = $request->validate([
-            'action' => ['required', 'string', 'in:revoke,fraud_hold,clear_fraud_hold'],
+            'action' => ['required', 'string', 'in:revoke,fraud_hold,clear_fraud_hold,rescreen_aml,revoke_identity,revoke_kyb'],
             'reason' => ['required', 'string', 'max:1000'],
         ]);
         $admin = $request->user();
+
+        if ($validated['action'] === 'rescreen_aml') {
+            $target = Organizer::findOrFail($id);
+            $outcome = $this->kyc->screenAml($target, array_filter([
+                $target->business_name, $target->displayName,
+            ]), $admin->id);
+            $this->auditLogService->log('organizer.verification_rescreen_aml', 'organizer', $target->id, [
+                'reason' => $validated['reason'], 'aml_status' => $outcome['status'],
+            ], $admin->id);
+
+            return response()->json([
+                'message' => 'AML rescreen complete: '.$outcome['status'].'.',
+                'organizer' => $this->row($target->fresh()),
+            ]);
+        }
 
         $organizer = DB::transaction(function () use ($id, $validated, $admin) {
             $organizer = Organizer::whereKey($id)->lockForUpdate()->firstOrFail();
@@ -95,6 +121,7 @@ class AdminOrganizerVerificationController extends Controller
             ];
 
             match ($validated['action']) {
+                'rescreen_aml' => null, // handled before the transaction
                 'revoke' => $organizer->forceFill([
                     'verificationStatus' => 'unverified',
                     'verified_at' => null,
@@ -106,12 +133,26 @@ class AdminOrganizerVerificationController extends Controller
                     'bank_code' => null,
                     'bank_account_last4' => null,
                     'bank_account_name' => null,
+                    'kyc_status' => 'revoked', 'identity_verified_at' => null,
+                    'identity_expires_at' => null, 'identity_hash' => null, 'identity_last4' => null,
+                    'kyb_status' => 'revoked', 'kyb_verified_at' => null, 'kyb_expires_at' => null,
                 ])->save(),
                 'fraud_hold' => $organizer->forceFill([
                     'fraud_hold' => true,
                     'fraud_hold_reason' => $validated['reason'],
                     'fraud_hold_at' => now(),
                     'fraud_hold_by' => $admin->id,
+                ])->save(),
+                'revoke_identity' => $organizer->forceFill([
+                    'kyc_status' => 'revoked', 'identity_type' => null,
+                    'identity_last4' => null, 'identity_hash' => null,
+                    'identity_provider' => null, 'identity_reference' => null,
+                    'identity_verified_at' => null, 'identity_expires_at' => null,
+                    // KYB sits on identity: revoking identity drops both.
+                    'kyb_status' => 'revoked', 'kyb_verified_at' => null, 'kyb_expires_at' => null,
+                ])->save(),
+                'revoke_kyb' => $organizer->forceFill([
+                    'kyb_status' => 'revoked', 'kyb_verified_at' => null, 'kyb_expires_at' => null,
                 ])->save(),
                 'clear_fraud_hold' => $organizer->forceFill([
                     'fraud_hold' => false,
@@ -136,6 +177,8 @@ class AdminOrganizerVerificationController extends Controller
                 $admin->id,
             );
 
+            $this->verification->syncTier($organizer->fresh());
+
             return $organizer->fresh();
         });
 
@@ -144,8 +187,64 @@ class AdminOrganizerVerificationController extends Controller
                 'revoke' => 'Organizer verification revoked. Phone and bank must be re-verified.',
                 'fraud_hold' => 'Organizer placed on fraud hold. Settlements and payouts are blocked.',
                 'clear_fraud_hold' => 'Fraud hold cleared.',
+                'revoke_identity' => 'Identity verification revoked. Tier drops to 1 until re-verified.',
+                'revoke_kyb' => 'Business verification revoked. Tier drops to 2 until re-verified.',
+                default => 'Done.',
             },
             'organizer' => $this->row($organizer),
+        ]);
+    }
+
+    /** GET /api/admin/organizers/verification-checks?status=manual_review&type= */
+    public function checks(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'status' => ['nullable', 'string', 'in:pending,passed,failed,manual_review,error,rejected'],
+            'type' => ['nullable', 'string', 'max:32'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+        if (! \Illuminate\Support\Facades\Schema::hasTable('organizer_verification_checks')) {
+            return response()->json(['data' => [], 'meta' => ['total' => 0]]);
+        }
+        $query = OrganizerVerificationCheck::query()
+            ->with('organizer:id,displayName,email')
+            ->when($validated['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
+            ->when($validated['type'] ?? null, fn ($q, $v) => $q->where('type', $v))
+            ->orderByDesc('created_at');
+        $paginator = $query->paginate($validated['per_page'] ?? 25);
+
+        return response()->json([
+            'data' => collect($paginator->items())->map(fn ($c) => $c->toSafeArray() + [
+                'organizerName' => $c->organizer?->displayName,
+                'organizerEmail' => $c->organizer?->email,
+            ])->all(),
+            'meta' => [
+                'current_page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+            ],
+        ]);
+    }
+
+    /** POST /api/admin/organizers/{id}/verification-checks/{checkId}/review */
+    public function reviewCheck(Request $request, int $id, int $checkId): JsonResponse
+    {
+        $validated = $request->validate([
+            'decision' => ['required', 'string', 'in:approve,reject'],
+            'reason' => ['required', 'string', 'max:1000'],
+        ]);
+        $check = OrganizerVerificationCheck::whereKey($checkId)
+            ->where('organizer_id', $id)->firstOrFail();
+        $reviewed = $this->kyc->reviewCheck(
+            $check, $validated['decision'], $validated['reason'], $request->user()->id
+        );
+
+        return response()->json([
+            'message' => 'Check '.$validated['decision'].'d.',
+            'check' => $reviewed->toSafeArray(),
+            'organizer' => $this->row(Organizer::findOrFail($id)),
         ]);
     }
 
@@ -166,6 +265,16 @@ class AdminOrganizerVerificationController extends Controller
             'fraud_hold' => (bool) $organizer->fraud_hold,
             'fraud_hold_reason' => $organizer->fraud_hold_reason,
             'fraud_hold_at' => $organizer->fraud_hold_at?->toISO8601String(),
+            'tier' => $this->verification->tier($organizer),
+            'kycStatus' => $organizer->kyc_status ?? 'not_started',
+            'identityType' => $organizer->identity_type ?? null,
+            'identityLast4' => $organizer->identity_last4 ?? null,
+            'kybStatus' => $organizer->kyb_status ?? 'not_started',
+            'businessName' => $organizer->business_name ?? null,
+            'cacLast4' => $organizer->cac_last4 ?? null,
+            'amlStatus' => $organizer->aml_status ?? 'not_screened',
+            'amlRiskLevel' => $organizer->aml_risk_level ?? null,
+            'payoutLimitMinor' => $this->verification->payoutLimitMinor($this->verification->tier($organizer)),
             'payoutEligible' => $this->verification->payoutBlockReason($organizer) === null,
             'created_at' => $organizer->created_at?->toISO8601String(),
         ];

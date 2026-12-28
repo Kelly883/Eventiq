@@ -109,7 +109,7 @@ class PayoutTransferService
         // Fraud/connection gate BEFORE claim: blocked = no state change,
         // no retry burned. Override is recorded on the payout + audit.
         try {
-            $this->payoutService->assertTransferAllowed($organizer, $gateway, $fraudOverride);
+            $this->payoutService->assertTransferAllowed($organizer, $gateway, $fraudOverride, (int) round(((float) $payout->payout_amount) * 100));
         } catch (RuntimeException $e) {
             $this->audit('payout.blocked', $payout, $actorId, [
                 'reason' => $e->getMessage(),

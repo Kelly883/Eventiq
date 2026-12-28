@@ -106,6 +106,7 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('organizer-become', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
         RateLimiter::for('organizer-verification-read', fn($req) => Limit::perMinute(30)->by($req->user()?->id ?: $req->ip()));
         RateLimiter::for('organizer-verification-otp', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
+        RateLimiter::for('organizer-verification-kyc', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
         RateLimiter::for('organizer-verification-bank', fn($req) => Limit::perMinute(5)->by($req->user()?->id ?: $req->ip()));
 
         // PRD 293 (batch F re-measure): the console bucket is now

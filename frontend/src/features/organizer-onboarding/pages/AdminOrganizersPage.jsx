@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   adminOrganizerVerificationAction,
   listAdminOrganizers,
+  listAdminVerificationChecks,
+  reviewAdminVerificationCheck,
+  tierLabel,
   onboardingErrorMessage,
   verificationStatusLabel,
 } from '../services/organizerOnboardingApi';
@@ -11,6 +14,9 @@ const ACTIONS = [
   { action: 'revoke', label: 'Revoke verification', confirmLabel: 'Confirm revoke' },
   { action: 'fraud_hold', label: 'Place fraud hold', confirmLabel: 'Confirm fraud hold' },
   { action: 'clear_fraud_hold', label: 'Clear fraud hold', confirmLabel: 'Confirm clear fraud hold' },
+  { action: 'rescreen_aml', label: 'Rescreen AML', confirmLabel: 'Confirm AML rescreen' },
+  { action: 'revoke_identity', label: 'Revoke identity (Tier 2)', confirmLabel: 'Confirm revoke identity' },
+  { action: 'revoke_kyb', label: 'Revoke business (Tier 3)', confirmLabel: 'Confirm revoke business' },
 ];
 
 const organizerStatus = (organizer) =>
@@ -31,6 +37,8 @@ const availableActions = (organizer) => {
     if (action === 'clear_fraud_hold') return isFraudHold(organizer);
     if (action === 'fraud_hold') return !isFraudHold(organizer);
     if (action === 'revoke') return status !== 'revoked';
+    if (action === 'revoke_identity') return organizer.kycStatus === 'verified';
+    if (action === 'revoke_kyb') return organizer.kybStatus === 'verified';
     return true;
   });
 };
@@ -49,12 +57,16 @@ const AdminOrganizersPage = () => {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
+  const [checks, setChecks] = useState([]);
+  const [checkReason, setCheckReason] = useState({});
+  const [checkBusy, setCheckBusy] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setLoadError('');
     try {
       setOrganizers(await listAdminOrganizers());
+      try { setChecks(await listAdminVerificationChecks('manual_review')); } catch { setChecks([]); }
     } catch (err) {
       setLoadError(onboardingErrorMessage(
         err,
@@ -97,6 +109,19 @@ const AdminOrganizersPage = () => {
     } finally {
       setBusy(false);
     }
+  };
+
+  const decideCheck = async (check, decision) => {
+    const reason = (checkReason[check.id] || '').trim();
+    if (!reason) { setActionError('A reason is required to decide a verification check.'); return; }
+    setCheckBusy(check.id); setActionError('');
+    try {
+      const result = await reviewAdminVerificationCheck(check.organizerId, check.id, decision, reason);
+      setNotice(result?.message || `Check ${decision}d.`);
+      await load();
+    } catch (err) {
+      setActionError(onboardingErrorMessage(err, 'That check could not be decided.'));
+    } finally { setCheckBusy(null); }
   };
 
   return (
@@ -171,6 +196,16 @@ const AdminOrganizersPage = () => {
                           Fraud hold
                         </span>
                       )}
+                      {organizer.tier != null && (
+                        <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700">
+                          {tierLabel(organizer.tier)}
+                        </span>
+                      )}
+                      {organizer.amlStatus && organizer.amlStatus !== 'not_screened' && (
+                        <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold ${organizer.amlStatus === 'clear' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-red-200 bg-red-50 text-red-700'}`}>
+                          AML: {organizer.amlStatus}
+                        </span>
+                      )}
                       {organizer.payoutEligible != null && (
                         <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600">
                           Payouts: {organizer.payoutEligible ? 'eligible' : 'not eligible'}
@@ -238,6 +273,45 @@ const AdminOrganizersPage = () => {
             );
           })}
         </ul>
+      )}
+
+      {checks.length > 0 && (
+        <section aria-label="Verification checks awaiting review" className="mt-8 border-t border-slate-100 pt-6">
+          <h2 className="text-base font-bold text-slate-900">KYC/KYB/AML checks awaiting review ({checks.length})</h2>
+          <ul className="mt-4 space-y-4">
+            {checks.map((check) => (
+              <li key={check.id} className="rounded-lg border border-amber-200 bg-amber-50 p-4">
+                <p className="text-sm font-semibold text-slate-900">
+                  {check.type} — {check.organizerName || `Organizer #${check.organizerId}`}
+                  {check.subjectLast4 ? ` · ••••${check.subjectLast4}` : ''}
+                </p>
+                <p className="mt-1 text-xs text-slate-600">
+                  Provider: {check.provider} · Result: {check.resultCode || check.status}
+                  {check.riskLevel ? ` · Risk: ${check.riskLevel}` : ''}
+                  {check.metadata?.business_name ? ` · Business: ${check.metadata.business_name}` : ''}
+                </p>
+                <label htmlFor={`check-reason-${check.id}`} className="mt-3 block text-xs font-semibold text-slate-700">
+                  Decision reason (required, audited)
+                </label>
+                <input id={`check-reason-${check.id}`} type="text" value={checkReason[check.id] || ''}
+                  onChange={(e) => setCheckReason((p) => ({ ...p, [check.id]: e.target.value }))}
+                  className="mt-1 w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30" />
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button type="button" disabled={checkBusy === check.id}
+                    onClick={() => void decideCheck(check, 'approve')}
+                    className="inline-flex min-h-[44px] items-center rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                    Approve check
+                  </button>
+                  <button type="button" disabled={checkBusy === check.id}
+                    onClick={() => void decideCheck(check, 'reject')}
+                    className="inline-flex min-h-[44px] items-center rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                    Reject check
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   );

@@ -1,6 +1,7 @@
 <?php
 
 use App\Features\OrganizerOnboarding\Controllers\AdminOrganizerVerificationController;
+use App\Features\OrganizerOnboarding\Controllers\OrganizerKycController;
 use App\Features\OrganizerOnboarding\Controllers\OrganizerOnboardingController;
 use Illuminate\Support\Facades\Route;
 
@@ -20,6 +21,10 @@ Route::middleware('bearer')->group(function () {
         ->middleware('throttle:organizer-verification-otp');
     Route::post('/organizers/me/verification/bank', [OrganizerOnboardingController::class, 'verifyBank'])
         ->middleware('throttle:organizer-verification-bank');
+    Route::post('/organizers/me/verification/identity', [OrganizerKycController::class, 'identity'])
+        ->middleware('throttle:organizer-verification-kyc');
+    Route::post('/organizers/me/verification/business', [OrganizerKycController::class, 'business'])
+        ->middleware('throttle:organizer-verification-kyc');
 });
 
 // Admin organizer verification console — same guard stack as the main
@@ -28,5 +33,9 @@ Route::middleware(['bearer', 'role:admin', 'throttle:admin'])->prefix('admin')->
     Route::get('/organizers', [AdminOrganizerVerificationController::class, 'index']);
     Route::post('/organizers/{id}/verification', [AdminOrganizerVerificationController::class, 'action'])
         ->where('id', '[0-9]{1,18}')
+        ->middleware('throttle:admin-write');
+    Route::get('/organizers/verification-checks', [AdminOrganizerVerificationController::class, 'checks']);
+    Route::post('/organizers/{id}/verification-checks/{checkId}/review', [AdminOrganizerVerificationController::class, 'reviewCheck'])
+        ->where(['id' => '[0-9]{1,18}', 'checkId' => '[0-9]{1,18}'])
         ->middleware('throttle:admin-write');
 });

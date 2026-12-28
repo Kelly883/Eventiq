@@ -7,6 +7,9 @@ import {
   onboardingErrorMessage,
   requestPhoneCode,
   submitBankVerification,
+  submitBusinessVerification,
+  submitIdentityVerification,
+  tierLabel,
   verificationStatusLabel,
 } from '../services/organizerOnboardingApi';
 import { ORGANIZER_DASHBOARD_PATH } from '../utils/organizerEntry';
@@ -53,6 +56,17 @@ const OrganizerVerificationPage = () => {
     accountName: '',
     currentPassword: '',
   });
+  const [identity, setIdentity] = useState({ type: 'bvn', number: '', legalName: '', dateOfBirth: '' });
+  const [identityBusy, setIdentityBusy] = useState(false);
+  const [identityError, setIdentityError] = useState('');
+  const [identityNotice, setIdentityNotice] = useState('');
+  const [business, setBusiness] = useState({
+    businessName: '', businessType: '', cacNumber: '', tin: '', registeredAddress: '', directors: '',
+  });
+  const [businessBusy, setBusinessBusy] = useState(false);
+  const [businessError, setBusinessError] = useState('');
+  const [businessNotice, setBusinessNotice] = useState('');
+
   const [bankBusy, setBankBusy] = useState(false);
   const [bankError, setBankError] = useState('');
   const [bankNotice, setBankNotice] = useState('');
@@ -138,6 +152,42 @@ const OrganizerVerificationPage = () => {
     }
   };
 
+  const handleIdentitySubmit = async (e) => {
+    e.preventDefault();
+    setIdentityBusy(true); setIdentityError(''); setIdentityNotice('');
+    try {
+      const result = await submitIdentityVerification({
+        type: identity.type, number: identity.number.trim(),
+        legalName: identity.legalName.trim(), dateOfBirth: identity.dateOfBirth,
+      });
+      setIdentity((prev) => ({ ...prev, number: '' }));
+      setIdentityNotice(result?.message || 'Identity verified.');
+      await load();
+    } catch (err) {
+      setIdentityError(onboardingErrorMessage(err, 'Identity could not be verified. Check the details and try again.'));
+    } finally { setIdentityBusy(false); }
+  };
+
+  const handleBusinessSubmit = async (e) => {
+    e.preventDefault();
+    setBusinessBusy(true); setBusinessError(''); setBusinessNotice('');
+    try {
+      const result = await submitBusinessVerification({
+        businessName: business.businessName.trim(),
+        businessType: business.businessType.trim() || undefined,
+        cacNumber: business.cacNumber.trim(),
+        tin: business.tin.trim(),
+        registeredAddress: business.registeredAddress.trim() || undefined,
+        directors: business.directors.split(',').map((d) => d.trim()).filter(Boolean),
+      });
+      setBusiness((prev) => ({ ...prev, cacNumber: '', tin: '' }));
+      setBusinessNotice(result?.message || 'Business verified.');
+      await load();
+    } catch (err) {
+      setBusinessError(onboardingErrorMessage(err, 'Business could not be verified. Check the details and try again.'));
+    } finally { setBusinessBusy(false); }
+  };
+
   const verificationStatus = String(status?.verificationStatus || '').toLowerCase();
   const isVerified = verificationStatus === 'verified';
   const reasons = Array.isArray(status?.reasons) ? status.reasons.filter(Boolean) : [];
@@ -150,6 +200,10 @@ const OrganizerVerificationPage = () => {
     phone_not_verified: 'Verify your phone number below.',
     bank_not_verified: 'Verify a bank account in your name below.',
     fraud_hold: 'Your organizer account is on fraud hold — payouts are blocked until the EventIQ team clears it.',
+    identity_not_verified: 'Verify your BVN or NIN below to reach Tier 2 and raise your payout limit.',
+    kyb_not_verified: 'Complete business verification (CAC + TIN) below to reach Tier 3.',
+    aml_review_pending: 'Compliance screening is under review — payouts are paused until it clears.',
+    aml_hit: 'Compliance screening needs attention — contact support.',
   }[reason] || String(reason));
 
   return (
@@ -199,6 +253,13 @@ const OrganizerVerificationPage = () => {
               </span>
               <StepBadge done={Boolean(status.phoneVerified)} label="Phone" />
               <StepBadge done={Boolean(status.bankVerified)} label="Bank account" />
+              <StepBadge done={Boolean(status.identityVerified)} label="Identity (BVN/NIN)" />
+              <StepBadge done={Boolean(status.kybVerified)} label="Business (KYB)" />
+              {status.tier != null && (
+                <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700">
+                  {status.tierLabel || tierLabel(status.tier)}
+                </span>
+              )}
             </div>
 
             <dl className="mt-5 space-y-2 text-sm text-slate-600">
@@ -214,6 +275,17 @@ const OrganizerVerificationPage = () => {
                 <div className="flex flex-wrap gap-x-2">
                   <dt className="font-semibold text-slate-900">Sales cap:</dt>
                   <dd>{salesCap} until you are verified.</dd>
+                </div>
+              )}
+              <div className="flex flex-wrap gap-x-2">
+                <dt className="font-semibold text-slate-900">Single-payout limit:</dt>
+                <dd>{status.payoutLimitMinor == null ? 'No platform limit at your tier.'
+                  : formatSalesCap(status.payoutLimitMinor, status.currency || 'NGN')}</dd>
+              </div>
+              {status.nextStep && (
+                <div className="flex flex-wrap gap-x-2">
+                  <dt className="font-semibold text-slate-900">Next step:</dt>
+                  <dd>{status.nextStep}</dd>
                 </div>
               )}
               {status.verifiedAt && (
@@ -406,6 +478,90 @@ const OrganizerVerificationPage = () => {
               {bankError && (
                 <p className="mt-4 text-sm font-medium text-red-700" role="alert">{bankError}</p>
               )}
+            </section>
+          )}
+
+          {isVerified && !isBlocked && !status.identityVerified && (
+            <section aria-label="Verify your identity" className="mt-6 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+              <h2 className="text-lg font-bold text-slate-900">Tier 2 — Verify your identity (BVN or NIN)</h2>
+              <p className="mt-1 text-sm leading-6 text-slate-600">
+                Raises your single-payout limit. Your number is checked with our
+                licensed verification provider and is never stored by EventIQ —
+                only the last 4 digits and a secure hash are kept. By submitting
+                you consent to this check.
+              </p>
+              <form onSubmit={handleIdentitySubmit} className="mt-4 space-y-4">
+                <div>
+                  <label htmlFor="identity-type" className={labelClass}>Document type</label>
+                  <select id="identity-type" value={identity.type}
+                    onChange={(e) => setIdentity((p) => ({ ...p, type: e.target.value }))}
+                    className={`${inputClass} mt-1`}>
+                    <option value="bvn">BVN</option>
+                    <option value="nin">NIN</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="identity-number" className={labelClass}>{identity.type.toUpperCase()} (11 digits)</label>
+                  <input id="identity-number" type="text" inputMode="numeric" autoComplete="off" required
+                    value={identity.number}
+                    onChange={(e) => setIdentity((p) => ({ ...p, number: e.target.value }))}
+                    className={`${inputClass} mt-1`} />
+                </div>
+                <div>
+                  <label htmlFor="identity-legal-name" className={labelClass}>Legal name (as on the document)</label>
+                  <input id="identity-legal-name" type="text" autoComplete="name" required
+                    value={identity.legalName}
+                    onChange={(e) => setIdentity((p) => ({ ...p, legalName: e.target.value }))}
+                    className={`${inputClass} mt-1`} />
+                </div>
+                <div>
+                  <label htmlFor="identity-dob" className={labelClass}>Date of birth</label>
+                  <input id="identity-dob" type="date" required value={identity.dateOfBirth}
+                    onChange={(e) => setIdentity((p) => ({ ...p, dateOfBirth: e.target.value }))}
+                    className={`${inputClass} mt-1`} />
+                </div>
+                <button type="submit" disabled={identityBusy} className={primaryBtnClass}>
+                  {identityBusy ? 'Verifying…' : 'Verify identity'}
+                </button>
+              </form>
+              {identityNotice && <p className="mt-4 text-sm font-medium text-emerald-700" role="status">{identityNotice}</p>}
+              {identityError && <p className="mt-4 text-sm font-medium text-red-700" role="alert">{identityError}</p>}
+            </section>
+          )}
+
+          {isVerified && !isBlocked && status.identityVerified && !status.kybVerified && (
+            <section aria-label="Verify your business" className="mt-6 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+              <h2 className="text-lg font-bold text-slate-900">Tier 3 — Verify your business (KYB)</h2>
+              <p className="mt-1 text-sm leading-6 text-slate-600">
+                CAC registration + TIN, with directors screened for compliance.
+                Removes the platform payout limit. CAC/TIN numbers are checked
+                with our provider and never stored in full. By submitting you
+                consent to this check.
+              </p>
+              <form onSubmit={handleBusinessSubmit} className="mt-4 space-y-4">
+                {[
+                  ['businessName', 'Registered business name', 'text'],
+                  ['businessType', 'Business type (e.g. limited company)', 'text'],
+                  ['cacNumber', 'CAC RC number', 'text'],
+                  ['tin', 'TIN (tax identification number)', 'text'],
+                  ['registeredAddress', 'Registered address', 'text'],
+                  ['directors', 'Directors (comma-separated names)', 'text'],
+                ].map(([field, label, type]) => (
+                  <div key={field}>
+                    <label htmlFor={`kyb-${field}`} className={labelClass}>{label}</label>
+                    <input id={`kyb-${field}`} type={type} autoComplete="off"
+                      required={['businessName', 'cacNumber', 'tin'].includes(field)}
+                      value={business[field]}
+                      onChange={(e) => setBusiness((p) => ({ ...p, [field]: e.target.value }))}
+                      className={`${inputClass} mt-1`} />
+                  </div>
+                ))}
+                <button type="submit" disabled={businessBusy} className={primaryBtnClass}>
+                  {businessBusy ? 'Verifying…' : 'Verify business'}
+                </button>
+              </form>
+              {businessNotice && <p className="mt-4 text-sm font-medium text-emerald-700" role="status">{businessNotice}</p>}
+              {businessError && <p className="mt-4 text-sm font-medium text-red-700" role="alert">{businessError}</p>}
             </section>
           )}
 

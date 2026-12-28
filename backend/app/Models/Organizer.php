@@ -63,6 +63,13 @@ class Organizer extends Model
         'verification_method',
         'first_publish_approved_at',
         'payout_method_ever_added_at',
+        'verification_tier', 'kyc_status', 'identity_type', 'identity_last4',
+        'identity_hash', 'identity_provider', 'identity_reference',
+        'identity_verified_at', 'identity_expires_at', 'kyb_status',
+        'business_name', 'business_type', 'cac_last4', 'cac_hash',
+        'tin_last4', 'tin_hash', 'kyb_provider', 'kyb_reference',
+        'kyb_verified_at', 'kyb_expires_at', 'aml_status',
+        'aml_risk_level', 'aml_screened_at', 'aml_expires_at',
     ];
 
     protected $casts = [
@@ -87,6 +94,13 @@ class Organizer extends Model
         'verified_at' => 'datetime',
         'first_publish_approved_at' => 'datetime',
         'payout_method_ever_added_at' => 'datetime',
+        'verification_tier' => 'integer',
+        'identity_verified_at' => 'datetime',
+        'identity_expires_at' => 'datetime',
+        'kyb_verified_at' => 'datetime',
+        'kyb_expires_at' => 'datetime',
+        'aml_screened_at' => 'datetime',
+        'aml_expires_at' => 'datetime',
     ];
 
     // Payout destination codes never serialize on the raw model;
@@ -112,6 +126,10 @@ class Organizer extends Model
         'bank_account_name',
         'verification_method',
         'payout_method_ever_added_at',
+        // KYC/KYB hashes + provider refs never serialize raw; the
+        // verification payload/admin console expose masked fields.
+        'identity_hash', 'identity_reference', 'cac_hash', 'tin_hash',
+        'tin_last4', 'kyb_reference', 'aml_risk_level',
     ];
 
     protected static function booted(): void
@@ -174,6 +192,11 @@ class Organizer extends Model
             'id',
             'id'
         );
+    }
+
+    public function verificationChecks(): HasMany
+    {
+        return $this->hasMany(\App\Features\OrganizerOnboarding\Models\OrganizerVerificationCheck::class);
     }
 
     public function payoutMethods(): HasMany
@@ -358,10 +381,17 @@ class Organizer extends Model
         return ($prefs['ticketSales'] ?? true) !== false;
     }
 
-    /** Verified tier (phone OTP + bank name-match complete). */
+    /** Tier 1+ (phone OTP + bank name-match complete). */
     public function isVerifiedTier(): bool
     {
         return $this->verificationStatus === 'verified';
+    }
+
+    /** Derived KYC tier 0-3 (factors are truth, column is cache). */
+    public function verificationTier(): int
+    {
+        return app(\App\Features\OrganizerOnboarding\Services\OrganizerVerificationService::class)
+            ->tier($this);
     }
 
     /**

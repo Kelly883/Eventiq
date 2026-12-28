@@ -184,9 +184,7 @@ class AdminSettlementController extends Controller
             ->payoutBlockReason($organizer);
         if ($blockReason !== null) {
             throw ValidationException::withMessages([
-                'organizer_id' => [$blockReason === 'organizer_fraud_hold'
-                    ? 'Organizer is on fraud hold; settlements cannot be generated until it is cleared.'
-                    : 'Organizer has not completed verification (phone + bank); settlements cannot be generated yet.'],
+                'organizer_id' => ['Settlement blocked by organizer verification/compliance: '.$blockReason.'.'], 
             ]);
         }
         $policy = isset($validated['settlement_policy_id'])

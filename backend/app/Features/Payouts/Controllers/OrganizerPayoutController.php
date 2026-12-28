@@ -267,12 +267,18 @@ class OrganizerPayoutController extends Controller
             return ['payout_no_organizer', 'This payout has no organizer, so it cannot be retried. Contact support.'];
         }
         $reason = app(\App\Features\OrganizerOnboarding\Services\OrganizerVerificationService::class)
-            ->payoutBlockReason($organizer);
+            ->payoutBlockReason($organizer, (int) round(((float) $payout->payout_amount) * 100));
         if ($reason === 'organizer_fraud_hold') {
             return [$reason, 'Payouts are paused while your account is under review. Contact support for help.'];
         }
         if ($reason === 'organizer_unverified') {
             return [$reason, 'Complete organizer verification (phone + bank account) before payouts can be sent.'];
+        }
+        if ($reason === 'payout_limit_exceeded_for_tier') {
+            return [$reason, 'This payout exceeds your verification tier limit. Complete the next verification step (BVN/NIN, then business KYB) to unlock it.'];
+        }
+        if (in_array($reason, ['aml_hit', 'aml_review_pending', 'aml_screening_required'], true)) {
+            return [$reason, 'Payouts are paused for compliance screening. Contact support for help.'];
         }
         $method = $payout->payoutMethod
             ?? \App\Features\Payment\Models\OrganizerPayoutMethod::where('organizer_id', $organizer->id)

@@ -497,13 +497,27 @@ public function test_become_not_blocked_by_held_user_row_lock(): void
             ->assertOk()
             ->assertExactJson([
                 'verificationStatus' => 'unverified',
+                'tier' => 0,
+                'tierLabel' => 'Tier 0 — Unverified',
                 'phoneVerified' => false,
                 'bankVerified' => false,
+                'identityVerified' => false,
+                'identityType' => null,
+                'identityLast4' => null,
+                'kycStatus' => 'not_started',
+                'kybVerified' => false,
+                'kybStatus' => 'not_started',
+                'businessName' => null,
+                'amlStatus' => 'not_screened',
+                'amlScreenedAt' => null,
                 'verifiedAt' => null,
                 'salesCapMinor' => 50000000,
+                'payoutLimitMinor' => 0,
                 'currency' => 'NGN',
                 'payoutEligible' => false,
+                'payoutBlockReasons' => ['organizer_unverified'],
                 'reasons' => ['phone_not_verified', 'bank_not_verified'],
+                'nextStep' => 'Verify phone + bank account to reach Tier 1 and unlock payouts.',
             ]);
     }
 
@@ -659,7 +673,8 @@ public function test_become_not_blocked_by_held_user_row_lock(): void
             ->assertJsonPath('verificationStatus', 'verified')
             ->assertJsonPath('payoutEligible', true)
             ->assertJsonPath('salesCapMinor', null)
-            ->assertJsonPath('reasons', []);
+            ->assertJsonPath('reasons', ['identity_not_verified'])
+            ->assertJsonPath('tier', 1);
 
         $organizer->refresh();
         $this->assertNotNull($organizer->verified_at);
@@ -939,7 +954,7 @@ public function test_become_not_blocked_by_held_user_row_lock(): void
             app(PayoutTransferService::class)->process($payout);
             $this->fail('Expected unverified payout dispatch to be blocked');
         } catch (\RuntimeException $e) {
-            $this->assertStringContainsString('not completed verification', $e->getMessage());
+            $this->assertStringContainsString('organizer_unverified', $e->getMessage());
         }
         // Blocked pre-claim: still approved, no retry burned.
         $this->assertSame('approved', $payout->fresh()->status->value);

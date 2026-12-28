@@ -123,3 +123,39 @@ export function formatSalesCap(salesCapMinor, currency = 'NGN') {
   const symbol = currency === 'NGN' ? '₦' : `${currency} `;
   return `${symbol}${major.toLocaleString('en-NG', { maximumFractionDigits: 0 })}`;
 }
+
+/** Tier 2: BVN/NIN identity. Raw number is sent to the provider via
+ * the backend and never stored by EventIQ (last4 + hash only). */
+export async function submitIdentityVerification({ type, number, legalName, dateOfBirth }) {
+  const res = await api.post('/organizers/me/verification/identity', {
+    type, number, legalName, dateOfBirth, consent: true,
+  });
+  return unwrap(res);
+}
+
+/** Tier 3: KYB — CAC + TIN + directors. */
+export async function submitBusinessVerification(payload) {
+  const res = await api.post('/organizers/me/verification/business', {
+    ...payload, consent: true,
+  });
+  return unwrap(res);
+}
+
+export async function listAdminVerificationChecks(status = 'manual_review') {
+  const res = await api.get('/admin/organizers/verification-checks', { params: { status } });
+  const data = unwrap(res);
+  return Array.isArray(data) ? data.filter((c) => c && c.type && c.organizerId != null) : [];
+}
+
+export async function reviewAdminVerificationCheck(organizerId, checkId, decision, reason) {
+  const res = await api.post(
+    `/admin/organizers/${organizerId}/verification-checks/${checkId}/review`,
+    { decision, reason },
+  );
+  return unwrap(res);
+}
+
+export function tierLabel(tier) {
+  return ['Tier 0 — Unverified', 'Tier 1 — Phone + bank verified',
+    'Tier 2 — Identity verified (BVN/NIN)', 'Tier 3 — Business verified (KYB)'][Number(tier) || 0];
+}

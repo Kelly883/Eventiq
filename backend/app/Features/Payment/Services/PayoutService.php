@@ -43,16 +43,27 @@ class PayoutService
      * does not burn a retry. $fraudOverride is the audited superadmin
      * override path; gateway-connection checks still apply.
      */
-    public function assertTransferAllowed(Organizer $organizer, string $gateway, bool $fraudOverride = false): void
+    public function assertTransferAllowed(Organizer $organizer, string $gateway, bool $fraudOverride = false, ?int $amountMinor = null): void
     {
-        // Tier gate: no payout dispatch while unverified. Unlike the
+        // Central eligibility (tier + amount limit + AML). Unlike the
         // fraud checks below this is NOT bypassed by the superadmin
         // fraud override — verification is the organizer's to
         // complete, and the settlement stays approved meanwhile.
-        if (! $organizer->isVerifiedTier()) {
-            Log::warning("Payout blocked: organizer {$organizer->id} is not verified");
+        // fraud_hold itself is handled below so the override keeps
+        // its existing meaning for that one reason.
+        $eligibility = app(\App\Features\OrganizerOnboarding\Services\OrganizerVerificationService::class)
+            ->payoutEligibility($organizer, $amountMinor);
+        $hardReasons = array_values(array_diff($eligibility['reasons'], ['organizer_fraud_hold']));
+        if ($hardReasons !== []) {
+            Log::warning("Payout blocked: organizer {$organizer->id} eligibility", [
+                'reasons' => $hardReasons, 'tier' => $eligibility['tier'],
+                'required_tier' => $eligibility['requiredTier'],
+            ]);
             throw new \RuntimeException(
-                'Organizer payout blocked: organizer has not completed verification (phone + bank).'
+                'Organizer payout blocked: '.implode(', ', $hardReasons)
+                ." (tier {$eligibility['tier']}"
+                .($eligibility['requiredTier'] ? ", requires tier {$eligibility['requiredTier']}" : '')
+                .'). Complete the next verification step to unlock this payout.'
             );
         }
         if (! $fraudOverride) {
@@ -106,7 +117,7 @@ class PayoutService
             return $this->refreshTransferStatus($existing);
         }
 
-        $this->assertTransferAllowed($organizer, $gateway, $fraudOverride);
+        $this->assertTransferAllowed($organizer, $gateway, $fraudOverride, (int) round($amount * 100));
 
         if ($existing) {
             // Failed attempt: reconcile BEFORE any new transfer. The
