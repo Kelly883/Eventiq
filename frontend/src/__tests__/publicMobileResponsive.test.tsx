@@ -88,7 +88,7 @@ describe('public/attendee mobile responsiveness', () => {
     const layout = src('src/features/tickets/components/MyTicketsLayout.jsx');
     // Breadcrumb wraps and long ids break instead of widening the page.
     expect(layout).toContain('flex flex-wrap items-center gap-2');
-    expect(layout).toContain('min-w-0 break-all');
+    expect(layout.match(/min-h-\[44px\] min-w-0 items-center break-all/g)).toHaveLength(2);
     expect(layout).toContain('mx-auto w-full min-w-0 max-w-5xl');
 
     const page = src('src/features/tickets/pages/UserTicketsDashboardPage.jsx');
