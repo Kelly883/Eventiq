@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Features\Checkout\Services\CartValidationService;
 use App\Models\Event;
+use App\Models\Organizer;
 use App\Models\TicketTier;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -47,6 +48,71 @@ class CartVerifyResilienceTest extends TestCase
             'currency' => 'NGN',
             'min_purchase' => 1,
         ]);
+    }
+
+
+    /**
+     * The PG tests below commit for real (leave the
+     * RefreshDatabase transaction), so every factory row must be
+     * deleted explicitly or it leaks into later tests in the
+     * suite (CI #841: the factory organizer+user survived,
+     * breaking RegisterAuditTest's User::count() by +2; the
+     * calendar-summary row survived too). Mirrors
+     * AbortedConnectionGuardTest::cleanup().
+     */
+    private function cleanupCommitted(TicketTier $tier): void
+    {
+        $eventId = $tier->event_id;
+        $organizerId = DB::table('events')->where('id', $eventId)->value('organizer_id');
+        $userId = $organizerId
+            ? DB::table('organizers')->where('id', $organizerId)->value('user_id')
+            : null;
+        $eventDate = DB::table('events')->where('id', $eventId)->value('start_datetime');
+
+        try {
+            DB::connection()->getPdo()->exec('ROLLBACK');
+        } catch (\Throwable) {
+        }
+        while (DB::transactionLevel() > 0) {
+            DB::rollBack();
+        }
+        if ($userId) {
+            try {
+                DB::table('audit_logs')
+                    ->where('user_id', $userId)
+                    ->orWhere('adminId', $userId)
+                    ->orWhere('targetUserId', $userId)
+                    ->delete();
+            } catch (\Throwable) {
+            }
+            try {
+                DB::table('sessions')->where('user_id', $userId)->delete();
+            } catch (\Throwable) {
+            }
+        }
+        TicketTier::withTrashed()->where('id', $tier->id)->forceDelete();
+        Event::withTrashed()->where('id', $eventId)->forceDelete();
+        try {
+            DB::table('analytics_events_metrics')->where('event_id', $eventId)->delete();
+        } catch (\Throwable) {
+        }
+        if ($eventDate) {
+            try {
+                DB::table('events_calendar_summary')
+                    ->whereDate('event_date', \Carbon\Carbon::parse($eventDate)->toDateString())
+                    ->delete();
+            } catch (\Throwable) {
+            }
+        }
+        if ($organizerId) {
+            Organizer::withTrashed()->where('id', $organizerId)->forceDelete();
+        }
+        if ($userId) {
+            DB::table('role_user')->where('user_id', $userId)->delete();
+            DB::table('personal_access_tokens')->where('tokenable_id', $userId)->delete();
+            DB::table('users')->where('id', $userId)->delete();
+        }
+        DB::beginTransaction(); // restore RefreshDatabase level
     }
 
     public function test_verify_real_tier_valid_and_nonexistent_tier_422(): void
@@ -116,16 +182,7 @@ class CartVerifyResilienceTest extends TestCase
                 'items' => [['ticket_tier_id' => $tier->id, 'quantity' => 1]],
             ])->assertOk()->assertJsonPath('valid', true);
         } finally {
-            try {
-                DB::connection()->getPdo()->exec('ROLLBACK');
-            } catch (\Throwable) {
-            }
-            while (DB::transactionLevel() > 0) {
-                DB::rollBack();
-            }
-            TicketTier::withTrashed()->where('id', $tier->id)->forceDelete();
-            Event::withTrashed()->where('id', $eventId)->forceDelete();
-            DB::beginTransaction(); // restore RefreshDatabase level
+            $this->cleanupCommitted($tier);
         }
     }
 
@@ -176,16 +233,7 @@ class CartVerifyResilienceTest extends TestCase
                 DB::statement('ALTER TABLE ticket_tiers DISABLE ROW LEVEL SECURITY');
             } catch (\Throwable) {
             }
-            try {
-                DB::connection()->getPdo()->exec('ROLLBACK');
-            } catch (\Throwable) {
-            }
-            while (DB::transactionLevel() > 0) {
-                DB::rollBack();
-            }
-            TicketTier::withTrashed()->where('id', $tier->id)->forceDelete();
-            Event::withTrashed()->where('id', $eventId)->forceDelete();
-            DB::beginTransaction();
+            $this->cleanupCommitted($tier);
         }
     }
 }

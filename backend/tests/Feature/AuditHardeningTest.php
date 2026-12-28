@@ -19,6 +19,26 @@ class AuditHardeningTest extends TestCase
 {
     use RefreshDatabase;
 
+
+    /**
+     * Application queries only: the aborted-connection guard
+     * (registered globally and innermost in the api group) probes
+     * with SAVEPOINT/RELEASE on Postgres inside the
+     * RefreshDatabase transaction — a fixed 4 statements per
+     * request regardless of row count (CI #841: 8 + 4 = 12).
+     * Excluding the probe keeps the N+1 bound at full strength.
+     */
+    private function applicationQueryCount(): int
+    {
+        return count(array_filter(
+            DB::getQueryLog(),
+            fn (array $q) => ! preg_match(
+                '/^(SAVEPOINT|RELEASE SAVEPOINT|SELECT pg_current_xact_id_if_assigned)/i',
+                trim($q['query'])
+            )
+        ));
+    }
+
     private function makeAdmin(bool $super = false): User
     {
         $role = Role::firstOrCreate(['name' => 'admin'], ['description' => 'Administrator', 'isSystemRole' => true]);
@@ -274,7 +294,7 @@ class AuditHardeningTest extends TestCase
         DB::flushQueryLog();
         DB::enableQueryLog();
         $response = $this->actingAs($admin, 'sanctum')->getJson('/api/admin/compliance/audit-logs?per_page=20');
-        $queries = count(DB::getQueryLog());
+        $queries = $this->applicationQueryCount();
         DB::disableQueryLog();
 
         $response->assertOk();
@@ -293,7 +313,7 @@ class AuditHardeningTest extends TestCase
         DB::flushQueryLog();
         DB::enableQueryLog();
         $response = $this->actingAs($admin, 'sanctum')->getJson('/api/admin/compliance/audit-logs');
-        $queries = count(DB::getQueryLog());
+        $queries = $this->applicationQueryCount();
         DB::disableQueryLog();
 
         $response->assertOk();

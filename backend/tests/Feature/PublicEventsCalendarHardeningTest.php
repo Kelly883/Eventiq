@@ -31,6 +31,26 @@ class PublicEventsCalendarHardeningTest extends TestCase
         RateLimiter::for('discovery', fn () => \Illuminate\Cache\RateLimiting\Limit::perMinute(9999));
     }
 
+
+    /**
+     * Application queries only: the aborted-connection guard
+     * (registered globally and innermost in the api group) probes
+     * with SAVEPOINT/RELEASE on Postgres inside the
+     * RefreshDatabase transaction — a fixed 4 statements per
+     * request regardless of row count (CI #841: 8 + 4 = 12).
+     * Excluding the probe keeps the N+1 bound at full strength.
+     */
+    private function applicationQueryCount(): int
+    {
+        return count(array_filter(
+            DB::getQueryLog(),
+            fn (array $q) => ! preg_match(
+                '/^(SAVEPOINT|RELEASE SAVEPOINT|SELECT pg_current_xact_id_if_assigned)/i',
+                trim($q['query'])
+            )
+        ));
+    }
+
     private function futureEvent(array $attrs = []): Event
     {
         return Event::factory()->create(array_merge([
@@ -170,7 +190,7 @@ class PublicEventsCalendarHardeningTest extends TestCase
 
         DB::enableQueryLog();
         $response = $this->getJson('/api/events')->assertOk();
-        $queries = count(DB::getQueryLog());
+        $queries = $this->applicationQueryCount();
         DB::disableQueryLog();
 
         $this->assertEquals(80, $response->json('data.0.ticket_price'));
