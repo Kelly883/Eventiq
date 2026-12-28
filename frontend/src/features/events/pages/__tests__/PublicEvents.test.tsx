@@ -132,10 +132,10 @@ describe('EventDetailPage (public detail contract)', () => {
     );
     expect(screen.getByRole('link', { name: 'Amaka Okonkwo' })).toHaveAttribute('href', '/o/7');
     expect(screen.getByText(/Eko Convention Centre, Victoria Island, Lagos/)).toBeInTheDocument();
-    expect(screen.getByText(/Africa\/Lagos/)).toBeInTheDocument();
+    expect(screen.getByText(/GMT\+1/)).toBeInTheDocument(); // timezone shown once, as GMT offset
 
     // Effective price in the API currency, not the base price or a hardcoded $.
-    expect(screen.getByText('₦4,000.00')).toBeInTheDocument();
+    expect(screen.getByText('₦4,000')).toBeInTheDocument();
     expect(screen.queryByText(/\$5000/)).not.toBeInTheDocument();
     // Step 199 capacity line + tier card both report remaining tickets.
     expect(screen.getAllByText(/10 tickets remaining/).length).toBeGreaterThan(0);
@@ -180,7 +180,7 @@ describe('EventDetailPage (public detail contract)', () => {
     expect(quantity).toHaveValue(3);
     // max_per_customer=3 caps further increases.
     expect(screen.getByRole('button', { name: /increase quantity/i })).toBeDisabled();
-    expect(screen.getByText(/Total: ₦12,000.00/)).toBeInTheDocument();
+    expect(screen.getByText(/Total: ₦12,000/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Add to cart' }));
 

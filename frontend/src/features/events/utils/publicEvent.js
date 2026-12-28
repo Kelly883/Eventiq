@@ -40,8 +40,11 @@ const CURRENCY_SYMBOLS = {
 export function formatMoney(amount, currency) {
   const value = Number(amount);
   if (!Number.isFinite(value)) return 'Price TBA';
+  // Whole amounts read cleaner without trailing kobo/cents
+  // (₦10,000 not ₦10,000.00); fractional amounts keep 2dp.
+  const whole = Number.isInteger(value);
   const formatted = value.toLocaleString(undefined, {
-    minimumFractionDigits: 2,
+    minimumFractionDigits: whole ? 0 : 2,
     maximumFractionDigits: 2,
   });
   if (!currency) return formatted;
@@ -222,4 +225,52 @@ export function parsePaginationMeta(payload, rowCount = 0) {
     total,
     perPage,
   };
+}
+
+/** Related rows: never the event itself, never the same id twice. */
+export function dedupeRelated(rows, eventId) {
+  const seen = new Set();
+  return (Array.isArray(rows) ? rows : []).filter((row) => {
+    if (!row || row.id == null) return false;
+    if (Number(row.id) === Number(eventId)) return false;
+    const key = String(row.id);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
+ * Unit a tier is sold in. A "Table for 5" tier is priced per table
+ * (seating 5), so quantity means tables — saying "tickets" there
+ * makes buyers think ₦100,000 is per person or quantity is seats.
+ */
+export function tierUnit(tier) {
+  const name = String(tier?.name || '');
+  const seats = name.match(/table\s+for\s+(\d+)/i) || name.match(/table\s+of\s+(\d+)/i);
+  if (/table/i.test(name)) {
+    return {
+      singular: 'table',
+      plural: 'tables',
+      seatsPerUnit: seats ? Number(seats[1]) : null,
+    };
+  }
+  return { singular: 'ticket', plural: 'tickets', seatsPerUnit: null };
+}
+
+/** Why the quantity cap is what it is, for clamp messaging. */
+export function tierLimitReason(tier, bounds, alreadyInCart = 0) {
+  if (!bounds || !Number.isFinite(bounds.max)) return null;
+  if (tier?.max_per_customer != null &&
+      Number(tier.max_per_customer) - alreadyInCart <= bounds.max) {
+    return { kind: 'per-customer', limit: Number(tier.max_per_customer) };
+  }
+  if (tier?.max_purchase != null && Number(tier.max_purchase) <= bounds.max) {
+    return { kind: 'per-order', limit: Number(tier.max_purchase) };
+  }
+  const remaining = tierRemaining(tier);
+  if (remaining != null && remaining <= bounds.max) {
+    return { kind: 'remaining', limit: remaining };
+  }
+  return { kind: 'per-order', limit: bounds.max };
 }

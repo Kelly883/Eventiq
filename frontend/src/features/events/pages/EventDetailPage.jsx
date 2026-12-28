@@ -25,8 +25,11 @@ import {
   eventVenue,
   eventVenueAddress,
   extractRows,
+  dedupeRelated,
   formatMoney,
+  tierLimitReason,
   tierQuantityBounds,
+  tierUnit,
   tierRemaining,
   tierSoldOut,
   tierUnitPrice,
@@ -144,7 +147,7 @@ const EventDetailPage = () => {
   const { eventId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { user } = useAuthContext();
+  const { user, loading: authLoading } = useAuthContext();
   const { cart, addToCart } = useCartContext();
 
   const [quantities, setQuantities] = useState({});
@@ -153,6 +156,7 @@ const EventDetailPage = () => {
   const [favoriteBusy, setFavoriteBusy] = useState(false);
   const [wishlistModalOpen, setWishlistModalOpen] = useState(false);
   const [reloadCount, setReloadCount] = useState(0);
+  const [clampMessages, setClampMessages] = useState({});
 
   // PRD 217: discovery hooks own detail/related/pricing fetching+caching.
   const detail = useEventDetail(eventId);
@@ -162,8 +166,9 @@ const EventDetailPage = () => {
     : detail.error
       ? (detail.error?.response?.status === 404 ? 'not-found' : 'error')
       : event ? 'ready' : detail.isLoading ? 'loading' : 'not-found';
-  const { related: relatedEvents, isLoading: isLoadingRelated, error: relatedError } =
+  const { related: relatedRaw, isLoading: isLoadingRelated, error: relatedError, refetch: refetchRelated } =
     useRelatedEvents(status === 'ready' ? eventId : null, 4);
+  const relatedEvents = dedupeRelated(relatedRaw, eventId);
   const { pricing: pricingData, error: pricingError } =
     useEventPricing(status === 'ready' ? eventId : null);
   const pricing = (() => {
@@ -183,6 +188,7 @@ const EventDetailPage = () => {
     setAddedTierId(null);
     setQuantities({});
     setIsFavorite(false);
+    setClampMessages({});
   }, [eventId]);
 
   useEffect(() => {
@@ -190,9 +196,6 @@ const EventDetailPage = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reloadCount]);
 
-  useEffect(() => {
-    if (relatedError) toast.error('Could not load related events. Please try again later.');
-  }, [relatedError]);
   useEffect(() => {
     if (pricingError) toast.error('Could not load pricing information. Please try again later.');
   }, [pricingError]);
@@ -281,20 +284,27 @@ const EventDetailPage = () => {
   };
 
   const handleShare = async () => {
+    const url = `${window.location.origin}${location.pathname}`;
     const shareData = {
       title: eventTitle(event),
-      text: event.description || `Check out ${eventTitle(event)} on EventIQ`,
-      url: window.location.href,
+      text: (event.description || `Check out ${eventTitle(event)} on EventIQ`)
+        .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200),
+      url,
     };
-    try {
-      if (navigator.share) {
+    if (navigator.share) {
+      try {
         await navigator.share(shareData);
-      } else {
-        await navigator.clipboard.writeText(shareData.url);
-        toast.success('Link copied to clipboard');
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return; // user dismissed sheet
+        // fall through to clipboard
       }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success('Link copied to clipboard');
     } catch {
-      // User dismissed the share sheet; nothing to report.
+      toast.error(`Could not copy the link. Copy it manually: ${url}`);
     }
   };
 
@@ -305,6 +315,27 @@ const EventDetailPage = () => {
   const organizerAvatar = organizer?.avatar || organizer?.avatarUrl || null;
   const startLabel = event ? formatEventDateTime(eventStart(event), event.timezone) : null;
   const endLabel = event ? formatEventDateTime(eventEnd(event), event.timezone) : null;
+  // Same calendar day: "Sat, Jan 16, 2027, 6:00 PM – 11:00 PM GMT+1"
+  // instead of repeating the full date (and timezone) at both ends.
+  const whenLabel = (() => {
+    if (!startLabel) return endLabel;
+    if (!endLabel || endLabel === startLabel) return startLabel;
+    const start = new Date(eventStart(event));
+    const end = new Date(eventEnd(event));
+    const sameDay = !Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime()) &&
+      start.toDateString() === end.toDateString();
+    if (!sameDay) return `${startLabel} – ${endLabel}`;
+    try {
+      const endTime = new Intl.DateTimeFormat(undefined, {
+        hour: 'numeric', minute: '2-digit',
+        ...(event.timezone ? { timeZone: event.timezone, timeZoneName: 'short' } : {}),
+      }).format(end);
+      const startNoTz = startLabel.replace(/\s+[A-Z]{2,5}[+-]?\d*$/, '');
+      return `${startNoTz} – ${endTime}`;
+    } catch {
+      return `${startLabel} – ${endLabel}`;
+    }
+  })();
   const venue = event ? eventVenue(event) : null;
   const venueAddress = event ? eventVenueAddress(event) : null;
   const image = event ? eventImage(event) : null;
@@ -458,7 +489,8 @@ const EventDetailPage = () => {
                     <button
                       type="button"
                       onClick={handleFavorite}
-                      disabled={favoriteBusy}
+                      disabled={favoriteBusy || authLoading}
+                      aria-busy={authLoading || undefined}
                       aria-pressed={isFavorite}
                       className="inline-flex min-h-[44px] items-center rounded-full bg-white/15 px-4 text-sm font-semibold text-white backdrop-blur-sm hover:bg-white/25 disabled:opacity-50"
                     >
@@ -471,9 +503,7 @@ const EventDetailPage = () => {
                     <div className="min-w-[160px] flex-1 rounded-2xl bg-white/15 px-3 py-2.5 backdrop-blur-sm">
                       <dt className="text-xs font-medium text-indigo-100">When</dt>
                       <dd className="break-words text-sm font-semibold">
-                        {startLabel}
-                        {endLabel && endLabel !== startLabel ? ` – ${endLabel}` : ''}
-                        {event.timezone ? ` (${event.timezone})` : ''}
+                        {whenLabel}
                       </dd>
                     </div>
                   )}
@@ -559,7 +589,7 @@ const EventDetailPage = () => {
             <section
               id="tickets"
               aria-label="Tickets"
-              className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm mb-6 sm:p-6"
+              className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm mb-6 scroll-mt-24 sm:p-6"
             >
               <h2 className="text-lg font-bold text-slate-800 mb-4">Tickets</h2>
               {tiers.length === 0 ? (
@@ -578,14 +608,38 @@ const EventDetailPage = () => {
                     const quantity = clampQuantity(quantities[tier.id] ?? bounds.min, bounds);
                     const cannotBuy = hasEnded || soldOut || bounds.max < bounds.min;
                     const currency = tier.currency ?? event.currency ?? null;
+                    const unit = tierUnit(tier);
+                    const limit = tierLimitReason(tier, bounds, inCart);
+                    const limitHint = limit
+                      ? limit.kind === 'per-customer'
+                        ? `Maximum ${limit.limit} ${limit.limit === 1 ? unit.singular : unit.plural} per customer${inCart ? ` (${inCart} already in your cart)` : ''}.`
+                        : limit.kind === 'remaining'
+                          ? `Only ${limit.limit} ${limit.limit === 1 ? unit.singular : unit.plural} left.`
+                          : `Maximum ${limit.limit} ${limit.limit === 1 ? unit.singular : unit.plural} per order.`
+                      : null;
                     return (
-                      <li key={tier.id} className="min-w-0 rounded-lg border border-slate-200 p-3 sm:p-4 [&_.ticket-tier-card]:min-w-0 [&_.ticket-tier-card__name]:break-words">
+                      <li key={tier.id} className="min-w-0 [&_.ticket-tier-card]:min-w-0 [&_.ticket-tier-card__name]:break-words">
                         <TicketTierCard
                           tier={{ ...tier, currency, remaining, sold_out: soldOut }}
                           quantity={quantity}
-                          onQuantityChange={(v) =>
-                            setQuantities((prev) => ({ ...prev, [tier.id]: clampQuantity(v, bounds) }))
-                          }
+                          onQuantityChange={(v) => {
+                            const clamped = clampQuantity(v, bounds);
+                            setQuantities((prev) => ({ ...prev, [tier.id]: clamped }));
+                            setClampMessages((prev) => ({
+                              ...prev,
+                              [tier.id]: Number(v) !== clamped
+                                ? (Number(v) > bounds.max && limitHint
+                                    ? limitHint
+                                    : `Minimum ${bounds.min} ${bounds.min === 1 ? unit.singular : unit.plural} per order.`)
+                                : null,
+                            }));
+                          }}
+                          unitSingular={unit.singular}
+                          unitPlural={unit.plural}
+                          unitNote={unit.singular === 'table'
+                            ? `Price is per table${unit.seatsPerUnit ? ` · each table seats ${unit.seatsPerUnit}` : ''} — quantity is number of tables, not seats.`
+                            : null}
+                          quantityMessage={clampMessages[tier.id] ?? limitHint}
                           minQuantity={bounds.min}
                           maxQuantity={bounds.max}
                           selectLabel="Add to cart"
@@ -610,14 +664,14 @@ const EventDetailPage = () => {
                               >
                                 <span>Added to your cart.</span>
                                 <Link to="/cart" className="inline-flex min-h-[44px] items-center font-semibold underline">View cart</Link>
-                                {user ? (
+                                {!authLoading && (user ? (
                                   <Link to="/checkout" className="inline-flex min-h-[44px] items-center font-semibold underline">Go to checkout</Link>
                                 ) : (
                                   <Link to="/login" state={{ from: '/checkout' }} className="inline-flex min-h-[44px] items-center font-semibold underline">
                                     Sign in to check out
                                   </Link>
-                                )}
-                                {!user && (
+                                ))}
+                                {!authLoading && !user && (
                                   <span className="text-green-700">
                                     Your cart is saved on this device while you sign in.
                                   </span>
@@ -633,15 +687,19 @@ const EventDetailPage = () => {
               )}
             </section>
 
-            {/* Related events */}
-            {isLoadingRelated ? (
-              <p className="text-sm text-slate-400">Loading related events…</p>
-            ) : relatedEvents.length > 0 ? (
-              <section
-                aria-label="Related events"
-                className="mt-8 pt-8 border-t border-slate-200"
-              >
-                <h2 className="text-xl font-bold text-slate-800 mb-4">You Might Also Like</h2>
+            {/* Related events: section stays mounted through
+                loading/empty/error so it never flashes then vanishes. */}
+            <section aria-label="Related events" className="mt-8 pt-8 border-t border-slate-200">
+              <h2 className="text-xl font-bold text-slate-800 mb-4">You Might Also Like</h2>
+              {isLoadingRelated && relatedEvents.length === 0 ? (
+                <div aria-busy="true" role="status" aria-label="Loading related events"
+                  className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {[0, 1, 2].map((i) => (
+                    <div key={i} className="h-40 animate-pulse rounded-xl bg-slate-200" />
+                  ))}
+                  <span className="sr-only">Loading related events…</span>
+                </div>
+              ) : relatedEvents.length > 0 ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   {relatedEvents.map((related) => {
                     const relatedPrice =
@@ -662,20 +720,13 @@ const EventDetailPage = () => {
                         className="block bg-white rounded-xl border border-slate-200 hover:border-indigo-200 transition-colors overflow-hidden"
                       >
                         {relatedImage && (
-                          <img
-                            src={relatedImage}
-                            alt=""
-                            className="h-32 w-full object-cover"
-                            loading="lazy"
-                          />
+                          <img src={relatedImage} alt="" className="h-32 w-full object-cover" loading="lazy" />
                         )}
                         <div className="p-4">
                           <h3 className="mb-1 break-words text-sm font-medium text-slate-800">
                             {eventTitle(related)}
                           </h3>
-                          {relatedStart && (
-                            <p className="text-xs text-slate-500">{relatedStart}</p>
-                          )}
+                          {relatedStart && <p className="text-xs text-slate-500">{relatedStart}</p>}
                           {relatedPrice != null && (
                             <p className="text-xs font-medium text-indigo-600 mt-1">
                               {related.is_free || Number(relatedPrice) === 0
@@ -688,11 +739,21 @@ const EventDetailPage = () => {
                     );
                   })}
                 </div>
-              </section>
-            ) : null}
+              ) : relatedError ? (
+                <div className="flex flex-wrap items-center gap-3 text-sm text-slate-500">
+                  <p>Could not load related events.</p>
+                  <button type="button" onClick={() => void refetchRelated()}
+                    className="inline-flex min-h-[44px] items-center font-semibold text-indigo-700 underline underline-offset-2">
+                    Retry
+                  </button>
+                </div>
+              ) : (
+                <p className="text-sm text-slate-500">No related events yet — check back soon.</p>
+              )}
+            </section>
 
             {/* Sticky buy bar: only claims availability the tiers support. */}
-            <div className="sticky bottom-0 z-40 -mx-4 mt-8 border-t border-slate-200 bg-white/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] backdrop-blur">
+            <div className="sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] md:bottom-0 z-40 -mx-4 mt-8 border-t border-slate-200 bg-white/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] backdrop-blur">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0 text-sm">
                   <p className="truncate font-semibold text-slate-900">{eventTitle(event)}</p>

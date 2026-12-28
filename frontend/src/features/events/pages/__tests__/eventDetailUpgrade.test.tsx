@@ -117,7 +117,7 @@ describe('EventDetailPage upgrade', () => {
     const { container } = renderDetail();
     expect(await screen.findByRole('heading', { name: 'Lagos Jazz Night' })).toBeInTheDocument();
     // Chip and sticky bar both advertise the cheapest buyable price.
-    expect(screen.getAllByText(/from ₦4,000\.00/).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText(/from ₦4,000/).length).toBeGreaterThanOrEqual(2);
     const buy = screen.getByRole('link', { name: /buy tickets/i });
     expect(buy.closest('.sticky')).not.toBeNull();
     expect(container.querySelector('.sticky')?.textContent).toContain('15 tickets remaining');

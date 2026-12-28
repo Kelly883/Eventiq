@@ -46,3 +46,17 @@ export declare function parsePaginationMeta(
   payload: unknown,
   rowCount?: number,
 ): { currentPage: number; lastPage: number; total: number; perPage: number };
+export declare function dedupeRelated<T extends { id?: unknown }>(
+  rows: T[] | unknown,
+  eventId: number | string,
+): T[];
+export declare function tierUnit(tier: Record<string, unknown> | null | undefined): {
+  singular: string;
+  plural: string;
+  seatsPerUnit: number | null;
+};
+export declare function tierLimitReason(
+  tier: Record<string, unknown> | null | undefined,
+  bounds: { min: number; max: number },
+  alreadyInCart?: number,
+): { kind: 'per-customer' | 'per-order' | 'remaining'; limit: number } | null;

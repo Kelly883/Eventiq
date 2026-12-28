@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useCartContext } from '../../../features/checkout/context/CartContext';
-import AvailabilityBadge from './AvailabilityBadge';
 import type { SharedTicketTier } from '../types/shared';
 
 function formatPrice(price: number | string | null | undefined, currency?: string | null): string {
@@ -11,7 +10,7 @@ function formatPrice(price: number | string | null | undefined, currency?: strin
   try {
     return new Intl.NumberFormat('en-NG', {
       style: 'currency', currency: code,
-      minimumFractionDigits: 2, maximumFractionDigits: 2,
+      minimumFractionDigits: Number.isInteger(num) ? 0 : 2, maximumFractionDigits: 2,
     }).format(num);
   } catch {
     return `${code} ${num.toLocaleString()}`;
@@ -44,6 +43,13 @@ export interface TicketTierCardProps {
   disabledReason?: string | null;
   inCartCount?: number;
   footer?: React.ReactNode;
+  /** Sold unit ("ticket" default, "table" for table tiers). */
+  unitSingular?: string;
+  unitPlural?: string;
+  /** e.g. "Each table seats 5 · price is per table". */
+  unitNote?: string | null;
+  /** Clamp/limit explanation shown under the quantity picker. */
+  quantityMessage?: string | null;
 }
 
 /**
@@ -53,7 +59,7 @@ export interface TicketTierCardProps {
  * A rejected onSelect/addToCart surfaces an error and resets the button
  * instead of leaving a stuck "Added to cart!" state.
  */
-const TicketTierCard = ({ tier, onSelect, onClick, loading = false, showEarlyBirdBadge = true, eventTitle, eventDate, eventVenue, quantity: quantityProp, onQuantityChange, minQuantity = 1, maxQuantity, selectLabel, disabledReason, inCartCount, footer }: TicketTierCardProps) => {
+const TicketTierCard = ({ tier, onSelect, onClick, loading = false, showEarlyBirdBadge = true, eventTitle, eventDate, eventVenue, quantity: quantityProp, onQuantityChange, minQuantity = 1, maxQuantity, selectLabel, disabledReason, inCartCount, footer, unitSingular = 'ticket', unitPlural = 'tickets', unitNote, quantityMessage }: TicketTierCardProps) => {
   const { cart, addToCart } = useCartContext();
   const [added, setAdded] = useState(false);
   const [selecting, setSelecting] = useState(false);
@@ -91,13 +97,12 @@ const TicketTierCard = ({ tier, onSelect, onClick, loading = false, showEarlyBir
   const salesEndLabel = formatDate(tier.sales_end_date);
   const salesStartLabel = formatDate(tier.sales_start_date);
 
-  const cartItemCount = cart.reduce((sum, item) => sum + (item.quantity ?? 1), 0);
   const selectedCount = cart
     .filter((item) => item.ticketTierId === (tier.id || name))
     .reduce((sum, item) => sum + (item.quantity ?? 1), 0);
 
   const handleSelect = async () => {
-    if (unavailable || selecting) return;
+    if (unavailable || selecting || added) return;
     onClick?.(tier);
     if (!onSelect && !addToCart) return;
     setSelecting(true);
@@ -145,6 +150,7 @@ const TicketTierCard = ({ tier, onSelect, onClick, loading = false, showEarlyBir
           </span>
         )}
       </div>
+      {unitNote && <p className="ticket-tier-card__unit-note text-sm text-slate-500">{unitNote}</p>}
       {benefits && (
         <div className="ticket-tier-card__benefits">
           <p>{benefitsExpanded || benefits.length <= 160 ? benefits : `${benefits.slice(0, 160).trimEnd()}…`}</p>
@@ -157,7 +163,7 @@ const TicketTierCard = ({ tier, onSelect, onClick, loading = false, showEarlyBir
       )}
       {availableCount != null && (
         <p className="ticket-tier-card__remaining">
-          {isSoldOut ? 'Sold out' : `${availableCount} ticket${availableCount === 1 ? '' : 's'} remaining`}
+          {isSoldOut ? 'Sold out' : `${availableCount} ${availableCount === 1 ? unitSingular : unitPlural} remaining`}
           {quantity != null ? ` of ${quantity}` : ''}
           {tier.max_per_customer != null ? ` · Max ${tier.max_per_customer} per customer` : ''}
           {inCartCount ? ` · ${inCartCount} already in your cart` : ''}
@@ -169,9 +175,6 @@ const TicketTierCard = ({ tier, onSelect, onClick, loading = false, showEarlyBir
             aria-label={`${name} tickets sold`} aria-valuemin={0} aria-valuemax={quantity}
             aria-valuenow={Math.min(quantity, Math.max(0, quantity - availableCount))}>
             <div className="h-full bg-indigo-500" style={{ width: `${Math.min(100, Math.max(0, ((quantity - availableCount) / quantity) * 100))}%` }} />
-          </div>
-          <div className="ticket-tier-card__availability">
-            <AvailabilityBadge ticketsAvailable={availableCount} ticketsTotal={quantity} />
           </div>
         </>
       )}
@@ -191,7 +194,7 @@ const TicketTierCard = ({ tier, onSelect, onClick, loading = false, showEarlyBir
         <div className="mt-3 flex flex-wrap items-end gap-3">
           <div>
             <label htmlFor={`tier-${tier.id ?? name}-quantity`} className="mb-1 block text-xs font-medium text-slate-600">
-              Quantity{minQuantity > 1 ? ` (min ${minQuantity})` : ''}{maxQuantity != null && Number.isFinite(maxQuantity) ? ` (max ${maxQuantity})` : ''}
+              {unitSingular === 'ticket' ? 'Quantity' : `Number of ${unitPlural}`}{minQuantity > 1 ? ` (min ${minQuantity})` : ''}{maxQuantity != null && Number.isFinite(maxQuantity) ? ` (max ${maxQuantity})` : ''}
             </label>
             <div className="flex items-center gap-1">
               <button type="button" aria-label={`Decrease quantity for ${name}`} disabled={quantityProp <= minQuantity}
@@ -209,7 +212,10 @@ const TicketTierCard = ({ tier, onSelect, onClick, loading = false, showEarlyBir
             </div>
           </div>
           {Number.isFinite(effectivePrice) && (
-            <p className="text-sm text-slate-500">Total: {formatPrice(effectivePrice * quantityProp, currency)}</p>
+            <p className="text-sm text-slate-500">Total{unitSingular !== 'ticket' ? ` for ${quantityProp} ${quantityProp === 1 ? unitSingular : unitPlural}` : ''}: {formatPrice(effectivePrice * quantityProp, currency)}</p>
+          )}
+          {quantityMessage && (
+            <p role="status" className="w-full text-sm font-medium text-amber-700">{quantityMessage}</p>
           )}
         </div>
       ) : null}
@@ -222,9 +228,8 @@ const TicketTierCard = ({ tier, onSelect, onClick, loading = false, showEarlyBir
             disabled={unavailable || (!onSelect && !onClick)}
             className={`ticket-tier-card__select-button ${added ? 'opacity-80' : ''}`}
             aria-label={isSoldOut ? 'Sold out' : salesEnded ? 'Sales ended' : notYetOnSale ? 'Not yet on sale' : selectLabel || `Add ${name} ticket to cart`}>
-            <span>{added && !selectLabel ? 'Added to cart!' : isSoldOut ? 'Sold Out' : salesEnded ? 'Sales Ended'
+            <span>{added ? 'Added to cart ✓' : isSoldOut ? 'Sold Out' : salesEnded ? 'Sales Ended'
               : notYetOnSale ? 'Not Yet On Sale' : selectLabel || (selectedCount ? `${selectedCount} Selected` : 'Select Ticket')}</span>
-            {cartItemCount > 0 && <span className="cart-badge">{cartItemCount}</span>}
           </button>
         )}
       </div>

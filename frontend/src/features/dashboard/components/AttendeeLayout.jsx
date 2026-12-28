@@ -48,7 +48,7 @@ const prefetchRoute = (to) => {
  */
 const AttendeeLayout = ({ children }) => {
   const { t } = useTranslation();
-  const { user } = useAuthContext();
+  const { user, loading: authLoading } = useAuthContext();
 
   const roles = getUserRoles(user);
   const links = [
@@ -74,7 +74,7 @@ const AttendeeLayout = ({ children }) => {
 
   return (
     <div className="attendee-layout min-h-screen max-w-full overflow-x-clip flex flex-col bg-[#F7F8FA]">
-      <header className="bg-white border-b border-slate-200">
+      <header className="sticky top-0 z-40 bg-white border-b border-slate-200">
         <div className="mx-auto flex w-full max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-6 py-3">
           <Link to="/" className="shrink-0" aria-label={t('nav.homeLabel', { defaultValue: 'EventIQ home' })}>
             <BrandLogo className="block h-auto w-[118px] lg:w-[160px]" />
@@ -105,7 +105,11 @@ const AttendeeLayout = ({ children }) => {
               }`
             }
           />
-          {user ? (
+          {authLoading && !user ? (
+            // Auth unresolved: reserve the account slot instead of
+            // flashing "Sign in" at a signed-in user, then swapping.
+            <span aria-hidden="true" className="h-9 w-24 shrink-0 animate-pulse rounded-lg bg-slate-100" />
+          ) : user ? (
             <div className="flex shrink-0 items-center gap-1">
               <NotificationBell />
               <AccountDropdown />
@@ -113,7 +117,7 @@ const AttendeeLayout = ({ children }) => {
           ) : (
             <Link
               to="/login"
-              className="ml-auto shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold text-indigo-600 hover:bg-indigo-50"
+              className="shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold text-indigo-600 hover:bg-indigo-50"
             >
               {t('common.login', { defaultValue: 'Sign in' })}
             </Link>
