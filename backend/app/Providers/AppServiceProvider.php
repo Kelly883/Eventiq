@@ -256,8 +256,13 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('organizer-events-create', function ($request) {
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
         });
+        // 30/min (was PRD 272's 5/min): bulk catalogue work uploads
+        // one banner per event back-to-back, and every failed attempt
+        // also counts — at 5/min the 6th event in a batch (events
+        // 13-18, 2026-12-28) 429ed with a generic frontend failure.
+        // Authenticated owner-only + 5MB/image validation still bound abuse.
         RateLimiter::for('organizer-banner', function ($request) {
-            return Limit::perMinute(5)->by($request->user()?->id ?: $request->ip());
+            return Limit::perMinute(30)->by($request->user()?->id ?: $request->ip());
         });
 
         // Ticketing — stricter per-user limit to prevent abuse during bulk tier edits

@@ -192,4 +192,46 @@ class BannerUploadProdFixTest extends TestCase
         $this->assertStringNotContainsString('lockForUpdate', $body);
         $this->assertStringNotContainsString('SET LOCAL', $body);
     }
+
+    public function test_bulk_banner_uploads_beyond_five_per_minute_succeed(): void
+    {
+        // Events 13-18 re-upload 2026-12-28: first succeeded, rest
+        // failed — organizer-banner was 5/min and failed attempts count.
+        config(['filesystems.disks.s3.key' => null, 'filesystems.disks.s3.secret' => null, 'filesystems.disks.s3.bucket' => null]);
+        foreach (range(1, 6) as $i) {
+            $event = Event::factory()->create(['organizer_id' => $this->organizer->id, 'status' => 'published']);
+            $this->withHeader('Authorization', 'Bearer ' . $this->token)
+                ->post("/api/organizer/events/{$event->id}/upload-banner", [
+                    'banner' => UploadedFile::fake()->image('banner.jpg', 1200, 628),
+                ])->assertStatus(200);
+            $this->assertDatabaseHas('event_banners', ['event_id' => $event->id]);
+        }
+    }
+
+    public function test_s3_url_on_app_host_falls_back_to_db_storage(): void
+    {
+        // Prod AWS_URL pointed at the app's own /storage: candidate
+        // URL persisted to ephemeral disk instead of durable DB.
+        $disk = Mockery::mock(FilesystemAdapter::class);
+        $disk->shouldReceive('put')->andReturn(true);
+        $disk->shouldReceive('url')->andReturn(config('app.url') . '/storage/events/1/banner_x.jpg');
+        $disk->shouldReceive('delete')->andReturn(true);
+        $disk->shouldReceive('getConfig')->andReturn(['driver' => 's3']);
+        Storage::set('s3', $disk);
+        Storage::fake('public');
+        config([
+            'filesystems.disks.s3.key' => 'key',
+            'filesystems.disks.s3.secret' => 'secret',
+            'filesystems.disks.s3.bucket' => 'eventiq',
+        ]);
+        $event = Event::factory()->create(['organizer_id' => $this->organizer->id, 'status' => 'published']);
+
+        $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->post("/api/organizer/events/{$event->id}/upload-banner", [
+                'banner' => UploadedFile::fake()->image('banner.jpg', 1200, 628),
+            ])->assertStatus(200);
+
+        $this->assertStringContainsString('/api/events/' . $event->id . '/banner?v=', $event->refresh()->banner_image_url);
+        $this->assertDatabaseHas('event_banners', ['event_id' => $event->id]);
+    }
 }

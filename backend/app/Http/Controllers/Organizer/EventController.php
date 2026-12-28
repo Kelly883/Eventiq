@@ -1088,7 +1088,16 @@ AuditLogger::forEvent(
                         parse_url(env('AWS_URL', ''), PHP_URL_HOST),
                     ]);
                     $urlHost = parse_url($candidate, PHP_URL_HOST);
-                    if (empty($allowedHosts) || !$urlHost || in_array($urlHost, $allowedHosts, true)) {
+                    $appHost = parse_url(config('app.url'), PHP_URL_HOST);
+                    if ($urlHost && $appHost && $urlHost === $appHost) {
+                        // Candidate on the app's own host means AWS_URL
+                        // points at Render's ephemeral /storage (event 13,
+                        // 2026-12-28): not durable object storage. DB it.
+                        \Illuminate\Support\Facades\Log::warning('Banner S3 URL on app host, falling back to DB storage', [
+                            'url' => $candidate, 'event_id' => $event->id,
+                        ]);
+                        try { $disk->delete($path); } catch (\Throwable $e) {}
+                    } elseif (empty($allowedHosts) || !$urlHost || in_array($urlHost, $allowedHosts, true)) {
                         $url = $candidate;
                     } else {
                         \Illuminate\Support\Facades\Log::warning('Banner URL host not in allowlist, falling back to DB storage', [
@@ -1103,7 +1112,10 @@ AuditLogger::forEvent(
                 }
             }
             if ($url === null) {
-                $url = $this->storeBannerInDatabase($event, $file, $mime);
+                $url = $this->retryBannerDbWrite(
+                    fn () => $this->storeBannerInDatabase($event, $file, $mime),
+                    $event, $user
+                );
             }
 
             // Single-statement autocommit update (no explicit
@@ -1111,10 +1123,13 @@ AuditLogger::forEvent(
             // 25P02 class that broke publish/checkout/edit). If it
             // fails, the catch below deletes the stored file so no
             // orphan remains and the old banner stays live.
-            $updated = DB::table('events')->where('id', $event->id)->update([
-                'banner_image_url' => $url,
-                'updated_at' => now(),
-            ]);
+            $updated = $this->retryBannerDbWrite(
+                fn () => DB::table('events')->where('id', $event->id)->update([
+                    'banner_image_url' => $url,
+                    'updated_at' => now(),
+                ]),
+                $event, $user
+            );
             if ($updated < 1) {
                 throw new \RuntimeException('Banner URL update affected no rows');
             }
@@ -1292,6 +1307,31 @@ AuditLogger::forEvent(
         }
 
         return $payload;
+    }
+
+    /**
+     * Retry a single-statement banner DB write on Neon-pooler
+     * aborted/connection states (25P02 et al.), clearing the
+     * inherited transaction state between attempts. Idempotent:
+     * upsert by event_id / same-value URL update.
+     */
+    private function retryBannerDbWrite(callable $write, $event, $user)
+    {
+        $attempt = 0;
+        while (true) {
+            try {
+                return $write();
+            } catch (\Illuminate\Database\QueryException $e) {
+                $state = (string) ($e->errorInfo[0] ?? $e->getCode());
+                if (++$attempt >= 3 || !in_array($state, ['25P02', '40001', '40P01', '57P01', '08006', '08003'], true)) {
+                    throw $e;
+                }
+                \Illuminate\Support\Facades\Log::warning('Banner DB write retry', [
+                    'event_id' => $event->id, 'attempt' => $attempt, 'sqlstate' => $state,
+                ]);
+                \App\Support\AbortedConnectionGuard::clear('event.banner_upload', (string) $user->id);
+            }
+        }
     }
 
     /**

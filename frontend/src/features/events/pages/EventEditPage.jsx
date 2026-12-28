@@ -158,16 +158,29 @@ const EventEditPage = () => {
       if (bannerFile) {
         const fd = new FormData();
         fd.append('banner', bannerFile);
+        const postBanner = () => api.post(`/organizer/events/${eventId}/upload-banner`, fd, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
         try {
-          await api.post(`/organizer/events/${eventId}/upload-banner`, fd, {
-            headers: { 'Content-Type': 'multipart/form-data' },
-          });
+          try {
+            await postBanner();
+          } catch (firstErr) {
+            // Bulk uploads can hit the banner throttle: wait out
+            // Retry-After once instead of failing the whole save.
+            if (firstErr?.response?.status !== 429) throw firstErr;
+            const waitSec = Math.min(65, Math.max(1,
+              Number(firstErr.response.headers?.['retry-after']) || 10));
+            showToast('Banner queued', `Rate limit hit — retrying in ${waitSec}s…`, 'warning');
+            await new Promise((r) => setTimeout(r, waitSec * 1000));
+            await postBanner();
+          }
           showToast('Banner updated', 'Event banner saved.', 'success');
         } catch (bannerErr) {
           const bStatus = bannerErr?.response?.status;
           const bMsg = bannerErr?.response?.data?.message || 'Banner upload failed';
           if (bStatus === 413) showToast('File too large', 'Maximum size is 5MB.', 'error');
           else if (bStatus === 422) showToast('Invalid banner', bMsg, 'error');
+          else if (bStatus === 429) showToast('Banner upload rate-limited', 'Too many uploads this minute — wait a minute and save again.', 'warning');
           else showToast('Banner upload failed', 'Failed to upload banner. Please try again.', 'warning');
         }
       }

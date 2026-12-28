@@ -150,10 +150,20 @@ const EventCreatePage = () => {
     if (!bannerFile || !eventId) return;
     const fd = new FormData();
     fd.append('banner', bannerFile);
+    const postBanner = () => api.post(`/organizer/events/${eventId}/upload-banner`, fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
     try {
-      await api.post(`/organizer/events/${eventId}/upload-banner`, fd, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
+      try {
+        await postBanner();
+      } catch (firstErr) {
+        if (firstErr?.response?.status !== 429) throw firstErr;
+        const waitSec = Math.min(65, Math.max(1,
+          Number(firstErr.response.headers?.['retry-after']) || 10));
+        showToast('Banner queued', `Rate limit hit — retrying in ${waitSec}s…`, 'warning');
+        await new Promise((r) => setTimeout(r, waitSec * 1000));
+        await postBanner();
+      }
       showToast('Banner uploaded', 'Event banner saved.', 'success');
     } catch (err) {
       const status = err?.response?.status;
