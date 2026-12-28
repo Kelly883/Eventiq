@@ -59,6 +59,23 @@ class AbortedConnectionGuardTest extends TestCase
         while (DB::transactionLevel() > 0) {
             DB::rollBack();
         }
+        // Event creation writes audit_logs rows that survive the
+        // RefreshDatabase rollback (this test commits for real);
+        // left behind they poison every later audit-count test in
+        // the suite (CI #813 Postgres: +2 rows). Delete before
+        // the user row (FK would null user_id) and before events.
+        try {
+            DB::table('audit_logs')
+                ->where('user_id', $user->id)
+                ->orWhere('adminId', $user->id)
+                ->orWhere('targetUserId', $user->id)
+                ->delete();
+        } catch (\Throwable) {
+        }
+        try {
+            DB::table('sessions')->where('user_id', $user->id)->delete();
+        } catch (\Throwable) {
+        }
         Event::where('organizer_id', $organizer->id)->forceDelete();
         Organizer::withTrashed()->where('id', $organizer->id)->forceDelete();
         DB::table('role_user')->where('user_id', $user->id)->delete();
