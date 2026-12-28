@@ -218,77 +218,19 @@ class EventController extends Controller
                     DB::flushQueryLog();
                     DB::enableQueryLog();
                     try {
-                        $event = DB::transaction(function () use ($validated, $eventData, $organizer) {
-                            // ESSENTIAL WRITES ONLY: event + tier
-                            // inserts via the query builder. No
-                            // Eloquent model events at all — no
-                            // creating/created callbacks, no
-                            // observers, no TicketTier $touches
-                            // event update, no audit, no webhook,
-                            // no cache — can run inside (or poison)
-                            // this transaction. Prod 2026-12-28:
-                            // aborted before observer savepoints
-                            // on both attempts (event_id 8, 9).
-                            // All bookkeeping runs after commit
-                            // in autocommit (below).
-                            $now = now();
-                            $eventRow = array_merge($eventData, [
-                                'version' => $eventData['version'] ?? 1,
-                                'created_at' => $now,
-                                'updated_at' => $now,
-                            ]);
-                            try {
-                                $eventId = DB::table('events')->insertGetId($eventRow);
-                            } catch (QueryException $e) {
-                                Log::error('event_store.essential_write_failed', [
-                                    'step' => 'event_insert',
-                                    'sqlstate' => (string) ($e->errorInfo[0] ?? $e->getCode()),
-                                    'sql' => $e->getSql(),
-                                    'error' => $e->getMessage(),
-                                ]);
-                                throw $e;
-                            }
-                            $event = new Event();
-                            $event->forceFill(array_merge($eventRow, ['id' => $eventId]));
-                            $event->exists = true;
-                            $event->wasRecentlyCreated = true;
-
-                            $tierColumns = ['event_id', 'name', 'description', 'price',
-                                'early_bird_price', 'early_bird_end_date', 'is_active',
-                                'quantity', 'sales_start_date', 'sales_end_date',
-                                'benefits_description', 'tier_image_url',
-                                'max_per_customer', 'tier_order', 'status', 'currency'];
-                            $createdTiers = collect();
-                            foreach ($validated['ticket_tiers'] ?? [] as $index => $tierData) {
-                                $tierRow = array_intersect_key(
-                                    $this->mapTierData($tierData, $eventId, $index),
-                                    array_flip($tierColumns),
-                                );
-                                $tierRow['created_at'] = $now;
-                                $tierRow['updated_at'] = $now;
-                                try {
-                                    $tierId = DB::table('ticket_tiers')->insertGetId($tierRow);
-                                } catch (QueryException $e) {
-                                    Log::error('event_store.essential_write_failed', [
-                                        'step' => 'ticket_tier_insert_' . $index,
-                                        'event_id' => $eventId,
-                                        'sqlstate' => (string) ($e->errorInfo[0] ?? $e->getCode()),
-                                        'sql' => $e->getSql(),
-                                        'error' => $e->getMessage(),
-                                    ]);
-                                    throw $e;
-                                }
-                                $tier = new TicketTier();
-                                $tier->forceFill(array_merge($tierRow, ['id' => $tierId]));
-                                $tier->exists = true;
-                                $tier->wasRecentlyCreated = true;
-                                $createdTiers->push($tier);
-                            }
-                            $event->setRelation('ticketTiers', $createdTiers);
-                            $event->setRelation('organizer', $organizer);
-
-                            return $event;
-                        });
+                        // AUTOCOMMIT essential inserts, no enclosing
+                        // transaction (prod 2026-12-28 12:36 UTC
+                        // query_trail: events insert returned id
+                        // 10/11/12, ticket_tiers insert then 25P02
+                        // every attempt, nothing between them).
+                        // Whatever server-side object aborted that
+                        // transaction (trigger/deferred constraint/
+                        // RLS divergence — migration 000003 repairs
+                        // it) cannot poison a later statement here:
+                        // each insert commits alone, a failure
+                        // surfaces its REAL sqlstate, and partial
+                        // rows are removed by compensating cleanup.
+                        $event = $this->insertEventWithTiers($validated, $eventData, $organizer);
                     } catch (QueryException $e) {
                         Log::error('event_store.query_trail', [
                             'attempt' => $attempt,
@@ -389,6 +331,136 @@ class EventController extends Controller
                 'message' => 'Failed to create event',
                 'error' => $debug ? $e->getMessage() : 'An internal error occurred.',
             ], 500);
+        }
+    }
+
+    /**
+     * Essential publish writes in AUTOCOMMIT: event insert, then
+     * tier inserts, each committing on its own. On any failure,
+     * compensating cleanup deletes the partial tiers/event so no
+     * orphan is left, then the original exception (real SQLSTATE,
+     * never a masked 25P02 from an enclosing transaction) is
+     * rethrown for the caller's retry logic. When a caller
+     * transaction does exist (tests), each insert is savepoint-
+     * wrapped so a failure can roll back to it and cleanup can
+     * still run inside that transaction.
+     */
+    private function insertEventWithTiers(array $validated, array $eventData, Organizer $organizer): Event
+    {
+        $now = now();
+        $eventRow = array_merge($eventData, [
+            'version' => $eventData['version'] ?? 1,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $eventId = null;
+        $tierIds = [];
+        try {
+            try {
+                $eventId = $this->essentialInsert(
+                    fn () => DB::table('events')->insertGetId($eventRow)
+                );
+            } catch (QueryException $e) {
+                Log::error('event_store.essential_write_failed', [
+                    'step' => 'event_insert',
+                    'sqlstate' => (string) ($e->errorInfo[0] ?? $e->getCode()),
+                    'sql' => $e->getSql(),
+                    'error' => $e->getMessage(),
+                ]);
+                throw $e;
+            }
+            $event = new Event();
+            $event->forceFill(array_merge($eventRow, ['id' => $eventId]));
+            $event->exists = true;
+            $event->wasRecentlyCreated = true;
+
+            $tierColumns = ['event_id', 'name', 'description', 'price',
+                'early_bird_price', 'early_bird_end_date', 'is_active',
+                'quantity', 'sales_start_date', 'sales_end_date',
+                'benefits_description', 'tier_image_url',
+                'max_per_customer', 'tier_order', 'status', 'currency'];
+            $createdTiers = collect();
+            foreach ($validated['ticket_tiers'] ?? [] as $index => $tierData) {
+                $tierRow = array_intersect_key(
+                    $this->mapTierData($tierData, $eventId, $index),
+                    array_flip($tierColumns),
+                );
+                $tierRow['created_at'] = $now;
+                $tierRow['updated_at'] = $now;
+                try {
+                    $tierId = $this->essentialInsert(
+                        fn () => DB::table('ticket_tiers')->insertGetId($tierRow)
+                    );
+                } catch (QueryException $e) {
+                    Log::error('event_store.essential_write_failed', [
+                        'step' => 'ticket_tier_insert_' . $index,
+                        'event_id' => $eventId,
+                        'sqlstate' => (string) ($e->errorInfo[0] ?? $e->getCode()),
+                        'sql' => $e->getSql(),
+                        'error' => $e->getMessage(),
+                    ]);
+                    throw $e;
+                }
+                $tierIds[] = $tierId;
+                $tier = new TicketTier();
+                $tier->forceFill(array_merge($tierRow, ['id' => $tierId]));
+                $tier->exists = true;
+                $tier->wasRecentlyCreated = true;
+                $createdTiers->push($tier);
+            }
+            $event->setRelation('ticketTiers', $createdTiers);
+            $event->setRelation('organizer', $organizer);
+
+            return $event;
+        } catch (\Throwable $e) {
+            $this->cleanupPartialPublish($eventId, $tierIds);
+            throw $e;
+        }
+    }
+
+    private function essentialInsert(callable $insert): mixed
+    {
+        if (DB::transactionLevel() === 0
+            || ! in_array(DB::getDriverName(), ['pgsql', 'sqlite'], true)) {
+            return $insert();
+        }
+        $name = 'essential_' . bin2hex(random_bytes(6));
+        DB::statement("SAVEPOINT {$name}");
+        try {
+            $result = $insert();
+            DB::statement("RELEASE SAVEPOINT {$name}");
+
+            return $result;
+        } catch (\Throwable $e) {
+            try {
+                DB::statement("ROLLBACK TO SAVEPOINT {$name}");
+                DB::statement("RELEASE SAVEPOINT {$name}");
+            } catch (\Throwable) {
+            }
+            throw $e;
+        }
+    }
+
+    private function cleanupPartialPublish(?int $eventId, array $tierIds): void
+    {
+        if ($eventId === null && $tierIds === []) {
+            return;
+        }
+        try {
+            \App\Support\AbortedConnectionGuard::clear('event store partial cleanup');
+            if ($tierIds !== []) {
+                DB::table('ticket_tiers')->whereIn('id', $tierIds)->delete();
+            }
+            if ($eventId !== null) {
+                DB::table('ticket_tiers')->where('event_id', $eventId)->delete();
+                DB::table('events')->where('id', $eventId)->delete();
+            }
+        } catch (\Throwable $cleanupError) {
+            Log::error('event_store.partial_cleanup_failed', [
+                'event_id' => $eventId,
+                'tier_ids' => $tierIds,
+                'error' => $cleanupError->getMessage(),
+            ]);
         }
     }
 

@@ -321,4 +321,70 @@ class EventPublishResilienceTest extends TestCase
             $this->cleanupCommitted('Inherited Healthy Tx');
         }
     }
+
+    private function createRogueTrigger(string $table, string $name): void
+    {
+        if (DB::getDriverName() === 'pgsql') {
+            DB::statement("CREATE OR REPLACE FUNCTION {$name}_fn() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'rogue trigger boom'; END; \$\$");
+            DB::statement("CREATE TRIGGER {$name} BEFORE INSERT ON {$table} FOR EACH ROW EXECUTE FUNCTION {$name}_fn()");
+        } else {
+            DB::statement("CREATE TRIGGER {$name} BEFORE INSERT ON {$table} FOR EACH ROW BEGIN SELECT RAISE(ABORT, 'rogue trigger boom'); END");
+        }
+    }
+
+    private function dropRogueTrigger(string $table, string $name): void
+    {
+        try {
+            if (DB::getDriverName() === 'pgsql') {
+                DB::statement("DROP TRIGGER IF EXISTS {$name} ON {$table}");
+                DB::statement("DROP FUNCTION IF EXISTS {$name}_fn()");
+            } else {
+                DB::statement("DROP TRIGGER IF EXISTS {$name}");
+            }
+        } catch (\Throwable) {
+        }
+    }
+
+    public function test_migration_drops_rogue_publish_triggers_then_publish_works(): void
+    {
+        // Prod 2026-12-28 12:36 UTC query_trail: events insert
+        // returned id, ticket_tiers insert 25P02, nothing between.
+        // No migration creates an INSERT trigger on events or
+        // ticket_tiers, so any such trigger in prod is divergence.
+        $this->createRogueTrigger('events', 'rogue_events_insert');
+        $this->createRogueTrigger('ticket_tiers', 'rogue_tiers_insert');
+        try {
+            $this->publish('Rogue Trigger Blocked')->assertStatus(500);
+            $this->assertDatabaseMissing('events', ['title' => 'Rogue Trigger Blocked']);
+
+            $migration = require database_path('migrations/2026_12_28_000003_repair_event_publish_triggers.php');
+            $migration->up();
+            $migration->up(); // idempotent
+
+            $this->publish('Rogue Trigger Repaired')->assertStatus(201);
+            $this->assertDatabaseHas('events', ['title' => 'Rogue Trigger Repaired']);
+            $this->assertSame(3, DB::table('ticket_tiers')->count());
+        } finally {
+            $this->dropRogueTrigger('events', 'rogue_events_insert');
+            $this->dropRogueTrigger('ticket_tiers', 'rogue_tiers_insert');
+        }
+    }
+
+    public function test_tier_insert_failure_cleans_up_partial_event(): void
+    {
+        // Autocommit essential inserts: event commits, tier insert
+        // fails with its REAL error (not masked 25P02), and
+        // compensating cleanup removes the orphan event.
+        $this->createRogueTrigger('ticket_tiers', 'rogue_tiers_insert');
+        try {
+            $this->publish('Tier Failure Cleanup')->assertStatus(500);
+            $this->assertDatabaseMissing('events', ['title' => 'Tier Failure Cleanup']);
+            $this->assertSame(0, DB::table('ticket_tiers')->count());
+        } finally {
+            $this->dropRogueTrigger('ticket_tiers', 'rogue_tiers_insert');
+        }
+        // Connection still usable afterwards.
+        $this->publish('After Tier Failure')->assertStatus(201);
+        $this->assertSame(3, DB::table('ticket_tiers')->count());
+    }
 }
