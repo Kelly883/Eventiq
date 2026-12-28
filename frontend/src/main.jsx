@@ -15,8 +15,13 @@ import { initMonitoring } from './lib/monitoring'
 import { initAccessibilityLocalizationI18n } from './features/accessibility-localization/i18n/config'
 import { runBootDiagnostics } from './lib/bootDiagnostics'
 import { applyCachedAccessibilityPreferences } from './lib/userPreferences'
+import { ensureFreshBuild } from './lib/buildVersion'
 
 async function bootstrap() {
+  // Stale cached HTML self-heal: if a newer deploy exists, this
+  // replace-navigates once to a cache-busted URL before first paint.
+  // No-op in dev, offline, or when already current.
+  if ((await ensureFreshBuild()) === 'reloading') return
   // Apply last-known accessibility prefs before first paint (no flash);
   // AuthContext refreshes them from the server once authenticated.
   applyCachedAccessibilityPreferences()

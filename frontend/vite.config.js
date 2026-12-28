@@ -12,6 +12,35 @@ import fs from 'fs'
 // Emits /firebase-messaging-sw.js from firebase-messaging-sw.template.js
 // with VITE_FIREBASE_* public client config injected at build time, so
 // no Firebase values are committed to the repo. Also serves it in dev.
+// Unique per deploy: git SHA when the host provides it, else build time.
+// Embedded in index.html + emitted as /version.json so a stale cached
+// HTML copy can detect the new deploy and self-heal (src/lib/buildVersion.js).
+// Also substituted into the service worker so its bytes change every
+// deploy and browsers pick up the new worker immediately.
+const BUILD_ID =
+  process.env.RENDER_GIT_COMMIT ||
+  process.env.VERCEL_GIT_COMMIT_SHA ||
+  process.env.GITHUB_SHA ||
+  `build-${Date.now()}`;
+
+function buildVersion() {
+  return {
+    name: 'eventiq-build-version',
+    transformIndexHtml(html) {
+      return html.replace(
+        '</head>',
+        `    <meta name="eventiq-build" content="${BUILD_ID}" />\n  </head>`);
+    },
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: JSON.stringify({ buildId: BUILD_ID }),
+      });
+    },
+  };
+}
+
 function firebaseServiceWorker(env) {
   const render = () => {
     const template = fs.readFileSync(
@@ -25,7 +54,8 @@ function firebaseServiceWorker(env) {
       __FIREBASE_APP_ID__: env.VITE_FIREBASE_APP_ID || '',
     };
     return Object.entries(values).reduce(
-      (out, [key, value]) => out.split(key).join(JSON.stringify(value)), template);
+      (out, [key, value]) => out.split(key).join(JSON.stringify(value)), template)
+      .split('__BUILD_ID__').join(BUILD_ID);
   };
   return {
     name: 'firebase-messaging-sw',
@@ -35,6 +65,7 @@ function firebaseServiceWorker(env) {
     configureServer(server) {
       server.middlewares.use('/firebase-messaging-sw.js', (req, res) => {
         res.setHeader('Content-Type', 'application/javascript');
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         res.end(render());
       });
     },
@@ -56,7 +87,7 @@ export default defineConfig(({ mode }) => {
         '@': path.resolve(__dirname, 'src')
       }
     },
-    plugins: [react({ jsxRuntime: 'automatic' }), firebaseServiceWorker(env)],
+    plugins: [react({ jsxRuntime: 'automatic' }), firebaseServiceWorker(env), buildVersion()],
   server: {
     port: 3000,
     // Loopback only by default: binding 0.0.0.0 with allowedHosts: true is
@@ -89,6 +120,11 @@ export default defineConfig(({ mode }) => {
     chunkSizeWarningLimit: 1000,
     rollupOptions: {
       output: {
+        // Explicit content-hashed names: hashed assets may be cached
+        // forever (immutable); only index.html/version.json/SW revalidate.
+        entryFileNames: 'assets/[name]-[hash].js',
+        chunkFileNames: 'assets/[name]-[hash].js',
+        assetFileNames: 'assets/[name]-[hash][extname]',
         manualChunks(id) {
           if (id.includes('node_modules')) {
             if (id.includes('react-dom') || id.includes('react-router') || id.includes('/react/')) return 'vendor-react'

@@ -503,9 +503,28 @@ services:
       - path: /*
         name: Content-Security-Policy-Report-Only
         value: "default-src 'self'; script-src 'self' https://checkout.flutterwave.com https://js.paystack.co https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; frame-src https://checkout.flutterwave.com https://checkout.paystack.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; report-uri https://eventiq-qvh2.onrender.com/api/csp-report"
-      # index.html must never be cached: a stale copy references asset
-      # hashes replaced by the next deploy -> 404 bundle -> white page.
+      # HTML entry points must never be cached: a stale copy references
+      # asset hashes replaced by the next deploy -> old design on first
+      # visit, new design only after a manual reload. NOTE: these rules
+      # only take effect if this Blueprint is applied OR the same rules
+      # are added in Dashboard > eventiq-frontend > Settings > Headers
+      # (the live service was created manually; blueprint never applied).
+      # The build-id self-heal in src/lib/buildVersion.js covers the gap.
+      - path: /
+        name: Cache-Control
+        value: no-cache, no-store, must-revalidate
       - path: /index.html
+        name: Cache-Control
+        value: no-cache, no-store, must-revalidate
+      - path: /*.html
+        name: Cache-Control
+        value: no-cache, no-store, must-revalidate
+      # Service worker + build version probe: always revalidate so a
+      # new deploy is detected on first visit, not after a reload.
+      - path: /firebase-messaging-sw.js
+        name: Cache-Control
+        value: no-cache, no-store, must-revalidate
+      - path: /version.json
         name: Cache-Control
         value: no-cache, no-store, must-revalidate
       - path: /assets/*

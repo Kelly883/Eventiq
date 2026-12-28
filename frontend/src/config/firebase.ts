@@ -75,7 +75,12 @@ export async function requestNotificationPermissionAndToken(): Promise<string | 
   if (!messaging) return null;
 
   try {
-    const registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js');
+    const registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js', {
+      // Never serve the worker script itself from HTTP cache, and check
+      // for a new worker on every registration.
+      updateViaCache: 'none',
+    });
+    registration.update().catch(() => {});
     const token = await getToken(messaging, {
       vapidKey: VAPID_KEY,
       serviceWorkerRegistration: registration,

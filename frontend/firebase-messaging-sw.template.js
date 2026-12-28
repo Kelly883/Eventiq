@@ -5,6 +5,23 @@
 // build output (and serves it in dev). Never hard-code real values here.
 // If the env vars are unset, the emitted worker is a no-op.
 
+// Build: __BUILD_ID__ (substituted per deploy so update checks see new bytes)
+self.addEventListener('install', () => {
+  // Activate the new worker immediately instead of waiting for every
+  // tab to close — a waiting worker is how stale designs linger.
+  self.skipWaiting();
+});
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    (async () => {
+      // Drop caches from any previous worker generation.
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+      await self.clients.claim();
+    })()
+  );
+});
+
 const firebaseConfig = {
   apiKey: __FIREBASE_API_KEY__,
   authDomain: __FIREBASE_AUTH_DOMAIN__,
