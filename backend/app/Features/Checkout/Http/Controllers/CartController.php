@@ -30,7 +30,21 @@ class CartController extends Controller
     {
         $validated = $request->validate([
             'cart' => ['required', 'array'],
-            'cart.*.ticketTierId' => ['sometimes', 'string'],
+            // Tier ids are integers from the API (buildCartItem sends
+            // tier.id as-is); requiring string 422'd every real cart
+            // sync ("We could not update your cart").
+            'cart.*.ticketTierId' => ['sometimes', 'integer'],
+            'cart.*.ticket_tier_id' => ['sometimes', 'integer'],
+            'cart.*.event_id' => ['sometimes', 'nullable', 'integer'],
+            'cart.*.eventId' => ['sometimes', 'nullable', 'integer'],
+            'cart.*.id' => ['sometimes', 'string', 'max:128'],
+            'cart.*.currency' => ['sometimes', 'nullable', 'string', 'max:8'],
+            'cart.*.eventTitle' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'cart.*.title' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'cart.*.name' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'cart.*.tierName' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'cart.*.eventDate' => ['sometimes', 'nullable', 'string', 'max:64'],
+            'cart.*.eventVenue' => ['sometimes', 'nullable', 'string', 'max:255'],
             'cart.*.quantity' => ['sometimes', 'integer', 'min:1'],
             'cart.*.unitPrice' => ['sometimes', 'numeric'],
         ]);

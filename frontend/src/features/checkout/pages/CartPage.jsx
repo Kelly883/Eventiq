@@ -125,7 +125,7 @@ const CartPage = () => {
           <dl className="mt-5 grid grid-cols-3 gap-2 sm:gap-3" aria-label="Cart counts">
             {stats.map((stat) => (
               <div key={stat.label} className="min-w-0 rounded-2xl bg-white/15 px-3 py-2.5 backdrop-blur-sm">
-                <dd className="truncate text-xl font-extrabold leading-none sm:text-2xl">{stat.value}</dd>
+                <dd className="break-words text-base font-extrabold leading-tight [overflow-wrap:anywhere] sm:text-2xl">{stat.value}</dd>
                 <dt className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-white/80">{stat.label}</dt>
               </div>
             ))}
