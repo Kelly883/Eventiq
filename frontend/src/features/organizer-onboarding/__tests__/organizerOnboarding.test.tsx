@@ -113,24 +113,26 @@ describe('organizer entry points by role', () => {
     links.forEach((link) => expect(link).toHaveAttribute('href', href));
   });
 
-  it('attendee top bar: non-organizer sees Become, organizer sees Create + dashboard', () => {
+  it('attendee shell: Become/Create live in account menu, dashboards in top bar', () => {
     mocks.user = userWithRoles('attendee');
     const { unmount } = render(
       <MemoryRouter><AttendeeLayout><p>page</p></AttendeeLayout></MemoryRouter>,
     );
-    expect(screen.getByRole('link', { name: 'Become an organizer' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Account menu' }));
+    expect(screen.getByRole('menuitem', { name: /Become an organizer/ }))
       .toHaveAttribute('href', '/dashboard/become-organizer');
-    expect(screen.queryByRole('link', { name: 'Create event' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Create event/ })).not.toBeInTheDocument();
     unmount();
 
     mocks.user = userWithRoles('admin', 'organizer');
     render(<MemoryRouter><AttendeeLayout><p>page</p></AttendeeLayout></MemoryRouter>);
-    expect(screen.getByRole('link', { name: 'Create event' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Account menu' }));
+    expect(screen.getByRole('menuitem', { name: /Create event/ }))
       .toHaveAttribute('href', '/organizer/events/create');
     expect(screen.getByRole('link', { name: 'Organizer Dashboard' })).toBeInTheDocument();
     // Admin access is kept alongside organizer access.
     expect(screen.getByRole('link', { name: 'Admin' })).toHaveAttribute('href', '/admin');
-    expect(screen.queryByRole('link', { name: 'Become an organizer' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Become an organizer/ })).not.toBeInTheDocument();
   });
 
   it('account menu (mobile path): non-organizer sees Become, organizer sees Create', () => {

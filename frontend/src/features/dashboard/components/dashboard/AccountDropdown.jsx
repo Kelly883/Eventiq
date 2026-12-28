@@ -105,6 +105,15 @@ const AccountDropdown = () => {
                 Create event
               </Link>
               <Link
+                to="/organizer/events"
+                className="dashboard-account-menu-item"
+                onClick={() => setOpen(false)}
+                role="menuitem"
+              >
+                <Icon name="ticket" size={18} />
+                My Events
+              </Link>
+              <Link
                 to="/my/profile"
                 className="dashboard-account-menu-item"
                 onClick={() => setOpen(false)}
@@ -153,6 +162,19 @@ const AccountDropdown = () => {
             >
               <Icon name="building" size={18} />
               Venue Dashboard
+            </Link>
+          )}
+          {(getUserRoles(user).includes('venue_staff') ||
+            getUserRoles(user).includes('organizer') ||
+            getUserRoles(user).includes('admin')) && (
+            <Link
+              to="/check-in"
+              className="dashboard-account-menu-item"
+              onClick={() => setOpen(false)}
+              role="menuitem"
+            >
+              <Icon name="ticket" size={18} />
+              Check-In
             </Link>
           )}
           {getUserRoles(user).includes('admin') && (

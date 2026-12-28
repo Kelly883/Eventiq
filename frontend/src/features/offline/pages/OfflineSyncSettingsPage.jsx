@@ -1,10 +1,16 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { showToast } from '../../../lib/api';
 import { useOfflineSync } from '../hooks/useOfflineSync';
 import { getDeviceSecret } from '../services/deviceToken';
 import { DeviceOfflineToggle } from '../components/DeviceOfflineToggle';
 import { OfflineSyncStatus } from '../components/OfflineSyncStatus';
+
+// Registered devices + device token live here too (formerly the
+// separate Device Sync settings page, which duplicated this sync UI).
+const DeviceLocalizationSyncPage = lazy(
+  () => import('../../settings/pages/DeviceLocalizationSyncPage'),
+);
 
 /**
  * PRD 213: offline sync settings. The API exposes this device's
@@ -34,7 +40,7 @@ const OfflineSyncSettingsPage = () => {
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4 p-4 sm:p-6">
       <header>
-        <h1 className="text-2xl font-bold text-slate-900">Offline ticket sync</h1>
+        <h1 className="text-2xl font-bold text-slate-900">Offline Tickets &amp; Devices</h1>
         <p className="mt-1 text-sm text-slate-500">
           Keep your tickets available on this device without a connection.
           Settings here apply to this device only.
@@ -69,6 +75,9 @@ const OfflineSyncSettingsPage = () => {
             : 'Turn this on while online, then sync, to view tickets without a connection.'}
         </p>
       </section>
+      <Suspense fallback={<p role="status" className="text-sm text-slate-500">Loading devices…</p>}>
+        <DeviceLocalizationSyncPage />
+      </Suspense>
     </div>
   );
 };

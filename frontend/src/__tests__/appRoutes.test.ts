@@ -95,12 +95,12 @@ describe('PRD steps 121-130 routing & navigation', () => {
     expect(adminLayoutSource).toContain("to: '/admin/fraud/dashboard', label: 'Fraud Detection'");
   });
 
-  it('122 delivery routes exist; delivery-preferences renders (not a redirect away)', () => {
+  it('122 delivery routes exist; delivery-preferences redirects to the one ticket-delivery page', () => {
     expect(src).toContain('path=":ticketId/status" element={<TicketStatusPage />}');
     expect(src).toContain('path="delivery/dashboard" element={<AdminDeliveryDashboardPage />}');
-    expect(src).toContain('path="delivery-preferences" element={<NotificationPreferencesPage />}');
-    // Batch A: settings nav targets the DeliverySettingsPage route;
-    // delivery-preferences deep link still renders in place above.
+    expect(src).toContain('path="delivery-preferences" element={<Navigate to="/settings/delivery-settings" replace />}');
+    // Settings nav targets the DeliverySettingsPage route; the legacy
+    // delivery-preferences alias redirects there (no duplicate page).
     expect(settingsLayoutSource).toContain("to: '/settings/delivery-settings'");
   });
 
@@ -124,7 +124,9 @@ describe('PRD steps 121-130 routing & navigation', () => {
     for (const p of ['/check-in', '/check-in/search', '/check-in/stats', '/check-in/export', '/check-in/history']) {
       expect(src, p).toContain(`path="${p}" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}>`);
     }
-    expect(attendeeLayoutSource).toContain("to: '/check-in', label: 'Check-In'");
+    // Check-In lives in the account menu / organizer dashboard, not the
+    // trimmed attendee top bar (overflow fix).
+    expect(attendeeLayoutSource).not.toContain("label: 'Check-In'");
     expect(dashboardLayoutSource).toContain("to: '/check-in',");
   });
 
@@ -183,7 +185,7 @@ describe('PRD steps 131-135 routing & navigation', () => {
     expect(apiSource).toContain("config.headers['X-Device-Token'] = deviceToken");
     expect(deviceSyncSource).toContain('useOfflineSync()');
     expect(deviceSyncSource).toContain('useDeviceToken()');
-    expect(deviceSyncSource).toContain("'Sync Now'");
+    expect(deviceSyncSource).toContain('Registered devices');
   });
 
   it('133 accessibility/language/device-sync nest under protected settings with nav + back link', () => {
@@ -191,13 +193,14 @@ describe('PRD steps 131-135 routing & navigation', () => {
     for (const route of [
       'path="accessibility" element={<AccessibilitySettingsPage />}',
       'path="language" element={<LanguagePreferencePage />}',
-      'path="device-localization" element={<DeviceLocalizationSyncPage />}',
+      'path="device-localization" element={<Navigate to="/settings/offline-sync" replace />}',
     ]) {
       expect(src.indexOf(route), route).toBeGreaterThan(settingsStart);
     }
     expect(settingsLayoutSource).toContain("to: '/settings/accessibility'");
     expect(settingsLayoutSource).toContain("to: '/settings/language'");
-    expect(settingsLayoutSource).toContain("to: '/settings/device-localization'");
+    expect(settingsLayoutSource).toContain("to: '/settings/offline-sync'");
+    expect(settingsLayoutSource).not.toContain("to: '/settings/device-localization'");
     expect(settingsLayoutSource).toContain('Back to Settings');
   });
 
@@ -205,7 +208,8 @@ describe('PRD steps 131-135 routing & navigation', () => {
     expect(src).toContain(
       'path="/developer" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access the developer portal." />}><DeveloperPortalPage /></ProtectedRoute>}',
     );
-    expect(src).toContain("to: '/developer',\n    label: 'Developer', labelKey: 'nav.developer',\n    visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer')");
+    // Developer lives in the organizer dashboard nav, not the trimmed
+    // public header (which overflowed for multi-role users).
     expect(dashboardLayoutSource).toContain("to: '/developer',\n      label: 'Developer'");
   });
 
@@ -219,7 +223,9 @@ describe('PRD steps 131-135 routing & navigation', () => {
     expect(src).toContain('message="Only organizers can access organizer settings."');
     expect(organizerSettingsLayoutSource).toContain("to: '/organizer/settings/payments'");
     expect(organizerSettingsLayoutSource).toContain("label: 'Payment Settings'");
-    expect(paymentMethodsSource).toContain("backTo=\"/settings\"");
+    // Single back link: SettingsLayout provides it; the page header
+    // must not add a second one.
+    expect(paymentMethodsSource).not.toContain('backTo="/settings"');
     expect(paymentMethodsSource).toContain("{ label: 'Settings', to: '/settings' }");
     expect(organizerPaymentSource).toContain("backTo=\"/organizer/settings\"");
     expect(organizerPaymentSource).toContain("{ label: 'Organizer Settings', to: '/organizer/settings' }");

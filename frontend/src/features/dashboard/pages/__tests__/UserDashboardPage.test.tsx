@@ -182,7 +182,7 @@ describe('PRD 204 dashboard preferences', () => {
     expect(screen.getByText(/2 tickets/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'View Tickets' })).toHaveAttribute('href', '/my-tickets');
     await waitFor(() => expect(screen.queryByText('Recommended Show')).not.toBeInTheDocument());
-    expect(screen.getByRole('link', { name: /Delivery Preferences/ })).toHaveAttribute('href', '/settings/delivery-preferences');
+    expect(screen.getByRole('link', { name: /Ticket Delivery/ })).toHaveAttribute('href', '/settings/delivery-settings');
     expect(screen.getByRole('link', { name: /^Help/ })).toHaveAttribute('href', '/help');
   });
   it('PRD 231: auto-refresh toggle PATCHes preferences and reverts on failure', async () => {

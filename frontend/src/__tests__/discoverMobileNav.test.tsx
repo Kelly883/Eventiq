@@ -56,11 +56,11 @@ describe('discover page mobile navigation', () => {
     // Link row is desktop-only; mobile uses the bottom nav + account menu.
     expect(nav.className).toContain('hidden');
     expect(nav.className).toContain('lg:flex');
-    // At lg+ the row scrolls inside its shrinkable flex slot instead
-    // of clipping role links, and links never squeeze/wrap.
+    // Trimmed link set fits without horizontal scrolling (it used to
+    // overflow even at 1920px); links never squeeze/wrap.
     expect(nav.className).toContain('min-w-0');
     expect(nav.className).toContain('flex-1');
-    expect(nav.className).toContain('overflow-x-auto');
+    expect(nav.className).not.toContain('overflow-x-auto');
     const links = nav.querySelectorAll('a');
     expect(links.length).toBeGreaterThan(0);
     for (const link of links) {

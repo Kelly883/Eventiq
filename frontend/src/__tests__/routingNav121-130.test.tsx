@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { describe, it, expect, vi } from 'vitest';
 
@@ -65,14 +65,15 @@ describe('PRD 121-130 navigation behaviour', () => {
     expect(screen.getByRole('link', { name: 'Payouts' })).toHaveAttribute('aria-current', 'page');
   });
 
-  it('125 venue staff see a Check-In link in the attendee layout; attendees do not', () => {
+  it('125 venue staff see a Check-In link in the account menu; attendees do not', () => {
     authState.user = { id: 'u1', name: 'Vera Venue', roles: [{ name: 'venue_staff' }] };
     const { unmount } = render(
       <MemoryRouter initialEntries={['/dashboard']}>
         <AttendeeLayout><div>body</div></AttendeeLayout>
       </MemoryRouter>,
     );
-    expect(screen.getByRole('link', { name: 'Check-In' })).toHaveAttribute('href', '/check-in');
+    fireEvent.click(screen.getByRole('button', { name: 'Account menu' }));
+    expect(screen.getByRole('menuitem', { name: /Check-In/ })).toHaveAttribute('href', '/check-in');
     unmount();
 
     authState.user = { id: 'u2', name: 'Ada Attendee', roles: [{ name: 'attendee' }] };
@@ -84,14 +85,15 @@ describe('PRD 121-130 navigation behaviour', () => {
     expect(screen.queryByRole('link', { name: 'Check-In' })).toBeNull();
   });
 
-  it('246 organizers see a My Events link in the attendee layout; attendees do not', () => {
+  it('246 organizers see a My Events link in the account menu; attendees do not', () => {
     authState.user = { id: 'u3', name: 'Ola Organizer', roles: [{ name: 'organizer' }] };
     const { unmount } = render(
       <MemoryRouter initialEntries={['/dashboard']}>
         <AttendeeLayout><div>body</div></AttendeeLayout>
       </MemoryRouter>,
     );
-    expect(screen.getByRole('link', { name: 'My Events' })).toHaveAttribute('href', '/organizer/events');
+    fireEvent.click(screen.getByRole('button', { name: 'Account menu' }));
+    expect(screen.getByRole('menuitem', { name: /My Events/ })).toHaveAttribute('href', '/organizer/events');
     unmount();
 
     authState.user = { id: 'u2', name: 'Ada Attendee', roles: [{ name: 'attendee' }] };

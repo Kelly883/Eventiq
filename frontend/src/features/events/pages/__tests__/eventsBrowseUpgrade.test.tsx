@@ -46,11 +46,10 @@ describe('EventBrowsePage upgrade', () => {
     expect(screen.getByRole('link', { name: 'View event calendar' })).toHaveAttribute('href', '/events/calendar');
     expect(screen.queryByText('Browse all events')).not.toBeInTheDocument();
     expect(screen.queryByText(/Clear search/)).not.toBeInTheDocument();
-    // Zero inventory: search/sort/filter controls collapse entirely.
-    expect(screen.queryByLabelText(/Search events/)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/Sort by/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/No categories yet/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Categories unavailable/)).not.toBeInTheDocument();
+    // Zero inventory: search/sort/filter controls stay visible so
+    // users can always adjust or clear filters.
+    expect(screen.getByLabelText(/Search events/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Sort by/)).toBeInTheDocument();
   });
 
   it('filtered-empty: clear CTA, no calendar CTA', async () => {

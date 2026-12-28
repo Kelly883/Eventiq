@@ -49,14 +49,14 @@ describe('attendee dashboard audit', () => {
     expect(screen.getByRole('link', { name: /browse/i })).not.toHaveClass('active');
   });
 
-  it('desktop nav scrolls horizontally instead of clipping role links', () => {
+  it('desktop nav fits trimmed role links without horizontal scrolling', () => {
     render(
       <MemoryRouter initialEntries={['/dashboard']}>
         <AttendeeLayout><p>content</p></AttendeeLayout>
       </MemoryRouter>,
     );
     const nav = screen.getByRole('navigation', { name: /dashboard/i });
-    expect(nav.className).toMatch(/overflow-x-auto/);
+    expect(nav.className).not.toMatch(/overflow-x-auto/);
     expect(screen.getByRole('link', { name: 'Admin' })).toBeInTheDocument();
   });
 

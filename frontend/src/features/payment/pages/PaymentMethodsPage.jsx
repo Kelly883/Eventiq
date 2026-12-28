@@ -116,8 +116,6 @@ export default function PaymentMethodsPage() {
           { label: 'Settings', to: '/settings' },
           { label: 'Payment Methods' },
         ]}
-        backTo="/settings"
-        backLabel="Back to Settings"
       />
 
       <div className="rounded-xl border border-slate-200 bg-white p-5 mb-6">

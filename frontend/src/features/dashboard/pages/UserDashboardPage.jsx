@@ -230,9 +230,9 @@ const UserDashboardPage = () => {
       description: 'View events by date',
     },
     {
-      to: '/settings/delivery-preferences',
+      to: '/settings/delivery-settings',
       icon: 'settings',
-      title: 'Delivery Preferences',
+      title: 'Ticket Delivery',
       description: 'How tickets and updates are delivered to you',
     },
     {

@@ -1,4 +1,5 @@
 import React, { useEffect, useState, Suspense, lazy, useRef } from 'react';
+import AttendeeLayout from './features/dashboard/components/AttendeeLayout';
 import { Routes, Route, Navigate, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom';
 // useLocation already imported above
 import { LoadingSpinner, ErrorBoundary } from './features/common';
@@ -77,7 +78,6 @@ const OrderConfirmationPage = lazy(() => import('./features/checkout/pages/Order
 const UserTicketsDashboardPage = lazy(() => import('./features/tickets/pages/UserTicketsDashboardPage'));
 const TicketDetailPage = lazy(() => import('./features/tickets/pages/TicketDetailPage'));
 const UserDashboardPage = lazy(() => import('./features/dashboard/pages/UserDashboardPage'));
-const AttendeeLayout = lazy(() => import('./features/dashboard/components/AttendeeLayout'));
 const TicketInventoryDashboardPage = lazy(() => import('./features/ticket-inventory/pages').then(m => ({ default: m.TicketInventoryDashboardPage })));
 const TicketTierManagementPage = lazy(() => import('./features/ticketing/pages').then(m => ({ default: m.TicketTierManagementPage })));
 const EventPricingConfigPage = lazy(() => import('./features/pricing/pages').then(m => ({ default: m.EventPricingConfigPage })));
@@ -87,7 +87,6 @@ const OrganizerEventCatchAllRedirect = lazy(() => import('./features/events/comp
 const SettingsLayout = lazy(() => import('./features/settings/components/SettingsLayout'));
 const AccessibilitySettingsPage = lazy(() => import('./features/settings/pages/AccessibilitySettingsPage'));
 const LanguagePreferencePage = lazy(() => import('./features/settings/pages/LanguagePreferencePage'));
-const DeviceLocalizationSyncPage = lazy(() => import('./features/settings/pages/DeviceLocalizationSyncPage'));
 const OfflineSyncSettingsPage = lazy(() => import('./features/offline/pages/OfflineSyncSettingsPage'));
 const OfflineTicketsPage = lazy(() => import('./features/offline/pages/OfflineTicketsPage'));
 const SettingsNotFoundPage = lazy(() => import('./features/settings/pages/SettingsNotFoundPage'));
@@ -246,16 +245,6 @@ const NAV_ITEMS = [
     visible: (isLoggedIn) => isLoggedIn,
   },
   {
-    to: '/notifications',
-    label: 'Notifications', labelKey: 'nav.notifications',
-    visible: (isLoggedIn) => isLoggedIn,
-  },
-  {
-    to: '/settings',
-    label: 'Settings', labelKey: 'nav.settings',
-    visible: (isLoggedIn) => isLoggedIn,
-  },
-  {
     // Signed-in non-organizers get the onboarding entry; organizers get
     // create-event instead (below). Guests use the homepage/header entry,
     // which returns them here after login.
@@ -264,19 +253,8 @@ const NAV_ITEMS = [
     visible: (isLoggedIn, roles) => isLoggedIn && !hasAnyRole(roles, 'organizer'),
   },
   {
-    to: '/organizer/events/create',
-    label: 'Create event', labelKey: 'nav.createEvent',
-    visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer'),
-  },
-  {
     to: '/dashboard/organizer',
     label: 'Organizer Dashboard', labelKey: 'nav.organizerDashboard',
-    visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer'),
-  },
-  {
-    // PRD 246: direct route to the organizer's event list.
-    to: '/organizer/events',
-    label: 'My Events', labelKey: 'nav.myEvents',
     visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer'),
   },
   {
@@ -285,29 +263,9 @@ const NAV_ITEMS = [
     visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'venue_staff', 'organizer', 'admin'),
   },
   {
-    to: '/check-in',
-    label: 'Check-In', labelKey: 'nav.checkIn',
-    visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'venue_staff', 'organizer', 'admin'),
-  },
-  {
     to: '/admin/dashboard',
     label: 'Admin', labelKey: 'nav.admin',
     visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'admin'),
-  },
-  {
-    to: '/organizer/payouts',
-    label: 'Payouts', labelKey: 'nav.payouts',
-    visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer'),
-  },
-  {
-    to: '/developer',
-    label: 'Developer', labelKey: 'nav.developer',
-    visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer'),
-  },
-  {
-    to: '/organizer/settings',
-    label: 'Organizer Settings', labelKey: 'nav.organizerSettings',
-    visible: (_isLoggedIn, roles) => hasAnyRole(roles, 'organizer'),
   },
 ];
 
@@ -332,7 +290,6 @@ function App() {
   const isLoggedIn = Boolean(user);
   const roles = getUserRoles(user);
   const isAuthPage = AUTH_PAGES.some((path) => location.pathname === path);
-  const isHomepage = location.pathname === '/';
 
   // (Removed: a "Session Expiring" toast fired 55s after every login
   // regardless of activity. Real expiry is enforced server-side and the
@@ -496,9 +453,9 @@ function App() {
           </div>
         </div>
       )}
-      {/* Navigation Bar — hidden on auth pages, homepage, and authenticated app layouts
+      {/* Navigation Bar — same header on homepage and Help/static pages; hidden on auth pages and authenticated app layouts
           (DashboardLayout, AdminLayout, MyTicketsLayout, SettingsLayout, etc. have their own headers) */}
-      {!isAuthPage && !isHomepage && !location.pathname.startsWith('/events') && !location.pathname.startsWith('/dashboard') && !location.pathname.startsWith('/admin') && !location.pathname.startsWith('/my-tickets') && !location.pathname.startsWith('/settings') && !location.pathname.startsWith('/organizer') && !location.pathname.startsWith('/venue') && !location.pathname.startsWith('/check-in') && !location.pathname.startsWith('/notifications') && !location.pathname.startsWith('/favorites') && !location.pathname.startsWith('/cart') && !location.pathname.startsWith('/checkout') && !location.pathname.startsWith('/order') && (
+      {!isAuthPage && !location.pathname.startsWith('/events') && !location.pathname.startsWith('/dashboard') && !location.pathname.startsWith('/admin') && !location.pathname.startsWith('/my-tickets') && !location.pathname.startsWith('/settings') && !location.pathname.startsWith('/organizer') && !location.pathname.startsWith('/venue') && !location.pathname.startsWith('/check-in') && !location.pathname.startsWith('/notifications') && !location.pathname.startsWith('/favorites') && !location.pathname.startsWith('/cart') && !location.pathname.startsWith('/checkout') && !location.pathname.startsWith('/order') && (
         <header className="app-header">
           <div className="app-header-inner">
             {/* Logo */}
@@ -506,7 +463,7 @@ function App() {
               <BrandLogo />
             </NavLink>
 
-            <CartNavLink className={({ isActive }) => `app-header-link app-header-cart-mobile ${isActive ? 'active' : ''}`} />
+            <CartNavLink showLabel className={({ isActive }) => `app-header-link app-header-cart-mobile ${isActive ? 'active' : ''}`} />
             <button
               type="button"
               className="app-header-menu-toggle"
@@ -526,6 +483,7 @@ function App() {
                 if (item.to === '/cart') {
                   return (
                     <CartNavLink
+                      showLabel
                       key={item.to}
                       className={({ isActive }) =>
                         `app-header-link app-header-link--cart ${isActive ? 'active' : ''}`
@@ -644,14 +602,13 @@ function App() {
                <Route path="account" element={<AccountSettingsPage />} />
                <Route path="notifications" element={<NotificationPreferencesPage />} />
                <Route path="permissions" element={<UserPermissionsPage />} />
-               {/* Delivery preferences render the unified email+push page in
-                   place (PRD 122/127): the deep link keeps its URL and the
-                   Settings nav active state instead of redirecting away. */}
-               <Route path="delivery-preferences" element={<NotificationPreferencesPage />} />
+               {/* Legacy alias: ticket delivery is one page; notification
+                   preferences live under Notifications (no duplicate). */}
+               <Route path="delivery-preferences" element={<Navigate to="/settings/delivery-settings" replace />} />
                <Route path="delivery-settings" element={<DeliverySettingsPage />} />
                <Route path="accessibility" element={<AccessibilitySettingsPage />} />
                <Route path="language" element={<LanguagePreferencePage />} />
-               <Route path="device-localization" element={<DeviceLocalizationSyncPage />} />
+               <Route path="device-localization" element={<Navigate to="/settings/offline-sync" replace />} />
                <Route path="offline-sync" element={<OfflineSyncSettingsPage />} />
                <Route path="payment-methods" element={<PaymentMethodsPage />} />
                <Route path="*" element={<SettingsNotFoundPage />} />

@@ -20,7 +20,7 @@ describe('step 213 offline pages', () => {
   it('settings page: sync now, this-device toggle, cached link', () => {
     state.current = { tickets: [{ id: 't1' }], lastSyncedAt: null, isSyncing: false, syncError: null, sync: vi.fn() };
     render(<MemoryRouter><OfflineSyncSettingsPage /></MemoryRouter>);
-    expect(screen.getByRole('heading', { name: 'Offline ticket sync' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Offline Tickets & Devices' })).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: 'Offline mode for this device' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sync Now' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /View cached tickets \(1\)/ })).toHaveAttribute('href', '/offline-tickets');

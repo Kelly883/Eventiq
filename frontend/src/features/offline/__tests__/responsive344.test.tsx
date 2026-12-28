@@ -118,7 +118,7 @@ describe('PRD 344 offline responsive layout (375/768/1024)', () => {
     const { container } = render(
       <div style={{ width }}><MemoryRouter><OfflineSyncSettingsPage /></MemoryRouter></div>,
     );
-    expect(screen.getByRole('heading', { name: 'Offline ticket sync' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Offline Tickets & Devices' })).toBeInTheDocument();
     const root = container.querySelector('div.mx-auto');
     expect(root?.className).toContain('w-full');
     expect(root?.className).toContain('max-w-3xl');

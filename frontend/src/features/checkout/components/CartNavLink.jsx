@@ -22,7 +22,7 @@ const TICKET_PATH =
  * perspective/hover-lift/depth shadow in CartNavLink.css, shared by
  * every surface rendering this component. Reduced-motion respected.
  */
-const CartNavLink = ({ className, activeClassName, onClick, label }) => {
+const CartNavLink = ({ className, activeClassName, onClick, label, showLabel = false }) => {
   const { t } = useTranslation();
   const cartLabel = label ?? t('nav.cart', { defaultValue: 'Cart' });
   const { cart } = useCartContext() || {};
@@ -112,6 +112,7 @@ const CartNavLink = ({ className, activeClassName, onClick, label }) => {
             strokeWidth="1.8"
           />
         </svg>
+        {showLabel && <span className="ml-1.5 text-sm font-semibold">{cartLabel}</span>}
         {count > 0 && (
           <span
             data-testid="cart-count-badge"

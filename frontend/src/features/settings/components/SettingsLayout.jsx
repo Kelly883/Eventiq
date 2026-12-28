@@ -9,13 +9,12 @@ import { useAuthContext } from '../../auth/context/AuthContext';
 export const settingsNavItems = [
   { to: '/settings/account', labelKey: 'settings.account', label: 'Account', descriptionKey: 'settings.accountDescription', description: 'Profile, email, password, sessions and data' },
   { to: '/settings/notifications', labelKey: 'settings.notifications', label: 'Notifications', descriptionKey: 'settings.notificationsDescription', description: 'Email and push notification preferences' },
-  { to: '/settings/delivery-settings', labelKey: 'settings.deliveryPreferences', label: 'Delivery Settings', descriptionKey: 'settings.deliveryDescription', description: 'How and when tickets are delivered to you' },
+  { to: '/settings/delivery-settings', labelKey: 'settings.deliveryPreferences', label: 'Ticket Delivery', descriptionKey: 'settings.deliveryDescription', description: 'How and when tickets are delivered to you' },
   { to: '/settings/accessibility', labelKey: 'settings.accessibility', label: 'Accessibility', descriptionKey: 'settings.accessibilityDescription', description: 'Accessibility preferences' },
   { to: '/settings/language', labelKey: 'settings.language', label: 'Language & region', descriptionKey: 'settings.languageDescription', description: 'Language, date and time formats' },
   { to: '/settings/payment-methods', labelKey: 'settings.paymentMethods', label: 'Payment Methods', descriptionKey: 'settings.paymentMethodsDescription', description: 'Saved cards and payment preferences' },
   { to: '/settings/permissions', labelKey: 'settings.permissions', label: 'Permissions', descriptionKey: 'settings.permissionsDescription', description: 'View and request access roles' },
-  { to: '/settings/offline-sync', labelKey: 'settings.offlineTickets', label: 'Offline Tickets', descriptionKey: 'settings.offlineTicketsDescription', description: 'Cached tickets and offline sync for this device' },
-  { to: '/settings/device-localization', labelKey: 'settings.deviceSync', label: 'Device Sync', descriptionKey: 'settings.deviceSyncDescription', description: 'Offline ticket sync and device token' },
+  { to: '/settings/offline-sync', labelKey: 'settings.offlineTickets', label: 'Offline Tickets & Devices', descriptionKey: 'settings.offlineTicketsDescription', description: 'Cached tickets, device sync and device token' },
 ];
 
 const SettingsLayout = () => {
@@ -26,7 +25,7 @@ const SettingsLayout = () => {
   const { user, logout } = useAuthContext();
 
   // On mobile the sections are a horizontal scroll row; later items
-  // (e.g. Device Sync) start off-screen. Bring the active item into
+  // (e.g. Offline Tickets) start off-screen. Bring the active item into
   // view on mount and on every route change.
   useEffect(() => {
     const active = navRef.current?.querySelector('a[aria-current="page"]');

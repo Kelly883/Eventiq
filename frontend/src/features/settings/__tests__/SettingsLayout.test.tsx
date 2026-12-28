@@ -21,7 +21,7 @@ const renderLayout = (path = '/settings/account') =>
         <Route path="/settings" element={<SettingsLayout />}>
           <Route path="account" element={<div>Account page</div>} />
           <Route path="notifications" element={<div>Notifications page</div>} />
-          <Route path="device-localization" element={<div>Device sync page</div>} />
+          <Route path="offline-sync" element={<div>Offline page</div>} />
           <Route path="*" element={<SettingsNotFoundPage />} />
         </Route>
         <Route path="/login" element={<div>Login page</div>} />
@@ -41,7 +41,8 @@ describe('SettingsLayout', () => {
       [/^Language & region/, '/settings/language'],
       [/^Payment Methods/, '/settings/payment-methods'],
       [/^Permissions/, '/settings/permissions'],
-      [/^Device Sync/, '/settings/device-localization'],
+      [/^Ticket Delivery/, '/settings/delivery-settings'],
+      [/^Offline Tickets & Devices/, '/settings/offline-sync'],
     ];
     for (const [name, href] of expected) {
       expect(screen.getByRole('link', { name })).toHaveAttribute('href', href);
@@ -57,9 +58,9 @@ describe('SettingsLayout', () => {
   it('scrolls the active (off-screen on mobile) item into view', () => {
     const scrollIntoView = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoView;
-    renderLayout('/settings/device-localization');
+    renderLayout('/settings/offline-sync');
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'center' });
-    const active = screen.getByRole('link', { name: /^Device Sync/ });
+    const active = screen.getByRole('link', { name: /^Offline Tickets & Devices/ });
     expect(active).toHaveAttribute('aria-current', 'page');
     expect(scrollIntoView.mock.instances).toContain(active);
   });
@@ -76,7 +77,7 @@ describe('SettingsLayout', () => {
   });
 
   it('preference pages carry an explicit back link to the settings menu (step 133)', () => {
-    renderLayout('/settings/device-localization');
+    renderLayout('/settings/offline-sync');
     expect(screen.getByRole('link', { name: /Back to Settings/ })).toHaveAttribute('href', '/settings');
   });
 

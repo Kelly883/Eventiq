@@ -43,7 +43,9 @@ describe('duplicated nav + categories wording', () => {
     expect(headerNav.querySelector('a[href="/settings"]')).toBeNull();
     expect(headerNav.querySelector('a[href="/events"]')).not.toBeNull();
     expect(headerNav.querySelector('a[href="/events/calendar"]')).not.toBeNull();
-    expect(headerNav.querySelector('a[href="/cart"]')).not.toBeNull();
+    // Cart is a labelled header action, not a nav-row link.
+    expect(headerNav.querySelector('a[href="/cart"]')).toBeNull();
+    expect(screen.getByRole('link', { name: /^Cart/ })).toHaveAttribute('href', '/cart');
     expect(screen.getByRole('navigation', { name: 'Attendee navigation' })).toBeInTheDocument();
   });
 
@@ -55,7 +57,7 @@ describe('duplicated nav + categories wording', () => {
       </MemoryRouter>,
     );
     const headerNav = screen.getByRole('navigation', { name: 'Dashboard' });
-    for (const href of ['/dashboard', '/events', '/events/calendar', '/cart', '/my-tickets', '/favorites', '/notifications', '/settings']) {
+    for (const href of ['/dashboard', '/events', '/events/calendar', '/my-tickets', '/favorites']) {
       expect(headerNav.querySelectorAll(`a[href="${href}"]`)).toHaveLength(1);
     }
     expect(screen.queryByRole('link', { name: /sign in/i })).toBeNull();
