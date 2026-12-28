@@ -41,7 +41,16 @@ return [
 
         'pgsql' => [
             'driver' => 'pgsql',
-            'url' => env('DB_URL'),
+            // Neon pooler (PgBouncer transaction mode, *-pooler.*
+            // host) is where prod 2026-12-28 multi-statement
+            // transactions kept arriving aborted (25P02 between
+            // statements, no primary error). Essential paths are
+            // autocommit now, but setting DB_DIRECT_URL to the
+            // Neon DIRECT endpoint (same URL without -pooler)
+            // bypasses the pooler entirely. Unset = DB_URL as
+            // before. Watch Neon direct connection limits vs
+            // PHP-FPM worker count if enabling.
+            'url' => env('DB_DIRECT_URL', env('DB_URL')),
             'host' => env('DB_HOST', '127.0.0.1'),
             'port' => env('DB_PORT', '5432'),
             'database' => env('DB_DATABASE', 'laravel'),

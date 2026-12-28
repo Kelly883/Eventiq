@@ -12,7 +12,6 @@ use App\Features\Payment\Services\PaystackService;
 use App\Http\Controllers\Controller;
 use App\Models\TicketTier;
 use App\Support\AbortedConnectionGuard;
-use App\Support\SafeSavepoint;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -167,157 +166,226 @@ class CheckoutController extends Controller
 
         $requiresVerification = $fraudScore['action'] === 'monitor';
 
-        // Whole-transaction retry on aborted/concurrency states:
-        // prod 2026-12-28 checkout 500ed 25P02 on the in-transaction
-        // CartValidationService ticket_tiers select right after a
-        // successful fraud score (approve) — the transaction arrived
-        // aborted server-side (same shape as publish). Nothing has
-        // committed when this fires, the idempotency key/reference
-        // are reused, and no gateway call has happened yet, so a
-        // fresh attempt cannot double-charge. Query trail is logged
-        // per attempt so the primary error is never masked again.
+        // AUTOCOMMIT ESSENTIAL PATH (prod 2026-12-28 15:34 UTC):
+        // fraud approve, then inside DB::transaction the FIRST
+        // statement (ticket_tiers ... FOR UPDATE) logged success
+        // and the SECOND (events eager load) failed 25P02 on all
+        // 3 whole-transaction retries. Same shape as publish
+        // (insert events ok, insert tiers 25P02) and become-
+        // organizer: on the Neon pooler (PgBouncer transaction
+        // mode, host *-pooler.*.neon.tech) an explicit multi-
+        // statement transaction can arrive/become aborted
+        // server-side between statements with no PHP/SQL in
+        // between and no primary error ever surfaced. Retrying
+        // the transaction therefore cannot heal it.
+        //
+        // So checkout no longer opens an explicit transaction at
+        // all — the publish-fix3 pattern that worked live. Every
+        // essential statement is its own implicit transaction:
+        //  - event + tiers are preloaded autocommit, explicit
+        //    columns, NO eager load and NO lockForUpdate (a row
+        //    lock outside a transaction is meaningless, and the
+        //    FOR UPDATE was the statement after which the abort
+        //    surfaced);
+        //  - inventory + pricing-window reservations are single
+        //    conditional UPDATEs (atomic, never oversell) — they
+        //    never needed the surrounding transaction;
+        //  - order / fraud / items are plain inserts; any
+        //    failure compensates in reverse (release
+        //    reservations, delete items/fraud/order) so no
+        //    partial order or leaked reservation survives;
+        //  - the Tier 0 sales cap is checked before creation
+        //    and re-checked after (own pending order counted):
+        //    a concurrent checkout that pushed gross over the
+        //    cap causes this order to compensate + 422 rather
+        //    than silently overshoot. Without the organizer row
+        //    lock two simultaneous checkouts can both be
+        //    refused in that race — safe direction for a cap.
+        // Whole-attempt retry on aborted/connection states is
+        // kept: compensation runs first, the idempotency
+        // key/reference are reused, and no gateway call has
+        // happened yet, so a fresh attempt cannot double-charge.
+        // Query trail is logged per attempt so the primary
+        // error is never masked again.
         $order = null;
         $total = null;
         for ($attempt = 1; $attempt <= 3; $attempt++) {
         DB::enableQueryLog();
+        $reservedLines = [];
+        $createdOrder = null;
         try {
-            [$order, $total] = DB::transaction(function () use ($user, $validated, $reference, $idempotencyKey, $fraudScore) {
-                // Lock tiers in id order, then re-validate under lock so
-                // limits/availability cannot race a concurrent checkout.
-                $tierIds = collect($validated['items'])
-                    ->pluck('ticket_tier_id')->map(fn ($id) => (int) $id)
-                    ->unique()->sort()->values()->all();
-                $lockedTiers = TicketTier::with('event')
-                    ->whereIn('id', $tierIds)->orderBy('id')->lockForUpdate()->get();
+            // Preload autocommit, explicit columns, no eager load
+            // inside any transaction (there is none).
+            $event = \App\Models\Event::query()
+                ->select(['id', 'organizer_id', 'status', 'is_public',
+                    'start_datetime', 'end_datetime', 'deleted_at'])
+                ->find((int) $validated['event_id']);
+            $tierIds = collect($validated['items'])
+                ->pluck('ticket_tier_id')->map(fn ($id) => (int) $id)
+                ->unique()->sort()->values()->all();
+            $freshTiers = TicketTier::query()
+                ->select(['id', 'event_id', 'name', 'price',
+                    'early_bird_price', 'early_bird_end_date',
+                    'quantity', 'sold_count', 'min_purchase',
+                    'max_purchase', 'max_per_customer',
+                    'sales_start_date', 'sales_end_date', 'status',
+                    'currency', 'is_active', 'is_visible', 'deleted_at'])
+                ->whereIn('id', $tierIds)->orderBy('id')->get();
+            foreach ($freshTiers as $tier) {
+                // Attach the preloaded event so validation never
+                // lazy/eager-loads it.
+                $tier->setRelation('event', $event);
+            }
 
-                // Re-validate from the locked rows themselves: no
-                // second ticket_tiers select inside the transaction
-                // (the exact statement that 25P02ed in prod), and
-                // sold_count is the under-lock value.
-                $check = $this->cartValidator->validate(
-                    $validated['items'], $user, (int) $validated['event_id'], $lockedTiers
-                );
-                if (! $check['valid']) {
+            $check = $this->cartValidator->validate(
+                $validated['items'], $user, (int) $validated['event_id'], $freshTiers
+            );
+            if (! $check['valid']) {
+                throw ValidationException::withMessages([
+                    'items' => array_values($check['errors']),
+                ]);
+            }
+
+            $tiersById = $freshTiers->keyBy('id');
+            $lineItems = [];
+            foreach ($check['lines'] as $line) {
+                $tier = $tiersById->get($line['ticket_tier_id']);
+
+                // Atomic inventory reservation: conditional UPDATE
+                // on sold_count, never oversells; unlimited fits.
+                if (! $this->inventory->reserve($tier->id, $line['quantity'])) {
                     throw ValidationException::withMessages([
-                        'items' => array_values($check['errors']),
+                        'items' => "{$tier->name} just sold out. Please review your cart.",
                     ]);
                 }
+                $reserved = [
+                    'tier' => $tier,
+                    'quantity' => $line['quantity'],
+                    'unit_price' => null,
+                    'pricing_window_id' => null,
+                    'pricing_window_reserved' => false,
+                    'pricing_window' => null,
+                ];
+                $reservedLines[] = &$reserved;
 
-                $lineItems = [];
-                foreach ($check['lines'] as $line) {
-                    $tier = TicketTier::findOrFail($line['ticket_tier_id']);
+                // Pricing-window quantity likewise reserved now
+                // (price locks at order creation); an exhausted
+                // window re-prices instead of overselling.
+                $quote = app(\App\Features\Pricing\Services\EffectivePricingService::class)
+                    ->resolveAndReserve($tier, $line['quantity']);
+                $reserved['unit_price'] = $quote['price'];
+                $reserved['pricing_window_id'] = $quote['window']?->id;
+                $reserved['pricing_window_reserved'] = $quote['reserved'];
+                $reserved['pricing_window'] = $quote['window'];
+                $lineItems[] = $reserved;
+                unset($reserved);
+            }
 
-                    // Atomic inventory reservation: conditional UPDATE on
-                    // sold_count, never oversells; unlimited always fits.
-                    if (! $this->inventory->reserve($tier->id, $line['quantity'])) {
+            $total = round(array_sum(array_map(
+                fn ($l) => $l['unit_price'] * $l['quantity'], $lineItems
+            )), 2);
+
+            // Tier 0 sales cap (see header comment): checked
+            // pre-creation and re-checked post-creation.
+            $verification = null;
+            $eventOrganizer = null;
+            if ($event?->organizer_id) {
+                $eventOrganizer = \App\Models\Organizer::whereKey($event->organizer_id)->first();
+                if ($eventOrganizer) {
+                    $verification = app(\App\Features\OrganizerOnboarding\Services\OrganizerVerificationService::class);
+                    if ($verification->wouldExceedSalesCap($eventOrganizer, (int) round($total * 100))) {
                         throw ValidationException::withMessages([
-                            'items' => "{$tier->name} just sold out. Please review your cart.",
+                            'sales_cap' => [
+                                'Ticket sales for this event are paused: the organizer has reached the '
+                                .'unverified-organizer sales limit of '
+                                .number_format($verification->salesCapMinor() / 100, 2)
+                                .' '.config('organizer.currency', 'NGN')
+                                .'. Sales resume once the organizer completes verification.',
+                            ],
                         ]);
                     }
-
-                    // Pricing-window quantity is likewise reserved now
-                    // (price locks at order creation); an exhausted window
-                    // re-prices the line instead of overselling.
-                    $quote = app(\App\Features\Pricing\Services\EffectivePricingService::class)
-                        ->resolveAndReserve($tier, $line['quantity']);
-
-                    $lineItems[] = [
-                        'tier' => $tier,
-                        'quantity' => $line['quantity'],
-                        'unit_price' => $quote['price'],
-                        'pricing_window_id' => $quote['window']?->id,
-                        'pricing_window_reserved' => $quote['reserved'],
-                    ];
                 }
+            }
 
-                $total = round(array_sum(array_map(
-                    fn ($l) => $l['unit_price'] * $l['quantity'], $lineItems
-                )), 2);
+            $createdOrder = Order::create([
+                'user_id' => $user->id,
+                'event_id' => $validated['event_id'],
+                'status' => 'pending',
+                'total_amount' => $total,
+                'subtotal' => $total,
+                'tax_amount' => 0,
+                'discount_amount' => 0,
+                'currency' => $check['currency'],
+                'payment_gateway' => $validated['gateway'],
+                'payment_intent_id' => $reference,
+                'ip_address' => request()->ip(),
+                'idempotency_key' => $idempotencyKey,
+                'save_payment_method' => (bool) ($validated['save_payment_method'] ?? false),
+            ]);
+            $order = $createdOrder;
 
-                // Tier 0 sales cap: an unverified organizer's
-                // cumulative gross (paid + pending orders) may not
-                // exceed config('organizer.unverified_sales_cap_minor').
-                // The organizer row lock serializes concurrent
-                // checkouts for the same organizer inside this
-                // transaction, so the gross re-read under lock cannot
-                // race another order creation for that organizer.
-                // (Payments completing later only move pending→paid,
-                // which gross already counts, so no overshoot path
-                // remains; a single order larger than the remaining
-                // cap is refused whole rather than partially sold.)
-                $eventOrganizerId = \App\Models\Event::whereKey($validated['event_id'])
-                    ->value('organizer_id');
-                if ($eventOrganizerId) {
-                    $eventOrganizer = \App\Models\Organizer::whereKey($eventOrganizerId)
-                        ->lockForUpdate()->first();
-                    if ($eventOrganizer) {
-                        $verification = app(\App\Features\OrganizerOnboarding\Services\OrganizerVerificationService::class);
-                        if ($verification->wouldExceedSalesCap($eventOrganizer, (int) round($total * 100))) {
-                            throw ValidationException::withMessages([
-                                'sales_cap' => [
-                                    'Ticket sales for this event are paused: the organizer has reached the '
-                                    .'unverified-organizer sales limit of '
-                                    .number_format($verification->salesCapMinor() / 100, 2)
-                                    .' '.config('organizer.currency', 'NGN')
-                                    .'. Sales resume once the organizer completes verification.',
-                                ],
-                            ]);
-                        }
-                    }
-                }
-
-                $order = Order::create([
-                    'user_id' => $user->id,
-                    'event_id' => $validated['event_id'],
-                    'status' => 'pending',
-                    'total_amount' => $total,
-                    'subtotal' => $total,
-                    'tax_amount' => 0,
-                    'discount_amount' => 0,
-                    'currency' => $check['currency'],
-                    'payment_gateway' => $validated['gateway'],
-                    'payment_intent_id' => $reference,
-                    'ip_address' => request()->ip(),
-                    'idempotency_key' => $idempotencyKey,
-                    'save_payment_method' => (bool) ($validated['save_payment_method'] ?? false),
+            if ($verification && $eventOrganizer
+                && $verification->wouldExceedSalesCap($eventOrganizer, 0)) {
+                throw ValidationException::withMessages([
+                    'sales_cap' => [
+                        'Ticket sales for this event are paused: the organizer has reached the '
+                        .'unverified-organizer sales limit of '
+                        .number_format($verification->salesCapMinor() / 100, 2)
+                        .' '.config('organizer.currency', 'NGN')
+                        .'. Sales resume once the organizer completes verification.',
+                    ],
                 ]);
+            }
 
-                // Persist every scored checkout (approved denominator and
-                // pending-review alike) against the real order, atomically
-                // with order creation: a persistence failure rolls the
-                // order back instead of proceeding unrecorded.
-                // Savepoint-isolated so a fraud_events failure
-                // surfaces its real SQLSTATE instead of poisoning
-                // the order transaction into a masked 25P02 on the
-                // next statement; still fail-closed — no recorded
-                // check, no order.
-                $persisted = SafeSavepoint::run('checkout.fraud_persist', function () use ($fraudScore, $user, $order, $reference, $validated, $total, $check) {
-                    $this->persistFraudCheck($fraudScore, $user, $order->id, $reference, $validated['gateway'], $total, $check['currency'], request()->ip(), (int) $validated['event_id']);
+            // Persist every scored checkout against the real
+            // order. Fail-closed: if persistence fails,
+            // compensation removes the order rather than
+            // proceeding unrecorded. No savepoint needed — there
+            // is no surrounding transaction to poison.
+            $this->persistFraudCheck($fraudScore, $user, $order->id, $reference, $validated['gateway'], $total, $check['currency'], request()->ip(), (int) $validated['event_id']);
 
-                    return true;
-                }, ['order_reference' => $reference]);
-                if ($persisted !== true) {
-                    throw new \RuntimeException('Fraud check could not be recorded; checkout aborted.');
-                }
+            foreach ($lineItems as $line) {
+                OrderItem::create([
+                    'order_id' => $order->id,
+                    'ticket_tier_id' => $line['tier']->id,
+                    'quantity' => $line['quantity'],
+                    'unit_price' => $line['unit_price'],
+                    'pricing_window_id' => $line['pricing_window_id'],
+                    'pricing_window_reserved' => $line['pricing_window_reserved'],
+                    'inventory_reserved' => true,
+                ]);
+            }
 
-                foreach ($lineItems as $line) {
-                    OrderItem::create([
-                        'order_id' => $order->id,
-                        'ticket_tier_id' => $line['tier']->id,
-                        'quantity' => $line['quantity'],
-                        'unit_price' => $line['unit_price'],
-                        'pricing_window_id' => $line['pricing_window_id'],
-                        'pricing_window_reserved' => $line['pricing_window_reserved'],
-                        'inventory_reserved' => true,
-                    ]);
-                }
-
-                return [$order, $total];
-            });
             DB::disableQueryLog();
             DB::flushQueryLog();
             break;
-        } catch (QueryException $e) {
+        } catch (\Throwable $e) {
+            // On an aborted/connection state, clear the poisoned
+            // connection FIRST so compensation statements can
+            // actually run instead of 25P02ing best-effort.
+            if ($e instanceof QueryException
+                && in_array((string) ($e->errorInfo[0] ?? $e->getCode()),
+                    ['25P02', '40001', '40P01', '57P01', '08006', '08003'], true)) {
+                try {
+                    while (DB::transactionLevel() > 0) {
+                        DB::rollBack();
+                    }
+                    AbortedConnectionGuard::clear('checkout compensation', (string) $user->id);
+                } catch (\Throwable) {
+                }
+            }
+            // Compensate in reverse: no partial order, no leaked
+            // reservation, whatever failed (validation after
+            // reserving, cap re-check, fraud persist, item
+            // insert, connection state).
+            $this->compensateCheckoutAttempt($createdOrder, $reservedLines);
+            $order = null;
+
+            if (! $e instanceof QueryException) {
+                DB::disableQueryLog();
+                DB::flushQueryLog();
+                throw $e;
+            }
             $sqlstate = (string) ($e->errorInfo[0] ?? $e->getCode());
             Log::error('checkout.query_trail', [
                 'attempt' => $attempt,
@@ -335,8 +403,6 @@ class CheckoutController extends Controller
                 '25P02', '40001', '40P01', '57P01', '08006', '08003',
             ], true) || str_contains($e->getMessage(), 'deadlock detected');
             if ($isAbortedState && $attempt < 3) {
-                // Roll back any Laravel-level transaction state,
-                // clear/reconnect the poisoned connection, retry.
                 while (DB::transactionLevel() > 0) {
                     DB::rollBack();
                 }
@@ -346,7 +412,7 @@ class CheckoutController extends Controller
             // Concurrent same-key checkout won the unique(user_id,
             // idempotency_key) race: replay its order, never 500/double-charge.
             if ($idempotencyKey && $this->isUniqueViolation($e)) {
-                for ($attempt = 0; $attempt < 5; $attempt++) {
+                for ($poll = 0; $poll < 5; $poll++) {
                     $winner = $this->findByIdempotencyKey($user->id, $idempotencyKey);
                     if ($winner) {
                         return $this->payloadMatchesOrder($winner, $validated)
@@ -398,6 +464,56 @@ class CheckoutController extends Controller
         }
 
         return $this->initializeGateway($order, $user, $requiresVerification);
+    }
+
+    /**
+     * Reverse an autocommit checkout attempt: delete items /
+     * fraud row / order, release pricing-window and inventory
+     * reservations. Best-effort per step (each logged) so one
+     * failing cleanup cannot strand the rest; idempotent enough
+     * for the retry loop — a second call finds nothing.
+     */
+    private function compensateCheckoutAttempt(?Order $order, array $reservedLines): void
+    {
+        if ($order) {
+            foreach ([
+                fn () => OrderItem::where('order_id', $order->id)->delete(),
+                // fraud_events hard deletes are trigger-blocked
+                // (immutable audit): archive + detach instead.
+                fn () => \App\Features\Fraud\Models\FraudEvent::where('order_id', $order->id)
+                    ->update(['is_archived' => true, 'archived_at' => now(), 'order_id' => null]),
+                fn () => Order::whereKey($order->id)->delete(),
+            ] as $step) {
+                try {
+                    $step();
+                } catch (\Throwable $cleanupError) {
+                    Log::error('checkout.compensation_failed', [
+                        'order_id' => $order->id,
+                        'error' => $cleanupError->getMessage(),
+                    ]);
+                }
+            }
+        }
+        foreach (array_reverse($reservedLines) as $line) {
+            try {
+                if (! empty($line['pricing_window_reserved']) && ! empty($line['pricing_window'])) {
+                    $line['pricing_window']->decrementSold((int) $line['quantity']);
+                }
+            } catch (\Throwable $cleanupError) {
+                Log::error('checkout.compensation_failed', [
+                    'pricing_window_id' => $line['pricing_window_id'] ?? null,
+                    'error' => $cleanupError->getMessage(),
+                ]);
+            }
+            try {
+                $this->inventory->releaseReservation((int) $line['tier']->id, (int) $line['quantity']);
+            } catch (\Throwable $cleanupError) {
+                Log::error('checkout.compensation_failed', [
+                    'ticket_tier_id' => $line['tier']->id,
+                    'error' => $cleanupError->getMessage(),
+                ]);
+            }
+        }
     }
 
     /** Initialize (or resume) the gateway transaction for a pending order. */

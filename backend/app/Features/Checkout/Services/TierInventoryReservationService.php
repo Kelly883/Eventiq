@@ -159,6 +159,12 @@ class TierInventoryReservationService
         return true;
     }
 
+    /** Release one autocommit reservation (checkout compensation). */
+    public function releaseReservation(int $tierId, int $quantity): void
+    {
+        $this->decrementSold($tierId, $quantity);
+    }
+
     private function decrementSold(int $tierId, int $quantity): void
     {
         // Floor at zero: a counter drifted by legacy paths must never go

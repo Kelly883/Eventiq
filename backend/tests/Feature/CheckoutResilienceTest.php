@@ -95,8 +95,16 @@ class CheckoutResilienceTest extends TestCase
         $tier = $this->makeTier();
 
         $this->createRogueTrigger('orders', 'rogue_orders_insert');
+        // RefreshDatabase wraps the test in a transaction; on
+        // Postgres the rogue abort poisons that OUTER test
+        // transaction (production autocommit has none — real
+        // compensation is proven in
+        // CheckoutAutocommitCompensationTest). Savepoint-heal
+        // so assertions/migration can run.
+        DB::statement('SAVEPOINT rogue_checkout');
         try {
             $this->checkout($user, $tier)->assertStatus(500);
+            DB::statement('ROLLBACK TO SAVEPOINT rogue_checkout');
             // No partial order, reservation rolled back.
             $this->assertSame(0, Order::count());
             $this->assertSame(0, (int) $tier->fresh()->sold_count);
@@ -120,5 +128,28 @@ class CheckoutResilienceTest extends TestCase
 
         $this->checkout($user, $tier)->assertOk();
         $this->assertSame(1, Order::count());
+    }
+
+    /**
+     * Prod 2026-12-28 15:34 UTC: ticket_tiers FOR UPDATE logged
+     * success, events eager load 25P02, all transaction retries
+     * identical. Essential checkout must stay autocommit: no
+     * explicit transaction, no lockForUpdate, no eager load in
+     * createPaymentIntent.
+     */
+    public function test_checkout_essential_path_is_autocommit_no_lock_no_eager(): void
+    {
+        $source = file_get_contents(app_path(
+            'Features/Checkout/Http/Controllers/CheckoutController.php'
+        ));
+        $start = strpos($source, 'AUTOCOMMIT ESSENTIAL PATH');
+        $end = strpos($source, 'if ($savedMethod)', $start);
+        $body = substr($source, $start, $end - $start);
+        // Strip comments so the history notes don't trip the pin.
+        $body = preg_replace('#//.*$#m', '', $body);
+        $this->assertStringNotContainsString('DB::transaction(', $body);
+        $this->assertStringNotContainsString('lockForUpdate', $body);
+        $this->assertStringNotContainsString("with('event')", $body);
+        $this->assertStringContainsString('compensateCheckoutAttempt', $body);
     }
 }
