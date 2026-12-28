@@ -185,6 +185,20 @@ class Ticket extends Model
      * (checkout risk checks are order-level). Uses eager-loaded
      * relations when present to stay N+1-free in list payloads.
      */
+    /**
+     * QR payload safe to expose to the ticket owner: withheld while
+     * fraud-held and for any non-usable state (void/refunded/
+     * purged/checked-in), matching wallet/resend hard blocks.
+     */
+    public function qrPayloadForOwner(): ?string
+    {
+        if ($this->status !== 'valid' || $this->checked_in || $this->fraudHeld()) {
+            return null;
+        }
+
+        return $this->qr_code_data;
+    }
+
     public function fraudHeld(): bool
     {
         $blocking = \App\Features\Fraud\Models\FraudEvent::BLOCKING_STATUSES;

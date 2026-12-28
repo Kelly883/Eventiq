@@ -116,8 +116,8 @@ Route::middleware('bearer')->group(function () {
 
     // Favorites/Wishlist routes
     Route::prefix('favorites')->group(function () {
-        Route::get('/', [FavoriteController::class, 'index']);
-        Route::get('/ids', [FavoriteController::class, 'ids']);
+        Route::get('/', [FavoriteController::class, 'index'])->middleware('throttle:60,1');
+        Route::get('/ids', [FavoriteController::class, 'ids'])->middleware('throttle:60,1');
         Route::post('/', [FavoriteController::class, 'store']);
         Route::delete('/{eventId}', [FavoriteController::class, 'destroy'])->where('eventId', '[0-9]{1,18}');
         Route::get('/{eventId}/check', [FavoriteController::class, 'check'])->where('eventId', '[0-9]{1,18}');
@@ -232,7 +232,7 @@ Route::middleware('bearer')->group(function () {
         Route::get('/sessions', [AttendeeAccountController::class, 'sessions']);
         Route::delete('/sessions/{id}', [AttendeeAccountController::class, 'destroySession']);
         Route::get('/orders', [AttendeeAccountController::class, 'orders']);
-        Route::get('/export', [AttendeeAccountController::class, 'export']);
+        Route::get('/export', [AttendeeAccountController::class, 'export'])->middleware('throttle:5,1');
         Route::get('/notification-preferences', [AttendeeAccountController::class, 'notificationPreferences']);
         Route::patch('/notification-preferences', [AttendeeAccountController::class, 'updateNotificationPreferences']);
         // PRD 203 DeliverySettingsPage: methods/timing/notifications/backup.

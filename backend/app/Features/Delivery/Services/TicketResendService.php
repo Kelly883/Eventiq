@@ -81,6 +81,13 @@ class TicketResendService
         if ($channel === 'sms' && ! preg_match('/^\+[1-9]\d{7,14}$/', (string) $recipient)) {
             return $this->fail(400, 'invalid_phone', 'Phone number must be in E.164 format (e.g. +2348012345678).');
         }
+        if ($channel === 'sms' && ! $this->smsRecipientAllowed($ticket, (string) $recipient)) {
+            // Same rule as email: the ticket reference must not be
+            // SMS-able to an arbitrary number (unaudited transfer +
+            // platform-cost spam). Owner phone on file or a verified
+            // delivery-settings phone only.
+            return $this->fail(400, 'recipient_mismatch', 'Recipient phone must match the phone number on file. Contact support for assistance.');
+        }
 
         $event = DB::transaction(function () use ($ticket, $channel, $recipient, $actor) {
             $latest = DeliveryEvent::where('ticket_id', $ticket->id)
@@ -396,6 +403,25 @@ class TicketResendService
         }
 
         return $payload;
+    }
+
+    private function smsRecipientAllowed(Ticket $ticket, string $recipient): bool
+    {
+        $normalize = fn (?string $v) => preg_replace('/\D+/', '', (string) $v);
+        $target = $normalize($recipient);
+        $allowed = array_filter([$normalize($ticket->user?->phone ?? null)]);
+        if ($ticket->user_id && Schema::hasTable('delivery_preferences')) {
+            $row = DB::table('delivery_preferences')->where('user_id', $ticket->user_id)->first();
+            if ($row && ! empty($row->phone_verified) && ! empty($row->phone_number)) {
+                try {
+                    $allowed[] = $normalize(\Illuminate\Support\Facades\Crypt::decryptString($row->phone_number));
+                } catch (\Throwable) {
+                    $allowed[] = $normalize($row->phone_number);
+                }
+            }
+        }
+
+        return $target !== '' && in_array($target, $allowed, true);
     }
 
     private function defaultRecipient(Ticket $ticket, string $channel): ?string

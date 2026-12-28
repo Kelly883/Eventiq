@@ -11,6 +11,12 @@
  */
 export async function resetAuthScopedStores(): Promise<void> {
   const resets = [
+    // React Query cache: auth-scoped keys carry no user identity, so
+    // without this the next user on a shared browser sees the
+    // previous user's dashboard/tickets (incl. QR) from cache.
+    import('../../../lib/queryClient').then((m) => {
+      m.queryClient.clear();
+    }),
     import('../../developer/store/developerStores').then((m) => {
       m.useApiKeysStore.getState().resetStore();
       m.useWebhooksStore.getState().resetStore();

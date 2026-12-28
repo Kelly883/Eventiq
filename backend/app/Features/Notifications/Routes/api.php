@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Route;
 // the {id} segment here is constrained to a UUID-shaped value by the
 // controller (404 otherwise) and registered after those literals in
 // load order is not required since methods/paths differ.
-Route::middleware('bearer')->prefix('notifications')->group(function () {
+Route::middleware(['bearer', 'throttle:60,1'])->prefix('notifications')->group(function () {
     Route::get('/', [NotificationsController::class, 'index']);
     Route::get('/unread-count', [NotificationsController::class, 'unreadCountEndpoint']);
     Route::post('/read-all', [NotificationsController::class, 'readAll']);

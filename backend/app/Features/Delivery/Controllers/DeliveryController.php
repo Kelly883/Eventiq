@@ -54,8 +54,8 @@ class DeliveryController extends Controller
                 'error_message' => $latest?->error_message,
                 'next_retry_at' => $latest?->next_retry_at?->toDateTimeString(),
                 // QR withheld server-side while fraud-held.
-                'qr_code_data' => $fraudHeld ? null : $ticket->qr_code_data,
-                'qrCodeData' => $fraudHeld ? null : $ticket->qr_code_data,
+                'qr_code_data' => $ticket->qrPayloadForOwner(),
+                'qrCodeData' => $ticket->qrPayloadForOwner(),
                 'ticket_pdf_url' => null,
                 'delivery_history' => $deliveryEvents->map(fn (DeliveryEvent $d) => self::present($d)),
                 'pagination' => [

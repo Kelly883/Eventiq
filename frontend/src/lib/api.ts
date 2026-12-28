@@ -158,6 +158,20 @@ export async function refreshCsrf(): Promise<boolean> {
 
 api.interceptors.request.use(async (config) => {
     if (typeof window !== 'undefined') {
+    // Credentials only ever go to the configured API origin: an
+    // absolute third-party URL passed to api.* must not receive the
+    // bearer/device tokens.
+    const requestUrl = String(config.url ?? '');
+    if (/^https?:\/\//i.test(requestUrl)) {
+      try {
+        const apiOrigin = new URL(normalizedBaseURL, window.location.origin).origin;
+        if (new URL(requestUrl).origin !== apiOrigin) {
+          return config;
+        }
+      } catch {
+        return config;
+      }
+    }
     // Await the IDB→localStorage recovery BEFORE minting a token: the request
     // header must carry the persisted device identity, not a fresh one, when
     // localStorage was evicted but IndexedDB still holds the token.

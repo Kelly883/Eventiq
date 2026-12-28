@@ -501,6 +501,7 @@ class DeliveryEndpointsTest extends TestCase
     public function test_resend_delivery_allows_sms_channel_without_email_validation(): void
     {
         $user = $this->makeUser();
+        $user->forceFill(['phone' => '+1234567890'])->save();
         $ticket = $this->seedTicket($user);
 
         $response = $this->actingAs($user, 'sanctum')
@@ -570,6 +571,7 @@ class DeliveryEndpointsTest extends TestCase
     public function test_resend_delivery_creates_event_for_new_channel(): void
     {
         $user = $this->makeUser();
+        $user->forceFill(['phone' => '+1234567890'])->save();
         $ticket = $this->seedTicket($user);
 
         // Create email delivery event first

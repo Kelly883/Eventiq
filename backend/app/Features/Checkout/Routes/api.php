@@ -24,7 +24,7 @@ Route::post('/cart/verify', [CartController::class, 'verify'])
     ->middleware(['bearer.optional', 'throttle:cart-verify']);
 
 Route::middleware('bearer')->group(function () {
-    Route::get('/cart', [CartController::class, 'index']);
+    Route::get('/cart', [CartController::class, 'index'])->middleware('throttle:60,1');
     Route::put('/cart', [CartController::class, 'update']);
     Route::post('/checkout/create-payment-intent', [CheckoutController::class, 'createPaymentIntent'])->middleware('throttle:checkout-create');
     Route::get('/orders/{orderId}', [OrderController::class, 'show'])->middleware('throttle:order-show');
@@ -35,11 +35,11 @@ Route::middleware('bearer')->group(function () {
     // delivery_endpoint_resend_ticket. Note /orders/{orderId}/tickets (the PRD
     // per-order variant) is intentionally not added here -- the per-order
     // route would collide with /tickets/{identifier} above.
-    Route::get('/tickets', [TicketController::class, 'index']);
-    Route::get('/tickets/{identifier}', [TicketController::class, 'show']);
+    Route::get('/tickets', [TicketController::class, 'index'])->middleware('throttle:60,1');
+    Route::get('/tickets/{identifier}', [TicketController::class, 'show'])->middleware('throttle:60,1');
     Route::post('/tickets/{identifier}/resend-email', [TicketController::class, 'resendEmail'])->middleware('throttle:delivery-resend');
     Route::post('/tickets/{identifier}/resend-sms', [TicketController::class, 'resendSms'])->middleware('throttle:delivery-resend');
     Route::post('/tickets/{identifier}/resend-dashboard', [TicketController::class, 'resendDashboard'])->middleware('throttle:delivery-resend');
     Route::post('/tickets/{identifier}/wallet-pass', [TicketController::class, 'walletPass']);
-    Route::get('/tickets/{identifier}/wallet-pass/download', [TicketController::class, 'downloadWalletPass']);
+    Route::get('/tickets/{identifier}/wallet-pass/download', [TicketController::class, 'downloadWalletPass'])->middleware('throttle:10,1');
 });

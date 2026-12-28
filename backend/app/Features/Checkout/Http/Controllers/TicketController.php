@@ -443,8 +443,8 @@ class TicketController extends Controller
             // QR withheld server-side while fraud-held (same rule as
             // DeliveryController::status) — the payload must not leak
             // through the ticket detail shape either.
-            'qr_code_data' => $ticket->fraudHeld() ? null : $ticket->qr_code_data,
-            'qr_code' => $ticket->fraudHeld() ? null : $ticket->qr_code_data,
+            'qr_code_data' => $ticket->qrPayloadForOwner(),
+            'qr_code' => $ticket->qrPayloadForOwner(),
             'qr_code_scanned_count' => (int) $ticket->qr_code_scanned_count,
             'checked_in' => (bool) $ticket->checked_in,
             'checked_in_at' => $ticket->checked_in_at,

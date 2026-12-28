@@ -129,8 +129,8 @@ class MyTicketsController extends Controller
                 'attendee_email' => $t->attendee_email,
                 // QR withheld server-side while fraud-held (the
                 // frontend also nulls it, but the API must not leak it).
-                'qr_code_data' => $t->fraudHeld() ? null : $t->qr_code_data,
-                'qr_code' => $t->fraudHeld() ? null : $t->qr_code_data,
+                'qr_code_data' => $t->qrPayloadForOwner(),
+                'qr_code' => $t->qrPayloadForOwner(),
                 // Removed: generic nonexistent URL, identical for
                 // every ticket. qr_code_data is canonical.
                 'qr_verify_url' => null,
@@ -582,7 +582,7 @@ class MyTicketsController extends Controller
                 'tierName' => $ticket->ticketTier->name ?? null,
                 'purchaseDate' => $ticket->created_at?->toDateTimeString(),
                 'orderId' => $ticket->order_id,
-                'qrCodeData' => $fraudHeld ? null : $ticket->qr_code_data,
+                'qrCodeData' => $ticket->qrPayloadForOwner(),
                 'ticketPdfUrl' => null,
                 'deliveryStatus' => $latestDelivery['status'] ?? 'pending',
                 'deliveryMethod' => $latestDelivery['channel'] ?? null,
@@ -598,8 +598,8 @@ class MyTicketsController extends Controller
                 'tier_name' => $ticket->ticketTier->name ?? null,
                 'attendee_name' => $ticket->attendee_name,
                 'attendee_email' => $ticket->attendee_email,
-                'qr_code_data' => $fraudHeld ? null : $ticket->qr_code_data,
-                'qr_code' => $fraudHeld ? null : $ticket->qr_code_data,
+                'qr_code_data' => $ticket->qrPayloadForOwner(),
+                'qr_code' => $ticket->qrPayloadForOwner(),
                 'qr_verify_url' => null,
                 'qr_verification_url' => null,
                 'code' => $ticket->ticket_id,

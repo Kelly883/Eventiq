@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { resetAuthScopedStores } from '../resetAuthScopedStores';
+import { queryClient } from '../../../../lib/queryClient';
 import {
   useApiKeysStore,
   useWebhooksStore,
@@ -47,5 +48,14 @@ describe('resetAuthScopedStores (step 249)', () => {
     expect(useAccessibilityPreferencesStore.getState().isDirty).toBe(false);
     expect(useLocalizationPreferencesStore.getState().loaded).toBe(false);
     expect(useDeviceSyncStore.getState().devices).toEqual([]);
+  });
+
+  it('clears the React Query cache so tickets/QR cannot leak to the next user', async () => {
+    queryClient.setQueryData(['users', 'me', 'tickets'], [{ qr_code_data: 'QR-SECRET' }]);
+    expect(queryClient.getQueryData(['users', 'me', 'tickets'])).toBeDefined();
+
+    await resetAuthScopedStores();
+
+    expect(queryClient.getQueryData(['users', 'me', 'tickets'])).toBeUndefined();
   });
 });

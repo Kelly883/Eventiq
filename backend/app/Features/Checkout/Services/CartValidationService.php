@@ -60,7 +60,7 @@ class CartValidationService
             ->get()
             ->keyBy('id');
 
-        $eventIds = $tiers->pluck('event_id')->unique()->values();
+        $eventIds = $tiers->filter(fn ($t) => ! $t->event || $t->event->is_public || $this->canAccessPrivateEvent($t->event, $user))->pluck('event_id')->unique()->values();
         $mixedEvents = $eventIds->count() > 1;
 
         $lines = [];
@@ -83,6 +83,16 @@ class CartValidationService
             };
 
             if (! $tier) {
+                $fail('Ticket tier not found or no longer available.');
+                $lines[] = $line;
+                continue;
+            }
+
+            // Private (non-public) events are invisible on every
+            // discovery surface; cart-verify must not become an
+            // enumeration oracle for their tiers/prices/inventory
+            // via sequential tier ids. Owner/admin excepted.
+            if ($tier->event && ! $tier->event->is_public && ! $this->canAccessPrivateEvent($tier->event, $user)) {
                 $fail('Ticket tier not found or no longer available.');
                 $lines[] = $line;
                 continue;
@@ -125,6 +135,19 @@ class CartValidationService
             'lines' => $lines,
             'errors' => $errors,
         ];
+    }
+
+    private function canAccessPrivateEvent(Event $event, ?User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+        if (method_exists($user, 'hasRole') && $user->hasRole('admin')) {
+            return true;
+        }
+        $organizer = $event->relationLoaded('organizer') ? $event->organizer : $event->organizer()->first();
+
+        return $organizer && (string) ($organizer->user_id ?? $organizer->userId ?? '') === (string) $user->id;
     }
 
     private function eligibilityReason(TicketTier $tier, string $currency): ?string

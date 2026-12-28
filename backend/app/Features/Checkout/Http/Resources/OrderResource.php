@@ -46,7 +46,7 @@ class OrderResource extends JsonResource
                 'code' => $ticket->ticket_id,
                 'status' => $ticket->status,
                 'ticket_tier_id' => $ticket->ticket_tier_id,
-                'qr_code_data' => $ticket->fraudHeld() ? null : $ticket->qr_code_data,
+                'qr_code_data' => $ticket->qrPayloadForOwner(),
                 'fraud_held' => $ticket->fraudHeld(),
                 'checked_in' => (bool) $ticket->checked_in,
             ])->values()),

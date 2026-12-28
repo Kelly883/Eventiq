@@ -14,6 +14,11 @@ class RefundRequestResource extends JsonResource
 {
     public function toArray($request)
     {
+        // Internal review/gateway fields are admin-only; the user
+        // (and guest-email) shape keeps the keys but nulls them.
+        $isAdmin = $request?->user() && method_exists($request->user(), 'hasRole')
+            && $request->user()->hasRole('admin');
+
         return [
             'refundRequestId' => $this->id,
             'ticketId' => $this->ticket_id !== null ? (string) $this->ticket_id : null,
@@ -39,29 +44,29 @@ class RefundRequestResource extends JsonResource
             'expectedProcessingDays' => $this->expected_processing_days !== null
                 ? (int) $this->expected_processing_days : null,
             'referenceNumber' => $this->reference_number,
-            'adminNotes' => $this->admin_notes,
+            'adminNotes' => $isAdmin ? $this->admin_notes : null,
             'rejectionReason' => $this->rejection_reason,
-            'approvedBy' => $this->approved_by,
-            'reviewedBy' => $this->reviewed_by,
+            'approvedBy' => $isAdmin ? $this->approved_by : null,
+            'reviewedBy' => $isAdmin ? $this->reviewed_by : null,
             'reviewedAt' => $this->reviewed_at?->toIso8601String(),
             'approvedAt' => $this->approved_at?->toIso8601String(),
             'processingStartedAt' => $this->processing_started_at?->toIso8601String(),
             'completedAt' => $this->completed_at?->toIso8601String(),
-            'paymentGatewayRefundId' => $this->payment_gateway_refund_id,
+            'paymentGatewayRefundId' => $isAdmin ? $this->payment_gateway_refund_id : null,
             'appealCount' => (int) $this->appeal_count,
             'lastAppealAt' => $this->last_appeal_at?->toIso8601String(),
             'isEligibleForAppeal' => $this->is_eligible_for_appeal,
             'appealDeadline' => $this->status?->value === 'rejected'
                 ? $this->appealDeadline()?->toIso8601String() : null,
-            'policySnapshot' => $this->policy_snapshot,
+            'policySnapshot' => $isAdmin ? $this->policy_snapshot : null,
             'appeals' => $this->whenLoaded('appeals', fn () => $this->appeals->map(fn ($appeal) => [
                 'id' => $appeal->id,
                 'refundRequestId' => $appeal->refund_request_id,
                 'userId' => $appeal->user_id,
                 'appealReason' => $appeal->appeal_reason,
                 'status' => $appeal->status?->value,
-                'reviewedBy' => $appeal->reviewed_by,
-                'reviewNotes' => $appeal->review_notes,
+                'reviewedBy' => $isAdmin ? $appeal->reviewed_by : null,
+                'reviewNotes' => $isAdmin ? $appeal->review_notes : null,
                 'reviewedAt' => $appeal->reviewed_at?->toIso8601String(),
                 'createdAt' => $appeal->created_at?->toIso8601String(),
                 'updatedAt' => $appeal->updated_at?->toIso8601String(),

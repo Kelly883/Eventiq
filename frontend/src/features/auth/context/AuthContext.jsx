@@ -16,6 +16,7 @@ const loadStartupPreferences = () => Promise.allSettled([
   useLocalizationPreferencesStore.getState().loadLocalizationPreferences(),
 ]);
 import { resetAuthScopedStores } from '../services/resetAuthScopedStores';
+import { queryClient } from '../../../lib/queryClient';
 
 const AuthContext = createContext(null);
 
@@ -542,6 +543,8 @@ export const AuthProvider = ({ children }) => {
 
     const user = response.data?.user;
     const token = response.data?.token;
+    // Never carry a previous user's cached queries into this session.
+    queryClient.clear();
     if (user && token) {
       // Store the Bearer token so api.ts can attach it to protected requests.
       // Remember-me: localStorage (survives tabs/restarts; server caps at

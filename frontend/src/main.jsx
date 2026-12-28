@@ -111,8 +111,9 @@ bootstrap().catch((e) => {
 
   const root = document.getElementById('root')
   if (root && root.childElementCount === 0) {
-    const message = e instanceof Error ? e.message : String(e)
-    const stack = e instanceof Error && e.stack ? e.stack : ''
+    const escapeHtml = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+    const message = escapeHtml(e instanceof Error ? e.message : String(e))
+    const stack = e instanceof Error && e.stack ? escapeHtml(e.stack) : ''
     root.innerHTML = `
       <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,sans-serif;background:#f8fafc;color:#0f172a">
         <div style="max-width:560px;width:100%;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:32px;box-shadow:0 1px 3px rgba(0,0,0,.08)">
