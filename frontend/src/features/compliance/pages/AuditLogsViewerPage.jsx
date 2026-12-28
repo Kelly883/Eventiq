@@ -78,7 +78,7 @@ const AuditLogsViewerPage = () => {
             >
               {isRefetching ? 'Refreshing…' : 'Refresh'}
             </button>
-            <ExportButton filters={filters} onExport={handleExport} loading={exporting} />
+            <ExportButton filters={filters} onExport={handleExport} loading={exporting} disabled={!loading && pagination.total === 0} disabledReason="No audit logs to export" />
           </>
         )} />
 
@@ -133,13 +133,6 @@ const AuditLogsViewerPage = () => {
               onPerPageChange={setPerPage}
               label="Audit logs pagination"
             />
-            {pagination.currentPage < pagination.lastPage && (
-              <button type="button" disabled={isRefetching}
-                onClick={() => setPage(pagination.currentPage + 1)}
-                className="mb-4 rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-                Load more ({logs.length} of {pagination.total})
-              </button>
-            )}
           </div>
         </div>
       </div>

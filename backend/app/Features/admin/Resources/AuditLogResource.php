@@ -27,7 +27,11 @@ class AuditLogResource extends JsonResource
             'description' => $log->description !== null
                 ? AuditSanitizer::sanitizeString($log->description)
                 : null,
-            'status' => $value($log->status ?? null),
+            'status' => self::normalizeStatus($value($log->status ?? null), $log->error_message ?? null),
+            'errorMessage' => ! empty($log->error_message)
+                ? AuditSanitizer::sanitizeString((string) $log->error_message)
+                : null,
+            'source' => $value($log->source ?? null),
             'complianceClassification' => $value($log->compliance_classification ?? null),
             'metadata' => AuditSanitizer::sanitizeJsonField($log->metadata) ?: [],
             'changedFields' => AuditSanitizer::sanitizeJsonField($log->changed_fields ?? null),
@@ -35,5 +39,20 @@ class AuditLogResource extends JsonResource
             'createdAt' => $log->created_at?->toIso8601String(),
             'performedByName' => $log->relationLoaded('user') ? $log->user?->name : null,
         ];
+    }
+
+    /** Legacy rows use failed/succeeded/completed; an error message
+     *  always means failure even if status was defaulted to success. */
+    private static function normalizeStatus(mixed $status, mixed $errorMessage): ?string
+    {
+        if (! empty($errorMessage)) {
+            return 'failure';
+        }
+        return match (strtolower((string) ($status ?? ''))) {
+            'failed', 'error', 'failure' => 'failure',
+            'succeeded', 'completed', 'complete', 'success' => 'success',
+            '' => null,
+            default => strtolower((string) $status),
+        };
     }
 }

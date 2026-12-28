@@ -48,9 +48,14 @@ const AdminRoleManagementPage = () => {
 
   const load = useCallback(async () => {
     try {
+      const withTimeout = (promise) => Promise.race([
+        promise,
+        new Promise((_, reject) => setTimeout(
+          () => reject(new Error('Request timed out. Check your connection and retry.')), 15000)),
+      ]);
       const [rolesData, permissionsData] = await Promise.all([
-        roleService.getRoles(),
-        roleService.getPermissions().catch(() => []),
+        withTimeout(roleService.getRoles()),
+        withTimeout(roleService.getPermissions()).catch(() => []),
       ]);
       setRoles(rolesData);
       setPermissions(permissionsData);

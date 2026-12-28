@@ -4,10 +4,10 @@ import React, { useState } from 'react';
  * the backend), progress indicator, disabled while exporting.
  * onExport(format) legacy; or filters + onExportStart/onExportComplete.
  */
-const ExportButton = ({ filters, onExport, onExportStart, onExportComplete, loading, label }) => {
+const ExportButton = ({ filters, onExport, onExportStart, onExportComplete, loading, label, disabled = false, disabledReason }) => {
   const [format, setFormat] = useState('csv');
   const [exporting, setExporting] = useState(false);
-  const busy = loading ?? exporting;
+  const busy = (loading ?? exporting) || disabled;
   const handle = async () => {
     if (busy) return;
     setExporting(true);
@@ -28,7 +28,7 @@ const ExportButton = ({ filters, onExport, onExportStart, onExportComplete, load
           className="min-h-[44px] rounded border px-2 py-2 text-sm sm:min-h-0">
           <option value="csv">CSV</option><option value="json">JSON</option>
         </select>
-        <button type="button" onClick={handle} disabled={busy} aria-busy={busy}
+        <button type="button" onClick={handle} disabled={busy} aria-busy={loading ?? exporting} title={disabled ? disabledReason : undefined}
           className="min-h-[44px] rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 hover:bg-gray-50 disabled:opacity-50 sm:min-h-0">
           {busy ? 'Exporting…' : (label ?? `Export ${format.toUpperCase()}`)}
         </button>

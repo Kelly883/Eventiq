@@ -35,7 +35,8 @@ final class AuditSanitizer
     private const SENSITIVE_SEGMENTS = [
         'password', 'passwd', 'pwd', 'secret', 'token', 'authorization',
         'cookie', 'session', 'otp', 'cvv', 'cvc', 'ssn', 'credential',
-        'credentials', 'nonce', 'signature', 'auth',
+        'credentials', 'nonce', 'signature', 'auth', 'sql', 'sqlstate', 'query',
+        'host', 'database', 'connection', 'dsn', 'trace', 'stacktrace',
     ];
 
     /** Joined-key substrings that mark a value as secret. */
@@ -113,6 +114,12 @@ final class AuditSanitizer
     /** Mask emails and IPs embedded in free text. */
     public static function sanitizeString(string $value): string
     {
+        // Raw SQL / DB connection metadata must never reach admin UI or
+        // exports (legacy rows stored exception text verbatim).
+        $value = preg_replace('/SQLSTATE\[[^\]]+\][^\n]*/i', '[database error redacted]', $value) ?? $value;
+        $value = preg_replace('/\b(insert into|update|delete from|select)\s+["`]?[a-z_][a-z0-9_]*["`]?\b[^\n]*/i', '[query redacted]', $value) ?? $value;
+        $value = preg_replace('/\b(Host|Database|Port|Connection):\s*[^,\s)]+/i', '$1: [redacted]', $value) ?? $value;
+        $value = preg_replace('/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\.(?:neon\.tech|amazonaws\.com|render\.com)\b/i', '[host redacted]', $value) ?? $value;
         $value = preg_replace_callback(
             '/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/',
             fn (array $m) => self::maskEmail($m[0]),

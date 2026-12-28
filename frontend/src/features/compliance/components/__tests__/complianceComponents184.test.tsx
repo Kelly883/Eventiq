@@ -88,7 +88,8 @@ describe('184 compliance components', () => {
     render(<ReportGenerator onGenerate={onGenerate} onReportGenerated={onReportGenerated} />);
     for (const t of [/Data access/, /User activity/, /Payment audit/, /Refund audit/, /Data retention/, /Incident report/])
       expect(screen.getByRole('radio', { name: t })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: /PDF/ })).toBeDisabled();
+    expect(screen.queryByRole('option', { name: /PDF/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/Format: CSV/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Generate Report/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/required/);
     fireEvent.change(screen.getByLabelText(/Created from/), { target: { value: '2026-12-10' } });

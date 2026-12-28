@@ -117,7 +117,7 @@ const ComplianceReportsPage = () => {
             <button type="button" className="px-3 py-2 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50" onClick={() => refetch()} disabled={isRefetching}>
               {isRefetching ? 'Refreshing…' : 'Refresh'}
             </button>
-            <ExportButton onExport={handleExport} label="Export CSV" />
+            <ExportButton onExport={handleExport} label="Export CSV" disabled={!loading && definitions.length === 0 && generations.length === 0 && checklist.length === 0} disabledReason="Nothing to export yet" />
           </>
         )} />
 
@@ -163,7 +163,7 @@ const ComplianceReportsPage = () => {
         )}
 
         <ReportGenerator
-          loading={loading || generating}
+          loading={loading} generating={generating}
           definitions={definitions}
           selectedReportCode={selectedReportCode}
           onSelect={setSelectedReportCode}
@@ -280,10 +280,10 @@ const ComplianceReportsPage = () => {
                         type="button"
                         className="px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
                         onClick={() => handleDownload(g.id)}
-                        disabled={downloadingId === g.id || g.downloadable === false}
+                        disabled={downloadingId === g.id || g.downloadable === false || !READY_STATUSES.includes(String(g.status).toLowerCase())}
                         title={READY_STATUSES.includes(String(g.status).toLowerCase()) ? undefined : 'May not be ready yet — the server reports its status if so'}
                       >
-                        {downloadingId === g.id ? 'Downloading…' : g.downloadable === false ? 'Restricted' : 'Download'}
+                        {downloadingId === g.id ? 'Downloading…' : g.downloadable === false ? 'Restricted' : READY_STATUSES.includes(String(g.status).toLowerCase()) ? 'Download' : 'Not ready'}
                       </button>
                       <button
                         type="button"

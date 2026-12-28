@@ -92,7 +92,7 @@ const AuditLogsTable = ({ loading, logs = [], selectedIds, setSelectedIds, onRow
               <td className="hidden px-2 py-2 text-gray-600 md:table-cell">{l.targetType ? humanizeAction(l.targetType) : '—'}</td>
               <td className="max-w-[160px] truncate px-2 py-2 text-gray-600" title={l.targetId ?? undefined}>{l.targetId ?? '—'}</td>
               <td className="px-2 py-2">{(() => { const [label, cls] = STATUS[String(l.status ?? '').toLowerCase()] ?? [humanizeAction(l.status), 'bg-slate-100 text-slate-700']; return <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${cls}`}>{label}</span>; })()}</td>
-              <td className="hidden max-w-[220px] truncate px-2 py-2 text-gray-500 lg:table-cell" title={metadataSummary(l)}>{metadataSummary(l)}</td>
+              <td className="hidden max-w-[220px] break-words px-2 py-2 text-gray-500 lg:table-cell" title={metadataSummary(l)}>{metadataSummary(l)}</td>
             </tr>
             {open && (
               <tr className="border-b bg-slate-50"><td colSpan={9} className="px-4 py-3">
@@ -104,8 +104,8 @@ const AuditLogsTable = ({ loading, logs = [], selectedIds, setSelectedIds, onRow
                   <div><dt className="font-medium text-gray-600">IP address</dt><dd>{(detailLog?.id === l.id ? detailLog.ipAddress : null) ?? l.ipAddress ?? '—'}</dd></div>
                   <div><dt className="font-medium text-gray-600">Source</dt><dd>{(detailLog?.id === l.id ? detailLog.source : null) ?? l.source ?? '—'}</dd></div>
                   <div><dt className="font-medium text-gray-600">Retention</dt><dd>{l.retentionDate ? new Date(l.retentionDate).toLocaleDateString() : '—'}</dd></div>
-                  {l.errorMessage && <div className="col-span-2"><dt className="font-medium text-gray-600">Error</dt><dd className="text-red-700">{l.errorMessage}</dd></div>}
-                  {l.description && <div className="col-span-2 md:col-span-3"><dt className="font-medium text-gray-600">Description</dt><dd>{l.description}</dd></div>}
+                  {l.errorMessage && <div className="col-span-2"><dt className="font-medium text-gray-600">Error</dt><dd className="break-words text-red-700">{l.errorMessage}</dd></div>}
+                  {l.description && <div className="col-span-2 md:col-span-3"><dt className="font-medium text-gray-600">Description</dt><dd className="break-words">{l.description}</dd></div>}
                   {l.changedFields && Object.keys(l.changedFields).length > 0 && (
                     <div className="col-span-2 md:col-span-3"><dt className="font-medium text-gray-600">Changed fields</dt>
                       <dd><pre className="overflow-x-auto whitespace-pre-wrap text-xs">{JSON.stringify(redactSensitive(l.changedFields), null, 2)}</pre></dd></div>)}
