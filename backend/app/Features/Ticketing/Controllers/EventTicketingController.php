@@ -81,10 +81,8 @@ class EventTicketingController extends Controller
         }
 
         try {
-            $updatedTiers = DB::transaction(function () use ($event, $tiers, $user, $request, $validated) {
-                // Use service to sync (passes user/request for per-tier audit logging)
-                return $this->tierService->syncTiers($event->id, $tiers, $user, $request, (bool) ($validated['confirm_delete_sold_tiers'] ?? false));
-            });
+            // Autocommit sync (no wrapping transaction: pooler 25P02)
+            $updatedTiers = $this->tierService->syncTiers($event->id, $tiers, $user, $request, (bool) ($validated['confirm_delete_sold_tiers'] ?? false));
 
             $event->load(['ticketTiers', 'organizer']);
             // Also load via service result to ensure fresh

@@ -598,12 +598,13 @@ class EventController extends Controller
 
         for ($attempt = 0; $attempt < $maxRetries; $attempt++) {
             try {
-                $updatedEvent = DB::transaction(function () use ($event, $validated, $user, $request) {
-                    if (DB::getDriverName() === 'pgsql') {
-                        DB::statement('SET LOCAL lock_timeout = 5000');
-                    }
-                    // Lock event row for concurrent update safety
-                    $lockedEvent = Event::where('id', $event->id)->lockForUpdate()->firstOrFail();
+                // Autocommit essential path: explicit transaction +
+                // row lock is aborted server-side by Neon pooler
+                // (25P02, publish/checkout saga). Snapshot for
+                // compensation if tier sync fails after event update.
+                $eventSnapshot = $event->getAttributes();
+                try {
+                    $lockedEvent = Event::where('id', $event->id)->firstOrFail();
                     // Invariants against effective (merged) values, so
                     // patching only one side cannot invert dates or
                     // shrink capacity below tickets already sold.
@@ -701,14 +702,25 @@ AuditLogger::forEvent(
                 description: "Ticket tiers synced for event '{$event->title}' - created: {$createdTiers}, deleted: {$deletedTiersCount}"
             );
 
-                    return $lockedEvent;
-                });
+                    $updatedEvent = $lockedEvent;
+                } catch (\Throwable $inner) {
+                    { // tier-sync validation after event update must also roll event back
+                        try {
+                            \App\Support\AbortedConnectionGuard::clear('event_update.compensate');
+                            Event::withTrashed()->where('id', $event->id)->first()?->forceFill($eventSnapshot)->saveQuietly();
+                        } catch (\Throwable $ce) {
+                            \Illuminate\Support\Facades\Log::error('event_update.compensation_failed', ['event_id' => $event->id, 'error' => $ce->getMessage()]);
+                        }
+                    }
+                    throw $inner;
+                }
 
                 return new EventResource($updatedEvent);
             } catch (\Illuminate\Database\QueryException $e) {
                 // Retry on deadlock or serialization failure
                 $sqlState = $e->getCode();
-                $isDeadlock = in_array($sqlState, ['40001', 'serialization_failure'], true);
+                $isDeadlock = in_array($sqlState, ['40001', '40P01', '25P02', '57P01', '08006', '08003', 'serialization_failure'], true);
+                if ($isDeadlock) { try { \App\Support\AbortedConnectionGuard::clear('event_update.retry'); } catch (\Throwable) {} }
                 $isLockWaitTimeout = $sqlState === 'HY000' && str_contains($e->getMessage(), 'lock');
 
                 if (($isDeadlock || $isLockWaitTimeout) && $attempt < $maxRetries - 1) {
@@ -754,12 +766,8 @@ AuditLogger::forEvent(
         }
 
         try {
-            $deleted = DB::transaction(function () use ($event, $user, $request) {
-                if (DB::getDriverName() === 'pgsql') {
-                    DB::statement('SET LOCAL lock_timeout = 5000');
-                }
-                // Lock for concurrent delete safety
-                $locked = Event::where('id', $event->id)->lockForUpdate()->first();
+            $deleted = (function () use ($event, $user, $request) {
+                $locked = Event::where('id', $event->id)->first();
                 if (!$locked) {
                     return null;
                 }
@@ -793,7 +801,7 @@ AuditLogger::forEvent(
                 );
 
                 return $organizerId;
-            });
+            })();
 
             if ($deleted === null) {
                 return response()->json(['message' => 'Event not found'], 404);

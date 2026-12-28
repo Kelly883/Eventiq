@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Log;
 class TicketTierService
 {
     /**
-     * Sync ticket tiers for an event in a transaction.
+     * Sync ticket tiers autocommit (Neon pooler aborts multi-statement transactions, 25P02). Snapshot-compensated on failure.
      * - Update existing tiers (with id)
      * - Create new tiers (without id)
      * - Delete tiers not in request (soft delete)
@@ -38,11 +38,15 @@ class TicketTierService
 
     public function syncTiers($eventId, array $tiers, ?\App\Models\User $user = null, ?\Illuminate\Http\Request $request = null, bool $confirmDeleteSoldTiers = false)
     {
-        return DB::transaction(function () use ($eventId, $tiers, $user, $request, $confirmDeleteSoldTiers) {
+        // Autocommit: no explicit transaction / row lock (pooler
+        // 25P02 poison, publish/checkout saga). Snapshot first;
+        // any failure compensates back to it.
+        $snapshot = TicketTier::withTrashed()->where('event_id', $eventId)->get()
+            ->mapWithKeys(fn ($t) => [$t->id => $t->getAttributes()])->all();
+        $createdIds = [];
+        try {
             $this->assertCanDeleteAllTiers($eventId, $tiers, 'ticketTiers');
-
-            // Include soft-deleted for reactivation
-            $existing = TicketTier::withTrashed()->where('event_id', $eventId)->lockForUpdate()->get()->keyBy('id');
+            $existing = TicketTier::withTrashed()->where('event_id', $eventId)->get()->keyBy('id');
             $keepIds = [];
 
             // A tier sent without an id but with the name of an existing
@@ -180,6 +184,7 @@ class TicketTierService
                     // Remove id if present for new
                     unset($payload['id']);
                     $newTier = TicketTier::create($payload);
+                    $createdIds[] = $newTier->id;
                     $keepIds[] = $newTier->id;
 
                     // Per-tier audit log
@@ -189,17 +194,29 @@ class TicketTierService
                 }
             }
 
-            // Return fresh tiers ordered by id (preserves request order as ids are sequential)
             return TicketTier::where('event_id', $eventId)->orderBy('id')->get();
-        });
+        } catch (\Throwable $e) {
+            // Compensate in reverse: drop created, restore snapshot.
+            try {
+                \App\Support\AbortedConnectionGuard::clear('ticket_tier_sync.compensate');
+                foreach ($createdIds as $cid) {
+                    TicketTier::withTrashed()->where('id', $cid)->forceDelete();
+                }
+                foreach ($snapshot as $id => $attrs) {
+                    $row = TicketTier::withTrashed()->find($id);
+                    if ($row) { $row->forceFill($attrs)->saveQuietly(); }
+                }
+            } catch (\Throwable $ce) {
+                Log::error('ticket_tier_sync.compensation_failed', ['event_id' => $eventId, 'error' => $ce->getMessage()]);
+            }
+            throw $e;
+        }
     }
 
     private function logTierAudit(string $action, \App\Models\User $user, $eventId, TicketTier $tier, ?array $oldValues, ?array $newValues, ?\Illuminate\Http\Request $request): void
     {
         try {
-            // Savepoint: a failed audit write must not abort the
-            // surrounding sync transaction on Postgres (25P02).
-            DB::transaction(fn () => \App\Services\Audit\AuditLogger::log(
+            \App\Services\Audit\AuditLogger::log(
                 action: $action,
                 user: $user,
                 resourceType: 'ticket',
@@ -208,7 +225,7 @@ class TicketTierService
                 oldValues: $oldValues,
                 newValues: $newValues,
                 request: $request,
-            ));
+            );
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('Failed to write tier audit log', ['error' => $e->getMessage()]);
         }
