@@ -8,6 +8,7 @@ use App\Models\Event;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -190,7 +191,32 @@ class EventController extends Controller
 
     public function categories(): JsonResponse
     {
-        return response()->json(['data' => Event::publicCategoryCounts()]);
+        return response()->json(['data' => Event::publicCategoryCounts()])
+            ->header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    }
+
+    /**
+     * Homepage bundle: trending + upcoming + categories in ONE request.
+     * The homepage previously fired 4-5 parallel API calls; on the free
+     * Render instance each Laravel bootstrap costs ~2s and they serialise
+     * on shared CPU, so first paint waited on the slowest of five.
+     * Cached 60s server-side; public data only.
+     */
+    public function homepage(): JsonResponse
+    {
+        $payload = Cache::remember('public:homepage:v1', 60, function () {
+            $base = fn () => Event::query()->publiclyVisible()->notEnded()
+                ->with($this->publicEagerLoads());
+            $trending = $base(); $this->applySort($trending, 'trending');
+            $upcoming = $base(); $this->applySort($upcoming, 'upcoming');
+            return [
+                'trending' => EventPublicResource::collection($trending->limit(3)->get())->resolve(),
+                'upcoming' => EventPublicResource::collection($upcoming->limit(10)->get())->resolve(),
+                'categories' => Event::publicCategoryCounts(),
+            ];
+        });
+        return response()->json(['data' => $payload])
+            ->header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     }
 
     public function show(Request $request, int $eventId): EventPublicResource

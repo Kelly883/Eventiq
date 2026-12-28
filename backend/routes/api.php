@@ -195,6 +195,7 @@ Route::get('/events/{event}/pricing', [PricingController::class, 'show'])
 Route::middleware('throttle:discovery')->group(function () {
     Route::get('/events', [PublicEventController::class, 'index']);
     Route::get('/categories', [PublicEventController::class, 'categories']);
+    Route::get('/homepage', [PublicEventController::class, 'homepage']);
     Route::get('/events/{event}', [PublicEventController::class, 'show'])->where('event', '[0-9]{1,18}');
     // Canonical related-events endpoint (Features /api/public/events/{id}/related
     // remains as a legacy alias with the same published/upcoming rules).
