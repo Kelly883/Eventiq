@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { showToast } from '../../../lib/api';
 import { formatUserDate } from '../../../lib/userPreferences';
 import { useAuthContext } from '../../auth/context/AuthContext';
+import TwoFactorSettings from '../../admin/components/TwoFactorSettings';
 import {
   changePassword,
   deleteAccount,
@@ -74,6 +75,7 @@ const AccountSettingsPage: React.FC = () => {
   const auth = useAuthContext() as {
     logout?: () => Promise<void>;
     refreshAuth?: () => Promise<void>;
+    checkAdminAccess?: () => boolean;
   };
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -635,6 +637,16 @@ const AccountSettingsPage: React.FC = () => {
           </div>
         </form>
       </Section>
+
+      {(auth.checkAdminAccess?.() ||
+        profile.roles.some((role) => ['admin', 'superadmin', 'super_admin'].includes(role.toLowerCase()))) && (
+        <Section
+          title="Two-factor authentication"
+          description="Admin accounts can require an authenticator code at sign-in, in addition to the password."
+        >
+          <TwoFactorSettings />
+        </Section>
+      )}
 
       <Section
         title="Signed-in devices"

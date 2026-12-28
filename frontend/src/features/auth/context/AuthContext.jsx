@@ -533,10 +533,12 @@ export const AuthProvider = ({ children }) => {
     };
   }, [fetchCurrentUser]);
 
-  const login = useCallback(async (email, password, rememberMe = false, captchaToken = null) => {
+  const login = useCallback(async (email, password, rememberMe = false, captchaToken = null, twoFactorCode = null) => {
     await refreshCsrf();
     const payload = { email, password, remember_me: rememberMe };
     if (captchaToken) payload.captcha_token = captchaToken;
+    // Admin 2FA resubmit after 428 { two_factor_required: true }.
+    if (twoFactorCode) payload.two_factor_code = twoFactorCode;
     const response = await api.post('/auth/login', payload);
 
     localStorage.setItem(REMEMBER_ME_KEY, rememberMe ? 'true' : '');

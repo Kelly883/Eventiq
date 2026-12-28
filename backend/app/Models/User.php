@@ -113,6 +113,7 @@ class User extends Authenticatable
             'pending_email_expires_at' => 'datetime',
             'anonymized_at' => 'datetime',
             'admin_last_used_at' => 'datetime',
+            'two_factor_confirmed_at' => 'datetime',
             'suspension_date' => 'datetime',
             'suspended_until' => 'datetime',
             'must_change_password' => 'boolean',

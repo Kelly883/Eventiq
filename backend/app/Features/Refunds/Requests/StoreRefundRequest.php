@@ -25,6 +25,7 @@ class StoreRefundRequest extends FormRequest
             // untouched — this only validates new submissions.
             'explanation' => ['nullable', 'string', 'max:500'],
             'guest_email' => ['nullable', 'email', 'max:255'],
+            'guest_token' => ['nullable', 'string', 'max:512'],
             // No unique: rule — replaying a key must return the original
             // request (service-level idempotency), not a 422.
             'idempotency_key' => ['nullable', 'string', 'max:255'],

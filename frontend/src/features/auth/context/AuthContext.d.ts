@@ -22,6 +22,7 @@ export interface AuthContextValue {
     password: string,
     rememberMe?: boolean,
     captchaToken?: string | null,
+    twoFactorCode?: string | null,
   ) => Promise<{ user: AuthUser; remember_me: boolean; token?: string }>;
   register: (
     email: string,

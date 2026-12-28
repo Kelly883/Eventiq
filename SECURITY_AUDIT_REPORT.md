@@ -39,3 +39,9 @@ Base: live `a582deca` + publish-fix3 tree, isolated copy `~/workspace/Eventiq-se
 - New `SecurityAudit20261228Test`: 4/4 (webhook port, Flutterwave ref parse, QR not public, bootstrap fail-closed).
 - Targeted: AdminSetup+ApiKey 45/45, CheckIn+OrganizerEvent 199/199, refund webhook regressions 45/45 after dedupe-schema fix (initial 470-test run: 1 error+5 failures, all that schema mismatch).
 - Verified sound: server-priced checkout, exact gateway verification, webhook signatures fail-closed, SSRF IP pinning, IDOR owner-scoping, session/token lifecycle, audit redaction, XSS sanitizers.
+
+## Remaining items implemented locally 2026-12-28 (security-remaining tree)
+- QR: `php artisan qr:purge-public-images` dry-run default; `--force` deletes `qrcodes/*` (disk public|s3); `--rotate-nonces --force` rotates qr_nonce+payload for valid future tickets (leaked payloads stop verifying, owners re-fetch).
+- Guest refund: signed expiring ticket-scoped token emailed via POST /api/refunds/guest-token (generic 202); email alone rejected (REFUND_ALLOW_GUEST_EMAIL_CREDENTIAL=false default rollback switch); token single-use for request creation.
+- Admin 2FA TOTP: setup/confirm/disable/status, encrypted secret, hashed one-time recovery codes, login 428 gate; REQUIRE_ADMIN_2FA flags unenrolled admins.
+- CSP: POST /api/csp-report aggregates sanitized violations; GET /api/admin/csp-reports enforce_ready when empty; render.yaml Report-Only + report-uri. Enforce only after zero violations in prod.

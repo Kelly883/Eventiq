@@ -97,6 +97,7 @@ Route::post('/auth/register', [AuthController::class, 'register'])->middleware('
 // Login limiting is failure-only inside AuthController (successes
 // must not consume shared-NAT quota), so no throttle middleware here.
 Route::post('/auth/login', [AuthController::class, 'login']);
+Route::post('/csp-report', [\App\Http\Controllers\CspReportController::class, 'store'])->middleware('throttle:60,1');
 Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:forgot-password');
 Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:auth');
 Route::post('/auth/reset-password/validate', [AuthController::class, 'validateResetToken'])->middleware('throttle:auth');
@@ -107,6 +108,11 @@ Route::get('/auth/admin-setup', [App\Http\Controllers\AdminSetupController::clas
 Route::middleware('bearer')->group(function () {
     Route::get('/auth/me', [AuthController::class, 'me']);
     Route::post('/auth/logout', [AuthController::class, 'logout']);
+    Route::get('/auth/2fa/status', [\App\Http\Controllers\TwoFactorController::class, 'status']);
+    Route::post('/auth/2fa/setup', [\App\Http\Controllers\TwoFactorController::class, 'setup'])->middleware('throttle:10,1');
+    Route::post('/auth/2fa/confirm', [\App\Http\Controllers\TwoFactorController::class, 'confirm'])->middleware('throttle:10,1');
+    Route::post('/auth/2fa/disable', [\App\Http\Controllers\TwoFactorController::class, 'disable'])->middleware('throttle:10,1');
+    Route::get('/admin/csp-reports', [\App\Http\Controllers\CspReportController::class, 'summary']);
 
     // User-facing permission routes
     Route::post('/permissions/request', [PermissionController::class, 'submitPermissionRequest']);

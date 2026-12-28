@@ -35,6 +35,7 @@ class AuthController extends Controller
             'captcha_token' => ['nullable', 'string'],
             'remember_me' => ['nullable', 'boolean'],
             'device_name' => ['nullable', 'string', 'max:255'],
+            'two_factor_code' => ['nullable', 'string', 'max:20'],
         ]);
 
         // CAPTCHA after 2 failures in 15m (per IP or per email) when enabled.
@@ -100,6 +101,20 @@ class AuthController extends Controller
         CaptchaService::clearFailures($ip, $emailForCaptcha);
         RateLimiter::clear(array_key_last($loginKeys));
 
+        // Admin 2FA gate: confirmed TOTP admins must present a code
+        // (or one-time recovery code) before any session is issued.
+        if ($user->isAdmin() && ($user->two_factor_confirmed_at ?? null)) {
+            $code = $validated['two_factor_code'] ?? $request->input('two_factor_code');
+            if (!$code) {
+                return response()->json(['message' => 'Two-factor code required', 'two_factor_required' => true], 428);
+            }
+            if (!TwoFactorController::verifyUserCode($user, (string) $code)) {
+                foreach ($loginKeys as $key => $max) { RateLimiter::hit($key, 15 * 60); }
+                self::auditAuth($request, 'auth.two_factor_failed', $user, 'failure', []);
+                return response()->json(['message' => 'Invalid two-factor code', 'two_factor_required' => true], 428);
+            }
+        }
+
         $plainToken = Str::random(64);
 
         // Cap active sessions per user to prevent unbounded growth / DoS.
@@ -144,6 +159,7 @@ class AuthController extends Controller
         return response()->json([
             'token' => $plainToken,
             'must_change_password' => (bool) ($user->must_change_password ?? false),
+            'two_factor_setup_required' => $user->isAdmin() && !($user->two_factor_confirmed_at ?? null) && (bool) config('security.require_admin_2fa', false),
             'remember_me' => $rememberMe,
             'expires_at' => $session->expiresAt->toIso8601String(),
             'user' => [

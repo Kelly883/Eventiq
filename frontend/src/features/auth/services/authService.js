@@ -7,11 +7,32 @@ import { api, refreshCsrf } from '../../../lib/api';
  * Authorization interceptor and 401 handling apply.
  */
 export const authService = {
-  async login(email, password, rememberMe = false, captchaToken = null) {
+  async login(email, password, rememberMe = false, captchaToken = null, twoFactorCode = null) {
     await refreshCsrf();
     const payload = { email, password, remember_me: rememberMe };
     if (captchaToken) payload.captcha_token = captchaToken;
+    // Admin 2FA: only sent on the resubmit after a 428
+    // { two_factor_required: true } challenge.
+    if (twoFactorCode) payload.two_factor_code = twoFactorCode;
     const res = await api.post('/auth/login', payload);
+    return res.data;
+  },
+
+  // Admin two-factor (TOTP). Bearer token is attached by the shared api
+  // interceptor; these endpoints are admin-only server-side.
+  // setup -> { secret, otpauth_uri }; confirm -> { recovery_codes[] }.
+  async setupTwoFactor() {
+    const res = await api.post('/auth/2fa/setup');
+    return res.data;
+  },
+
+  async confirmTwoFactor(code) {
+    const res = await api.post('/auth/2fa/confirm', { code });
+    return res.data;
+  },
+
+  async disableTwoFactor(password, code) {
+    const res = await api.post('/auth/2fa/disable', { password, code });
     return res.data;
   },
 

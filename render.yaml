@@ -502,7 +502,7 @@ services:
         value: camera=(self), microphone=(), geolocation=()
       - path: /*
         name: Content-Security-Policy-Report-Only
-        value: "default-src 'self'; script-src 'self' https://checkout.flutterwave.com https://js.paystack.co https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; frame-src https://checkout.flutterwave.com https://checkout.paystack.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+        value: "default-src 'self'; script-src 'self' https://checkout.flutterwave.com https://js.paystack.co https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; frame-src https://checkout.flutterwave.com https://checkout.paystack.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; report-uri https://eventiq-qvh2.onrender.com/api/csp-report"
       # index.html must never be cached: a stale copy references asset
       # hashes replaced by the next deploy -> 404 bundle -> white page.
       - path: /index.html

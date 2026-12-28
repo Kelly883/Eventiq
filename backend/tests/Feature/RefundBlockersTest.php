@@ -365,19 +365,25 @@ class RefundBlockersTest extends TestCase
         $caller = $this->makeUser();
         $ticket = $this->makeTicket($caller, ['guest' => true, 'guest_email' => 'guest@example.com']);
 
-        // Wrong email -> 403.
-        $this->requestRefund($caller, $ticket, ['guest_email' => 'wrong@example.com'])
+        // Email alone is no longer a credential -> 403.
+        $this->requestRefund($caller, $ticket, ['guest_email' => 'guest@example.com'])
             ->assertStatus(403);
 
-        // Correct email -> created with user_id null.
-        $response = $this->requestRefund($caller, $ticket, ['guest_email' => 'Guest@Example.com'])
+        // Signed expiring token (emailed to attendee) -> created, user_id null.
+        $svc = app(\App\Features\Refunds\Services\GuestRefundTokenService::class);
+        $token = $svc->issue($ticket->id, 'guest@example.com');
+        $response = $this->requestRefund($caller, $ticket, ['guest_token' => $token])
             ->assertStatus(201)
             ->assertJsonPath('data.userId', null)
-            ->assertJsonPath('data.guestEmail', 'Guest@Example.com');
+            ->assertJsonPath('data.guestEmail', 'guest@example.com');
+
+        // Token is single-use for request creation.
+        $this->requestRefund($caller, $ticket, ['guest_token' => $token])->assertStatus(403);
 
         $id = $response->json('data.refundRequestId');
+        $statusToken = $svc->issue($ticket->id, 'guest@example.com');
         $this->actingAs($caller, 'sanctum')
-            ->getJson("/api/refunds/status/{$id}?guest_email=Guest@Example.com")
+            ->getJson("/api/refunds/status/{$id}?guest_token={$statusToken}")
             ->assertOk();
     }
 

@@ -18,6 +18,10 @@ const LoginPage = () => {
   const [networkError, setNetworkError] = useState(false);
   const [captchaRequired, setCaptchaRequired] = useState(false);
   const [captchaToken, setCaptchaToken] = useState('');
+  // Admin 2FA challenge: set only by a 428 { two_factor_required: true }
+  // (a bare 428 remains the captcha challenge below).
+  const [twoFactorRequired, setTwoFactorRequired] = useState(false);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
   const navigate = useNavigate();
   const location = useLocation();
   const { login, sessionExpired, setSessionExpired } = useAuthContext();
@@ -127,6 +131,7 @@ const LoginPage = () => {
 
   const emailRef = useRef(null);
   const passwordRef = useRef(null);
+  const twoFactorRef = useRef(null);
   const validateEmail = () => {
     const valid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
     setFieldErrors((prev) => ({ ...prev, email: valid ? undefined : 'Enter a valid email address.' }));
@@ -141,14 +146,23 @@ const LoginPage = () => {
       passwordRef.current?.focus();
       return;
     }
+    if (twoFactorRequired && !twoFactorCode.trim()) {
+      setFieldErrors((prev) => ({ ...prev, twoFactorCode: 'Enter the code from your authenticator app.' }));
+      twoFactorRef.current?.focus();
+      return;
+    }
     setLoading(true);
     setError('');
     setFieldErrors({});
     setNetworkError(false);
 
     try {
-      const { user: authenticatedUser } = await login(email.trim(), password, rememberMe, captchaToken || undefined);
+      const { user: authenticatedUser } = await login(
+        email.trim(), password, rememberMe, captchaToken || undefined,
+        twoFactorRequired ? twoFactorCode.trim() : undefined,
+      );
       setPassword(''); // PRD 278: never keep the password in state after success
+      setTwoFactorCode('');
       // Fresh login is not a session extension: no modal.
       // Ref snapshot: the mount effect already removed the stored flag,
       // so reading sessionStorage here would always miss the return path.
@@ -183,12 +197,27 @@ const LoginPage = () => {
         if (err.response?.data?.captcha_required) setCaptchaRequired(true);
       } else if (err.response?.status === 422) {
         const errors = err.response.data?.errors ?? {};
+        const codeError = errors.two_factor_code?.[0] || errors.code?.[0];
+        if (codeError) setTwoFactorRequired(true);
         setFieldErrors({
           email: errors.email?.[0],
-          password: errors.password?.[0] || err.response.data?.message,
+          twoFactorCode: codeError,
+          password: codeError ? undefined : (errors.password?.[0] || err.response.data?.message),
         });
       } else if (err.response?.status === 419) {
         setError('Security token expired. Please refresh the page and try again.');
+      } else if (err.response?.status === 428 && err.response?.data?.two_factor_required) {
+        // Admin 2FA challenge (not captcha): reveal the code field and
+        // resubmit the same credentials with two_factor_code. A repeat
+        // 428 after a code was sent means that code was not accepted.
+        const alreadyChallenged = twoFactorRequired;
+        setTwoFactorRequired(true);
+        setTwoFactorCode('');
+        setFieldErrors(alreadyChallenged
+          ? { twoFactorCode: 'That code was not accepted. Check your authenticator app and try again.' }
+          : {});
+        setError('');
+        setTimeout(() => twoFactorRef.current?.focus(), 0);
       } else if (err.response?.status === 428) {
         setCaptchaRequired(true);
         setError('Please complete the captcha to continue.');
@@ -299,6 +328,37 @@ const LoginPage = () => {
               )}
             </div>
 
+            {twoFactorRequired && (
+              <div className="login-page__field">
+                <label htmlFor="login-two-factor-code">
+                  Two-factor code
+                </label>
+                <input
+                  id="login-two-factor-code"
+                  name="two_factor_code"
+                  type="text"
+                  value={twoFactorCode}
+                  ref={twoFactorRef}
+                  onChange={(e) => { setTwoFactorCode(e.target.value); setFieldErrors((prev) => ({ ...prev, twoFactorCode: undefined })); setError(''); }}
+                  className="login-page__input"
+                  required
+                  disabled={loading}
+                  autoComplete="one-time-code"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  aria-invalid={Boolean(fieldErrors.twoFactorCode)}
+                  aria-describedby={fieldErrors.twoFactorCode ? 'login-two-factor-error' : undefined}
+                  placeholder="6-digit code or recovery code…"
+                />
+                <p style={{ margin: 0, color: '#475569', fontSize: 14 }}>
+                  This admin account requires a two-factor code to finish signing in.
+                </p>
+                {fieldErrors.twoFactorCode && (
+                  <p id="login-two-factor-error" role="alert" className="login-page__error">{fieldErrors.twoFactorCode}</p>
+                )}
+              </div>
+            )}
+
             <label className="login-page__remember">
               <input
                 name="remember-me"
@@ -348,7 +408,7 @@ const LoginPage = () => {
               className="login-page__submit"
             >
               {loading && <span aria-hidden="true" className="login-page__spinner" />}
-              {loading ? 'Signing in…' : 'Sign in to EventIQ'}
+              {loading ? 'Signing in…' : twoFactorRequired ? 'Verify code and sign in' : 'Sign in to EventIQ'}
             </button>
           </form>
 

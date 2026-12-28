@@ -16,6 +16,7 @@ class StoreRefundAppealRequest extends FormRequest
         return [
             'reason' => ['required', 'string', 'max:1000'],
             'guest_email' => ['nullable', 'email', 'max:255'],
+            'guest_token' => ['nullable', 'string', 'max:512'],
         ];
     }
 }

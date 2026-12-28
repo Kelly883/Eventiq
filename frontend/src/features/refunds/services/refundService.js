@@ -44,22 +44,28 @@ export function refundApiError(err, fallback = 'Something went wrong. Please try
   });
 }
 
-export async function requestRefund({ ticketId, reason, refundMethod, explanation, guestEmail, idempotencyKey } = {}) {
+export async function requestGuestRefundToken({ ticketId, email } = {}) {
+  return unwrap(await api.post('/refunds/guest-token', { ticket_id: ticketId, email }));
+}
+
+export async function requestRefund({ ticketId, reason, refundMethod, explanation, guestEmail, guestToken, idempotencyKey } = {}) {
   const payload = { ticket_id: ticketId, reason, refund_method: refundMethod };
   if (explanation?.trim()) payload.explanation = explanation.trim();
-  if (guestEmail) payload.guest_email = guestEmail;
+  if (guestToken) payload.guest_token = guestToken;
+  else if (guestEmail) payload.guest_email = guestEmail;
   if (idempotencyKey) payload.idempotency_key = idempotencyKey;
   return unwrap(await api.post('/refunds/request', payload));
 }
 
-export async function getRefundStatus(refundRequestId, { guestEmail } = {}) {
-  const params = guestEmail ? { guest_email: guestEmail } : undefined;
+export async function getRefundStatus(refundRequestId, { guestEmail, guestToken } = {}) {
+  const params = guestToken ? { guest_token: guestToken } : guestEmail ? { guest_email: guestEmail } : undefined;
   return unwrap(await api.get(`/refunds/status/${encodeURIComponent(refundRequestId)}`, { params }));
 }
 
-export async function appealRefund(refundRequestId, { reason, guestEmail } = {}) {
+export async function appealRefund(refundRequestId, { reason, guestEmail, guestToken } = {}) {
   const payload = { reason: reason?.trim() };
-  if (guestEmail) payload.guest_email = guestEmail;
+  if (guestToken) payload.guest_token = guestToken;
+  else if (guestEmail) payload.guest_email = guestEmail;
   return unwrap(await api.post(`/refunds/${encodeURIComponent(refundRequestId)}/appeal`, payload));
 }
 
@@ -107,8 +113,8 @@ export const REFUND_STATUSES = ['pending', 'approved', 'rejected', 'processing',
 export const REFUND_REASONS = ['event_cancelled', 'personal_circumstances', 'duplicate_purchase', 'other', 'payment_issue', 'policy_violation'];
 
 /** GET /refunds/eligibility/{ticketId} — policy, amounts, allowed reasons/methods. */
-export async function getRefundEligibility(ticketId, { guestEmail } = {}) {
-  const params = guestEmail ? { guest_email: guestEmail } : undefined;
+export async function getRefundEligibility(ticketId, { guestEmail, guestToken } = {}) {
+  const params = guestToken ? { guest_token: guestToken } : guestEmail ? { guest_email: guestEmail } : undefined;
   return unwrap(await api.get(`/refunds/eligibility/${encodeURIComponent(ticketId)}`, { params }));
 }
 
@@ -191,7 +197,7 @@ export const refundService = {
   requestRefund, getRefundStatus, appealRefund, listAdminRefunds,
   approveRefund, rejectRefund, retryRefund,
   getTicketForRefund, getLatestRefundForTicket, getAdminRefund,
-  validateAdminRefundFilters, getRefundEligibility,
+  validateAdminRefundFilters, getRefundEligibility, requestGuestRefundToken,
 };
 
 /** PRD 209 CSV export of the filtered admin set (server-capped). */

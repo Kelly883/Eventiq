@@ -4,6 +4,9 @@ use Illuminate\Support\Facades\Route;
 use App\Features\Refunds\Controllers\RefundController;
 use App\Features\Refunds\Controllers\AdminRefundController;
 
+// Guest token issuance (generic 202, emailed link; no enumeration)
+Route::middleware(['throttle:5,60'])->post('/refunds/guest-token', [RefundController::class, 'requestGuestToken']);
+
 // User refund routes
 Route::middleware(['bearer', 'throttle:refund-request'])->prefix('refunds')->group(function () {
     Route::post('/request', [RefundController::class, 'requestRefund']);
