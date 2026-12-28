@@ -41,7 +41,49 @@ const EMPTY_FORM = {
 };
 
 const inputClass =
-  'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 disabled:opacity-50';
+  'mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 shadow-sm transition focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 disabled:opacity-50';
+
+
+// Major Nigerian banks with their gateway (CBN) codes. Choosing one
+// fills Bank name + Bank code; both stay editable for banks not listed
+// or gateway-specific codes.
+const NIGERIAN_BANKS = [
+  ['Access Bank', '044'], ['Citibank Nigeria', '023'], ['Ecobank Nigeria', '050'],
+  ['Fidelity Bank', '070'], ['First Bank of Nigeria', '011'],
+  ['First City Monument Bank (FCMB)', '214'], ['Guaranty Trust Bank (GTBank)', '058'],
+  ['Heritage Bank', '030'], ['Jaiz Bank', '301'], ['Keystone Bank', '082'],
+  ['Kuda Bank', '50211'], ['Moniepoint MFB', '50515'], ['OPay', '999992'],
+  ['PalmPay', '999991'], ['Polaris Bank', '076'], ['Providus Bank', '101'],
+  ['Stanbic IBTC Bank', '221'], ['Standard Chartered Bank', '068'],
+  ['Sterling Bank', '232'], ['SunTrust Bank', '100'], ['Titan Trust Bank', '102'],
+  ['Union Bank', '032'], ['United Bank for Africa (UBA)', '033'],
+  ['Unity Bank', '215'], ['Wema Bank', '035'], ['Zenith Bank', '057'],
+];
+
+const bankInitials = (name) =>
+  (name || 'Bank').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+
+const SkeletonCard = ({ label }) => (
+  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" role="status" aria-busy="true" aria-label={label}>
+    <div className="h-4 w-32 animate-pulse rounded bg-slate-200" />
+    <div className="mt-4 space-y-2.5">
+      <div className="h-3.5 w-full animate-pulse rounded bg-slate-100" />
+      <div className="h-3.5 w-4/5 animate-pulse rounded bg-slate-100" />
+      <div className="h-3.5 w-3/5 animate-pulse rounded bg-slate-100" />
+    </div>
+    <span className="sr-only">{label}</span>
+  </div>
+);
+
+const SectionHeading = ({ step, title, hint }) => (
+  <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+    <h3 className="flex items-center gap-2.5 text-base font-bold text-slate-900">
+      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">{step}</span>
+      {title}
+    </h3>
+    {hint && <span className="text-xs text-slate-400">{hint}</span>}
+  </div>
+);
 
 export default function OrganizerPaymentSettingsPage() {
   // PRD 243: gateway connect status + payout methods live in the
@@ -196,6 +238,27 @@ export default function OrganizerPaymentSettingsPage() {
     </div>
   );
 
+  const defaultMethod = payoutMethods.find((m) => m.is_default) || payoutMethods[0] || null;
+  const defaultVerified = defaultMethod?.verification_status === 'verified';
+  const defaultCooling = defaultMethod?.cooling_off_until
+    && new Date(defaultMethod.cooling_off_until) > new Date();
+  const gatewaysConnected = settings
+    ? Object.values(GATEWAY_DEFS).filter((d) => settings[d.statusKey] === 'enabled').length
+    : null;
+  const readiness = fraudHold
+    ? { label: 'Payouts paused', detail: 'Your account is under review. Contact support for help.', tone: 'bg-rose-400/20 text-rose-100 ring-rose-300/40' }
+    : payoutBlocked
+      ? { label: 'Action needed', detail: 'Verify your phone number and bank account to receive payouts.', tone: 'bg-amber-400/20 text-amber-100 ring-amber-300/40' }
+      : !defaultMethod
+        ? { label: 'No payout account yet', detail: 'Add a verified bank account below so payouts have somewhere to go.', tone: 'bg-amber-400/20 text-amber-100 ring-amber-300/40' }
+        : !defaultVerified
+          ? { label: 'Bank not verified', detail: 'Verify your default bank account — payouts cannot be sent to it yet.', tone: 'bg-amber-400/20 text-amber-100 ring-amber-300/40' }
+          : defaultCooling
+            ? { label: 'Cooling-off in progress', detail: `Payouts to your new account resume ${new Date(defaultMethod.cooling_off_until).toLocaleString()}.`, tone: 'bg-sky-400/20 text-sky-100 ring-sky-300/40' }
+            : { label: 'Ready to receive payouts', detail: 'Your default bank account is verified. Net ticket money is paid there after each settlement.', tone: 'bg-emerald-400/20 text-emerald-100 ring-emerald-300/40' };
+  const accountDigits = form.account_number.length;
+  const accountValid = accountDigits === 10;
+
   return (
     <div>
       <PaymentPageHeader
@@ -209,12 +272,79 @@ export default function OrganizerPaymentSettingsPage() {
         backLabel="Back to Organizer Settings"
       />
 
-      <div className="space-y-6">
+      {/* Payout readiness summary — derived only from real account state */}
+      <section
+        aria-label="Payout readiness"
+        className="overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-700 via-indigo-600 to-violet-600 p-5 text-white shadow-md sm:p-6"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold uppercase tracking-widest text-indigo-200">Payout readiness</p>
+            {methodsLoading ? (
+              <p className="mt-2 text-lg font-bold" role="status">Checking your payout setup…</p>
+            ) : (
+              <>
+                <p className="mt-1.5 flex flex-wrap items-center gap-2.5 text-xl font-extrabold sm:text-2xl">
+                  {readiness.label}
+                  <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${readiness.tone}`}>
+                    {defaultVerified && !payoutBlocked ? 'Ready' : 'Not ready'}
+                  </span>
+                </p>
+                <p className="mt-1 max-w-xl text-sm text-indigo-100">{readiness.detail}</p>
+              </>
+            )}
+          </div>
+          <a
+            href="/organizer/payouts"
+            className="shrink-0 rounded-full bg-white px-4 py-2 text-sm font-bold text-indigo-700 shadow-sm transition hover:bg-indigo-50"
+          >
+            View payouts →
+          </a>
+        </div>
+        <dl className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="rounded-xl bg-white/10 px-4 py-3 ring-1 ring-inset ring-white/15">
+            <dt className="text-xs font-medium text-indigo-200">Default payout account</dt>
+            <dd className="mt-0.5 truncate text-sm font-bold">
+              {methodsLoading ? 'Loading…' : defaultMethod
+                ? `${defaultMethod.bank_name || 'Bank'} — ends ${defaultMethod.account_number_last4 || '••••'}`
+                : 'None added yet'}
+            </dd>
+          </div>
+          <div className="rounded-xl bg-white/10 px-4 py-3 ring-1 ring-inset ring-white/15">
+            <dt className="text-xs font-medium text-indigo-200">Gateways connected</dt>
+            <dd className="mt-0.5 text-sm font-bold">
+              {settingsLoading || gatewaysConnected === null ? 'Loading…' : `${gatewaysConnected} of 2 (Paystack, Flutterwave)`}
+            </dd>
+          </div>
+          <div className="rounded-xl bg-white/10 px-4 py-3 ring-1 ring-inset ring-white/15">
+            <dt className="text-xs font-medium text-indigo-200">How you get paid</dt>
+            <dd className="mt-0.5 text-sm font-bold">Net of commission, per settlement</dd>
+          </div>
+        </dl>
+        <ol className="mt-5 grid gap-3 text-sm sm:grid-cols-3" aria-label="How payouts reach you">
+          {[
+            ['1', 'Attendees pay', 'Ticket money is collected by Paystack or Flutterwave and held in the platform gateway balance.'],
+            ['2', 'Commission is deducted', 'The platform commission is calculated on each ticket; refunds and fees come off too.'],
+            ['3', 'You receive the net', 'After a settlement is approved, the net amount is transferred to your default bank account.'],
+          ].map(([n, title, body]) => (
+            <li key={n} className="flex gap-3 rounded-xl bg-indigo-950/25 px-4 py-3 ring-1 ring-inset ring-white/10">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white text-xs font-extrabold text-indigo-700">{n}</span>
+              <span>
+                <span className="block font-bold">{title}</span>
+                <span className="mt-0.5 block text-xs leading-relaxed text-indigo-100">{body}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <div className="mt-8 space-y-10">
         <section aria-label="Gateway status">
-          <h3 className="mb-3 text-sm font-semibold text-slate-900">Payment gateways</h3>
+          <SectionHeading step="1" title="Payment gateways" hint="Where ticket money is collected" />
           {settingsLoading ? (
-            <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500" role="status">
-              Loading your gateway status…
+            <div className="grid gap-4 sm:grid-cols-2">
+              <SkeletonCard label="Loading your gateway status…" />
+              <SkeletonCard label="Loading your gateway status…" />
             </div>
           ) : settingsError ? (
             sectionError(settingsError, loadSettings, settingsErrorStatus)
@@ -247,19 +377,21 @@ export default function OrganizerPaymentSettingsPage() {
         </section>
 
         {payoutBlocked && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-5" role="alert">
-            <p className="text-sm font-semibold text-amber-900">
-              {fraudHold ? 'Payouts are paused' : 'Complete verification to receive payouts'}
-            </p>
-            <p className="mt-1 text-sm text-amber-800">
-              {fraudHold
-                ? 'Your account is under review, so settlements and payouts are paused. Contact support for help.'
-                : 'Payouts are blocked until you verify your phone number and bank account. This applies to every organizer, including existing accounts.'}
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-amber-200 bg-amber-50 p-5" role="alert">
+            <div className="min-w-0 max-w-xl">
+              <p className="text-sm font-bold text-amber-900">
+                {fraudHold ? 'Payouts are paused' : 'Complete verification to receive payouts'}
+              </p>
+              <p className="mt-1 text-sm text-amber-800">
+                {fraudHold
+                  ? 'Your account is under review, so settlements and payouts are paused. Contact support for help.'
+                  : 'Payouts are blocked until you verify your phone number and bank account. This applies to every organizer, including existing accounts.'}
+              </p>
+            </div>
             {!fraudHold && (
               <a
                 href="/organizer/verification"
-                className="mt-3 inline-block rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 transition-colors"
+                className="shrink-0 rounded-full bg-amber-600 px-4 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-amber-700"
               >
                 Go to verification
               </a>
@@ -268,14 +400,12 @@ export default function OrganizerPaymentSettingsPage() {
         )}
 
         <section aria-label="Payout methods">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-slate-900">Payout bank account</h3>
-            <span className="text-xs text-slate-400">Where payouts are sent</span>
-          </div>
+          <SectionHeading step="2" title="Payout bank account" hint="Where payouts are sent" />
 
           {methodsLoading ? (
-            <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500" role="status">
-              Loading your payout bank account…
+            <div className="space-y-3">
+              <SkeletonCard label="Loading your payout bank account…" />
+              <SkeletonCard label="Loading your payout bank account…" />
             </div>
           ) : methodsError ? (
             sectionError(methodsError, loadMethods, methodsErrorStatus)
@@ -288,80 +418,113 @@ export default function OrganizerPaymentSettingsPage() {
                     const cooling = coolingUntil && new Date(coolingUntil) > new Date();
                     const verified = method.verification_status === 'verified';
                     return (
-                      <li key={method.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                      <li
+                        key={method.id}
+                        className={`rounded-2xl border bg-white p-4 shadow-sm sm:p-5 ${
+                          method.is_default ? 'border-indigo-300 ring-1 ring-indigo-100' : 'border-slate-200'
+                        }`}
+                      >
                         <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div className="flex min-w-0 items-center gap-3">
-                            <span className="text-lg">🏦</span>
+                          <div className="flex min-w-0 items-center gap-3.5">
+                            <span
+                              aria-hidden="true"
+                              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-sm font-extrabold text-white shadow-sm"
+                            >
+                              {bankInitials(method.bank_name)}
+                            </span>
                             <div className="min-w-0">
-                              <div className="text-sm font-semibold text-slate-900 break-words">
+                              <div className="break-words text-base font-bold text-slate-900">
                                 {method.account_name || 'Bank account'}
                               </div>
-                              <div className="text-xs text-slate-500">
+                              <div className="text-sm text-slate-500">
                                 {method.bank_name || 'Bank'} · {maskLast4(method.account_number_last4)}
                               </div>
                             </div>
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
                             <span
-                              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${
+                              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ring-1 ring-inset ${
                                 verified
                                   ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
                                   : 'bg-amber-50 text-amber-700 ring-amber-200'
                               }`}
                             >
+                              <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${verified ? 'bg-emerald-500' : 'bg-amber-500'}`} />
                               {verified ? 'Verified' : 'Not verified'}
                             </span>
                             {method.is_default ? (
-                              <span className="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                              <span className="inline-flex items-center rounded-full bg-indigo-600 px-2.5 py-1 text-xs font-bold text-white">
                                 Default payout method
                               </span>
                             ) : (
-                              <span className="text-xs text-slate-400">Standby</span>
+                              <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-500 ring-1 ring-inset ring-slate-200">
+                                Standby
+                              </span>
                             )}
                           </div>
                         </div>
 
+                        {!verified && (
+                          <p className="mt-3 rounded-xl bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800">
+                            Payouts cannot be sent to this account until the gateway verifies it. Tap
+                            “Verify account” — if it still fails, check the bank code and account number.
+                          </p>
+                        )}
                         {cooling && (
-                          <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status">
+                          <p className="mt-3 rounded-xl bg-sky-50 px-3.5 py-2.5 text-xs leading-relaxed text-sky-800" role="status">
                             Cooling-off: payouts to this account are paused until{' '}
                             {new Date(coolingUntil).toLocaleString()} (48 hours after a bank-account change).
                           </p>
                         )}
 
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
                           {!verified && (
                             <button
                               type="button"
                               onClick={() => handleVerify(method)}
                               disabled={busyMethodId !== null}
-                              className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors"
+                              className="rounded-full bg-indigo-600 px-4 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50"
                             >
                               {busyMethodId === method.id ? 'Verifying…' : 'Verify account'}
                             </button>
                           )}
-                          {confirmDeleteId === method.id ? (
-                            <>
-                              <span className="text-xs text-slate-600">
-                                Remove this account? Payouts will have nowhere to go until you add another.
-                                {verified &&
-                                  ' Removing your last verified account also removes your bank verification, so payouts stay blocked until you verify a bank account again.'}
-                              </span>
-                              <label className="text-xs font-semibold text-slate-700" htmlFor={`delete-password-${method.id}`}>
-                                Current password (required to remove)
-                              </label>
-                              <input
-                                id={`delete-password-${method.id}`}
-                                type="password"
-                                className={`${inputClass} max-w-xs`}
-                                value={deletePassword}
-                                onChange={(e) => setDeletePassword(e.target.value)}
-                                autoComplete="current-password"
-                              />
+                          {confirmDeleteId !== method.id && (
+                            <button
+                              type="button"
+                              disabled={busyMethodId !== null}
+                              onClick={() => setConfirmDeleteId(method.id)}
+                              className="rounded-full border border-rose-200 px-4 py-2 text-sm font-bold text-rose-700 transition hover:bg-rose-50 disabled:opacity-50"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+
+                        {confirmDeleteId === method.id && (
+                          <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-4">
+                            <p className="text-sm font-bold text-rose-900">Remove this account?</p>
+                            <p className="mt-1 text-sm text-rose-800">
+                              Payouts will have nowhere to go until you add another.
+                              {verified &&
+                                ' Removing your last verified account also removes your bank verification, so payouts stay blocked until you verify a bank account again.'}
+                            </p>
+                            <label className="mt-3 block text-xs font-bold text-rose-900" htmlFor={`delete-password-${method.id}`}>
+                              Current password (required to remove)
+                            </label>
+                            <input
+                              id={`delete-password-${method.id}`}
+                              type="password"
+                              className={`${inputClass} max-w-sm`}
+                              value={deletePassword}
+                              onChange={(e) => setDeletePassword(e.target.value)}
+                              autoComplete="current-password"
+                            />
+                            <div className="mt-3 flex flex-wrap gap-2">
                               <button
                                 type="button"
                                 onClick={() => handleDelete(method)}
                                 disabled={busyMethodId !== null}
-                                className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 transition-colors"
+                                className="rounded-full bg-rose-600 px-4 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-rose-700 disabled:opacity-50"
                               >
                                 {busyMethodId === method.id ? 'Removing…' : 'Confirm remove'}
                               </button>
@@ -369,135 +532,205 @@ export default function OrganizerPaymentSettingsPage() {
                                 type="button"
                                 disabled={busyMethodId !== null}
                                 onClick={() => { setConfirmDeleteId(null); setDeletePassword(''); }}
-                                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
+                                className="rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-600 transition hover:bg-slate-50"
                               >
                                 Cancel
                               </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={busyMethodId !== null}
-                              onClick={() => setConfirmDeleteId(method.id)}
-                              className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 transition-colors"
-                            >
-                              Remove
-                            </button>
-                          )}
-                        </div>
+                            </div>
+                          </div>
+                        )}
                       </li>
                     );
                   })}
                 </ul>
               ) : (
-                <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
-                  No payout bank account configured yet. Payouts require a verified bank account — add one below.
-                  {hasHadPayoutMethod &&
-                    ' Because you had a payout account before, adding one now requires your password and payouts to it pause for 48 hours.'}
+                <div className="rounded-2xl border-2 border-dashed border-indigo-200 bg-indigo-50/60 p-6 text-center sm:p-8">
+                  <span aria-hidden="true" className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-sm">
+                    <svg viewBox="0 0 24 24" className="h-7 w-7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 21h18M4 18h16M6 18v-7M10 18v-7M14 18v-7M18 18v-7M12 3 3 9h18l-9-6Z" />
+                    </svg>
+                  </span>
+                  <p className="mt-4 text-base font-bold text-slate-900">No payout bank account configured yet</p>
+                  <p className="mx-auto mt-1 max-w-md text-sm text-slate-600">
+                    Payouts require a verified bank account — add one below and we will verify the
+                    account holder name with the gateway straight away.
+                    {hasHadPayoutMethod &&
+                      ' Because you had a payout account before, adding one now requires your password and payouts to it pause for 48 hours.'}
+                  </p>
+                  <a
+                    href="#add-payout-account"
+                    className="mt-4 inline-block rounded-full bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-700"
+                  >
+                    Add your bank account
+                  </a>
                 </div>
               )}
 
               <form
+                id="add-payout-account"
                 onSubmit={handleAdd}
-                className="mt-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
+                className="mt-5 scroll-mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
                 aria-label={isChange ? 'Change payout bank account' : 'Add payout bank account'}
               >
-                <h4 className="text-sm font-semibold text-slate-900">
-                  {isChange ? 'Add a different bank account' : 'Add payout bank account'}
-                </h4>
-                <p className="mt-1 text-xs text-slate-500">
-                  We verify the account holder name with Paystack or Flutterwave when you add the
-                  account. Only the last 4 digits are ever shown back to you. Payouts are only sent
-                  once you are verified (phone + bank); an account the gateway cannot verify is
-                  labelled Not verified and cannot receive payouts, and if you are already verified
-                  it will not be saved at all.
-                  {isChange &&
-                    ' Because you have had a payout account before, adding one requires your password and payouts to the new account pause for 48 hours.'}
-                </p>
-
-                {formError && (
-                  <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800" role="alert">
-                    {formError}
+                <div className="border-b border-slate-100 bg-gradient-to-r from-indigo-50 to-violet-50 px-5 py-4 sm:px-6">
+                  <h4 className="text-base font-bold text-slate-900">
+                    {isChange ? 'Add a different bank account' : 'Add payout bank account'}
+                  </h4>
+                  <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-600">
+                    We verify the account holder name with Paystack or Flutterwave when you add the
+                    account. Only the last 4 digits are ever shown back to you. Payouts are only sent
+                    once you are verified (phone + bank); an account the gateway cannot verify is
+                    labelled Not verified and cannot receive payouts, and if you are already verified
+                    it will not be saved at all.
                   </p>
-                )}
-                {formSuccess && (
-                  <p className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800" role="status">
-                    {formSuccess}
-                  </p>
-                )}
+                </div>
 
-                <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <label htmlFor="payout-bank-name" className="text-xs font-semibold text-slate-700">
-                      Bank name
-                    </label>
-                    <input
-                      id="payout-bank-name"
-                      className={inputClass}
-                      value={form.bank_name}
-                      onChange={(e) => updateForm('bank_name', e.target.value)}
-                      placeholder="e.g. GTBank"
-                      autoComplete="off"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="payout-bank-code" className="text-xs font-semibold text-slate-700">
-                      Bank code
-                    </label>
-                    <input
-                      id="payout-bank-code"
-                      className={inputClass}
-                      value={form.bank_code}
-                      onChange={(e) => updateForm('bank_code', e.target.value)}
-                      placeholder="Gateway bank code, e.g. 058"
-                      autoComplete="off"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="payout-account-number" className="text-xs font-semibold text-slate-700">
-                      Account number (10 digits)
-                    </label>
-                    <input
-                      id="payout-account-number"
-                      className={inputClass}
-                      value={form.account_number}
-                      onChange={(e) => updateForm('account_number', e.target.value.replace(/\D/g, '').slice(0, 10))}
-                      inputMode="numeric"
-                      autoComplete="off"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="payout-account-name" className="text-xs font-semibold text-slate-700">
-                      Account name (optional)
-                    </label>
-                    <input
-                      id="payout-account-name"
-                      className={inputClass}
-                      value={form.account_name}
-                      onChange={(e) => updateForm('account_name', e.target.value)}
-                      placeholder="Replaced by the gateway-verified name when available"
-                      autoComplete="off"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="payout-gateway" className="text-xs font-semibold text-slate-700">
-                      Verify with
-                    </label>
-                    <select
-                      id="payout-gateway"
-                      className={inputClass}
-                      value={form.gateway}
-                      onChange={(e) => updateForm('gateway', e.target.value)}
-                    >
-                      <option value="paystack">Paystack</option>
-                      <option value="flutterwave">Flutterwave</option>
-                    </select>
-                  </div>
+                <div className="px-5 py-5 sm:px-6">
                   {isChange && (
+                    <p className="mb-4 flex gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-relaxed text-amber-800" role="note">
+                      <span aria-hidden="true" className="font-bold">🔒</span>
+                      <span>
+                        Because you have had a payout account before, adding one requires your password
+                        and payouts to the new account pause for 48 hours. This protects you if someone
+                        else gets into your account.
+                      </span>
+                    </p>
+                  )}
+                  {formError && (
+                    <p className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-sm font-medium text-rose-800" role="alert">
+                      {formError}
+                    </p>
+                  )}
+                  {formSuccess && (
+                    <p className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-sm font-medium text-emerald-800" role="status">
+                      {formSuccess}
+                    </p>
+                  )}
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="sm:col-span-2">
+                      <label htmlFor="payout-bank-select" className="text-xs font-bold text-slate-700">
+                        Choose your bank
+                      </label>
+                      <select
+                        id="payout-bank-select"
+                        className={inputClass}
+                        value={NIGERIAN_BANKS.find(([name, code]) => name === form.bank_name && code === form.bank_code)?.[1] || ''}
+                        onChange={(e) => {
+                          const bank = NIGERIAN_BANKS.find(([, code]) => code === e.target.value);
+                          if (bank) {
+                            setFormError(null);
+                            setFormSuccess(null);
+                            setForm((prev) => ({ ...prev, bank_name: bank[0], bank_code: bank[1] }));
+                          }
+                        }}
+                      >
+                        <option value="">Select a bank — we fill in the code for you</option>
+                        {NIGERIAN_BANKS.map(([name, code]) => (
+                          <option key={code} value={code}>{name}</option>
+                        ))}
+                      </select>
+                      <p className="mt-1.5 text-xs text-slate-400">
+                        Bank not listed? Type the name and gateway bank code manually below.
+                      </p>
+                    </div>
                     <div>
-                      <label htmlFor="payout-current-password" className="text-xs font-semibold text-slate-700">
+                      <label htmlFor="payout-bank-name" className="text-xs font-bold text-slate-700">
+                        Bank name
+                      </label>
+                      <input
+                        id="payout-bank-name"
+                        className={inputClass}
+                        value={form.bank_name}
+                        onChange={(e) => updateForm('bank_name', e.target.value)}
+                        placeholder="e.g. GTBank"
+                        autoComplete="off"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="payout-bank-code" className="text-xs font-bold text-slate-700">
+                        Bank code
+                      </label>
+                      <input
+                        id="payout-bank-code"
+                        className={inputClass}
+                        value={form.bank_code}
+                        onChange={(e) => updateForm('bank_code', e.target.value)}
+                        placeholder="Gateway bank code, e.g. 058"
+                        autoComplete="off"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="payout-account-number" className="text-xs font-bold text-slate-700">
+                        Account number (10 digits)
+                      </label>
+                      <input
+                        id="payout-account-number"
+                        className={`${inputClass} tracking-widest ${accountValid ? 'border-emerald-400 focus:border-emerald-500 focus:ring-emerald-500' : ''}`}
+                        value={form.account_number}
+                        onChange={(e) => updateForm('account_number', e.target.value.replace(/\D/g, '').slice(0, 10))}
+                        inputMode="numeric"
+                        autoComplete="off"
+                        placeholder="0123456789"
+                        aria-describedby="payout-account-number-hint"
+                        required
+                      />
+                      <p id="payout-account-number-hint" className={`mt-1.5 text-xs font-medium ${accountValid ? 'text-emerald-600' : 'text-slate-400'}`} role="status">
+                        {accountValid
+                          ? '✓ 10 digits — ready to verify with the gateway.'
+                          : `${accountDigits}/10 digits entered.`}
+                      </p>
+                    </div>
+                    <div>
+                      <label htmlFor="payout-account-name" className="text-xs font-bold text-slate-700">
+                        Account name (optional)
+                      </label>
+                      <input
+                        id="payout-account-name"
+                        className={inputClass}
+                        value={form.account_name}
+                        onChange={(e) => updateForm('account_name', e.target.value)}
+                        placeholder="Replaced by the gateway-verified name when available"
+                        autoComplete="off"
+                      />
+                    </div>
+                  </div>
+
+                  <fieldset className="mt-5">
+                    <legend className="text-xs font-bold text-slate-700">Verify with</legend>
+                    <div className="mt-1.5 grid gap-3 sm:grid-cols-2">
+                      {[
+                        { value: 'paystack', name: 'Paystack', hint: 'Verify the account name via Paystack', ring: 'peer-checked:border-sky-500 peer-checked:bg-sky-50 peer-checked:ring-sky-200', dot: 'bg-sky-500' },
+                        { value: 'flutterwave', name: 'Flutterwave', hint: 'Verify the account name via Flutterwave', ring: 'peer-checked:border-amber-500 peer-checked:bg-amber-50 peer-checked:ring-amber-200', dot: 'bg-amber-500' },
+                      ].map((gw) => (
+                        <label key={gw.value} className="cursor-pointer">
+                          <input
+                            type="radio"
+                            name="payout-gateway"
+                            value={gw.value}
+                            checked={form.gateway === gw.value}
+                            onChange={(e) => updateForm('gateway', e.target.value)}
+                            className="peer sr-only"
+                          />
+                          <span className={`flex items-center gap-3 rounded-xl border border-slate-300 bg-white px-4 py-3 shadow-sm ring-1 ring-transparent transition peer-focus-visible:ring-indigo-500 ${gw.ring}`}>
+                            <span aria-hidden="true" className={`h-2.5 w-2.5 shrink-0 rounded-full ${gw.dot}`} />
+                            <span>
+                              <span className="block text-sm font-bold text-slate-900">{gw.name}</span>
+                              <span className="block text-xs text-slate-500">{gw.hint}</span>
+                            </span>
+                            {form.gateway === gw.value && (
+                              <span aria-hidden="true" className="ml-auto font-bold text-indigo-600">✓</span>
+                            )}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+
+                  {isChange && (
+                    <div className="mt-5 max-w-md">
+                      <label htmlFor="payout-current-password" className="text-xs font-bold text-slate-700">
                         Current password (required to change payout account)
                       </label>
                       <input
@@ -511,34 +744,54 @@ export default function OrganizerPaymentSettingsPage() {
                       />
                     </div>
                   )}
+
+                  <label className="mt-5 flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                    <span>
+                      <span className="block text-sm font-bold text-slate-900">Make this the default payout account</span>
+                      <span className="block text-xs text-slate-500">Settlements are paid to your default account.</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      checked={form.is_default}
+                      onChange={(e) => updateForm('is_default', e.target.checked)}
+                      className="h-5 w-5 shrink-0 accent-indigo-600"
+                    />
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="mt-5 w-full rounded-full bg-gradient-to-r from-indigo-600 to-violet-600 px-6 py-3 text-sm font-bold text-white shadow-md transition hover:from-indigo-700 hover:to-violet-700 disabled:opacity-50 sm:w-auto"
+                  >
+                    {submitting ? 'Adding…' : 'Add bank account'}
+                  </button>
                 </div>
-
-                <label className="mt-4 flex items-center gap-2 text-sm text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={form.is_default}
-                    onChange={(e) => updateForm('is_default', e.target.checked)}
-                  />
-                  Make this the default payout account
-                </label>
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors"
-                >
-                  {submitting ? 'Adding…' : 'Add bank account'}
-                </button>
               </form>
             </>
           )}
         </section>
 
-        <p className="text-xs text-slate-400">
-          Eventiq pays out through Paystack and Flutterwave — there is no Stripe Connect account to
-          link. Gateway subaccounts are configured through Eventiq onboarding (support@eventiq.com);
-          your payout bank account above is managed by you. No secrets are ever shown.
-        </p>
+        <section aria-label="Security and support" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+          <h3 className="text-sm font-bold text-slate-900">Security &amp; support</h3>
+          <ul className="mt-3 grid gap-3 text-xs leading-relaxed text-slate-600 sm:grid-cols-3">
+            <li className="rounded-xl bg-slate-50 px-3.5 py-3">
+              <span className="block font-bold text-slate-900">Only last 4 digits shown</span>
+              Your full account number is never displayed back, and no secrets are ever shown.
+            </li>
+            <li className="rounded-xl bg-slate-50 px-3.5 py-3">
+              <span className="block font-bold text-slate-900">Password + 48-hour pause</span>
+              Changing or removing a payout account needs your password, and payouts to a new
+              account pause for 48 hours.
+            </li>
+            <li className="rounded-xl bg-slate-50 px-3.5 py-3">
+              <span className="block font-bold text-slate-900">Gateway onboarding</span>
+              Eventiq pays out through Paystack and Flutterwave — there is no Stripe Connect
+              account to link. Gateway subaccounts are configured through Eventiq onboarding
+              (support@eventiq.com); your payout bank account above is managed by you.
+            </li>
+          </ul>
+        </section>
       </div>
     </div>
   );

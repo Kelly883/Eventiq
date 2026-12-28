@@ -231,4 +231,35 @@ describe('OrganizerPaymentSettingsPage', () => {
     expect(await screen.findByText('Ada Events')).toBeInTheDocument();
     expect(screen.getByText(/check your connection/)).toBeInTheDocument();
   });
+
+  it('shows payout readiness summary and how payouts reach the organizer', async () => {
+    mockGets({ methods: [{ ...METHOD, verification_status: 'verified' }] });
+    renderPage();
+    expect(await screen.findByText('Ready to receive payouts')).toBeInTheDocument();
+    expect(screen.getByText(/GTBank — ends 6789/)).toBeInTheDocument();
+    expect(screen.getByText('Attendees pay')).toBeInTheDocument();
+    expect(screen.getByText('Commission is deducted')).toBeInTheDocument();
+    expect(screen.getByText('You receive the net')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /View payouts/ })).toHaveAttribute('href', '/organizer/payouts');
+  });
+
+  it('bank dropdown fills bank name and code; digit counter tracks account number', async () => {
+    mockGets({ methods: [] });
+    renderPage();
+    await screen.findByText(/No payout bank account configured yet/);
+    expect(screen.getByText('No payout account yet')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Choose your bank'), { target: { value: '058' } });
+    expect(screen.getByLabelText('Bank name')).toHaveValue('Guaranty Trust Bank (GTBank)');
+    expect(screen.getByLabelText('Bank code')).toHaveValue('058');
+
+    fireEvent.change(screen.getByLabelText(/Account number/), { target: { value: '0123456' } });
+    expect(screen.getByText('7/10 digits entered.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Account number/), { target: { value: '0123456789' } });
+    expect(screen.getByText(/10 digits — ready to verify/)).toBeInTheDocument();
+
+    // Gateway choice is a segmented radio, Flutterwave selectable.
+    fireEvent.click(screen.getByLabelText(/Flutterwave/));
+    expect(screen.getByLabelText(/Flutterwave/)).toBeChecked();
+  });
 });

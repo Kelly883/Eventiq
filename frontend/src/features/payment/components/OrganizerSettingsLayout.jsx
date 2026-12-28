@@ -5,10 +5,25 @@ const organizerSettingsNavItems = [
   {
     to: '/organizer/settings/payments',
     label: 'Payment Settings',
-    icon: '💳',
+    icon: 'card',
     description: 'Gateway status, subaccounts, and payout methods',
   },
 ];
+
+
+const NavIcon = ({ name }) => {
+  const paths = {
+    card: <><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M2 10h20" /></>,
+    payout: <><path d="M12 3v12m0 0 4-4m-4 4-4-4" /><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></>,
+    settings: <><circle cx="12" cy="12" r="3" /><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2Z" /></>,
+  };
+  return (
+    <svg viewBox="0 0 24 24" className="h-5 w-5 shrink-0" fill="none" stroke="currentColor"
+      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {paths[name] ?? paths.card}
+    </svg>
+  );
+};
 
 const OrganizerSettingsLayout = () => {
   const location = useLocation();
@@ -32,7 +47,7 @@ const OrganizerSettingsLayout = () => {
         <div className="flex flex-col md:flex-row gap-8">
           {/* Sidebar Navigation */}
           <nav className="w-full md:w-64 flex-shrink-0" aria-label="Organizer settings">
-            <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
               <ul className="divide-y divide-slate-100">
                 {organizerSettingsNavItems.map((item) => (
                   <li key={item.to}>
@@ -46,7 +61,7 @@ const OrganizerSettingsLayout = () => {
                         }`
                       }
                     >
-                      <span className="text-lg">{item.icon}</span>
+                      <NavIcon name={item.icon} />
                       <div>
                         <div className="font-semibold">{item.label}</div>
                         <div className="text-xs text-slate-400 font-normal">{item.description}</div>
@@ -60,13 +75,13 @@ const OrganizerSettingsLayout = () => {
                   to="/organizer/payouts"
                   className="flex items-center gap-2 text-xs font-semibold text-slate-600 hover:text-slate-900 transition-colors"
                 >
-                  <span>💰</span> View Payouts →
+                  <NavIcon name="payout" /> View Payouts →
                 </Link>
                 <Link
                   to="/settings"
                   className="flex items-center gap-2 text-xs font-semibold text-slate-400 hover:text-slate-700 transition-colors"
                 >
-                  <span>⚙️</span> Account Settings →
+                  <NavIcon name="settings" /> Account Settings →
                 </Link>
               </div>
             </div>
@@ -77,7 +92,7 @@ const OrganizerSettingsLayout = () => {
             {activeItem && (
               <div className="mb-4 md:hidden">
                 <span className="inline-flex items-center gap-2 px-3 py-1.5 bg-indigo-50 text-indigo-700 rounded-lg text-sm font-medium">
-                  {activeItem.icon} {activeItem.label}
+                  <NavIcon name={activeItem.icon} /> {activeItem.label}
                 </span>
               </div>
             )}
