@@ -10,6 +10,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\PaymentGatewayService;
 use App\Services\TicketDeliveryService;
+use App\Support\AbortedConnectionGuard;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -94,7 +95,7 @@ class OrganizerOnboardingController extends Controller
         // settings) is savepoint-wrapped and logged instead of
         // silently swallowed.
         DB::connection()->enableQueryLog();
-        $this->clearAbortedConnectionState($user->id);
+        AbortedConnectionGuard::clear('organizers.become', (string) $user->id);
         $role = Role::ensureByName('organizer', 'Organizer');
 
         $hasRoleUser = Schema::hasTable('role_user');
@@ -108,7 +109,7 @@ class OrganizerOnboardingController extends Controller
             $attempt++;
             try {
                 if ($attempt > 1) {
-                    $this->clearAbortedConnectionState($user->id);
+                    AbortedConnectionGuard::clear('organizers.become', (string) $user->id);
                 }
                 // Pre-transaction read (autocommit, no lock): decide
                 // create vs restore vs replay. Races are resolved
@@ -277,65 +278,6 @@ class OrganizerOnboardingController extends Controller
             ],
             'roles' => $user->roles->pluck('name')->values()->all(),
         ], $created ? 201 : 200);
-    }
-
-    /**
-     * Detect and clear an aborted-transaction connection state
-     * inherited from upstream (outer transaction + swallowed DB
-     * error, or a pooled server connection returned aborted while
-     * Laravel believes level 0). A healthy outer transaction is
-     * left alone — become then nests via savepoint as before.
-     * Only an ABORTED state is rolled back: it can never commit,
-     * so clearing it loses nothing and is the only way forward.
-     */
-    private function clearAbortedConnectionState(string $userId): void
-    {
-        if (DB::connection()->getDriverName() !== 'pgsql') {
-            return;
-        }
-        $level = DB::transactionLevel();
-        try {
-            if ($level > 0) {
-                DB::statement('SAVEPOINT become_health_probe');
-                DB::statement('RELEASE SAVEPOINT become_health_probe');
-            } else {
-                DB::select('SELECT 1');
-            }
-        } catch (\Illuminate\Database\QueryException $e) {
-            $state = (string) ($e->errorInfo[0] ?? $e->getCode());
-            if ($state !== '25P02') {
-                throw $e;
-            }
-            \Illuminate\Support\Facades\Log::warning('organizer.become.aborted_connection_cleared', [
-                'user_id' => $userId,
-                'transaction_level' => $level,
-                'error' => $e->getMessage(),
-                'recent_queries' => array_slice(array_column(
-                    DB::connection()->getQueryLog(), 'query'
-                ), -8),
-            ]);
-            if ($level > 0) {
-                while (DB::transactionLevel() > 0) {
-                    DB::rollBack();
-                }
-                // Discard the connection outright: a rolled-back
-                // aborted transaction can still leave PDO/pooler
-                // prepared-statement state that re-poisons the
-                // next query (observed PG16: SELECT 1 probe ok,
-                // next select 25P02).
-                DB::reconnect();
-            } else {
-                // Laravel level 0 but server-side aborted: raw
-                // ROLLBACK clears it; reconnect as belt-and-braces
-                // so a poisoned pooled connection is discarded.
-                try {
-                    DB::connection()->getPdo()->exec('ROLLBACK');
-                } catch (\Throwable) {
-                }
-                DB::reconnect();
-            }
-            DB::select('SELECT 1'); // prove healthy before proceeding
-        }
     }
 
     /** GET /api/organizers/me/verification */

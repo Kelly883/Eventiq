@@ -82,7 +82,29 @@ class AuditLogger
             $attributes['description'] = $description;
         }
 
-        return ComplianceAuditLog::create($attributes);
+        // Savepoint-wrapped best-effort: callers invoke this
+        // inside their own transactions (event create); an audit
+        // insert failure must not poison that transaction
+        // (25P02 on every later statement) or fail the business
+        // write. Primary SQLSTATE/query logged, unsaved model
+        // returned so the typed contract holds.
+        try {
+            return \Illuminate\Support\Facades\DB::transaction(
+                fn () => ComplianceAuditLog::create($attributes)
+            );
+        } catch (\Throwable $e) {
+            Log::channel('audit')->error('audit_logger_write_failed', [
+                'action' => $actionValue,
+                'error' => $e->getMessage(),
+                'class' => get_class($e),
+                'sqlstate' => $e instanceof \Illuminate\Database\QueryException
+                    ? (string) ($e->errorInfo[0] ?? $e->getCode()) : null,
+                'sql' => $e instanceof \Illuminate\Database\QueryException
+                    ? $e->getSql() : null,
+            ]);
+
+            return new ComplianceAuditLog($attributes);
+        }
     }
 
     public static function forEvent(

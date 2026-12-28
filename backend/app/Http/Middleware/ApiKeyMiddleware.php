@@ -82,7 +82,9 @@ class ApiKeyMiddleware
     private function logApiCall(Request $request, ApiKey $apiKey, int $statusCode): void
     {
         try {
-            AuditLog::create([
+            // Savepoint-wrapped: audit failure must not poison
+            // a caller transaction (25P02 class, prod 2026-12-28).
+            \Illuminate\Support\Facades\DB::transaction(fn () => AuditLog::create([
                 'user_id' => $apiKey->organizer->user_id,
                 'action' => 'api_call',
                 'target_type' => ApiKey::class,
@@ -98,9 +100,18 @@ class ApiKeyMiddleware
                     'path' => '/'.$request->path(),
                     'status_code' => $statusCode,
                 ],
+            ]));
+        } catch (\Throwable $e) {
+            // Logging must never break the API response — but
+            // log the primary; silent catches hide 25P02 causes.
+            \Illuminate\Support\Facades\Log::warning('api_key.audit_log_failed', [
+                'error' => $e->getMessage(),
+                'class' => get_class($e),
+                'sqlstate' => $e instanceof \Illuminate\Database\QueryException
+                    ? (string) ($e->errorInfo[0] ?? $e->getCode()) : null,
+                'sql' => $e instanceof \Illuminate\Database\QueryException
+                    ? $e->getSql() : null,
             ]);
-        } catch (\Throwable) {
-            // Logging must never break the API response.
         }
     }
 

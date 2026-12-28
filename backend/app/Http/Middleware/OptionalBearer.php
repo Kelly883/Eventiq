@@ -19,6 +19,16 @@ class OptionalBearer
                 return $next($request);
             }
         } catch (\Throwable $e) {
+            // Logged, not silent: swallowed DB errors upstream
+            // are where 25P02 primaries hide (prod 2026-12-28).
+            \Illuminate\Support\Facades\Log::warning('optional_bearer.sanctum_path_failed', [
+                'error' => $e->getMessage(),
+                'class' => get_class($e),
+                'sqlstate' => $e instanceof \Illuminate\Database\QueryException
+                    ? (string) ($e->errorInfo[0] ?? $e->getCode()) : null,
+                'sql' => $e instanceof \Illuminate\Database\QueryException
+                    ? $e->getSql() : null,
+            ]);
         }
 
         $header = $request->header('Authorization', '');

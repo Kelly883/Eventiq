@@ -154,38 +154,44 @@ class EventController extends Controller
             }
         }
 
-        try {
-            $event = DB::transaction(function () use ($validated, $organizer, $request, $user) {
-                $eventData = $this->mapEventData($validated, $organizer->id);
-                // Tier 0 gate: an unverified organizer's first publish
-                // goes to pending_review for admin approval instead of
-                // straight to published. The response carries the
-                // pending_review status so the organizer sees it.
-                if (($eventData['status'] ?? null) === 'published'
-                    && app(\App\Features\OrganizerOnboarding\Services\OrganizerVerificationService::class)
-                        ->requiresFirstPublishReview($organizer)) {
-                    $eventData['status'] = 'pending_review';
+        // Reads BEFORE the transaction (prod 2026-12-28: create
+        // 500ed 25P02 on requiresFirstPublishReview's exists()
+        // inside the transaction — same poisoned-connection class
+        // as become-organizer). The transaction below is
+        // write-only and short: no schema/relation reads, no
+        // slug existence loop inside it.
+        $eventData = $this->mapEventData($validated, $organizer->id);
+        // Tier 0 gate: an unverified organizer's first publish
+        // goes to pending_review for admin approval instead of
+        // straight to published. The response carries the
+        // pending_review status so the organizer sees it.
+        if (($eventData['status'] ?? null) === 'published'
+            && app(\App\Features\OrganizerOnboarding\Services\OrganizerVerificationService::class)
+                ->requiresFirstPublishReview($organizer)) {
+            $eventData['status'] = 'pending_review';
+        }
+        // Generate unique slug from title.
+        // A random 6-char suffix makes collisions astronomically unlikely even under
+        // concurrent identical-title creates, so the while(exists) loop is a safety
+        // net rather than the primary uniqueness mechanism.
+        if (!isset($eventData['slug']) && isset($eventData['title'])) {
+            $baseSlug = Str::slug($eventData['title']);
+            // Try base slug first (clean URLs for unique titles), then add random suffix
+            $slug = $baseSlug;
+            if (Event::where('slug', $slug)->exists()) {
+                $suffix = Str::random(6);
+                $slug = $baseSlug . '-' . $suffix;
+                // Safety net: if by some chance the random suffix collides, append counter
+                $attempt = 1;
+                while (Event::where('slug', $slug)->exists() && $attempt < 50) {
+                    $slug = $baseSlug . '-' . $suffix . '-' . $attempt++;
                 }
-                // Generate unique slug from title.
-                // A random 6-char suffix makes collisions astronomically unlikely even under
-                // concurrent identical-title creates, so the while(exists) loop is a safety
-                // net rather than the primary uniqueness mechanism.
-                if (!isset($eventData['slug']) && isset($eventData['title'])) {
-                    $baseSlug = Str::slug($eventData['title']);
-                    // Try base slug first (clean URLs for unique titles), then add random suffix
-                    $slug = $baseSlug;
-                    if (Event::where('slug', $slug)->exists()) {
-                        $suffix = Str::random(6);
-                        $slug = $baseSlug . '-' . $suffix;
-                        // Safety net: if by some chance the random suffix collides, append counter
-                        $attempt = 1;
-                        while (Event::where('slug', $slug)->exists() && $attempt < 50) {
-                            $slug = $baseSlug . '-' . $suffix . '-' . $attempt++;
-                        }
-                    }
-                    $eventData['slug'] = $slug;
-                }
+            }
+            $eventData['slug'] = $slug;
+        }
 
+        try {
+            $event = DB::transaction(function () use ($validated, $eventData, $request, $user) {
                 $event = Event::create($eventData);
 
                 $tiers = $validated['ticket_tiers'] ?? [];

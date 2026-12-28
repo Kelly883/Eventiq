@@ -178,6 +178,10 @@ class BearerTokenAuth
             \Illuminate\Support\Facades\Log::warning('bearer.record_activity_failed', [
                 'error' => $e->getMessage(),
                 'class' => get_class($e),
+                'sqlstate' => $e instanceof \Illuminate\Database\QueryException
+                    ? (string) ($e->errorInfo[0] ?? $e->getCode()) : null,
+                'sql' => $e instanceof \Illuminate\Database\QueryException
+                    ? $e->getSql() : null,
             ]);
         }
     }

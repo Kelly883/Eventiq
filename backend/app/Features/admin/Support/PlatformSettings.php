@@ -46,6 +46,10 @@ class PlatformSettings
             \Illuminate\Support\Facades\Log::warning('platform_settings.read_failed', [
                 'key' => $key,
                 'error' => $e->getMessage(),
+                'sqlstate' => $e instanceof \Illuminate\Database\QueryException
+                    ? (string) ($e->errorInfo[0] ?? $e->getCode()) : null,
+                'sql' => $e instanceof \Illuminate\Database\QueryException
+                    ? $e->getSql() : null,
             ]);
 
             return $default;
@@ -78,8 +82,18 @@ class PlatformSettings
     {
         try {
             Cache::forget(self::CACHE_PREFIX.$key);
-        } catch (\Throwable) {
-            // Cache outage must not fail the write; TTL bounds staleness.
+        } catch (\Throwable $e) {
+            // Cache outage must not fail the write; TTL bounds
+            // staleness. Logged: database cache writes are a
+            // best-effort DB write on the request path.
+            \Illuminate\Support\Facades\Log::warning('platform_settings.forget_failed', [
+                'key' => $key,
+                'error' => $e->getMessage(),
+                'sqlstate' => $e instanceof \Illuminate\Database\QueryException
+                    ? (string) ($e->errorInfo[0] ?? $e->getCode()) : null,
+                'sql' => $e instanceof \Illuminate\Database\QueryException
+                    ? $e->getSql() : null,
+            ]);
         }
     }
 

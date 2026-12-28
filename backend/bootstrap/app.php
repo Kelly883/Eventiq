@@ -29,6 +29,14 @@ return Application::configure(basePath: dirname(__DIR__))
         // backend at localhost:8000 for *all* API routes. Without this the
         // browser blocks responses that lack Access-Control-Allow-Origin, and
         // Sanctum's stateful cookie auth never gets a chance to run.
+        // Clear inherited aborted-transaction state before ANY
+        // auth/throttle/settings query on mutating API routes:
+        // priority sorting runs BearerTokenAuth ahead of the api
+        // group, so an api-group-only guard arrives too late for
+        // a poisoned pooled connection (proven on Postgres by
+        // AbortedConnectionGuardTest). The api-group instance
+        // below clears again innermost, before the controller.
+        $middleware->prepend(App\Http\Middleware\ClearAbortedConnectionState::class);
         $middleware->append(\Illuminate\Http\Middleware\HandleCors::class);
         $middleware->append(App\Http\Middleware\SecurityHeaders::class);
 
@@ -54,6 +62,13 @@ return Application::configure(basePath: dirname(__DIR__))
             // not already carry its own throttle:* (webhooks/health
             // excluded inside the middleware).
             App\Http\Middleware\ThrottleMutatingApiRequests::class,
+            // Clear an aborted-transaction connection state
+            // inherited from upstream auth/throttle/settings
+            // writes (or a pooled connection returned aborted)
+            // before the controller runs: prod 25P02 500s on
+            // become-organizer + create-event, 2026-12-27/28.
+            // Last in the api group so it runs innermost.
+            App\Http\Middleware\ClearAbortedConnectionState::class,
         ]);
 
         // Bearer auth must resolve the user before throttling, or

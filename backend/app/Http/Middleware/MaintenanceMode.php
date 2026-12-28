@@ -71,6 +71,10 @@ class MaintenanceMode
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('maintenance.resolve_user_failed', [
                 'error' => $e->getMessage(),
+                'sqlstate' => $e instanceof \Illuminate\Database\QueryException
+                    ? (string) ($e->errorInfo[0] ?? $e->getCode()) : null,
+                'sql' => $e instanceof \Illuminate\Database\QueryException
+                    ? $e->getSql() : null,
             ]);
         }
 
@@ -87,6 +91,10 @@ class MaintenanceMode
                 } catch (\Throwable $e) {
                     \Illuminate\Support\Facades\Log::warning('maintenance.resolve_user_failed', [
                         'error' => $e->getMessage(),
+                        'sqlstate' => $e instanceof \Illuminate\Database\QueryException
+                            ? (string) ($e->errorInfo[0] ?? $e->getCode()) : null,
+                        'sql' => $e instanceof \Illuminate\Database\QueryException
+                            ? $e->getSql() : null,
                     ]);
                 }
             }
@@ -101,6 +109,10 @@ class MaintenanceMode
                 } catch (\Throwable $e) {
                     \Illuminate\Support\Facades\Log::warning('maintenance.resolve_user_failed', [
                         'error' => $e->getMessage(),
+                        'sqlstate' => $e instanceof \Illuminate\Database\QueryException
+                            ? (string) ($e->errorInfo[0] ?? $e->getCode()) : null,
+                        'sql' => $e instanceof \Illuminate\Database\QueryException
+                            ? $e->getSql() : null,
                     ]);
                 }
             }
