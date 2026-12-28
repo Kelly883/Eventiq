@@ -15,7 +15,33 @@ use Illuminate\Support\Str;
 
 class EventObserver
 {
+    /**
+     * ALL bookkeeping runs after commit (autocommit), never inside
+     * the caller's transaction. Prod 2026-12-28 publish: the
+     * transaction was already aborted before the observer
+     * savepoints could establish (analytics+calendar
+     * savepoint_establish_failed 25P02, event_id 8 and 9 on both
+     * attempts), so savepoint best-effort inside the transaction
+     * is not sufficient isolation. Deferring to afterCommit means
+     * a diverged analytics/calendar/cache schema can only fail
+     * its own autocommit statement, logged, never the publish.
+     * Outside a transaction the work runs immediately.
+     */
+    private function defer(callable $fn): void
+    {
+        if (DB::transactionLevel() > 0) {
+            DB::afterCommit($fn);
+        } else {
+            $fn();
+        }
+    }
+
     public function created(Event $event): void
+    {
+        $this->defer(fn () => $this->createdNow($event));
+    }
+
+    public function createdNow(Event $event): void
     {
         // Best-effort bookkeeping: analytics/calendar rows must never
         // kill event creation. Production 2026-12-28: firstOrCreate
@@ -78,6 +104,11 @@ class EventObserver
 
     public function updated(Event $event): void
     {
+        $this->defer(fn () => $this->updatedNow($event));
+    }
+
+    public function updatedNow(Event $event): void
+    {
         // Tier creation touches the parent event (updated_at), so
         // this also runs inside the publish transaction: the
         // analytics read/write must be savepoint best-effort like
@@ -100,6 +131,11 @@ class EventObserver
 
     public function deleted(Event $event): void
     {
+        $this->defer(fn () => $this->deletedNow($event));
+    }
+
+    public function deletedNow(Event $event): void
+    {
         // Tombstone every ticket so offline caches drop the event's
         // tickets instead of crashing/keeping them forever.
         Ticket::where('event_id', $event->id)
@@ -113,6 +149,11 @@ class EventObserver
     }
 
     public function restored(Event $event): void
+    {
+        $this->defer(fn () => $this->restoredNow($event));
+    }
+
+    public function restoredNow(Event $event): void
     {
         $this->refreshCalendar($event);
 

@@ -161,6 +161,7 @@ class EventController extends Controller
         // write-only and short: no schema/relation reads, no
         // slug existence loop inside it.
         $eventData = $this->mapEventData($validated, $organizer->id);
+        $eventData['user_id'] = $organizer->user_id ?? $organizer->userId ?? null;
         // Tier 0 gate: an unverified organizer's first publish
         // goes to pending_review for admin approval instead of
         // straight to published. The response carries the
@@ -208,31 +209,101 @@ class EventController extends Controller
             $event = null;
             for ($attempt = 1; $attempt <= 3; $attempt++) {
                 try {
-                    $event = DB::transaction(function () use ($validated, $eventData, $request, $user, $organizer) {
-                        $event = Event::create($eventData);
+                    // Query trail for primary identification: if a
+                    // statement fails (or a swallowed upstream
+                    // failure already aborted the transaction),
+                    // the log names the failing step, SQLSTATE,
+                    // SQL and the preceding statements (SQL only,
+                    // no bindings).
+                    DB::flushQueryLog();
+                    DB::enableQueryLog();
+                    try {
+                        $event = DB::transaction(function () use ($validated, $eventData, $organizer) {
+                            // ESSENTIAL WRITES ONLY: event + tier
+                            // inserts via the query builder. No
+                            // Eloquent model events at all — no
+                            // creating/created callbacks, no
+                            // observers, no TicketTier $touches
+                            // event update, no audit, no webhook,
+                            // no cache — can run inside (or poison)
+                            // this transaction. Prod 2026-12-28:
+                            // aborted before observer savepoints
+                            // on both attempts (event_id 8, 9).
+                            // All bookkeeping runs after commit
+                            // in autocommit (below).
+                            $now = now();
+                            $eventRow = array_merge($eventData, [
+                                'version' => $eventData['version'] ?? 1,
+                                'created_at' => $now,
+                                'updated_at' => $now,
+                            ]);
+                            try {
+                                $eventId = DB::table('events')->insertGetId($eventRow);
+                            } catch (QueryException $e) {
+                                Log::error('event_store.essential_write_failed', [
+                                    'step' => 'event_insert',
+                                    'sqlstate' => (string) ($e->errorInfo[0] ?? $e->getCode()),
+                                    'sql' => $e->getSql(),
+                                    'error' => $e->getMessage(),
+                                ]);
+                                throw $e;
+                            }
+                            $event = new Event();
+                            $event->forceFill(array_merge($eventRow, ['id' => $eventId]));
+                            $event->exists = true;
+                            $event->wasRecentlyCreated = true;
 
-                        $createdTiers = collect();
-                        foreach ($validated['ticket_tiers'] ?? [] as $index => $tierData) {
-                            $createdTiers->push(TicketTier::create(
-                                $this->mapTierData($tierData, $event->id, $index)
-                            ));
-                        }
-                        // No relation reads inside the transaction:
-                        // relations come from the models just written.
-                        $event->setRelation('ticketTiers', $createdTiers);
-                        $event->setRelation('organizer', $organizer);
+                            $tierColumns = ['event_id', 'name', 'description', 'price',
+                                'early_bird_price', 'early_bird_end_date', 'is_active',
+                                'quantity', 'sales_start_date', 'sales_end_date',
+                                'benefits_description', 'tier_image_url',
+                                'max_per_customer', 'tier_order', 'status', 'currency'];
+                            $createdTiers = collect();
+                            foreach ($validated['ticket_tiers'] ?? [] as $index => $tierData) {
+                                $tierRow = array_intersect_key(
+                                    $this->mapTierData($tierData, $eventId, $index),
+                                    array_flip($tierColumns),
+                                );
+                                $tierRow['created_at'] = $now;
+                                $tierRow['updated_at'] = $now;
+                                try {
+                                    $tierId = DB::table('ticket_tiers')->insertGetId($tierRow);
+                                } catch (QueryException $e) {
+                                    Log::error('event_store.essential_write_failed', [
+                                        'step' => 'ticket_tier_insert_' . $index,
+                                        'event_id' => $eventId,
+                                        'sqlstate' => (string) ($e->errorInfo[0] ?? $e->getCode()),
+                                        'sql' => $e->getSql(),
+                                        'error' => $e->getMessage(),
+                                    ]);
+                                    throw $e;
+                                }
+                                $tier = new TicketTier();
+                                $tier->forceFill(array_merge($tierRow, ['id' => $tierId]));
+                                $tier->exists = true;
+                                $tier->wasRecentlyCreated = true;
+                                $createdTiers->push($tier);
+                            }
+                            $event->setRelation('ticketTiers', $createdTiers);
+                            $event->setRelation('organizer', $organizer);
 
-                        AuditLogger::forEvent(
-                            action: 'event.created',
-                            user: $user,
-                            eventId: (string) $event->id,
-                            newValues: $event->attributesToArray(),
-                            request: $request,
-                            description: "Event '{$event->title}' created with " . $createdTiers->count() . " ticket tiers"
-                        );
-
-                        return $event;
-                    });
+                            return $event;
+                        });
+                    } catch (QueryException $e) {
+                        Log::error('event_store.query_trail', [
+                            'attempt' => $attempt,
+                            'sqlstate' => (string) ($e->errorInfo[0] ?? $e->getCode()),
+                            'failing_sql' => $e->getSql(),
+                            'error' => $e->getMessage(),
+                            'preceding_queries' => array_slice(array_column(
+                                DB::getQueryLog(), 'query'
+                            ), -12),
+                        ]);
+                        throw $e;
+                    } finally {
+                        DB::disableQueryLog();
+                        DB::flushQueryLog();
+                    }
                     break;
                 } catch (QueryException $e) {
                     $sqlstate = (string) ($e->errorInfo[0] ?? $e->getCode());
@@ -281,6 +352,11 @@ class EventController extends Controller
                 }
             }
 
+            // After commit, autocommit, each step isolated: a
+            // diverged analytics/calendar/cache/audit/webhook
+            // schema logs and is skipped, never fails publish.
+            $this->runPublishBookkeeping($event, $user, $request, $organizer);
+
             $response = (new EventResource($event))->response()->setStatusCode(201);
             // Store idempotency cache for 24h
             if ($idempotencyCacheKey) {
@@ -313,6 +389,56 @@ class EventController extends Controller
                 'message' => 'Failed to create event',
                 'error' => $debug ? $e->getMessage() : 'An internal error occurred.',
             ], 500);
+        }
+    }
+
+    /**
+     * Non-essential publish bookkeeping, run AFTER the essential
+     * transaction commits, in autocommit, each step isolated.
+     */
+    private function runPublishBookkeeping(Event $event, $user, Request $request, Organizer $organizer): void
+    {
+        $steps = [
+            'observer_bookkeeping' => fn () => (new \App\Observers\EventObserver())->createdNow($event),
+            'audit' => fn () => AuditLogger::forEvent(
+                action: 'event.created',
+                user: $user,
+                eventId: (string) $event->id,
+                newValues: $event->attributesToArray(),
+                request: $request,
+                description: "Event '{$event->title}' created with "
+                    . $event->ticketTiers->count() . ' ticket tiers',
+            ),
+            'webhook' => fn () => app(\App\Features\ApiKeys\Services\WebhookDispatcher::class)
+                ->dispatch('event.created', (int) $organizer->id, [
+                    'event_id' => $event->id,
+                    'organizer_id' => $event->organizer_id,
+                    'title' => $event->title,
+                    'status' => $event->status,
+                    'start_datetime' => optional($event->start_datetime)->toIso8601String(),
+                ]),
+        ];
+        foreach ($steps as $step => $fn) {
+            try {
+                $fn();
+            } catch (\Throwable $e) {
+                Log::warning('event_store.bookkeeping_failed', [
+                    'step' => $step,
+                    'event_id' => $event->id,
+                    'sqlstate' => $e instanceof QueryException
+                        ? (string) ($e->errorInfo[0] ?? $e->getCode()) : null,
+                    'sql' => $e instanceof QueryException ? $e->getSql() : null,
+                    'error' => $e->getMessage(),
+                ]);
+                // A failed autocommit statement can leave a pooled
+                // connection aborted; clear before the next step.
+                try {
+                    \App\Support\AbortedConnectionGuard::clear(
+                        'event_store bookkeeping ' . $step, (string) $user->id,
+                    );
+                } catch (\Throwable) {
+                }
+            }
         }
     }
 
@@ -971,25 +1097,9 @@ AuditLogger::forEvent(
         // For create, ensure required organizer linkage
         if (!$isUpdate) {
             $map['organizer_id'] = $organizerId;
-            // Legacy user_id column for compatibility if needed
-            // Try to set user_id from organizer's user_id
-            try {
-                $organizer = Organizer::find($organizerId);
-                if ($organizer && isset($organizer->user_id)) {
-                    $map['user_id'] = $organizer->user_id;
-                } elseif ($organizer && isset($organizer->userId)) {
-                    $map['user_id'] = $organizer->userId;
-                }
-            } catch (\Throwable $e) {
-                // Logged: a swallowed DB error here can be the
-                // primary that poisons the store transaction.
-                Log::warning('event.map_organizer_lookup_failed', [
-                    'organizer_id' => $organizerId,
-                    'sqlstate' => $e instanceof QueryException
-                        ? (string) ($e->errorInfo[0] ?? $e->getCode()) : null,
-                    'error' => $e->getMessage(),
-                ]);
-            }
+            // user_id is set by the caller from the already-loaded
+            // organizer model — no Organizer::find read here (a
+            // swallowed read failure is a transaction-poison class).
         }
 
         return $map;

@@ -198,39 +198,56 @@ class EventPublishResilienceTest extends TestCase
         $this->assertGreaterThanOrEqual(1, DB::table('audit_logs')->count());
     }
 
-    public function test_publish_retries_when_transaction_aborted_before_observer(): void
+    public function test_publish_immune_to_poisoned_model_callbacks(): void
     {
-        if (DB::getDriverName() !== 'pgsql') {
-            $this->markTestSkipped('pgsql only');
-        }
-        // Primary shape from prod log 2026-12-28: transaction
-        // already aborted before the observer savepoints could
-        // establish (analytics+calendar 25P02, tiers insert 25P02).
-        // Simulate a swallowed failing statement inside the store
-        // transaction, before the event insert, once only.
-        $attempts = 0;
-        Event::creating(function () use (&$attempts) {
-            $attempts++;
-            if ($attempts === 1) {
-                try {
-                    DB::statement('SELECT * FROM table_that_does_not_exist_xyz');
-                } catch (\Throwable) {
-                    // Swallowed — poisons the transaction.
-                }
+        // Prod 2026-12-28 12:16 UTC: transaction already aborted
+        // before observer savepoints on BOTH attempts (event_id
+        // 8, 9). Essential writes are now query-builder inserts:
+        // no creating/created callback or observer runs inside
+        // the publish transaction at all, so even a callback
+        // that deliberately poisons the connection cannot abort
+        // publish. Bookkeeping runs after commit in autocommit.
+        $calls = 0;
+        Event::creating(function () use (&$calls) {
+            $calls++;
+            try {
+                DB::statement('SELECT * FROM table_that_does_not_exist_xyz');
+            } catch (\Throwable) {
+                // Swallowed — would poison any enclosing transaction.
             }
         });
+        Event::created(function () use (&$calls) {
+            $calls++;
+            throw new \RuntimeException('observer boom');
+        });
 
-        // Retry reconnects, which discards any outer test
-        // transaction: commit fixtures first, clean up for real.
-        DB::commit();
-        try {
-            $this->publish('Aborted Before Observer')->assertStatus(201);
-            $this->assertGreaterThanOrEqual(2, $attempts);
-            $this->assertDatabaseHas('events', ['title' => 'Aborted Before Observer']);
-            $this->assertSame(3, DB::table('ticket_tiers')->count());
-        } finally {
-            $this->cleanupCommitted('Aborted Before Observer');
-        }
+        $this->publish('Callback Immune')->assertStatus(201);
+        $this->assertSame(0, $calls, 'no model callbacks inside publish transaction');
+        $this->assertDatabaseHas('events', ['title' => 'Callback Immune']);
+        $this->assertSame(3, DB::table('ticket_tiers')->count());
+        // After-commit bookkeeping still landed.
+        $eventId = DB::table('events')->where('title', 'Callback Immune')->value('id');
+        $this->assertDatabaseHas('analytics_events_metrics', ['event_id' => $eventId]);
+        $this->assertGreaterThanOrEqual(1, DB::table('audit_logs')
+            ->where('target_id', (string) $eventId)->count());
+    }
+
+    public function test_publish_survives_missing_bookkeeping_tables(): void
+    {
+        // Every non-essential table diverged at once: analytics,
+        // calendar, cache, audit, webhooks. Publish must still
+        // commit event + tiers; bookkeeping fails isolated in
+        // autocommit after commit.
+        Schema::dropIfExists('analytics_events_metrics');
+        Schema::dropIfExists('events_calendar_summary');
+        Schema::dropIfExists('cache');
+        Schema::dropIfExists('audit_logs');
+        Schema::dropIfExists('webhook_delivery_logs');
+        Schema::dropIfExists('webhooks');
+
+        $this->publish('No Bookkeeping At All')->assertStatus(201);
+        $this->assertDatabaseHas('events', ['title' => 'No Bookkeeping At All']);
+        $this->assertSame(3, DB::table('ticket_tiers')->count());
     }
 
     private function cleanupCommitted(string $title): void
