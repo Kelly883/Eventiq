@@ -176,7 +176,7 @@ const AdminSettlementDashboardPage = () => {
         </div>
       )}
 
-      <SummaryCards summary={summary} variant="admin" />
+      <SummaryCards summary={summary} variant="admin" loading={!summary && !error} />
 
       <CommissionRateCard />
 

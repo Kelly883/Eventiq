@@ -94,10 +94,17 @@ const FilterBar = ({ filters = {}, onFiltersChange, onFilterChange, showAdminFil
       </div>
     </div>);
   return (
-    <div className="sticky top-0 z-10 rounded-lg border bg-white p-4">
+    <div className="sticky top-0 z-10 rounded-lg border bg-white p-3 sm:p-4">
+      {/* Mobile collapsed state is a single full-width toggle row —
+          a small button alone in a tall padded box read as an empty
+          broken panel. The hint says what tapping reveals. */}
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
-        className="min-h-[44px] rounded-md border px-4 py-2 text-sm font-medium sm:hidden">
-        Filters{activeCount ? ` (${activeCount})` : ''}
+        className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-md px-2 py-2 text-left text-sm font-medium sm:hidden">
+        <span>
+          Filters{activeCount ? ` (${activeCount} active)` : ''}
+          {!open && <span className="block text-xs font-normal text-gray-500">Status, payout period and dates</span>}
+        </span>
+        <span aria-hidden className="text-gray-500">{open ? '▴' : '▾'}</span>
       </button>
       <div className={`${open ? 'mt-4 block' : 'hidden'} sm:mt-0 sm:block`}>{panel}</div>
     </div>);

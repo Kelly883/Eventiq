@@ -6,11 +6,32 @@ const TREND = {
   neutral: { arrow: '■', cls: 'text-gray-500', label: 'no change' },
   flat: { arrow: '■', cls: 'text-gray-500', label: 'no change' },
 };
+const SKELETON_LABELS = {
+  organizer: ['Total Revenue', 'Pending Payout', 'Last Payout', 'Next Payout', 'Processed'],
+  admin: ['Platform Fee (24h)', 'Pending Payouts', 'Settlement Success Rate', 'Avg Processing (hours)'],
+};
 /** PRD: cards=[{label,value,trend,trendPercentage}]. Legacy summary shapes still supported. */
-const SummaryCards = ({ cards, summary, variant }) => {
+const SummaryCards = ({ cards, summary, variant, loading = false }) => {
   let list = cards;
   if (!list) {
-    if (!summary) return null;
+    if (!summary) {
+      // While the summary request is in flight show labelled skeleton
+      // cards in place — returning null left a blank gap above the
+      // filters and the page jumped when the totals arrived. On
+      // error (loading=false) render nothing; the page's error
+      // banner with Retry explains the missing cards.
+      if (!loading) return null;
+      const labels = SKELETON_LABELS[variant === 'admin' ? 'admin' : 'organizer'];
+      return (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+          role="status" aria-busy="true" aria-label="Loading payout summary">
+          {labels.map((label) => (
+            <div key={label} className="min-w-0 rounded-lg border border-slate-200 bg-white p-5">
+              <div className="text-sm font-medium text-gray-500">{label}</div>
+              <div className="mt-2 h-8 w-28 animate-pulse rounded bg-slate-100" aria-hidden />
+            </div>))}
+        </div>);
+    }
     const currency = summary.currency ?? 'NGN';
     // Explicit variant only: mapSummary always fills total_settled /
     // total_platform_fee (0 when absent), so field presence cannot

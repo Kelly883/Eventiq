@@ -38,6 +38,17 @@ describe('182 payout components', () => {
     expect(screen.getByLabelText(/trending down 4%/)).toHaveClass('text-red-600');
     expect(screen.getByLabelText(/no change/)).toHaveClass('text-gray-500');
   });
+  it('summary cards show labelled skeletons while loading, nothing on error', () => {
+    const { rerender } = render(<SummaryCards summary={null} variant="organizer" loading />);
+    expect(screen.getByRole('status', { name: /Loading payout summary/ })).toBeInTheDocument();
+    for (const label of ['Total Revenue', 'Pending Payout', 'Last Payout', 'Next Payout', 'Processed']) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    expect(screen.queryByText(/Platform Fee/)).not.toBeInTheDocument();
+    rerender(<SummaryCards summary={null} variant="organizer" loading={false} />);
+    expect(screen.queryByRole('status', { name: /Loading payout summary/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Total Revenue')).not.toBeInTheDocument();
+  });
   it.each([
     ['pending', 'bg-amber-100'], ['calculated', 'bg-blue-100'], ['approved', 'bg-green-100'],
     ['processing', 'bg-purple-100'], ['completed', 'bg-gray-100'], ['failed', 'bg-red-100'],
@@ -87,6 +98,9 @@ describe('182 payout components', () => {
     const onFilterChange = vi.fn();
     render(<FilterBar filters={{}} onFilterChange={onFilterChange} />);
     expect(screen.getByRole('button', { name: /^Filters/ })).toBeInTheDocument();
+    // Collapsed mobile toggle explains itself instead of sitting
+    // alone in an empty-looking box.
+    expect(screen.getByText('Status, payout period and dates')).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText(/Pending/));
     expect(onFilterChange).toHaveBeenCalledWith(expect.objectContaining({ statuses: ['pending'], status: 'pending' }));
     fireEvent.change(screen.getByLabelText(/Start date/), { target: { value: '2026-12-01' } });

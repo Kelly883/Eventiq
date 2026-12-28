@@ -171,7 +171,7 @@ const OrganizerPayoutDashboardPage = () => {
         </div>
       )}
 
-      <SummaryCards summary={summary} variant="organizer" />
+      <SummaryCards summary={summary} variant="organizer" loading={!summary && !summaryError} />
 
       <FilterBar filters={filters} onFiltersChange={handleFiltersChange} />
       <div className="flex flex-wrap items-center gap-3">
