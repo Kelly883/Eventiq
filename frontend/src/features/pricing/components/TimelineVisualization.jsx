@@ -2,7 +2,7 @@ import React from 'react';
 import { formatDateRange, formatPrice } from '../utils';
 import { useTimelineData } from '../hooks/usePricingForm';
 
-const COLORS = { live: '#1F7A72', scheduled: '#2B6CB0', ended: '#999999', inactive: '#B3B3B3', sold_out: '#D94545', deleted: '#D1D2D4', unknown: '#999999' };
+const COLORS = { live: '#1F7A72', scheduled: '#2B6CB0', ended: '#999999', inactive: '#B3B3B3', sold_out: '#b91c1c', deleted: '#D1D2D4', unknown: '#999999' };
 
 /**
  * Horizontal timeline of pricing windows relative to the event date.
@@ -27,7 +27,7 @@ const TimelineVisualization = ({ windows = [], eventDate, loading = false, error
         })}
         {eventPct != null && (
           <div aria-hidden="true" title="Event date"
-            className="absolute top-0 bottom-0 w-0.5 bg-[#FF6B6B]"
+            className="absolute top-0 bottom-0 w-0.5 bg-[#4f46e5]"
             style={{ left: `${eventPct}%` }} />
         )}
       </div>

@@ -18,7 +18,7 @@ const STATUS_STYLES = {
   scheduled: 'bg-[#FFDA6B]/20 border-[#FFDA6B]/50 text-[#7A5C00]',
   ended: 'bg-white border-[#E3E4E6] text-[#999999]',
   inactive: 'bg-white border-[#E3E4E6] text-[#999999]',
-  sold_out: 'bg-[#FF6B6B]/10 border-[#FF6B6B]/30 text-[#D94545]',
+  sold_out: 'bg-[#dc2626]/10 border-[#4f46e5]/30 text-[#b91c1c]',
   deleted: 'bg-white border-[#E3E4E6] text-[#B3B3B3]',
   unknown: 'bg-white border-[#E3E4E6] text-[#999999]',
 };
@@ -136,7 +136,7 @@ const PricingPreviewPage = () => {
                 <button
                   type="button"
                   onClick={refetch}
-                  className="px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]"
+                  className="px-4 py-2 rounded-lg bg-[#4f46e5] text-white text-sm font-semibold hover:bg-[#4338ca]"
                 >
                   Retry
                 </button>
@@ -200,7 +200,7 @@ const PricingPreviewPage = () => {
                           <p className="text-base font-bold text-[#333333]">
                             {formatPrice(price, tier.currency || 'NGN')}
                           </p>
-                          <span className="mt-1 inline-flex px-2 py-0.5 rounded text-xs border bg-[#FF6B6B]/10 border-[#FF6B6B]/30 text-[#D94545]">
+                          <span className="mt-1 inline-flex px-2 py-0.5 rounded text-xs border bg-[#4f46e5]/10 border-[#4f46e5]/30 text-[#4338ca]">
                             {PRICE_SOURCE_LABELS[source] || source}
                           </span>
                         </div>
@@ -257,7 +257,7 @@ const PricingPreviewPage = () => {
                 <button
                   type="button"
                   onClick={close}
-                  className="flex-1 min-w-0 inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]"
+                  className="flex-1 min-w-0 inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#4f46e5] text-white text-sm font-semibold hover:bg-[#4338ca]"
                 >
                   ← Back to Pricing Config
                 </button>

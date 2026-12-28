@@ -257,7 +257,7 @@ const TicketTierManagementPage = () => {
           <p className="mt-2 text-sm text-[#999999]">{error}</p>
           <p className="mt-1 text-xs text-[#B3B3B3] break-all">Event ID: {eventId}</p>
           <div className="mt-6 flex justify-center gap-3">
-            <Link to="/organizer/events" className="inline-flex px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]">← Back to Events</Link>
+            <Link to="/organizer/events" className="inline-flex px-4 py-2 rounded-lg bg-[#4f46e5] text-white text-sm font-semibold hover:bg-[#4338ca]">← Back to Events</Link>
             <button type="button" onClick={fetchData} className="px-4 py-2 rounded-lg border border-[#D1D2D4] bg-white text-sm font-medium text-[#333333] hover:bg-[#F7F8FA]">Retry</button>
           </div>
         </div>
@@ -304,7 +304,7 @@ const TicketTierManagementPage = () => {
         <div className="bg-white rounded-xl border border-[#E3E4E6] p-1.5 mb-6 shadow-sm flex flex-wrap gap-1">
           <Link
             to={`/organizer/events/${eventId}/ticketing`}
-            className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#FF6B6B] text-white shadow-sm"
+            className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#4f46e5] text-white shadow-sm"
             aria-current="page"
           >
             🎟️ Ticket Tiers
@@ -351,7 +351,7 @@ const TicketTierManagementPage = () => {
               <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#F7F8FA] border border-[#E3E4E6]">🎟️</div>
               <h3 className="text-sm font-semibold text-[#333333]">No ticket tiers yet</h3>
               <p className="mt-1 text-xs text-[#999999]">Add your first tier to start selling tickets.</p>
-              <button type="button" onClick={addTier} className="mt-4 inline-flex px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]">+ Add Tier</button>
+              <button type="button" onClick={addTier} className="mt-4 inline-flex px-4 py-2 rounded-lg bg-[#4f46e5] text-white text-sm font-semibold hover:bg-[#4338ca]">+ Add Tier</button>
             </div>
           ) : (
             <div className="space-y-4">
@@ -363,7 +363,7 @@ const TicketTierManagementPage = () => {
                     id={`tier-${tier.id || idx}`}
                     data-tier-index={idx}
                     data-has-errors={Object.keys(fieldErrors).some((k) => k.endsWith(`-${idx}`)) ? 'true' : 'false'}
-                    className={`rounded-lg border p-4 ${isFocused ? 'border-[#FF6B6B] bg-[#FF6B6B]/5 shadow-sm' : 'border-[#E3E4E6] bg-[#F7F8FA]'} ${isFocused ? 'ring-1 ring-[#FF6B6B]/20' : ''}`}
+                    className={`rounded-lg border p-4 ${isFocused ? 'border-[#4f46e5] bg-[#4f46e5]/5 shadow-sm' : 'border-[#E3E4E6] bg-[#F7F8FA]'} ${isFocused ? 'ring-1 ring-[#4f46e5]/20' : ''}`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                       <h3 className="text-sm font-semibold text-[#333333] flex items-center gap-2">
@@ -384,12 +384,12 @@ const TicketTierManagementPage = () => {
                           >▼</button>
                         </span>
                         Tier {idx + 1}
-                        {isFocused && <span className="text-xs font-normal text-[#FF6B6B] bg-white border border-[#FF6B6B]/20 px-2 py-0.5 rounded-full">editing</span>}
+                        {isFocused && <span className="text-xs font-normal text-[#4f46e5] bg-white border border-[#4f46e5]/20 px-2 py-0.5 rounded-full">editing</span>}
                         {!tier.is_active && <span className="text-xs text-[#999999]">(inactive)</span>}
                         {(tier.sold_count ?? 0) > 0 && <span className="text-xs text-[#999999]">({tier.sold_count} sold)</span>}
                       </h3>
                       <div className="flex gap-2">
-                        <button type="button" onClick={() => removeTier(idx)} className="text-xs font-medium text-[#FF6B6B] hover:bg-white border border-transparent hover:border-[#FF6B6B]/20 px-2 py-1 rounded">
+                        <button type="button" onClick={() => removeTier(idx)} className="text-xs font-medium text-[#dc2626] hover:bg-white border border-transparent hover:border-[#dc2626]/20 px-2 py-1 rounded">
                           Delete
                         </button>
                       </div>
@@ -402,9 +402,9 @@ const TicketTierManagementPage = () => {
                           value={tier.name}
                           onChange={(e) => updateTier(idx, 'name', e.target.value)}
                           placeholder="e.g. Regular, VIP, Early Bird"
-                          className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B6B]/20 ${fieldErrors[`name-${idx}`] ? 'border-[#FF6B6B] focus:border-[#FF6B6B]' : 'border-[#D1D2D4] focus:border-[#FF6B6B]'}`}
+                          className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#4f46e5]/20 ${fieldErrors[`name-${idx}`] ? 'border-[#dc2626] focus:border-[#dc2626]' : 'border-[#D1D2D4] focus:border-[#4f46e5]'}`}
                         />
-                        {fieldErrors[`name-${idx}`] && <p className="mt-1 text-xs text-[#FF6B6B]">{fieldErrors[`name-${idx}`]}</p>}
+                        {fieldErrors[`name-${idx}`] && <p className="mt-1 text-xs text-[#dc2626]">{fieldErrors[`name-${idx}`]}</p>}
                       </div>
                       <div>
                         <label className="block text-xs font-medium text-[#333333] mb-1">Price (NGN) *</label>
@@ -416,9 +416,9 @@ const TicketTierManagementPage = () => {
                           value={tier.price}
                           onChange={(e) => updateTier(idx, 'price', e.target.value)}
                           placeholder="2500"
-                          className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B6B]/20 ${fieldErrors[`price-${idx}`] ? 'border-[#FF6B6B] focus:border-[#FF6B6B]' : 'border-[#D1D2D4] focus:border-[#FF6B6B]'}`}
+                          className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#4f46e5]/20 ${fieldErrors[`price-${idx}`] ? 'border-[#dc2626] focus:border-[#dc2626]' : 'border-[#D1D2D4] focus:border-[#4f46e5]'}`}
                         />
-                        {fieldErrors[`price-${idx}`] && <p className="mt-1 text-xs text-[#FF6B6B]">{fieldErrors[`price-${idx}`]}</p>}
+                        {fieldErrors[`price-${idx}`] && <p className="mt-1 text-xs text-[#dc2626]">{fieldErrors[`price-${idx}`]}</p>}
                       </div>
                       <div className="md:col-span-2">
                         <label className="block text-xs font-medium text-[#333333] mb-1">Description (optional)</label>
@@ -427,10 +427,10 @@ const TicketTierManagementPage = () => {
                           onChange={(e) => updateTier(idx, 'description', e.target.value)}
                           placeholder="What's included? Benefits, perks... (optional, max 2000)"
                           rows={2}
-                          className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B6B]/20 ${fieldErrors[`description-${idx}`] ? 'border-[#FF6B6B] focus:border-[#FF6B6B]' : 'border-[#D1D2D4] focus:border-[#FF6B6B]'}`}
+                          className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#4f46e5]/20 ${fieldErrors[`description-${idx}`] ? 'border-[#dc2626] focus:border-[#dc2626]' : 'border-[#D1D2D4] focus:border-[#4f46e5]'}`}
                         />
                         {fieldErrors[`description-${idx}`] ? (
-                          <p className="mt-1 text-xs text-[#FF6B6B]">{fieldErrors[`description-${idx}`]}</p>
+                          <p className="mt-1 text-xs text-[#dc2626]">{fieldErrors[`description-${idx}`]}</p>
                         ) : (
                           <p className="mt-1 text-xs text-[#B3B3B3]">{tier.description.length}/2000</p>
                         )}
@@ -446,10 +446,10 @@ const TicketTierManagementPage = () => {
                           readOnly={!!tier.id}
                           onChange={(e) => { if (!tier.id) updateTier(idx, 'quantity', e.target.value); }}
                           placeholder={tier.id ? '—' : '100'}
-                          className={`w-full rounded-lg border bg-white py-2 px-3 text-sm ${tier.id ? 'border-[#E3E4E6] text-[#999999] cursor-not-allowed' : 'border-[#D1D2D4] focus:outline-none focus:border-[#FF6B6B]'}`}
+                          className={`w-full rounded-lg border bg-white py-2 px-3 text-sm ${tier.id ? 'border-[#E3E4E6] text-[#999999] cursor-not-allowed' : 'border-[#D1D2D4] focus:outline-none focus:border-[#4f46e5]'}`}
                         />
                         {fieldErrors[`quantity-${idx}`] ? (
-                          <p className="mt-1 text-xs text-[#FF6B6B]">{fieldErrors[`quantity-${idx}`]}</p>
+                          <p className="mt-1 text-xs text-[#dc2626]">{fieldErrors[`quantity-${idx}`]}</p>
                         ) : (
                           <p className="mt-1 text-xs text-[#999999]">
                             {tier.id ? 'Use the Inventory tab to adjust stock for existing tiers' : 'Set initial available tickets for this new tier'}
@@ -458,7 +458,7 @@ const TicketTierManagementPage = () => {
                       </div>
                       <div className="flex items-end gap-3">
                         <label className="flex items-center gap-2 text-sm text-[#333333]">
-                          <input type="checkbox" checked={!!tier.is_active} onChange={(e) => updateTier(idx, 'is_active', e.target.checked)} className="h-4 w-4 rounded border-[#D1D2D4] text-[#FF6B6B] focus:ring-[#FF6B6B]" />
+                          <input type="checkbox" checked={!!tier.is_active} onChange={(e) => updateTier(idx, 'is_active', e.target.checked)} className="h-4 w-4 rounded border-[#D1D2D4] text-[#4f46e5] focus:ring-[#4f46e5]" />
                           Active
                         </label>
                         <span className="text-xs text-[#B3B3B3]">Visible to buyers</span>
@@ -479,10 +479,10 @@ const TicketTierManagementPage = () => {
                             {...extra}
                             value={tier[field] ?? ''}
                             onChange={(e) => updateTier(idx, field, e.target.value)}
-                            className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B6B]/20 ${fieldErrors[`${field}-${idx}`] ? 'border-[#FF6B6B]' : 'border-[#D1D2D4] focus:border-[#FF6B6B]'}`}
+                            className={`w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#4f46e5]/20 ${fieldErrors[`${field}-${idx}`] ? 'border-[#dc2626]' : 'border-[#D1D2D4] focus:border-[#4f46e5]'}`}
                           />
                           {fieldErrors[`${field}-${idx}`] && (
-                            <p className="mt-1 text-xs text-[#FF6B6B]">{fieldErrors[`${field}-${idx}`]}</p>
+                            <p className="mt-1 text-xs text-[#dc2626]">{fieldErrors[`${field}-${idx}`]}</p>
                           )}
                         </div>
                       ))}
@@ -497,7 +497,7 @@ const TicketTierManagementPage = () => {
             <button
               type="button"
               onClick={addTier}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#FF6B6B] text-sm font-medium text-[#FF6B6B] hover:bg-[#FF6B6B] hover:text-white transition-colors"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#4f46e5] text-sm font-medium text-[#4f46e5] hover:bg-[#4f46e5] hover:text-white transition-colors"
             >
               + Add Tier
             </button>
@@ -506,7 +506,7 @@ const TicketTierManagementPage = () => {
                 type="button"
                 onClick={handleSave}
                 disabled={saving || !isDirty}
-                className="inline-flex items-center gap-2 px-6 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545] disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
+                className="inline-flex items-center gap-2 px-6 py-2 rounded-lg bg-[#4f46e5] text-white text-sm font-semibold hover:bg-[#4338ca] disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
               >
                 {saving ? (
                   <>
@@ -520,7 +520,7 @@ const TicketTierManagementPage = () => {
             )}
             {isDirty && !saving && (
               <>
-                <span className="inline-flex items-center text-xs font-medium text-[#FF6B6B] bg-[#FF6B6B]/10 border border-[#FF6B6B]/20 px-3 py-2 rounded-lg">
+                <span className="inline-flex items-center text-xs font-medium text-[#4f46e5] bg-[#4f46e5]/10 border border-[#4f46e5]/20 px-3 py-2 rounded-lg">
                   ● Unsaved changes
                 </span>
                 <button
@@ -554,7 +554,7 @@ const TicketTierManagementPage = () => {
               <p className="mt-2 text-sm text-[#666666]">You have unsaved ticket tier changes. Do you want to save them before leaving?</p>
               <div className="mt-6 flex flex-wrap justify-end gap-2">
                 <button type="button" disabled={saving} onClick={() => blocker.reset()} className="px-4 py-2 rounded-lg border border-[#D1D2D4] bg-white text-sm font-medium disabled:opacity-50">Cancel</button>
-                <button type="button" disabled={saving} onClick={() => blocker.proceed()} className="px-4 py-2 rounded-lg border border-[#FF6B6B] text-[#FF6B6B] bg-white text-sm font-medium disabled:opacity-50">Discard</button>
+                <button type="button" disabled={saving} onClick={() => blocker.proceed()} className="px-4 py-2 rounded-lg border border-[#dc2626] text-[#dc2626] bg-white text-sm font-medium disabled:opacity-50">Discard</button>
                 <button
                   type="button"
                   disabled={saving}
@@ -564,7 +564,7 @@ const TicketTierManagementPage = () => {
                     // the organizer can fix and retry.
                     if (ok) blocker.proceed(); else blocker.reset();
                   }}
-                  className="px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold disabled:opacity-50"
+                  className="px-4 py-2 rounded-lg bg-[#4f46e5] text-white text-sm font-semibold disabled:opacity-50"
                 >
                   {saving ? 'Saving...' : 'Save'}
                 </button>

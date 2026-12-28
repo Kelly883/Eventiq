@@ -219,7 +219,7 @@ const EventPricingConfigPage = () => {
         </div>
         <Link
           to={previewPath}
-          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545] shadow-sm"
+          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#4f46e5] text-white text-sm font-semibold hover:bg-[#4338ca] shadow-sm"
         >
           👁️ Preview
         </Link>
@@ -236,7 +236,7 @@ const EventPricingConfigPage = () => {
           </div>
           <Link
             to={previewPath}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#FF6B6B] text-[#FF6B6B] text-sm font-medium hover:bg-[#FF6B6B] hover:text-white transition-colors"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#4f46e5] text-[#4f46e5] text-sm font-medium hover:bg-[#4f46e5] hover:text-white transition-colors"
           >
             👁️ Preview
           </Link>
@@ -248,7 +248,7 @@ const EventPricingConfigPage = () => {
               <Skeleton variant="table" count={3} />
             </div>
           ) : windowsError ? (
-            <div className="rounded-lg border border-[#FF6B6B]/30 bg-[#FF6B6B]/5 p-6 text-center" role="alert">
+            <div className="rounded-lg border border-[#4f46e5]/30 bg-[#4f46e5]/5 p-6 text-center" role="alert">
               <h4 className="text-sm font-semibold text-[#333333]">
                 {windowsError?.response?.status === 403
                   ? 'Access Denied'
@@ -270,7 +270,7 @@ const EventPricingConfigPage = () => {
               <div className="mt-4 flex justify-center gap-2">
                 <Link
                   to="/organizer/events"
-                  className="inline-flex px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545]"
+                  className="inline-flex px-4 py-2 rounded-lg bg-[#4f46e5] text-white text-sm font-semibold hover:bg-[#4338ca]"
                 >
                   ← Back to Events
                 </Link>
@@ -323,7 +323,7 @@ const EventPricingConfigPage = () => {
           {tiers.length === 0 && !loading && !windowsError && (
             <p className="text-xs text-[#999999]">
               This event has no ticket tiers yet —{' '}
-              <Link to={`/organizer/events/${eventId}/ticketing`} className="font-medium text-[#FF6B6B] hover:text-[#D94545]">
+              <Link to={`/organizer/events/${eventId}/ticketing`} className="font-medium text-[#4f46e5] hover:text-[#4338ca]">
                 create a tier first
               </Link>{' '}
               before adding pricing windows.
@@ -335,7 +335,7 @@ const EventPricingConfigPage = () => {
               type="button"
               onClick={openCreate}
               disabled={tiers.length === 0}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg border-2 border-dashed border-[#FF6B6B]/30 bg-white text-sm font-semibold text-[#FF6B6B] hover:bg-[#FF6B6B] hover:text-white hover:border-[#FF6B6B] transition-colors disabled:opacity-50 disabled:hover:bg-white disabled:hover:text-[#FF6B6B]"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg border-2 border-dashed border-[#4f46e5]/30 bg-white text-sm font-semibold text-[#4f46e5] hover:bg-[#4f46e5] hover:text-white hover:border-[#4f46e5] transition-colors disabled:opacity-50 disabled:hover:bg-white disabled:hover:text-[#4f46e5]"
             >
               + Add Pricing Window
             </button>
@@ -356,7 +356,7 @@ const EventPricingConfigPage = () => {
 
         <div className="mt-6 flex flex-wrap justify-between items-center gap-2 pt-6 border-t border-[#E3E4E6]">
           <p className="text-xs text-[#B3B3B3] min-w-0 break-all">Deep link: /organizer/events/{eventId}/pricing</p>
-          <Link to={previewPath} className="text-sm font-medium text-[#FF6B6B] hover:text-[#D94545]">
+          <Link to={previewPath} className="text-sm font-medium text-[#4f46e5] hover:text-[#4338ca]">
             Preview →
           </Link>
         </div>

@@ -11,7 +11,7 @@ const STATUS_STYLES = {
   scheduled: 'bg-[#FFDA6B]/20 border-[#FFDA6B]/50 text-[#7A5C00]',
   ended: 'bg-white border-[#E3E4E6] text-[#999999]',
   inactive: 'bg-white border-[#E3E4E6] text-[#999999]',
-  sold_out: 'bg-[#FF6B6B]/10 border-[#FF6B6B]/30 text-[#D94545]',
+  sold_out: 'bg-[#dc2626]/10 border-[#4f46e5]/30 text-[#b91c1c]',
   deleted: 'bg-white border-[#E3E4E6] text-[#B3B3B3] line-through',
   unknown: 'bg-white border-[#E3E4E6] text-[#999999]',
 };
@@ -80,7 +80,7 @@ const PricingWindowCard = ({
               type="button"
               disabled={busy}
               onClick={() => onDelete?.(win)}
-              className="text-xs font-medium text-[#FF6B6B] hover:text-[#D94545] border border-transparent hover:border-[#FF6B6B]/20 px-2 py-1 rounded disabled:opacity-50"
+              className="text-xs font-medium text-[#4f46e5] hover:text-[#4338ca] border border-transparent hover:border-[#4f46e5]/20 px-2 py-1 rounded disabled:opacity-50"
             >
               Delete
             </button>

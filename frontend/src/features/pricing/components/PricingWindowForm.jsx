@@ -3,14 +3,14 @@ import { formatPrice } from '../utils';
 import { usePricingForm } from '../hooks/usePricingForm';
 
 const inputClass = (hasError) =>
-  `w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:border-[#FF6B6B] ${
-    hasError ? 'border-[#FF6B6B]' : 'border-[#D1D2D4]'
+  `w-full rounded-lg border bg-white py-2 px-3 text-sm focus:outline-none focus:border-[#4f46e5] ${
+    hasError ? 'border-[#dc2626]' : 'border-[#D1D2D4]'
   }`;
 
 function FieldError({ id, message }) {
   if (!message) return null;
   return (
-    <p id={id} role="alert" className="mt-1 text-xs text-[#D94545]">
+    <p id={id} role="alert" className="mt-1 text-xs text-[#4338ca]">
       {message}
     </p>
   );
@@ -185,7 +185,7 @@ const PricingWindowForm = ({
             type="checkbox"
             checked={!!form.is_active}
             onChange={set('is_active')}
-            className="h-4 w-4 rounded border-[#D1D2D4] text-[#FF6B6B] focus:ring-[#FF6B6B]"
+            className="h-4 w-4 rounded border-[#D1D2D4] text-[#4f46e5] focus:ring-[#4f46e5]"
           />
           <label htmlFor={fid('active')} className="text-sm text-[#333333]">
             Active
@@ -201,7 +201,7 @@ const PricingWindowForm = ({
           type="submit"
           disabled={saving}
           aria-busy={saving || undefined}
-          className="flex-1 min-w-0 inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#FF6B6B] text-white text-sm font-semibold hover:bg-[#D94545] disabled:opacity-50"
+          className="flex-1 min-w-0 inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#4f46e5] text-white text-sm font-semibold hover:bg-[#4338ca] disabled:opacity-50"
         >
           {saving ? 'Saving...' : submitLabel}
         </button>
