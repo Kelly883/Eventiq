@@ -32,9 +32,16 @@ describe('public/attendee mobile responsiveness', () => {
     // Labelled cart action is visible at every width.
     expect(layout).toContain('showLabel');
     expect(layout).not.toContain('lg:hidden');
-    // Both nav link renderers (cart + NavLink) and the sign-in link
-    // carry the no-squeeze pair.
-    expect(layout.match(/shrink-0 whitespace-nowrap rounded-lg px-3 py-2/g)).toHaveLength(3);
+    // Every header action carries the no-squeeze pair so scrolling /
+    // layout, not squeezing, absorbs overflow: the NavLink renderer
+    // and the sign-in link at px-3, plus the labelled cart action at
+    // px-2 (sm:px-3) — the cart's tighter phone padding is what
+    // keeps logo + labelled cart + sign-in inside 320-360px.
+    expect(layout.match(/shrink-0 whitespace-nowrap rounded-lg px-3 py-2/g)).toHaveLength(2);
+    expect(
+      layout.match(/ml-auto shrink-0 whitespace-nowrap rounded-lg px-2 py-2 text-sm font-medium transition-colors sm:px-3/g),
+    ).toHaveLength(1);
+    expect(layout.match(/shrink-0 whitespace-nowrap/g)).toHaveLength(3);
   });
 
   it('dashboard.css does not re-impose a 320px body min-width', () => {

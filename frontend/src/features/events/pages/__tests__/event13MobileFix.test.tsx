@@ -28,9 +28,25 @@ describe('/events/13 mobile screenshot fixes (2026-12-28)', () => {
     expect(block).toContain('min-height: 44px');
   });
 
-  it('cart count badge sits beside the label instead of covering it', () => {
+  it('cart count badge overlays the ticket icon corner, never the label', () => {
     const cart = src('src/features/checkout/components/CartNavLink.jsx');
-    expect(cart).toContain("showLabel ? 'relative ml-1.5 self-center'");
+    // 3D cart (2026-12-28) superseded the inline badge: the count now
+    // sits absolute on the ticket-stub stage's top-right corner, so it
+    // cannot cover or clip the "Cart" word (the "Ca" screenshot bug).
+    expect(cart).toContain('data-testid="cart-count-badge"');
+    expect(cart).toContain(
+      'cart-3d-badge absolute -right-2 -top-2 inline-flex min-w-[1.25rem] items-center justify-center rounded-full',
+    );
+    expect(cart).not.toContain("showLabel ? 'relative ml-1.5 self-center'");
+    // Label renders after the icon stage, unshrinkable and unwrapped,
+    // and only when showLabel is set; the count is also in the
+    // accessible name so the aria-hidden badge is not the only signal.
+    expect(cart).toContain(
+      '{showLabel && <span className="ml-2 shrink-0 whitespace-nowrap text-sm font-semibold">{cartLabel}</span>}',
+    );
+    expect(cart).toContain('aria-label={count > 0 ? `${cartLabel}, ${count} item');
+    expect(cart.indexOf('cart-3d-stage')).toBeLessThan(cart.indexOf('cart-count-badge'));
+    expect(cart.indexOf('cart-count-badge')).toBeLessThan(cart.indexOf('{showLabel &&'));
     const layout = src('src/features/dashboard/components/AttendeeLayout.jsx');
     expect(layout).toContain('w-[96px] sm:w-[118px]');
   });
