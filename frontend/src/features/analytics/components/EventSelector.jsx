@@ -18,10 +18,13 @@ export const isEventEnded = (event, now = Date.now()) => {
 };
 
 const normalizeStatus = (e) => {
+  const s = String(e.raw_status || e.status || '').toLowerCase();
+  if (s === 'pending_review' || s === 'pending') return 'pending_review';
+  if (s === 'draft') return 'draft';
+  if (s === 'flagged') return 'flagged';
   if (isEventEnded(e)) return 'ended';
-  const s = String(e.status || '').toLowerCase();
   if (['active', 'live', 'published', 'ongoing', 'running'].includes(s)) return 'active';
-  if (['upcoming', 'scheduled', 'draft'].includes(s)) return 'upcoming';
+  if (['upcoming', 'scheduled'].includes(s)) return 'upcoming';
   return 'unknown';
 };
 
@@ -33,7 +36,7 @@ const normalizeEvent = (e) => ({
 });
 
 const sortEvents = (list) => {
-  const weight = { active: 0, upcoming: 1, unknown: 2, ended: 3 };
+  const weight = { active: 0, upcoming: 1, pending_review: 2, draft: 3, flagged: 4, unknown: 5, ended: 6 };
   return [...list].sort((a, b) => {
     const byStatus = (weight[a.status] ?? 9) - (weight[b.status] ?? 9);
     if (byStatus !== 0) return byStatus;
@@ -153,7 +156,10 @@ const SingleEventSelector = ({
   const getStatusColor = (status) => {
     switch (status) {
       case 'active': return 'bg-emerald-500';
-      case 'upcoming': return 'bg-amber-500';
+      case 'pending_review': return 'bg-amber-500';
+      case 'draft': return 'bg-slate-400';
+      case 'flagged': return 'bg-orange-500';
+      case 'upcoming': return 'bg-blue-500';
       case 'ended': return 'bg-slate-400';
       default: return 'bg-slate-300';
     }
@@ -161,7 +167,10 @@ const SingleEventSelector = ({
 
   const getStatusLabel = (status) => {
     switch (status) {
-      case 'active': return 'Live';
+      case 'active': return 'Published';
+      case 'pending_review': return 'Pending admin review';
+      case 'draft': return 'Draft';
+      case 'flagged': return 'Flagged';
       case 'upcoming': return 'Upcoming';
       case 'ended': return 'Ended';
       default: return '—';

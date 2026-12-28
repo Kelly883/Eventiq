@@ -155,7 +155,7 @@ describe('normalizeEvent', () => {
     ).toBe('completed');
     expect(
       normalizeEvent({ id: 4, title: 'D', status: 'published', endDatetime: future }).status,
-    ).toBe('active');
+    ).toBe('published');
     expect(
       normalizeEvent({ id: 5, title: 'E', status: 'flagged', endDatetime: future }).status,
     ).toBe('flagged');

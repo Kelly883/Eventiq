@@ -32,7 +32,12 @@ export const toMetricDateRange = (dateRange?: string | null): MetricDateRange =>
 export const toEventStatusFilter = (status?: string | null): string | undefined => {
   switch (status) {
     case 'active':
+    case 'published':
       return 'published';
+    case 'pending_review':
+      return 'pending_review';
+    case 'flagged':
+      return 'flagged';
     case 'cancelled':
       return 'cancelled';
     case 'draft':

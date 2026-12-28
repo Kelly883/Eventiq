@@ -96,9 +96,22 @@ const getStatusBadge = (status?: string) => {
   // Unknown/missing status is shown as-is, never relabelled "Active".
   const normalized = (status || 'unknown').toLowerCase();
   const classes = STATUS_COLORS[normalized] || STATUS_COLORS.draft;
-  const label = normalized === 'pending_review'
-    ? 'Pending admin review'
-    : normalized.charAt(0).toUpperCase() + normalized.slice(1);
+  const labels: Record<string, string> = {
+    pending_review: 'Pending admin review',
+    pending: 'Pending admin review',
+    published: 'Published',
+    live: 'Published',
+    active: 'Published',
+    draft: 'Draft',
+    flagged: 'Flagged',
+    cancelled: 'Cancelled',
+    completed: 'Completed',
+    past: 'Completed',
+    archived: 'Completed',
+    unknown: 'Unknown status',
+  };
+  const label = labels[normalized]
+    ?? normalized.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
   return (
     <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border shadow-sm ${classes}`}>
       {label}

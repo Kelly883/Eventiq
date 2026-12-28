@@ -23,21 +23,25 @@ interface PricingPoint {
 }
 
 const getStatusLabel = (status?: string) => {
-  const normalized = (status || 'active').toLowerCase();
+  const normalized = (status || 'unknown').toLowerCase();
   if (normalized === 'draft') return 'Draft';
-  if (normalized === 'live' || normalized === 'published') return 'Active';
-  if (normalized === 'past' || normalized === 'completed') return 'Completed';
-  if (normalized === 'cancelled') return 'Cancelled';
-  return 'Active';
+  if (normalized === 'pending_review' || normalized === 'pending') return 'Pending admin review';
+  if (normalized === 'live' || normalized === 'published' || normalized === 'active') return 'Published';
+  if (normalized === 'past' || normalized === 'completed' || normalized === 'archived') return 'Completed';
+  if (normalized === 'cancelled' || normalized === 'canceled') return 'Cancelled';
+  if (normalized === 'flagged') return 'Flagged';
+  if (normalized === 'unknown') return 'Unknown status';
+  return normalized.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 };
 
 const getStatusBadgeClasses = (status?: string) => {
-  const normalized = (status || 'active').toLowerCase();
+  const normalized = (status || 'unknown').toLowerCase();
   if (normalized === 'draft') return 'bg-slate-100 text-slate-700 border-slate-200';
-  if (normalized === 'live' || normalized === 'published') return 'bg-emerald-100 text-emerald-700 border-emerald-200';
-  if (normalized === 'past' || normalized === 'completed') return 'bg-blue-100 text-blue-700 border-blue-200';
-  if (normalized === 'cancelled') return 'bg-rose-100 text-rose-700 border-rose-200';
-  return 'bg-emerald-100 text-emerald-700 border-emerald-200';
+  if (normalized === 'pending_review' || normalized === 'pending' || normalized === 'flagged') return 'bg-amber-100 text-amber-700 border-amber-200';
+  if (normalized === 'live' || normalized === 'published' || normalized === 'active') return 'bg-emerald-100 text-emerald-700 border-emerald-200';
+  if (normalized === 'past' || normalized === 'completed' || normalized === 'archived') return 'bg-blue-100 text-blue-700 border-blue-200';
+  if (normalized === 'cancelled' || normalized === 'canceled') return 'bg-rose-100 text-rose-700 border-rose-200';
+  return 'bg-slate-100 text-slate-700 border-slate-200';
 };
 
 /** Improved error boundary fallback with retry and dismiss actions */

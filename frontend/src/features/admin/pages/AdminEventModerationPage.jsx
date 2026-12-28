@@ -132,10 +132,10 @@ const AdminEventModerationPage = () => {
       <AdminPageHeader icon="📅" title="Event Moderation" subtitle="Review, approve and moderate platform events." actions={(
         <>
           <Link
-            to="/admin/events?status=draft"
+            to="/admin/events?status=pending_review"
             className="px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50"
           >
-            Pending approvals (drafts)
+            Pending approvals
           </Link>
           <button
             type="button"

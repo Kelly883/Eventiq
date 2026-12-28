@@ -122,10 +122,13 @@ export function MetricCardRow({
         )}
       </Card>
       <Card label="Active Events" loading={isLoading} error={Boolean(error && !metrics)}>
-        {formatNumber(metrics?.eventsPublished ?? 0)}
-        {metrics && metrics.totalEvents !== metrics.eventsPublished && (
+        {formatNumber(metrics?.activeEvents ?? metrics?.eventsPublished ?? 0)}
+        {metrics && metrics.totalEvents !== (metrics.activeEvents ?? metrics.eventsPublished) && (
           <span className="block text-xs font-medium text-slate-400">
             of {formatNumber(metrics.totalEvents)} total
+            {metrics.pendingReviewEvents > 0
+              ? ` · ${formatNumber(metrics.pendingReviewEvents)} pending review`
+              : ''}
           </span>
         )}
       </Card>

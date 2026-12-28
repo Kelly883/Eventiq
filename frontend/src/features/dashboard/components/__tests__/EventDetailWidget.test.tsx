@@ -50,7 +50,7 @@ describe('EventDetailWidget', () => {
     // by the current widget; it shows id/status/venue/date)
     expect(screen.getByText('Event Details')).toBeInTheDocument()
     expect(screen.getByText('event-1')).toBeInTheDocument()
-    expect(screen.getByText('Active')).toBeInTheDocument() // status "live" label
+    expect(screen.getByText('Published')).toBeInTheDocument() // status "live" label
     expect(screen.getByText('Convention Center')).toBeInTheDocument()
     expect(screen.getByText('2024-03-15')).toBeInTheDocument()
 

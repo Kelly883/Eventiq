@@ -36,7 +36,7 @@ describe('step170 dashboard components', () => {
 
   it('EventCard missing status is not relabelled Active; no banner shows fallback', () => {
     render(<DashboardEventCard event={{ ...event, status: undefined }} isExpanded={false} onToggle={vi.fn()} />);
-    expect(screen.getByText('Unknown')).toBeInTheDocument();
+    expect(screen.getByText('Unknown status')).toBeInTheDocument();
     expect(screen.queryByText('Active')).not.toBeInTheDocument();
   });
 

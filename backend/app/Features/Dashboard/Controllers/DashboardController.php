@@ -139,6 +139,8 @@ class DashboardController extends Controller
 
         $sum = fn (array $rows, string $field) => array_sum(array_column($rows, $field));
         $eventsPublished = Event::whereIn('id', $eventIds)->where('status', 'published')->count();
+        $pendingReviewEvents = Event::whereIn('id', $eventIds)->where('status', 'pending_review')->count();
+        $draftEvents = Event::whereIn('id', $eventIds)->where('status', 'draft')->count();
         $upcomingQuery = Event::whereIn('id', $eventIds);
         $this->applyEventBucket($upcomingQuery, 'upcoming');
         $upcomingEventCount = $upcomingQuery->count();
@@ -157,6 +159,12 @@ class DashboardController extends Controller
                 'averageConversionRate' => null,
                 'conversionRateAvailable' => false,
                 'eventsPublished' => $eventsPublished,
+                // Active = published/flagged and not ended (same
+                // bucket as upcomingEventCount); pending-review and
+                // draft events are never counted active.
+                'activeEvents' => $upcomingEventCount,
+                'pendingReviewEvents' => $pendingReviewEvents,
+                'draftEvents' => $draftEvents,
                 'totalTicketsSold' => (int) $sum($current, 'net_tickets'),
                 'ticketsRefunded' => (int) $sum($current, 'tickets_refunded'),
                 // Legacy scalar summed across currencies; use
@@ -206,7 +214,7 @@ class DashboardController extends Controller
             'sortBy' => 'nullable|in:date,title,status,revenue,tickets',
             'sortOrder' => 'nullable|in:asc,desc',
             // PRD buckets upcoming|past alongside canonical statuses.
-            'status' => 'nullable|in:published,draft,cancelled,flagged,completed,all,upcoming,past',
+            'status' => 'nullable|in:published,pending_review,draft,cancelled,flagged,archived,completed,all,upcoming,past',
             'category' => 'nullable|string|max:80',
             'search' => 'nullable|string|max:255',
             // PRD 283: dashboard query vocabulary is validated wherever
@@ -761,7 +769,7 @@ class DashboardController extends Controller
 
     private function emptyMetrics(): array
     {
-        return ['totalEvents' => 0, 'totalEventCount' => 0, 'upcomingEventCount' => 0, 'averageConversionRate' => null, 'conversionRateAvailable' => false, 'eventsPublished' => 0, 'totalTicketsSold' => 0, 'ticketsRefunded' => 0, 'totalRevenue' => 0.0, 'revenueByCurrency' => [], 'totalPageViews' => null, 'pageViewsAvailable' => false];
+        return ['totalEvents' => 0, 'totalEventCount' => 0, 'upcomingEventCount' => 0, 'activeEvents' => 0, 'pendingReviewEvents' => 0, 'draftEvents' => 0, 'averageConversionRate' => null, 'conversionRateAvailable' => false, 'eventsPublished' => 0, 'totalTicketsSold' => 0, 'ticketsRefunded' => 0, 'totalRevenue' => 0.0, 'revenueByCurrency' => [], 'totalPageViews' => null, 'pageViewsAvailable' => false];
     }
 
     private function emptyTrends(): array

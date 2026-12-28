@@ -18,6 +18,7 @@ export const EventFilters = ({ filters, onFiltersChange }) => (
       >
         <option value="">All statuses</option>
         <option value="published">Published</option>
+        <option value="pending_review">Pending review</option>
         <option value="draft">Draft</option>
         <option value="flagged">Flagged</option>
         <option value="cancelled">Cancelled</option>

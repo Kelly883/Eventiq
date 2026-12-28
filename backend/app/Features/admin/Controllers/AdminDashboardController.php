@@ -176,7 +176,7 @@ class AdminDashboardController extends Controller
      * TS DashboardMetrics shape. Definitions:
      * - totalRevenue: successful payments in period (decimal string)
      * - activeEvents: published events not yet ended
-     * - pendingApprovals: draft events awaiting review + pending payouts
+     * - pendingApprovals: pending_review events awaiting approval + pending payouts
      * - flaggedTransactions: flagged events + flagged/auto-blocked fraud events
      * - failedPayouts: failed payouts in period
      * Trends compare the period against the immediately preceding one.
@@ -228,8 +228,13 @@ class AdminDashboardController extends Controller
             'revenueCurrency' => $defaultCurrency,
             'revenue_by_currency' => $revenueByCurrency,
             'activeEvents' => (int) Event::where('status', 'published')
-                ->where('end_datetime', '>=', now())->count(),
-            'pendingApprovals' => (int) Event::where('status', 'draft')->count()
+                ->where(function ($q) {
+                    $q->where('end_datetime', '>=', now())
+                        ->orWhere(function ($q2) {
+                            $q2->whereNull('end_datetime')->where('start_datetime', '>=', now());
+                        });
+                })->count(),
+            'pendingApprovals' => (int) Event::where('status', 'pending_review')->count()
                 + (int) Payout::whereIn('status', ['pending', 'calculated'])->count(),
             'flaggedTransactions' => (int) Event::where('status', 'flagged')->count()
                 + (int) FraudEvent::whereIn('status', FraudEvent::BLOCKING_STATUSES)->count(),
@@ -296,8 +301,13 @@ class AdminDashboardController extends Controller
             'endDate' => $endDate->toIso8601String(),
             'totalRevenue' => $metrics['revenue'],
             'activeEvents' => (int) Event::where('status', 'published')
-                ->where('end_datetime', '>=', now())->count(),
-            'pendingApprovals' => (int) Event::where('status', 'draft')->count()
+                ->where(function ($q) {
+                    $q->where('end_datetime', '>=', now())
+                        ->orWhere(function ($q2) {
+                            $q2->whereNull('end_datetime')->where('start_datetime', '>=', now());
+                        });
+                })->count(),
+            'pendingApprovals' => (int) Event::where('status', 'pending_review')->count()
                 + (int) Payout::whereIn('status', ['pending', 'calculated'])->count(),
             'flaggedTransactions' => (int) Event::where('status', 'flagged')->count()
                 + (int) FraudEvent::whereIn('status', FraudEvent::BLOCKING_STATUSES)->count(),

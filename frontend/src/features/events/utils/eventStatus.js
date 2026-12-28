@@ -40,6 +40,14 @@ export function isPendingReview(event) {
 /** Display label for a raw status badge; pending_review reads honestly. */
 export function eventStatusDisplayLabel(event) {
   const raw = rawEventStatus(event);
-  if (raw === 'pending_review') return 'Pending admin review';
-  return raw || 'published';
+  const labels = {
+    pending_review: 'Pending admin review',
+    published: 'Published',
+    draft: 'Draft',
+    flagged: 'Flagged',
+    cancelled: 'Cancelled',
+    archived: 'Archived',
+  };
+  if (!raw) return 'Unknown status';
+  return labels[raw] ?? raw.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 }

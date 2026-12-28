@@ -23,6 +23,7 @@ const ICONS = {
 
 const TABS = [
   { value: 'upcoming', label: 'Upcoming' },
+  { value: 'pending_review', label: 'Pending review' },
   { value: 'past', label: 'Past' },
   { value: 'draft', label: 'Drafts' },
 ];
@@ -141,7 +142,7 @@ const OrganizerEventListPage = () => {
           <h1 className="text-3xl font-bold text-[#333333] tracking-tight" style={{ fontFamily: 'Inter, system-ui, sans-serif', lineHeight: '1.2' }}>
             My Events
           </h1>
-          <p className="mt-2 text-sm text-[#999999]">Manage your upcoming, past, and draft events.</p>
+          <p className="mt-2 text-sm text-[#999999]">Manage your upcoming, pending-review, past, and draft events.</p>
         </div>
 
         {/* Create CTA + search */}

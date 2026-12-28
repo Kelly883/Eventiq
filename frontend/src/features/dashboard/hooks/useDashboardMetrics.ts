@@ -43,6 +43,9 @@ export interface DashboardMetrics {
   revenueByCurrency: RevenueByCurrency[];
   totalEvents: number;
   eventsPublished: number;
+  activeEvents: number;
+  pendingReviewEvents: number;
+  draftEvents: number;
   totalTicketsSold: number;
   ticketsRefunded: number;
   /** null when page views are not tracked (backend reports null). */
@@ -96,6 +99,10 @@ interface RawMetricsPayload {
   metrics?: {
     totalEvents?: number;
     eventsPublished?: number;
+    activeEvents?: number;
+    upcomingEventCount?: number;
+    pendingReviewEvents?: number;
+    draftEvents?: number;
     totalTicketsSold?: number;
     ticketsRefunded?: number;
     totalRevenue?: number;
@@ -149,6 +156,11 @@ export const normalizeMetrics = (payload: RawMetricsPayload | undefined): Dashbo
     revenueByCurrency,
     totalEvents: num(metrics.totalEvents),
     eventsPublished: num(metrics.eventsPublished ?? metrics.totalEvents),
+    // Active excludes pending-review/draft/completed; older payloads
+    // only had upcomingEventCount with the same definition.
+    activeEvents: num(metrics.activeEvents ?? metrics.upcomingEventCount ?? metrics.eventsPublished),
+    pendingReviewEvents: num(metrics.pendingReviewEvents),
+    draftEvents: num(metrics.draftEvents),
     totalTicketsSold: num(metrics.totalTicketsSold),
     ticketsRefunded: num(metrics.ticketsRefunded),
     totalPageViews:

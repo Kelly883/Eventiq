@@ -20,8 +20,10 @@ const isValidEventId = (value: unknown): boolean =>
 
 const STATUS_OPTIONS = [
   { value: 'all', label: 'All Statuses' },
-  { value: 'active', label: 'Published' },
+  { value: 'published', label: 'Published' },
+  { value: 'pending_review', label: 'Pending admin review' },
   { value: 'draft', label: 'Draft' },
+  { value: 'flagged', label: 'Flagged' },
   { value: 'completed', label: 'Completed' },
   { value: 'cancelled', label: 'Cancelled' },
 ] as const;
@@ -74,8 +76,10 @@ const OrganizerDashboardPage = () => {
 
   // Persisted filters from older builds may hold values the UI no longer
   // offers; fall back to 'all' rather than sending an unknown status.
-  const effectiveStatus = STATUS_OPTIONS.some((o) => o.value === filters.status)
-    ? filters.status
+  // Legacy persisted 'active' meant published.
+  const persistedStatus = filters.status === 'active' ? 'published' : filters.status;
+  const effectiveStatus = STATUS_OPTIONS.some((o) => o.value === persistedStatus)
+    ? persistedStatus
     : 'all';
   const effectiveDateRange = DATE_RANGE_VALUES.includes(filters.dateRange)
     ? filters.dateRange

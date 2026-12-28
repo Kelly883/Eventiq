@@ -62,13 +62,16 @@ export const EventDetailsPanel = ({ event, loading, notes, onApprove, onFlag, on
   return (
     <div className="min-w-0 break-words p-4 border rounded">
       <div className="font-semibold text-gray-900">{event.title ?? 'Event'}</div>
-      <div className="text-sm text-gray-600 mt-1">Status: {event.status ?? '—'} · Organizer: {event.organizerName ?? '—'}</div>
+      <div className="text-sm text-gray-600 mt-1">Status: {event.status === 'pending_review' ? 'pending review' : (event.status ?? '—')} · Organizer: {event.organizerName ?? '—'}</div>
       <div className="text-sm text-gray-600 mt-1">
         Tickets sold: {event.ticketsSold} · Attendees: {event.attendeeCount} · Revenue: {event.revenue}
       </div>
       {event.venueName && <div className="text-sm text-gray-600 mt-1">Venue: {event.venueName}</div>}
+      {event.status === 'pending_review' && (
+        <div className="text-sm text-amber-700 mt-1">Pending admin review — not publicly visible or on sale yet.</div>
+      )}
       {event.status === 'draft' && (
-        <div className="text-sm text-amber-700 mt-1">Pending approval — this draft is not publicly visible yet.</div>
+        <div className="text-sm text-amber-700 mt-1">Draft — not publicly visible yet.</div>
       )}
       {event.flagReason && (
         <div className="text-sm text-amber-700 mt-1">
@@ -89,7 +92,7 @@ export const EventDetailsPanel = ({ event, loading, notes, onApprove, onFlag, on
         <VenueStaffManager eventId={event.id} />
       </div>
       <div className="mt-3 flex gap-2 flex-wrap">
-        {(event.status === 'draft' || event.status === 'flagged') && (
+        {(event.status === 'pending_review' || event.status === 'draft' || event.status === 'flagged') && (
           <button type="button" className={`${btn} bg-green-700`} onClick={() => setDialog('approve')}>
             Approve &amp; publish
           </button>

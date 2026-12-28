@@ -100,14 +100,18 @@ const EVENT_DETAIL_QUERY_KEY = (eventId: string | number) => ['organizer', 'even
 
 /** Backend status -> the badge vocabulary the dashboard card understands. */
 const STATUS_MAP: Record<string, string> = {
-  published: 'active',
-  live: 'active',
+  published: 'published',
+  live: 'published',
+  active: 'published',
   past: 'completed',
   archived: 'completed',
   completed: 'completed',
   cancelled: 'cancelled',
+  canceled: 'cancelled',
   draft: 'draft',
   flagged: 'flagged',
+  pending_review: 'pending_review',
+  pending: 'pending_review',
 };
 
 /**
@@ -129,7 +133,8 @@ export const normalizeEventStatus = (
       return 'completed';
     }
   }
-  return STATUS_MAP[key] ?? 'active';
+  // Unknown/missing must never masquerade as published/active.
+  return STATUS_MAP[key] ?? 'unknown';
 };
 
 /** Category arrives as a plain string (or null); trim blanks away. */
@@ -163,7 +168,7 @@ export const normalizeEvent = (raw: any): EventData => {
     title: raw?.title ?? 'Untitled Event',
     desc: raw?.description ?? raw?.desc ?? undefined,
     bannerUrl: raw?.bannerUrl ?? raw?.banner_image_url ?? undefined,
-    status: normalizeEventStatus(raw?.status, endDate, startDate),
+    status: normalizeEventStatus(raw?.raw_status ?? raw?.status, endDate, startDate),
     startDate,
     endDate,
     venueName: raw?.venueName ?? raw?.venue_name ?? undefined,
@@ -335,7 +340,7 @@ export const normalizeEventDetail = (raw: any): EventData => {
     desc: event?.description ?? event?.desc ?? undefined,
     bannerUrl: event?.bannerUrl ?? event?.banner_image_url ?? undefined,
     status: normalizeEventStatus(
-      event?.status,
+      event?.raw_status ?? event?.status,
       event?.endDatetime ?? event?.endDate ?? event?.end_date,
       event?.startDatetime ?? event?.startDate ?? event?.start_date,
     ),
