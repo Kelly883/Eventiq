@@ -8,7 +8,7 @@ use App\Features\Inventory\Models\TicketInventory;
 use App\Features\QRCodeTicketing\Services\QRCodeService;
 use App\Models\AnalyticsEventsMetric;
 use App\Models\TicketTier;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -52,8 +52,34 @@ class OrderFulfilmentService
 
     public function fulfil(Order $order): int
     {
-        return DB::transaction(function () use ($order) {
-            $locked = Order::whereKey($order->id)->lockForUpdate()->first() ?? $order;
+        // AUTOCOMMIT (prod 2026-12-28): explicit multi-statement
+        // transactions abort server-side on the Neon pooler (25P02),
+        // stranding paid orders pending. No DB::transaction /
+        // lockForUpdate here: a per-order cache lock serializes
+        // concurrent fulfilment (poll + webhook), every statement
+        // is its own implicit transaction, and issuance is
+        // shortfall-only so any crash heals on the next call.
+        try {
+            return Cache::lock('fulfil-order:' . $order->id, 30)
+                ->block(5, fn () => $this->issueShortfall($order));
+        } catch (\Illuminate\Contracts\Cache\LockTimeoutException) {
+            // Another request is fulfilling; the next poll/redelivery
+            // heals any shortfall. Never double-issue.
+            return 0;
+        } catch (\Throwable $e) {
+            // Lock store unavailable must not strand a paid order:
+            // issuance is shortfall-only/idempotent, proceed unlocked.
+            Log::warning('OrderFulfilmentService: cache lock unavailable, fulfilling unlocked', [
+                'order_id' => $order->id, 'error' => $e->getMessage(),
+            ]);
+
+            return $this->issueShortfall($order);
+        }
+    }
+
+    private function issueShortfall(Order $order): int
+    {
+            $locked = Order::whereKey($order->id)->first() ?? $order;
 
             if (! in_array($locked->status, ['completed', 'partially_refunded'], true)) {
                 Log::warning('OrderFulfilmentService: refusing to fulfil non-paid order', [
@@ -77,8 +103,8 @@ class OrderFulfilmentService
                 // for one tier cannot double-count the same tickets.
                 $existingByTier[$item->ticket_tier_id] = max(0, $already - (int) $item->quantity);
 
-                $tier = TicketTier::where('id', $item->ticket_tier_id)->lockForUpdate()->first();
-                $inventory = TicketInventory::where('ticket_tier_id', $item->ticket_tier_id)->lockForUpdate()->first();
+                $tier = TicketTier::where('id', $item->ticket_tier_id)->first();
+                $inventory = TicketInventory::where('ticket_tier_id', $item->ticket_tier_id)->first();
 
                 for ($i = 0; $i < $missing; $i++) {
                     $ticket = Ticket::create([
@@ -133,10 +159,15 @@ class OrderFulfilmentService
                 // and flagged so refund/release stays exactly-once.
                 if (empty($item->inventory_reserved)
                     && \Illuminate\Support\Facades\Schema::hasColumn('order_items', 'inventory_reserved')) {
-                    if ($tier) {
+                    // Conditional claim: only the winner counts the
+                    // legacy line, exactly once without a row lock.
+                    $claimed = \App\Features\Checkout\Models\OrderItem::whereKey($item->id)
+                        ->where('inventory_reserved', false)
+                        ->update(['inventory_reserved' => true]);
+                    if ($claimed && $tier) {
                         $tier->increment('sold_count', (int) $item->quantity);
                     }
-                    $item->update(['inventory_reserved' => true]);
+                    $item->inventory_reserved = true;
                 }
 
                 // Pricing-window quantity was reserved at order creation
@@ -166,6 +197,5 @@ class OrderFulfilmentService
             }
 
             return $issued;
-        });
     }
 }

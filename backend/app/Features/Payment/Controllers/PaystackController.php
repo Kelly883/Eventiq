@@ -27,7 +27,21 @@ class PaystackController
             return response()->json(['message' => 'Invalid signature'], 401);
         }
 
-        ProcessPaystackWebhookJob::dispatch($request->all());
+        // Process synchronously first: prod has no queue worker
+        // (frontend+backend only), so a merely-queued webhook job
+        // strands paid orders pending forever (2026-12-28). On
+        // failure, queue as backup AND return 502 so the gateway
+        // redelivers — processing is idempotent.
+        try {
+            ProcessPaystackWebhookJob::dispatchSync($request->all());
+        } catch (\Throwable $e) {
+            Log::error('ProcessPaystackWebhookJob synchronous processing failed; queueing + asking gateway to retry', [
+                'error' => $e->getMessage(),
+            ]);
+            ProcessPaystackWebhookJob::dispatch($request->all());
+
+            return response()->json(['message' => 'Processing failed - retry'], 502);
+        }
 
         return response()->json(['received' => true]);
     }

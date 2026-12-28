@@ -444,7 +444,7 @@ class MoneyRefundWebhookHardeningTest extends TestCase
         $this->assertSame(0, Ticket::where('order_id', $graph['order']->id)->count());
     }
 
-    public function test_webhook_job_fulfilment_failure_rolls_back_payment_success_and_retry_completes(): void
+    public function test_webhook_job_fulfilment_failure_never_marks_payment_success_and_retry_completes(): void
     {
         Queue::fake();
         $graph = $this->makeOrderGraph(
@@ -488,13 +488,15 @@ class MoneyRefundWebhookHardeningTest extends TestCase
             $this->assertSame('ticket issuance exploded', $e->getMessage());
         }
 
-        // Nothing marked success/completed before fulfilment succeeded.
-        $this->assertSame('pending', $graph['order']->fresh()->status);
+        // Autocommit completion (pooler 25P02): order is the healable
+        // completed marker, but payment/transaction are NEVER marked
+        // success before fulfilment succeeded.
+        $this->assertSame('completed', $graph['order']->fresh()->status);
         $this->assertSame('pending', $graph['payment']->fresh()->status->value);
         $this->assertNull(Transaction::where('reference', $graph['order']->payment_intent_id)->first());
         $this->assertSame(0, Ticket::where('order_id', $graph['order']->id)->count());
 
-        // Retry with working fulfilment completes atomically.
+        // Retry with working fulfilment heals and completes exactly once.
         $this->app->forgetInstance(OrderFulfilmentService::class);
         $job->handle($paystack);
 

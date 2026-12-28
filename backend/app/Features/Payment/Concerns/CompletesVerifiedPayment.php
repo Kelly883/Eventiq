@@ -9,7 +9,6 @@ use App\Features\Payment\Contracts\PaymentGatewayContract;
 use App\Features\Payment\Enums\PaymentGateway;
 use App\Features\Payment\Models\Transaction;
 use App\Services\PaymentGatewayService;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
@@ -18,14 +17,17 @@ use Illuminate\Support\Facades\Schema;
  * and payment callbacks.
  *
  * Ordering invariant: a payment is NEVER marked success before its
- * order is completed and fulfilled. Payment, order, tickets and the
- * Transaction row move in ONE database transaction; if fulfilment
- * throws, everything rolls back, the payment stays non-success, and
- * the job retry reprocesses from a clean state. (Previously the jobs
- * marked payment+transaction success first, so a fulfilment failure
- * or late-payment inventory exhaustion stranded a "successful"
- * payment on an uncompleted order, and redelivery early-returned on
- * the success status.)
+ * order is completed and fulfilled. AUTOCOMMIT (prod 2026-12-28):
+ * explicit multi-statement transactions abort server-side on the
+ * Neon pooler (25P02) — checkout/publish removed them for the same
+ * reason, and a paid order stranded pending when completion still
+ * opened one. So every step is a single conditional UPDATE/INSERT:
+ * order transitions pending/late -> completed only from those
+ * states, fulfilment issues only the ticket shortfall under a
+ * per-order cache lock, and the payment is marked success LAST.
+ * A crash between steps leaves payment non-success on a completed
+ * order, which poll/webhook redelivery/reconciliation heal
+ * idempotently — never a "successful" payment without tickets.
  *
  * Late payment (order expired/failed/abandoned/cancelled before the
  * money landed): re-reserve inventory + pricing window under lock,
@@ -51,54 +53,94 @@ trait CompletesVerifiedPayment
         string $reference,
         string $webhookEventId,
     ): bool {
+        // Serialize completion per order (poll + webhook + callback
+        // can race) with a cache lock instead of row locks inside an
+        // explicit transaction (pooler 25P02). Model updates below
+        // keep order/payment observers firing (reservation release,
+        // confirmation inbox, dashboard cache).
+        if ($order) {
+            try {
+                return \Illuminate\Support\Facades\Cache::lock('complete-order:' . $order->id, 30)
+                    ->block(5, fn () => $this->applyVerifiedStatusLocked(
+                        $gateway, $client, $payment, $order, $verification, $status, $reference, $webhookEventId
+                    ));
+            } catch (\Illuminate\Contracts\Cache\LockTimeoutException $e) {
+                throw $e; // caller retry/poll converges
+            } catch (\Throwable $e) {
+                // Lock store unavailable must not strand a paid order.
+                Log::warning('CompletesVerifiedPayment: cache lock unavailable, completing unlocked', [
+                    'order_id' => $order->id, 'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $this->applyVerifiedStatusLocked(
+            $gateway, $client, $payment, $order, $verification, $status, $reference, $webhookEventId
+        );
+    }
+
+    private function applyVerifiedStatusLocked(
+        string $gateway,
+        PaymentGatewayContract $client,
+        Payment $payment,
+        ?Order $order,
+        array $verification,
+        string $status,
+        string $reference,
+        string $webhookEventId,
+    ): bool {
         if ($status === 'success' && $order) {
             try {
-                return DB::transaction(function () use ($gateway, $payment, $order, $verification, $reference, $webhookEventId) {
-                    $locked = Order::whereKey($order->id)->lockForUpdate()->first() ?? $order;
+                $fresh = Order::whereKey($order->id)->first() ?? $order;
 
-                    if (in_array($locked->status, ['refunded', 'chargeback', 'partially_refunded'], true)) {
-                        return false; // terminal money state wins
-                    }
+                if (in_array($fresh->status, ['refunded', 'chargeback', 'partially_refunded'], true)) {
+                    return false; // terminal money state wins
+                }
 
-                    // An in-flight refund (refund_pending, any
-                    // intent) must win over fulfilment: completing
-                    // here would hand out tickets AND the money.
-                    $lockedPayment = Payment::whereKey($payment->id)->lockForUpdate()->first();
-                    if ($lockedPayment
-                        && in_array($lockedPayment->status?->value ?? (string) $lockedPayment->status,
-                            ['refund_pending', 'refunded', 'partially_refunded', 'charged_back'], true)) {
-                        return false;
-                    }
+                // An in-flight refund (refund_pending, any intent)
+                // must win over fulfilment: completing here would
+                // hand out tickets AND the money.
+                $freshPayment = Payment::whereKey($payment->id)->first() ?? $payment;
+                if (in_array($freshPayment->status?->value ?? (string) $freshPayment->status,
+                    ['refund_pending', 'refunded', 'partially_refunded', 'charged_back'], true)) {
+                    return false;
+                }
 
-                    if ($locked->status !== 'completed') {
-                        if (in_array($locked->status, ['expired', 'failed', 'abandoned', 'cancelled'], true)) {
-                            // A late auto-refund in flight must win
-                            // over fulfilment (tickets AND money).
-                            if ($this->lateRefundInFlight($locked)) {
-                                throw new \RuntimeException('late_refund_in_flight');
-                            }
-                            $inventory = app(\App\Features\Checkout\Services\TierInventoryReservationService::class);
-                            $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
-                            if (! $inventory->reReserveOrder($locked) || ! $pricing->reReserveOrder($locked)) {
-                                // Throwing rolls back any partial
-                                // re-reservation; caller refunds.
-                                throw new \RuntimeException('inventory_no_longer_available');
-                            }
+                if ($fresh->status !== 'completed') {
+                    if (in_array($fresh->status, ['expired', 'failed', 'abandoned', 'cancelled'], true)) {
+                        // A late auto-refund in flight must win over
+                        // fulfilment (tickets AND money).
+                        if ($this->lateRefundInFlight($fresh)) {
+                            throw new \RuntimeException('late_refund_in_flight');
                         }
-                        $locked->update(['status' => 'completed']);
+                        $inventory = app(\App\Features\Checkout\Services\TierInventoryReservationService::class);
+                        $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
+                        if (! $inventory->reReserveOrder($fresh) || ! $pricing->reReserveOrder($fresh)) {
+                            // reReserve compensates its own partial
+                            // holds; caller refunds.
+                            throw new \RuntimeException('inventory_no_longer_available');
+                        }
                     }
+                    if (! in_array($fresh->status, ['pending', 'expired', 'failed', 'abandoned', 'cancelled'], true)) {
+                        return false; // a terminal transition won
+                    }
+                    $fresh->update(['status' => 'completed']);
+                    if ($fresh->status !== 'completed') {
+                        return false; // model guard blocked it
+                    }
+                }
 
-                    // Fulfil first, then mark the money success — all
-                    // inside this transaction, so a fulfilment failure
-                    // leaves no success marker behind.
-                    app(\App\Features\Checkout\Services\OrderFulfilmentService::class)
-                        ->fulfil($locked->fresh());
+                // Fulfil (shortfall-only, cache-locked) BEFORE
+                // marking the money success: a fulfilment failure
+                // leaves no success marker behind, and the next
+                // poll/redelivery heals the shortfall.
+                app(\App\Features\Checkout\Services\OrderFulfilmentService::class)
+                    ->fulfil($fresh);
 
-                    $lockedPayment = $this->markPaymentSuccess($payment, $verification, $webhookEventId);
-                    $this->upsertTransaction($gateway, $lockedPayment, $verification, 'success', $reference, $webhookEventId);
+                $marked = $this->markPaymentSuccess($payment, $verification, $webhookEventId);
+                $this->upsertTransaction($gateway, $marked, $verification, 'success', $reference, $webhookEventId);
 
-                    return true;
-                });
+                return true;
             } catch (\RuntimeException $e) {
                 if (! in_array($e->getMessage(), ['inventory_no_longer_available', 'late_refund_in_flight'], true)) {
                     throw $e;
@@ -108,7 +150,7 @@ trait CompletesVerifiedPayment
                     'order_id' => $order->id,
                     'reason' => $e->getMessage(),
                 ]);
-                // Throws on refund failure → queue retry reconciles
+                // Throws on refund failure -> caller retry reconciles
                 // the persisted intent instead of double-refunding.
                 app(PaymentGatewayService::class)->refundLatePayment(
                     $order,
@@ -123,53 +165,65 @@ trait CompletesVerifiedPayment
                     $webhookEventId !== '' ? $webhookEventId : null,
                     $client,
                 );
-                DB::transaction(function () use ($gateway, $payment, $verification, $reference, $webhookEventId) {
-                    $this->upsertTransaction(
-                        $gateway, $payment->fresh() ?? $payment, $verification,
-                        'refunded', $reference, $webhookEventId
-                    );
-                });
+                $this->upsertTransaction(
+                    $gateway, $payment->fresh() ?? $payment, $verification,
+                    'refunded', $reference, $webhookEventId
+                );
 
                 return false;
             }
         }
 
-        // No order to complete, or a non-success status: payment and
-        // Transaction row still move atomically, and never downgrade a
-        // terminal money state.
-        DB::transaction(function () use ($gateway, $payment, $order, $verification, $status, $reference, $webhookEventId) {
-            if ($status !== 'success' && $status !== 'pending' && $order) {
-                $locked = Order::whereKey($order->id)->lockForUpdate()->first();
-                if ($locked && $locked->status === 'pending') {
-                    $locked->update(['status' => $status === 'abandoned' ? 'abandoned' : 'failed']);
+        // No order to complete, or a non-success status: conditional
+        // autocommit updates, never downgrading a terminal money state.
+        if ($status !== 'success' && $status !== 'pending' && $order) {
+            $freshOrder = Order::whereKey($order->id)->first();
+            if ($freshOrder && $freshOrder->status === 'pending') {
+                // Model update: observer releases reservations.
+                $freshOrder->update(['status' => $status === 'abandoned' ? 'abandoned' : 'failed']);
+            }
+        }
+
+        $freshPayment = Payment::whereKey($payment->id)->first() ?? $payment;
+        $current = $freshPayment->status?->value ?? (string) $freshPayment->status;
+
+        if ($status === 'success' && $current !== 'refund_pending') {
+            $freshPayment = $this->markPaymentSuccess($freshPayment, $verification, $webhookEventId);
+        } elseif (! in_array($current, ['success', 'refunded', 'partially_refunded', 'charged_back', 'refund_pending'], true)) {
+            $attrs = [
+                'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification),
+                'gateway_transaction_id' => GatewayVerification::transactionId($verification)
+                    ?? $freshPayment->gateway_transaction_id,
+                'webhook_event_id' => $webhookEventId !== '' ? $webhookEventId : $freshPayment->webhook_event_id,
+            ];
+            if ($status !== 'pending') {
+                $attrs['status'] = $status;
+                if (Schema::hasColumn('payments', 'last_error')) {
+                    $attrs['last_error'] = $status;
                 }
             }
+            $freshPayment->forceFill($attrs)->save();
+        }
 
-            $lockedPayment = Payment::whereKey($payment->id)->lockForUpdate()->first() ?? $payment;
-            $current = $lockedPayment->status?->value ?? (string) $lockedPayment->status;
-
-            if ($status === 'success' && $current !== 'refund_pending') {
-                $lockedPayment = $this->markPaymentSuccess($lockedPayment, $verification, $webhookEventId);
-            } elseif (! in_array($current, ['success', 'refunded', 'partially_refunded', 'charged_back', 'refund_pending'], true)) {
-                $attrs = [
-                    'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification),
-                    'gateway_transaction_id' => GatewayVerification::transactionId($verification)
-                        ?? $lockedPayment->gateway_transaction_id,
-                    'webhook_event_id' => $webhookEventId !== '' ? $webhookEventId : $lockedPayment->webhook_event_id,
-                ];
-                if ($status !== 'pending') {
-                    $attrs['status'] = $status;
-                    if (Schema::hasColumn('payments', 'last_error')) {
-                        $attrs['last_error'] = $status;
-                    }
-                }
-                $lockedPayment->forceFill($attrs)->save();
-            }
-
-            $this->upsertTransaction($gateway, $lockedPayment, $verification, $status, $reference, $webhookEventId);
-        });
+        $this->upsertTransaction($gateway, $freshPayment, $verification, $status, $reference, $webhookEventId);
 
         return false;
+    }
+
+    /**
+     * Confirmation inbox/email must not strand in the queue when prod
+     * has no worker: run it inline, fall back to queued dispatch.
+     */
+    protected function dispatchPaymentConfirmation($orderId): void
+    {
+        try {
+            \App\Features\Payment\Jobs\SendPaymentConfirmationJob::dispatchSync($orderId);
+        } catch (\Throwable $e) {
+            Log::warning('Payment confirmation inline send failed; queueing', [
+                'order_id' => $orderId, 'error' => $e->getMessage(),
+            ]);
+            \App\Features\Payment\Jobs\SendPaymentConfirmationJob::dispatch($orderId);
+        }
     }
 
     private function lateRefundInFlight(Order $order): bool
@@ -183,16 +237,16 @@ trait CompletesVerifiedPayment
 
     private function markPaymentSuccess(Payment $payment, array $verification, string $webhookEventId): Payment
     {
-        $locked = Payment::whereKey($payment->id)->lockForUpdate()->first() ?? $payment;
+        $fresh = Payment::whereKey($payment->id)->first() ?? $payment;
         $attrs = [
             'status' => 'success',
             'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification),
             'gateway_transaction_id' => GatewayVerification::transactionId($verification)
-                ?? $locked->gateway_transaction_id,
-            'webhook_event_id' => $webhookEventId !== '' ? $webhookEventId : $locked->webhook_event_id,
+                ?? $fresh->gateway_transaction_id,
+            'webhook_event_id' => $webhookEventId !== '' ? $webhookEventId : $fresh->webhook_event_id,
         ];
         if (Schema::hasColumn('payments', 'paid_at')) {
-            $attrs['paid_at'] = $locked->paid_at ?? now();
+            $attrs['paid_at'] = $fresh->paid_at ?? now();
         }
         if (Schema::hasColumn('payments', 'last_error')) {
             $attrs['last_error'] = null;
@@ -200,9 +254,15 @@ trait CompletesVerifiedPayment
         if (Schema::hasColumn('payments', 'action_type')) {
             $attrs['action_type'] = null;
         }
-        $locked->forceFill($attrs)->save();
+        // A refund intent/terminal state must never be overwritten
+        // with success (checked on the fresh read under the
+        // per-order completion lock).
+        if (! in_array($fresh->status?->value ?? (string) $fresh->status,
+            ['refund_pending', 'refunded', 'partially_refunded', 'charged_back'], true)) {
+            $fresh->forceFill($attrs)->save();
+        }
 
-        return $locked;
+        return $fresh;
     }
 
     private function upsertTransaction(
@@ -216,7 +276,6 @@ trait CompletesVerifiedPayment
         $gatewayEnum = $gateway === 'flutterwave' ? PaymentGateway::FLUTTERWAVE : PaymentGateway::PAYSTACK;
         $transaction = Transaction::where('reference', $reference)
             ->where('gateway', $gatewayEnum)
-            ->lockForUpdate()
             ->first();
 
         $rawStatus = (string) data_get(GatewayVerification::data($verification), 'status', '');
@@ -267,11 +326,24 @@ trait CompletesVerifiedPayment
             $attrs['attempts'] = ((int) $transaction->attempts) + 1;
             $transaction->forceFill($attrs)->save();
         } else {
-            Transaction::create($attrs + [
-                'reference' => $reference,
-                'gateway' => $gatewayEnum,
-                'attempts' => 1,
-            ]);
+            try {
+                Transaction::create($attrs + [
+                    'reference' => $reference,
+                    'gateway' => $gatewayEnum,
+                    'attempts' => 1,
+                ]);
+            } catch (\Illuminate\Database\QueryException $e) {
+                // Concurrent completion won the unique(reference,
+                // gateway) race: update its row instead of failing
+                // a paid order.
+                $winner = Transaction::where('reference', $reference)
+                    ->where('gateway', $gatewayEnum)->first();
+                if (! $winner) {
+                    throw $e;
+                }
+                $attrs['attempts'] = ((int) $winner->attempts) + 1;
+                $winner->forceFill($attrs)->save();
+            }
         }
     }
 }

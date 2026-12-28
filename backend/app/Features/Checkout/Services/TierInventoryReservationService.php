@@ -57,7 +57,9 @@ class TierInventoryReservationService
             return;
         }
 
-        DB::transaction(function () use ($order) {
+        // Autocommit: conditional claims are idempotent; explicit
+        // transactions abort on the Neon pooler (25P02).
+        (function () use ($order) {
             $items = OrderItem::where('order_id', $order->id)
                 ->where('inventory_reserved', true)
                 ->get();
@@ -71,7 +73,7 @@ class TierInventoryReservationService
                     $this->decrementSold((int) $item->ticket_tier_id, (int) $item->quantity);
                 }
             }
-        });
+        })();
     }
 
     /** Whether any line's reservation was released (late-payment check). */
@@ -85,15 +87,18 @@ class TierInventoryReservationService
 
     /**
      * Re-reserve every released line (late payment after expiry/failure).
-     * All-or-nothing: on any shortfall the partial holds are rolled back
+     * All-or-nothing: on any shortfall the partial holds are compensated
      * and false is returned; the caller must refund rather than fulfil.
+     * Autocommit (no explicit transaction): pooler 25P02 poison.
      */
     public function reReserveOrder(Order $order): bool
     {
         if (! $this->hasReservationColumn()) {
             // Legacy schema without the flag: still enforce availability
             // with the atomic conditional increment.
-            return DB::transaction(function () use ($order) {
+            // Autocommit: conditional UPDATEs + manual compensation;
+            // explicit transactions abort on the Neon pooler (25P02).
+            $reReserve = function () use ($order) {
                 $held = [];
                 foreach ($order->items as $item) {
                     if (! $this->reserve((int) $item->ticket_tier_id, (int) $item->quantity)) {
@@ -107,10 +112,13 @@ class TierInventoryReservationService
                 }
 
                 return true;
-            });
+            };
+            return $reReserve();
         }
 
-        return DB::transaction(function () use ($order) {
+        // Autocommit: conditional UPDATEs + manual compensation;
+            // explicit transactions abort on the Neon pooler (25P02).
+            $reReserve = function () use ($order) {
             $held = [];
             $items = OrderItem::where('order_id', $order->id)
                 ->where('inventory_reserved', false)
@@ -133,7 +141,8 @@ class TierInventoryReservationService
             }
 
             return true;
-        });
+            };
+        return $reReserve();
     }
 
     /** Read-only availability check for an order's lines (no reservation). */

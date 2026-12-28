@@ -5,7 +5,6 @@ namespace App\Features\Payment\Controllers;
 use App\Features\Checkout\Models\Order;
 use App\Features\Checkout\Models\Payment;
 use App\Features\Payment\Enums\PaymentGateway;
-use App\Features\Payment\Jobs\SendPaymentConfirmationJob;
 use App\Features\Payment\Services\PaystackService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -111,7 +110,7 @@ class PaystackCallbackController
                     $verification, $status, $reference, ''
                 );
                 if ($status === 'success' && $completed) {
-                    SendPaymentConfirmationJob::dispatch($payment->order_id);
+                    $this->dispatchPaymentConfirmation($payment->order_id);
                 }
             } catch (\Throwable $e) {
                 // Fulfilment/refund failure rolled back / left

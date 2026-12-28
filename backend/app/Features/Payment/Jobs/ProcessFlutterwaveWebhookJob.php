@@ -151,7 +151,7 @@ class ProcessFlutterwaveWebhookJob implements ShouldQueue
                 app(\App\Features\Payment\Services\PaymentMethodCaptureService::class)
                     ->capture($order->user, 'flutterwave', $verification, $order->id);
             }
-            SendPaymentConfirmationJob::dispatch($payment->order_id);
+            $this->dispatchPaymentConfirmation($payment->order_id);
         }
     }
 }

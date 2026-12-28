@@ -274,55 +274,60 @@ class WebhookController extends Controller
         if ($status !== 'success') {
             // failed / abandoned: only a pending order transitions (the
             // observer releases its reservations exactly once).
-            DB::transaction(function () use ($order, $status, $verification, $eventId) {
-                $locked = Order::whereKey($order->id)->lockForUpdate()->first();
-                if ($locked && $locked->status === 'pending') {
-                    $locked->update(['status' => $status === 'abandoned' ? 'abandoned' : 'failed']);
-                }
-                Payment::where('order_id', $order->id)
-                    ->whereNotIn('status', ['success', 'refunded', 'partially_refunded', 'charged_back', 'refund_pending'])
-                    ->update([
-                        'status' => $status,
-                        'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification),
-                        'webhook_event_id' => $eventId,
-                    ]);
-            });
+            // Autocommit conditional updates — explicit transactions
+            // abort on the Neon pooler (25P02).
+            $freshOrder = Order::whereKey($order->id)->first();
+            if ($freshOrder && $freshOrder->status === 'pending') {
+                $freshOrder->update(['status' => $status === 'abandoned' ? 'abandoned' : 'failed']);
+            }
+            Payment::where('order_id', $order->id)
+                ->whereNotIn('status', ['success', 'refunded', 'partially_refunded', 'charged_back', 'refund_pending'])
+                ->update([
+                    'status' => $status,
+                    'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification),
+                    'webhook_event_id' => $eventId,
+                ]);
 
             return response()->json(['received' => true]);
         }
 
         try {
-            DB::transaction(function () use ($order, $verification, $isLatePayment, $eventId, $gateway) {
-                // Lock and re-check: a concurrent refund/chargeback/
-                // completion must win over this success event.
-                $locked = Order::whereKey($order->id)->lockForUpdate()->first() ?? $order;
-                if (in_array($locked->status, ['completed', 'refunded', 'chargeback', 'partially_refunded'], true)) {
-                    return;
-                }
+            // Autocommit conditional transition + shortfall fulfilment
+            // + payment success last (see CompletesVerifiedPayment):
+            // explicit transactions abort on the Neon pooler (25P02)
+            // and stranded paid orders pending.
+            $fresh = Order::whereKey($order->id)->first() ?? $order;
+            if (! in_array($fresh->status, ['completed', 'refunded', 'chargeback', 'partially_refunded'], true)) {
                 // An in-flight refund (any intent, not just late-)
                 // must win over fulfilment.
-                if (Payment::where('order_id', $locked->id)->where('status', 'refund_pending')->exists()) {
-                    return;
+                if (Payment::where('order_id', $fresh->id)->where('status', 'refund_pending')->exists()) {
+                    return response()->json(['received' => true]);
                 }
 
                 if ($isLatePayment) {
                     // A late auto-refund already in flight must win over
                     // fulfilment, or the customer gets tickets AND money.
                     if (\Illuminate\Support\Facades\Schema::hasColumn('payments', 'refund_reference')
-                        && Payment::where('order_id', $locked->id)
+                        && Payment::where('order_id', $fresh->id)
                             ->where('status', 'refund_pending')
-                            ->where('refund_reference', \App\Services\PaymentGatewayService::latePaymentReference((string) $locked->id))
+                            ->where('refund_reference', \App\Services\PaymentGatewayService::latePaymentReference((string) $fresh->id))
                             ->exists()) {
                         throw new \RuntimeException('late_refund_in_flight');
                     }
                     $inventory = app(\App\Features\Checkout\Services\TierInventoryReservationService::class);
                     $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
-                    if (! $inventory->reReserveOrder($locked) || ! $pricing->reReserveOrder($locked)) {
+                    if (! $inventory->reReserveOrder($fresh) || ! $pricing->reReserveOrder($fresh)) {
                         throw new \RuntimeException('inventory_no_longer_available');
                     }
                 }
 
-                $locked->update(['status' => 'completed']);
+                if (in_array($fresh->status, ['pending', 'expired', 'failed', 'abandoned', 'cancelled'], true)) {
+                    $fresh->update(['status' => 'completed']);
+                }
+            }
+
+            if ($fresh->status === 'completed') {
+                app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->fulfil($fresh);
                 $paymentAttrs = [
                     'status' => 'success',
                     'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification),
@@ -332,11 +337,12 @@ class WebhookController extends Controller
                 if (\Illuminate\Support\Facades\Schema::hasColumn('payments', 'paid_at')) {
                     $paymentAttrs['paid_at'] = now();
                 }
-                Payment::where('order_id', $locked->id)->update($paymentAttrs);
-
-                app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->fulfil($locked);
+                Payment::where('order_id', $fresh->id)
+                    ->whereNotIn('status', ['refund_pending', 'refunded', 'partially_refunded', 'charged_back'])
+                    ->get()
+                    ->each(fn ($p) => $p->forceFill($paymentAttrs)->save());
                 $order->forceFill(['status' => 'completed']);
-            });
+            }
         } catch (\RuntimeException $e) {
             if (in_array($e->getMessage(), ['inventory_no_longer_available', 'late_refund_in_flight'], true) && $isLatePayment) {
                 // Sold out between the fast-path check and the locked

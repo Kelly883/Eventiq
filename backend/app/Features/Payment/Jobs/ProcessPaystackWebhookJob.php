@@ -144,7 +144,7 @@ class ProcessPaystackWebhookJob implements ShouldQueue
                 app(\App\Features\Payment\Services\PaymentMethodCaptureService::class)
                     ->capture($order->user, 'paystack', $verification, $order->id);
             }
-            SendPaymentConfirmationJob::dispatch($payment->order_id);
+            $this->dispatchPaymentConfirmation($payment->order_id);
         }
     }
 }

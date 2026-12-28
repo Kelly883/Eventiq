@@ -102,7 +102,9 @@ class EffectivePricingService
             return;
         }
 
-        DB::transaction(function () use ($order) {
+        // Autocommit: conditional claims are idempotent; explicit
+        // transactions abort on the Neon pooler (25P02).
+        (function () use ($order) {
             $items = OrderItem::where('order_id', $order->id)
                 ->whereNotNull('pricing_window_id')
                 ->where('pricing_window_reserved', true)
@@ -118,7 +120,7 @@ class EffectivePricingService
                     $window?->decrementSold((int) $item->quantity);
                 }
             }
-        });
+        })();
     }
 
     /**
@@ -162,7 +164,9 @@ class EffectivePricingService
             return true;
         }
 
-        return DB::transaction(function () use ($order) {
+        // Autocommit: conditional UPDATEs + manual compensation;
+            // explicit transactions abort on the Neon pooler (25P02).
+            $reReserve = function () use ($order) {
             $held = [];
 
             foreach ($this->unreservedWindowItems($order) as $item) {
@@ -183,7 +187,8 @@ class EffectivePricingService
             }
 
             return true;
-        });
+            };
+        return $reReserve();
     }
 
     public function orderNeedsReReserve(Order $order): bool
