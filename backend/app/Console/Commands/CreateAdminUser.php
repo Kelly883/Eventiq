@@ -24,14 +24,8 @@ class CreateAdminUser extends Command
 
         // CLI operator is root-trusted: create a superadmin so the
         // platform always has an account that can grant admin.
-        $superAdminRole = Role::firstOrCreate(
-            ['name' => 'superadmin'],
-            ['description' => 'Super Administrator', 'isSystemRole' => true]
-        );
-        $adminRole = Role::firstOrCreate(
-            ['name' => 'admin'],
-            ['description' => 'Administrator', 'isSystemRole' => true]
-        );
+        $superAdminRole = Role::ensureByName('superadmin', 'Super Administrator');
+        $adminRole = Role::ensureByName('admin', 'Administrator');
 
         $user = User::unguarded(fn () => User::updateOrCreate(
             ['email' => $email],

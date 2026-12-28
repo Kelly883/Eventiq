@@ -235,13 +235,7 @@ class VenueStaffController extends Controller
         if (! Schema::hasTable('roles')) {
             return;
         }
-        $role = Role::firstOrCreate(
-            ['name' => 'venue_staff'],
-            array_filter([
-                'description' => Schema::hasColumn('roles', 'description') ? 'Venue door staff (check-in for assigned events)' : null,
-                'isSystemRole' => Schema::hasColumn('roles', 'isSystemRole') ? true : null,
-            ], fn ($v) => $v !== null)
-        );
+        $role = Role::ensureByName('venue_staff', 'Venue door staff (check-in for assigned events)');
         if (! $staff->roles()->whereKey($role->id)->exists()) {
             $staff->roles()->attach($role->id);
         }

@@ -127,10 +127,7 @@ class AdminUserController extends Controller
                     return response()->json(['message' => $error], 422);
                 }
 
-                $role = Role::firstOrCreate(
-                    ['name' => $validated['role']],
-                    ['description' => ucfirst($validated['role']), 'isSystemRole' => true]
-                );
+                $role = Role::ensureByName($validated['role'], ucfirst($validated['role']));
                 $approval = AdminRoleRequest::firstOrCreate(
                     [
                         'target_user_id' => $user->id,
@@ -188,10 +185,7 @@ class AdminUserController extends Controller
             }
 
             if ($roleChange) {
-                $role = Role::firstOrCreate(
-                    ['name' => $validated['role']],
-                    ['description' => ucfirst($validated['role']), 'isSystemRole' => true]
-                );
+                $role = Role::ensureByName($validated['role'], ucfirst($validated['role']));
                 $user->forceFill(['role' => $role->name, 'role_id' => $role->id])->save();
                 $user->roles()->sync([$role->id]);
             }

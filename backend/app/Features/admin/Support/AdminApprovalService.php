@@ -164,10 +164,7 @@ class AdminApprovalService
             throw new \RuntimeException('A user with this email already exists', 409);
         }
 
-        $role = Role::firstOrCreate(
-            ['name' => 'admin'],
-            ['description' => 'Administrator', 'isSystemRole' => true]
-        );
+        $role = Role::ensureByName('admin', 'Administrator');
 
         $user = User::unguarded(fn () => User::create([
             'name' => $payload['name'],
@@ -281,10 +278,7 @@ class AdminApprovalService
         $userIds = $role->users()->pluck('users.id')->all();
         // Users whose primary role this is fall back to attendee
         // rather than keeping a dangling role string/role_id.
-        $attendee = Role::firstOrCreate(
-            ['name' => 'attendee'],
-            ['description' => 'Attendee', 'isSystemRole' => true]
-        );
+        $attendee = Role::ensureByName('attendee', 'Attendee');
         User::where('role_id', $role->id)->update([
             'role_id' => $attendee->id,
             'role' => 'attendee',

@@ -103,14 +103,8 @@ class AdminSetupController extends Controller
                     // superadmins can grant admin access, so a
                     // plain-admin bootstrap would lock the platform
                     // out of ever creating another admin.
-                    $superAdminRole = Role::firstOrCreate(
-                        ['name' => 'superadmin'],
-                        ['description' => 'Super Administrator', 'isSystemRole' => true]
-                    );
-                    $adminRole = Role::firstOrCreate(
-                        ['name' => 'admin'],
-                        ['description' => 'Administrator', 'isSystemRole' => true]
-                    );
+                    $superAdminRole = Role::ensureByName('superadmin', 'Super Administrator');
+                    $adminRole = Role::ensureByName('admin', 'Administrator');
                     Role::where('id', $adminRole->id)->lockForUpdate()->first();
 
                     if ($this->adminCount() >= $this->maxAdmins()) {

@@ -73,18 +73,26 @@ class EventsCalendarSummary extends Model
 
         if ($stats && $stats->total_events > 0) {
             $eventDate = \Carbon\Carbon::parse($stats->event_date)->startOfDay();
-            self::updateOrCreate(
-                ['event_date' => $eventDate],
-                [
-                    'total_events' => $stats->total_events,
-                    'total_capacity' => $stats->total_capacity,
-                    'published_events' => $stats->published_events,
-                    'published_capacity' => $stats->published_capacity,
-                    'draft_events' => $stats->draft_events,
-                    'cancelled_events' => $stats->cancelled_events,
-                    'last_refreshed_at' => now(),
-                ]
-            );
+            // Conflict-safe upsert on the unique event_date index;
+            // updateOrCreate's catch-and-requery can poison an
+            // enclosing transaction on Postgres (25P02 class).
+            $now = now();
+            self::query()->upsert([[
+                'event_date' => $eventDate->format('Y-m-d'),
+                'total_events' => $stats->total_events,
+                'total_capacity' => $stats->total_capacity,
+                'published_events' => $stats->published_events,
+                'published_capacity' => $stats->published_capacity,
+                'draft_events' => $stats->draft_events,
+                'cancelled_events' => $stats->cancelled_events,
+                'last_refreshed_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]], ['event_date'], [
+                'total_events', 'total_capacity', 'published_events',
+                'published_capacity', 'draft_events', 'cancelled_events',
+                'last_refreshed_at', 'updated_at',
+            ]);
         } else {
             self::where('event_date', $date)->delete();
         }

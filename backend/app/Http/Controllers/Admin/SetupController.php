@@ -53,10 +53,7 @@ class SetupController extends Controller
             'password' => ['required', 'string', 'min:8', 'confirmed'],
         ]);
 
-        $adminRole = Role::firstOrCreate(
-            ['name' => 'admin'],
-            ['description' => 'Administrator', 'isSystemRole' => true]
-        );
+        $adminRole = Role::ensureByName('admin', 'Administrator');
 
         // role/status are not mass-assignable; this is a trusted setup flow.
         $user = User::unguarded(fn () => User::create([
