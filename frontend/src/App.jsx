@@ -453,9 +453,9 @@ function App() {
           </div>
         </div>
       )}
-      {/* Navigation Bar — same header on homepage and Help/static pages; hidden on auth pages and authenticated app layouts
+      {/* Navigation Bar — Help/static pages (homepage has its own Header; rendering both duplicated logo/cart); hidden on auth pages and authenticated app layouts
           (DashboardLayout, AdminLayout, MyTicketsLayout, SettingsLayout, etc. have their own headers) */}
-      {!isAuthPage && !location.pathname.startsWith('/events') && !location.pathname.startsWith('/dashboard') && !location.pathname.startsWith('/admin') && !location.pathname.startsWith('/my-tickets') && !location.pathname.startsWith('/settings') && !location.pathname.startsWith('/organizer') && !location.pathname.startsWith('/venue') && !location.pathname.startsWith('/check-in') && !location.pathname.startsWith('/notifications') && !location.pathname.startsWith('/favorites') && !location.pathname.startsWith('/cart') && !location.pathname.startsWith('/checkout') && !location.pathname.startsWith('/order') && (
+      {!isAuthPage && location.pathname !== '/' && !location.pathname.startsWith('/events') && !location.pathname.startsWith('/dashboard') && !location.pathname.startsWith('/admin') && !location.pathname.startsWith('/my-tickets') && !location.pathname.startsWith('/settings') && !location.pathname.startsWith('/organizer') && !location.pathname.startsWith('/venue') && !location.pathname.startsWith('/check-in') && !location.pathname.startsWith('/notifications') && !location.pathname.startsWith('/favorites') && !location.pathname.startsWith('/cart') && !location.pathname.startsWith('/checkout') && !location.pathname.startsWith('/order') && (
         <header className="app-header">
           <div className="app-header-inner">
             {/* Logo */}

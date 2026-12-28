@@ -1907,8 +1907,8 @@
 /* Live-fix: neutral loading, legible kicker, cropped logo tagline */
 .homepage .brand-logo {
   height: 38px;
-  object-fit: cover;
-  object-position: top left;
+  object-fit: contain;
+  object-position: left center;
 }
 .homepage .hero-kicker {
   color: #e0e7ff;
@@ -1930,4 +1930,18 @@
 .homepage #newsletter { scroll-margin-top: 84px; }
 @media (max-width: 768px) {
   .homepage .brand-logo { height: 33px; }
+}
+
+/* Mobile header/card fix 2026-12-28: single header (App header excluded
+   on /), uncropped logo, reachable cart, wrapping venue. */
+.homepage .logo { flex: 0 1 auto; min-width: 0; }
+.homepage .brand-logo { width: auto; max-width: min(194px, 52vw); }
+.homepage .header-cart-mobile { display: none; }
+.homepage .meta-row-venue { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.45; overflow-wrap: break-word; }
+.homepage .event-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.homepage .event-image--placeholder { background-image: radial-gradient(circle at 85% 15%, rgba(255,255,255,.28), transparent 42%), linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #db2777 100%); }
+@media (max-width: 768px) {
+  .homepage .brand-logo { max-width: 52vw; }
+  .homepage .header-cart-mobile { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; margin-left: auto; color: #fff; }
+  .homepage .header.is-scrolled .header-cart-mobile { color: var(--color-text); }
 }

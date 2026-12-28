@@ -87,7 +87,7 @@ describe('homepage live fix', () => {
 
   it('css: logo tagline cropped at small sizes, kicker contrast, scroll margins', () => {
     const css = readFileSync(resolve(__dirname, '../homepage.css'), 'utf8');
-    expect(css).toMatch(/\.homepage \.brand-logo\s*\{[^}]*object-fit:\s*cover/);
+    expect(css).toMatch(/\.homepage \.brand-logo\s*\{[^}]*object-fit:\s*contain/);
     expect(css).toMatch(/\.homepage \.hero-kicker\s*\{[^}]*text-shadow/);
     expect(css).toMatch(/#newsletter\s*\{[^}]*scroll-margin-top/);
     expect(css).toMatch(/\.hero--loading/);

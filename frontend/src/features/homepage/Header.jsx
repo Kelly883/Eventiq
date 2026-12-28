@@ -86,6 +86,7 @@ const Header = ({ hasCategories = false }) => {
           )}
         </div>
 
+        <CartNavLink className="hidden header-cart-mobile" />
         <button
           className="mobile-menu-btn"
           type="button"

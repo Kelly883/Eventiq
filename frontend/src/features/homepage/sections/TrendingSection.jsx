@@ -126,7 +126,7 @@ const EventCard = ({ event }) => {
                 <span>{[dateLabel, timeLabel].filter(Boolean).join(' · ')}</span>}
               {!dateLabel && !timeLabel && <span>Date TBA</span>}
             </div>
-            <div className="meta-row">
+            <div className="meta-row meta-row-venue">
               <span>{venue}{city ? ` · ${city}` : ''}</span>
             </div>
           </div>
