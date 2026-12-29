@@ -60,7 +60,7 @@ class WebhookIntegrityTest extends TestCase
         $first->assertOk();
 
         $this->assertDatabaseHas('orders', ['id' => $seed['order_id'], 'status' => 'failed']);
-        $this->assertSame('evt_a', DB::table('payments')->where('order_id', $seed['order_id'])->value('webhook_event_id'));
+        $this->assertSame('paystack:evt_a', DB::table('payments')->where('order_id', $seed['order_id'])->value('webhook_event_id'));
 
         // 2. Replay of evt_a must be skipped (no second verify call, no state churn).
         $replay = $this->postJson('/api/webhooks/payment-provider', [
@@ -84,7 +84,7 @@ class WebhookIntegrityTest extends TestCase
 
         $this->assertDatabaseHas('orders', ['id' => $seed['order_id'], 'status' => 'completed']);
         $this->assertSame(2, (int) DB::table('ticket_tiers')->where('id', $seed['ticket_tier_id'])->value('sold_count'));
-        $this->assertSame('evt_b', DB::table('payments')->where('order_id', $seed['order_id'])->value('webhook_event_id'));
+        $this->assertSame('paystack:evt_b', DB::table('payments')->where('order_id', $seed['order_id'])->value('webhook_event_id'));
 
         Queue::assertPushed(SendTicketDeliveryJob::class, 1);
     }

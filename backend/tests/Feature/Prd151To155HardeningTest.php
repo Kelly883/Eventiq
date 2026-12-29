@@ -171,7 +171,7 @@ class Prd151To155HardeningTest extends TestCase
         $ticket = $this->ticket($owner);
         $payload = [
             'ticket_id' => $ticket->id, 'reason' => 'personal_circumstances',
-            'refund_method' => 'store_credit', 'idempotency_key' => 'shared-key-151155',
+            'refund_method' => 'original_payment_method', 'idempotency_key' => 'shared-key-151155',
         ];
         $first = $this->actingAs($owner, 'sanctum')->postJson('/api/refunds/request', $payload);
         $first->assertCreated();
@@ -187,7 +187,7 @@ class Prd151To155HardeningTest extends TestCase
         $otherTicket = $this->ticket($other);
         $this->actingAs($other, 'sanctum')->postJson('/api/refunds/request', [
             'ticket_id' => $otherTicket->id, 'reason' => 'personal_circumstances',
-            'refund_method' => 'store_credit', 'idempotency_key' => 'shared-key-151155',
+            'refund_method' => 'original_payment_method', 'idempotency_key' => 'shared-key-151155',
         ])->assertStatus(409)->assertJsonMissingPath('data.reference_number');
     }
 }

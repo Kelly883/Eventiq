@@ -150,7 +150,7 @@ class CheckoutWebhookTest extends TestCase
 
         // First delivery persisted the event id on the payment row.
         $this->assertSame(
-            'evt-dedup-777',
+            'paystack:evt-dedup-777',
             DB::table('payments')->where('order_id', $seed['order_id'])->value('webhook_event_id')
         );
 

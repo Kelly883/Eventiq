@@ -77,7 +77,7 @@ class PaymentWebhookAtomicityTest extends TestCase
 
         $this->assertSame('success', $payment->status->value);
         $this->assertSame('completed', $order->status);
-        $this->assertSame('evt_txn_001', $payment->webhook_event_id);
+        $this->assertSame('paystack:evt_txn_001', $payment->webhook_event_id);
         $this->assertNotNull(Transaction::where('reference', 'ref_txn_paystack')->first());
     }
 
@@ -133,7 +133,7 @@ class PaymentWebhookAtomicityTest extends TestCase
 
         $this->assertSame('success', $payment->status->value);
         $this->assertSame('completed', $order->status);
-        $this->assertSame('flw_evt_001', $payment->webhook_event_id);
+        $this->assertSame('flutterwave:flw_evt_001', $payment->webhook_event_id);
         $this->assertNotNull(Transaction::where('reference', 'ref_txn_flutterwave')->first());
     }
 }
