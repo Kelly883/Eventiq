@@ -13,8 +13,8 @@ const AnalyticsRedirectPage = () => {
   const { eventId } = useParams();
   const location = useLocation();
   const target = eventId
-    ? `/organizer/events/${eventId}/analytics${location.search}`
-    : `/organizer/analytics/compare${location.search}`;
+    ? `/organizer/events/${encodeURIComponent(eventId)}/analytics${location.search}${location.hash}`
+    : `/organizer/analytics/compare${location.search}${location.hash}`;
   return <Navigate to={target} replace />;
 };
 

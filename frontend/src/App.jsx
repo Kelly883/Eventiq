@@ -615,8 +615,8 @@ function App() {
              </Route>
             <Route path="/events/category/:categoryId" element={<AttendeeLayout><CategoryBrowsePage /></AttendeeLayout>} />
             <Route path="/events/:eventId" element={<AttendeeLayout><EventDetailPage /></AttendeeLayout>} />
-            <Route path="/analytics" element={<ProtectedRoute requiredRoles={['organizer', 'admin']}><AnalyticsRedirectPage /></ProtectedRoute>} />
-            <Route path="/analytics/:eventId" element={<ProtectedRoute requiredRoles={['organizer', 'admin']}><AnalyticsRedirectPage /></ProtectedRoute>} />
+            <Route path="/analytics" element={<ProtectedRoute requiredRole="organizer"><AnalyticsRedirectPage /></ProtectedRoute>} />
+            <Route path="/analytics/:eventId" element={<ProtectedRoute requiredRole="organizer"><AnalyticsRedirectPage /></ProtectedRoute>} />
             <Route path="/organizer/analytics/compare" element={<ProtectedRoute requiredRole="organizer"><AnalyticsComparisonPage /></ProtectedRoute>} />
             <Route path="/dashboard" element={<ProtectedRoute><AttendeeLayout><UserDashboardPage /></AttendeeLayout></ProtectedRoute>} />
             {/* Onboarding lives under /dashboard/ (not /organizer/) so the

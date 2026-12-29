@@ -45,7 +45,11 @@ const VerificationBanner = () => {
     );
   }
 
-  if (!status) return null;
+  if (!status) {
+    return (
+      <div className="mt-6 h-[52px] animate-pulse rounded-3xl border border-slate-200 bg-white shadow-sm" role="status" aria-label="Checking verification status" />
+    );
+  }
   const verificationStatus = String(status.verificationStatus || '').toLowerCase();
   if (verificationStatus === 'verified' && status.payoutEligible) return null;
 

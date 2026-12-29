@@ -4,7 +4,7 @@ import { api, showToast, showToastWithAction } from '../../../lib/api';
 import { friendlyErrorMessage, errorStatus } from '../../../lib/friendlyError';
 import { mapEventFormErrors } from '../utils/eventFormErrors';
 import { validateEventTiers } from '../utils/tierValidation';
-import { eventScheduleError } from '../utils/eventScheduleValidation';
+import { eventScheduleError, resolveEventEnd } from '../utils/eventScheduleValidation';
 import { editableEventStatus, rawEventStatus } from '../utils/eventStatus';
 import Skeleton from '../../../components/Skeleton';
 import RichTextEditor from '../components/RichTextEditor.jsx';
@@ -109,6 +109,7 @@ const EventEditPage = () => {
     const n = {};
     if (!form.title.trim()) n.title = 'Event title is required';
     if (!form.startDate) n.startDate = 'Start date is required';
+    if (!form.startTime) n.startTime = 'Start time is required';
     if (form.capacity === '' || form.capacity == null || Number(form.capacity) < 0) n.capacity = 'Capacity is required (0 or more)';
     // Step 326: explicit end must be after start (backend after:start_datetime).
     const scheduleError = eventScheduleError(form);
@@ -134,8 +135,7 @@ const EventEditPage = () => {
         category: form.category,
         startDate: form.startDate,
         startTime: form.startTime,
-        endDate: form.endDate || form.startDate,
-        endTime: form.endTime || form.startTime,
+        ...resolveEventEnd(form),
         venueName: form.venueName,
         venueAddress: form.venueAddress,
         capacity: form.capacity ? Number(form.capacity) : null,

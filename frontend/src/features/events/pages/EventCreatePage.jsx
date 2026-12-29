@@ -4,7 +4,7 @@ import { api, showToast, showToastWithAction } from '../../../lib/api';
 import { friendlyErrorMessage } from '../../../lib/friendlyError';
 import { mapEventFormErrors } from '../utils/eventFormErrors';
 import { validateEventTiers } from '../utils/tierValidation';
-import { eventScheduleError } from '../utils/eventScheduleValidation';
+import { eventScheduleError, resolveEventEnd } from '../utils/eventScheduleValidation';
 import RichTextEditor from '../components/RichTextEditor.jsx';
 
 /**
@@ -132,8 +132,7 @@ const EventCreatePage = () => {
     category: form.category,
     startDate: form.startDate,
     startTime: form.startTime,
-    endDate: form.endDate || form.startDate,
-    endTime: form.endTime || form.startTime,
+    ...resolveEventEnd(form),
     venueName: form.venueName,
     venueAddress: form.venueAddress,
     capacity: form.capacity ? Number(form.capacity) : null,

@@ -18,7 +18,7 @@ vi.mock('../../../lib/api', () => ({
 }));
 
 vi.mock('../../auth/context/AuthContext', () => ({
-  useAuthContext: () => ({ user: mocks.user, refreshAuth: mocks.refreshAuth, logout: vi.fn() }),
+  useAuthContext: () => ({ user: mocks.user, refreshAuth: mocks.refreshAuth, logout: vi.fn(), organizerId: 7 }),
 }));
 
 vi.mock('../../notifications/components/NotificationBell', () => ({

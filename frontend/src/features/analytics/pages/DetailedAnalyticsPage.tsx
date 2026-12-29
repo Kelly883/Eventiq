@@ -97,6 +97,7 @@ const DetailedAnalyticsPage = () => {
 
   const handleRangeChange = (patch: Partial<typeof params>) => {
     track('Analytics Filtered', { event_id: eventId, ...params, ...patch });
+    setTransactionsPage(1);
     setRange(patch);
   };
 
@@ -153,7 +154,7 @@ const DetailedAnalyticsPage = () => {
           </div>
           {eventId && (
             <div className="flex flex-wrap items-start gap-3">
-              <Link to={`/organizer/analytics/compare${search}`} className={analyticsButtonClass}>
+              <Link to={`/organizer/analytics/compare${search}${search ? '&' : '?'}event_ids=${encodeURIComponent(eventId)}`} className={analyticsButtonClass}>
                 Compare events
               </Link>
               <ExportCsvButton eventId={eventId} params={params} label="Export Detailed Report" onExport={exportCurrentTab} />

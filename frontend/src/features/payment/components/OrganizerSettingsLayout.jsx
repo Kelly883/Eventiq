@@ -3,6 +3,13 @@ import { NavLink, Outlet, useLocation, Link } from 'react-router-dom';
 
 const organizerSettingsNavItems = [
   {
+    to: '/organizer/settings',
+    label: 'Overview',
+    icon: 'settings',
+    description: 'All organizer settings sections',
+    end: true,
+  },
+  {
     to: '/organizer/settings/payments',
     label: 'Payment Settings',
     icon: 'card',
@@ -53,6 +60,7 @@ const OrganizerSettingsLayout = () => {
                   <li key={item.to}>
                     <NavLink
                       to={item.to}
+                      end={Boolean(item.end)}
                       className={({ isActive }) =>
                         `flex items-center gap-3 px-4 py-3 text-sm font-medium transition-colors ${
                           isActive

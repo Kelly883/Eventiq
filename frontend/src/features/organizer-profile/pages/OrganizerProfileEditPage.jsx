@@ -168,7 +168,10 @@ const OrganizerProfileEditPage = () => {
         // PRD 306: map server validation onto the invalid fields inline.
         const mapped = {};
         Object.entries(serverErrors).forEach(([key, messages]) => {
-          const fieldName = key === 'display_name' ? 'displayName' : key;
+          // Backend keys are nested (socialLinks.twitter,
+          // brandingColors.primaryColor); fields look up the leaf name.
+          const leaf = key.split('.').pop();
+          const fieldName = leaf === 'display_name' ? 'displayName' : leaf;
           mapped[fieldName] = Array.isArray(messages) ? messages[0] : messages;
         });
         setFieldErrors(mapped);
@@ -211,7 +214,7 @@ const OrganizerProfileEditPage = () => {
         <div className="spa-card spa-card--padded">
           <h2>Organizer profile not set up yet</h2>
           <p>Your account has the organizer role, but no organizer profile exists yet, so there is nothing to edit. Finish organizer setup first, then come back here to edit your public details.</p>
-          <Link to="/organizer/settings" style={{ fontWeight: 600, color: '#4f46e5', display: 'inline-flex', alignItems: 'center', minHeight: '44px' }}>Go to organizer setup →</Link>
+          <Link to="/dashboard/become-organizer" style={{ fontWeight: 600, color: '#4f46e5', display: 'inline-flex', alignItems: 'center', minHeight: '44px' }}>Finish organizer setup →</Link>
         </div>
       </div></div>
     );

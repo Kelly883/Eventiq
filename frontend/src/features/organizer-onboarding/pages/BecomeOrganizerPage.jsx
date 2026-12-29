@@ -19,13 +19,16 @@ import {
  * organizers are forwarded to where they were heading.
  */
 const BecomeOrganizerPage = () => {
-  const { user, refreshAuth } = useAuthContext();
+  const { user, refreshAuth, organizerId } = useAuthContext();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  if (isOrganizerUser(user)) {
+  // Organizer role with no profile row yet must be able to finish setup
+  // here (POST /organizers/become is idempotent); only redirect when a
+  // profile actually exists.
+  if (isOrganizerUser(user) && organizerId) {
     const target = searchParams.get('intent') === 'create'
       ? CREATE_EVENT_PATH
       : ORGANIZER_DASHBOARD_PATH;
@@ -45,7 +48,7 @@ const BecomeOrganizerPage = () => {
         result?.message || 'Your organizer account is ready. Verify to unlock payouts.',
         'success',
       );
-      navigate(ORGANIZER_DASHBOARD_PATH, { replace: true });
+      navigate(searchParams.get('intent') === 'create' ? CREATE_EVENT_PATH : ORGANIZER_DASHBOARD_PATH, { replace: true });
     } catch (err) {
       setError(onboardingErrorMessage(
         err,

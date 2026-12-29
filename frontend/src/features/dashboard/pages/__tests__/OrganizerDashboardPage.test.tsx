@@ -306,10 +306,10 @@ describe('OrganizerDashboardPage', () => {
   it('step 255: auto-refresh toggle shows pulsing Live badge', () => {
     renderPage();
     expect(screen.queryByText('Live')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText(/auto-refresh \(30s\)/i));
+    fireEvent.click(screen.getByLabelText(/auto-refresh metrics/i));
     expect(useDashboardPreferences.getState().autoRefreshEnabled).toBe(true);
     expect(screen.getByText('Live')).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText(/auto-refresh \(30s\)/i));
+    fireEvent.click(screen.getByLabelText(/auto-refresh metrics/i));
     expect(screen.queryByText('Live')).not.toBeInTheDocument();
   });
 

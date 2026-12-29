@@ -261,7 +261,7 @@ const DeveloperPortalPage = () => {
                     + Create API key
                   </button>
                 </div>
-                {keys.length === 0 ? (
+                {keys.length === 0 && !keysError ? (
                   <EmptyState
                     title="No API keys yet"
                     description="Create your first key to start building with the EventIQ API."
@@ -335,7 +335,7 @@ const DeveloperPortalPage = () => {
                     + Add webhook
                   </button>
                 </div>
-                {webhooks.length === 0 ? (
+                {webhooks.length === 0 && !webhooksError ? (
                   <EmptyState
                     title="No webhooks yet"
                     description="Register an endpoint to start receiving real-time events."
@@ -398,7 +398,7 @@ const DeveloperPortalPage = () => {
                 <DataTable
                   caption="API logs"
                   data={logs}
-                  emptyTitle="No API activity yet"
+                  emptyTitle={logsError ? "Could not load API activity" : "No API activity yet"}
                   emptyDescription="Once your integrations call the API, activity will appear here."
                   columns={[
                     { key: 'action', label: 'Action' },
@@ -443,7 +443,7 @@ const DeveloperPortalPage = () => {
       )}
 
       {revealedKey && (
-        <KeyModal rawKey={revealedKey.rawKey} onClose={closeRevealedKey} />
+        <KeyModal rawKey={revealedKey.rawKey} title={newlyCreatedSecret && !newlyCreatedKey ? 'Your webhook signing secret' : 'Your API key'} onClose={closeRevealedKey} />
       )}
 
       {creatingWebhook && (

@@ -331,7 +331,7 @@ const TicketTierManagementPage = () => {
           <div className="bg-white rounded-xl border border-[#E3E4E6] p-4 mb-6 shadow-sm flex flex-wrap items-center justify-between gap-3">
             <div className="text-sm min-w-0">
               <p className="font-semibold text-[#333333] break-words">{event.title}</p>
-              <p className="text-xs text-[#999999]">{event.venue_name || event.venueName || 'No venue'} • {event.start_date || event.startDate || ''}</p>
+              <p className="text-xs text-[#999999]">{event.venue_name || event.venueName || 'No venue'} • {event.start_datetime ? new Date(event.start_datetime).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : (event.start_date || event.startDate || '')}</p>
               {(event.updated_at || event.updatedAt) && (
                 <p className="mt-1 text-xs text-[#B3B3B3]">
                   Last saved: {new Date(event.updated_at || event.updatedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}

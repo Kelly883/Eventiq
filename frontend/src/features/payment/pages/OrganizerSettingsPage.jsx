@@ -22,7 +22,7 @@ const sections = [
     to: '/my/profile',
     title: 'Organizer Profile',
     icon: '👤',
-    description: 'Update your public profile, contact details, and notification preferences.',
+    description: 'Update your public profile and contact details.',
     cta: 'Edit Profile',
   },
 ];
@@ -43,7 +43,7 @@ const OrganizerSettingsPage = () => {
             to={section.to}
             className="group flex flex-col rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-indigo-300 hover:shadow-md"
           >
-            <span className="text-2xl">{section.icon}</span>
+            <span className="text-2xl" aria-hidden="true">{section.icon}</span>
             <h3 className="mt-3 text-base font-semibold text-slate-900">{section.title}</h3>
             <p className="mt-1 text-sm text-slate-500 flex-1">{section.description}</p>
             <span className="mt-4 text-sm font-semibold text-indigo-600 group-hover:text-indigo-700">

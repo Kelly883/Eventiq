@@ -363,6 +363,7 @@ const OrganizerDashboardPage = () => {
           filterOptions={categoryOptions}
           filterValue={filters.category}
           dateRangeValue={effectiveDateRange}
+          isLive={Boolean(autoRefreshEnabled) && isOnline}
         />
 
         <VerificationBanner />
@@ -382,7 +383,7 @@ const OrganizerDashboardPage = () => {
               onChange={toggleAutoRefresh}
               className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
             />
-            Auto-refresh (30s)
+            Auto-refresh metrics & activity (30s)
           </label>
           {autoRefreshEnabled && (
             <span role="status" className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">

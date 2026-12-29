@@ -121,7 +121,9 @@ const AnalyticsComparisonPage = () => {
           )}
         </section>
 
-        {selectedIds.length === 0 ? (
+        {rangeError ? (
+          <AnalyticsEmpty message="Fix the date range above — the end date is before the start date, so no comparison can run." />
+        ) : selectedIds.length === 0 ? (
           <AnalyticsEmpty message="Select events above to compare their sales." />
         ) : comparison.isLoading && !comparison.data ? (
           <AnalyticsLoading />
@@ -143,6 +145,7 @@ const AnalyticsComparisonPage = () => {
                     const totals = event.totals_by_currency.find((t) => t.currency === currency);
                     return {
                       title: event.title,
+                      eventId: event.event_id,
                       net: totals?.net ?? 0,
                       tickets: totals?.net_tickets ?? 0,
                       fill: EVENT_COLORS[i % EVENT_COLORS.length],
@@ -163,7 +166,7 @@ const AnalyticsComparisonPage = () => {
                             name === 'net' ? money(Number(value ?? 0), currency) : value
                           )} />
                           <Bar dataKey="net" name="net">
-                            {rows.map((row) => <Cell key={row.title} fill={row.fill} />)}
+                            {rows.map((row) => <Cell key={String(row.eventId)} fill={row.fill} />)}
                           </Bar>
                         </BarChart>
                       </ResponsiveContainer>
@@ -177,7 +180,7 @@ const AnalyticsComparisonPage = () => {
                           <YAxis allowDecimals={false} />
                           <Tooltip />
                           <Bar dataKey="tickets" name="tickets">
-                            {rows.map((row) => <Cell key={row.title} fill={row.fill} />)}
+                            {rows.map((row) => <Cell key={String(row.eventId)} fill={row.fill} />)}
                           </Bar>
                         </BarChart>
                       </ResponsiveContainer>

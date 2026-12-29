@@ -155,7 +155,7 @@ const PricingPreviewPage = () => {
                 <h3 className="text-sm font-semibold text-[#333333]">{event?.title || `Event ${eventId}`}</h3>
                 <p className="text-xs text-[#999999] mt-1">
                   {event?.venue_name || event?.venueName || 'No venue'} •{' '}
-                  {formatLocalDateTime(event?.start_date || event?.startDate)}
+                  {formatLocalDateTime(event?.start_datetime || event?.start_date || event?.startDate)}
                 </p>
                 <span className="mt-2 inline-flex px-2 py-1 rounded text-xs font-medium bg-white border border-[#E3E4E6] text-[#999999]">
                   Preview as buyer will see it

@@ -53,11 +53,13 @@ const OrganizerProfileSettingsPage = () => {
   const openAudit = async () => {
     setAuditOpen((open) => !open);
     if (auditLogs !== null) return;
+    setAuditError(null);
     try {
       setAuditLogs(await organizerService.getProfileAuditLog());
     } catch (err) {
+      // Keep auditLogs null so reopening retries instead of trapping
+      // the error forever.
       setAuditError(organizerApiError(err, 'Could not load profile change history.'));
-      setAuditLogs([]);
     }
   };
 
@@ -178,7 +180,7 @@ const OrganizerProfileSettingsPage = () => {
         <div className="spa-card spa-card--padded">
           <h2>Organizer profile not set up yet</h2>
           <p>Your account has the organizer role, but no organizer profile exists yet, so there are no settings to change. Finish organizer setup first.</p>
-          <Link to="/organizer/settings" style={{ fontWeight: 600, color: '#4f46e5', display: 'inline-flex', alignItems: 'center', minHeight: '44px' }}>Go to organizer setup →</Link>
+          <Link to="/dashboard/become-organizer" style={{ fontWeight: 600, color: '#4f46e5', display: 'inline-flex', alignItems: 'center', minHeight: '44px' }}>Finish organizer setup →</Link>
         </div>
       </div></div>
     );

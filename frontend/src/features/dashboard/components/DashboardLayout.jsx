@@ -94,7 +94,7 @@ const DashboardLayout = () => {
     description: 'Saved events',
   });
   sidebarNavItems.push({
-    to: '/notifications',
+    to: '/dashboard/organizer/notifications',
     label: 'Notifications',
     icon: 'settings',
     description: 'Updates and reminders',
@@ -153,7 +153,7 @@ const DashboardLayout = () => {
     mobileNavItems.push({ to: '/admin', label: 'Admin', icon: 'settings' });
   }
   mobileNavItems.push({ to: '/favorites', label: 'Favorites', icon: 'browse' });
-  mobileNavItems.push({ to: '/notifications', label: 'Notifications', icon: 'settings' });
+  mobileNavItems.push({ to: '/dashboard/organizer/notifications', label: 'Notifications', icon: 'settings' });
   if (isVenueStaff || isOrganizer || isAdmin) {
     mobileNavItems.push({ to: '/venue/dashboard', label: 'Venue Dashboard', icon: 'ticket' });
     mobileNavItems.push({ to: '/venue/events', label: 'Check-In Events', icon: 'calendar' });
@@ -296,7 +296,7 @@ const DashboardLayout = () => {
         {/* ── Main Content ── */}
         <div className="dashboard-main">
           <div className="dashboard-container">
-            {location.pathname !== '/dashboard/organizer' && (
+            {location.pathname !== '/dashboard/organizer' && location.pathname !== '/dashboard/organizer/notifications' && (
             <div className="dashboard-header">
               <h1 className="dashboard-title">{getPageTitle()}</h1>
               <p className="dashboard-subtitle">

@@ -87,7 +87,7 @@ export function onboardingErrorMessage(err, fallback) {
   }
   if (typeof serverMessage === 'string' && serverMessage) {
     if ([400, 403, 409, 422].includes(status)) return serverMessage;
-    if (status === 503 && /sms|not configured|unavailable/i.test(serverMessage)) {
+    if ([501, 503].includes(status) && /sms|not configured|unavailable/i.test(serverMessage)) {
       return serverMessage;
     }
   }

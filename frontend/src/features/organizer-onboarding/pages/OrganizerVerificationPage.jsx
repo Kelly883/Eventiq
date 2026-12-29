@@ -204,7 +204,7 @@ const OrganizerVerificationPage = () => {
     kyb_not_verified: 'Complete business verification (CAC + TIN) below to reach Tier 3.',
     aml_review_pending: 'Compliance screening is under review — payouts are paused until it clears.',
     aml_hit: 'Compliance screening needs attention — contact support.',
-  }[reason] || String(reason));
+  }[reason] || String(reason).replace(/_/g, ' '));
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6 md:py-12">
@@ -285,7 +285,7 @@ const OrganizerVerificationPage = () => {
               {status.nextStep && (
                 <div className="flex flex-wrap gap-x-2">
                   <dt className="font-semibold text-slate-900">Next step:</dt>
-                  <dd>{status.nextStep}</dd>
+                  <dd>{String(status.nextStep).replace(/_/g, ' ')}</dd>
                 </div>
               )}
               {status.verifiedAt && (

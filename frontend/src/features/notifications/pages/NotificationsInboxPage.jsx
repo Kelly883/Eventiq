@@ -173,12 +173,12 @@ const NotificationsInboxPage = () => {
 
   return (
     <div className="mx-auto w-full max-w-4xl overflow-x-clip p-4 pb-24 sm:p-6 sm:pb-24 md:p-10 md:pb-10">
-      <section className="relative mb-4 overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-rose-500 p-5 text-white shadow-lg shadow-indigo-200 sm:p-6">
+      <section className="relative mb-4 overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-indigo-500 p-5 text-white shadow-lg shadow-indigo-200 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">Notifications</h1>
             <p className="mt-1 text-sm text-white/85">
-              {unreadCount > 0 ? `${unreadCount} unread` : 'You are all caught up.'}
+              {loading ? 'Loading your notifications…' : error ? 'Could not load notifications.' : unreadCount > 0 ? `${unreadCount} unread` : 'You are all caught up.'}
             </p>
           </div>
           {unreadCount > 0 && (

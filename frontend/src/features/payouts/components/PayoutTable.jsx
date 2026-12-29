@@ -17,7 +17,7 @@ const DEFAULT_COLUMNS = [
  * Props: payouts, columns?, isLoading|loading, onSort, onRowExpand,
  * onRowClick, onAction (admin, status-gated, maker-checker + cooling-off).
  */
-const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowExpand, onRowClick, onAction, actingId, currentUserId, selectedIds = null, onToggleSelect = null, initialExpandedId = null, allowedActions = null }) => {
+const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowExpand, onRowClick, onAction, actingId, currentUserId, selectedIds = null, onToggleSelect = null, initialExpandedId = null, allowedActions = null, hideEmptyState = false }) => {
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined'
     && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches);
   useEffect(() => {
@@ -53,7 +53,7 @@ const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowE
       {[0, 1, 2].map((i) => <div key={i} className="h-10 animate-pulse rounded bg-slate-100" />)}
       <span className="sr-only">Loading payouts…</span>
     </div>);
-  if (!payouts.length) return <div className="p-6 text-sm text-gray-500">No payouts match these filters.</div>;
+  if (!payouts.length) return hideEmptyState ? null : <div className="p-6 text-sm text-gray-500">No payouts match these filters.</div>;
 
   const toggleSort = (key) => {
     const next = { key, dir: sort.key === key ? -sort.dir : 1 };

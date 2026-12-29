@@ -26,7 +26,7 @@ const OrganizerEventOverviewPage = () => {
       <div className="bg-white rounded-xl border border-[#E3E4E6] p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
         <div className="text-sm min-w-0">
           <p className="font-semibold text-[#333333] break-words">{event.title}</p>
-          <p className="text-xs text-[#999999]">{event.venue_name || event.venueName || 'No venue'} • {event.start_date || event.startDate || ''}</p>
+          <p className="text-xs text-[#999999]">{event.venue_name || event.venueName || 'No venue'} • {event.start_datetime ? new Date(event.start_datetime).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : (event.start_date || event.startDate || '')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className={`px-2 py-1 rounded text-xs font-medium border ${isPendingReview(event) ? 'bg-amber-50 text-amber-700 border-amber-200' : rawEventStatus(event) === 'draft' ? 'bg-[#FFDA6B]/30 border-[#FFDA6B]' : 'bg-[#4ECDC4]/10 border-[#4ECDC4]/20'}`}>{eventStatusDisplayLabel(event)}</span>

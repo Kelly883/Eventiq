@@ -191,12 +191,6 @@ const OrganizerPayoutDashboardPage = () => {
           <option value="grossRevenue:asc">Gross revenue, low to high</option>
           <option value="status:asc">Status A–Z</option>
         </select>
-        {pagination.currentPage < pagination.lastPage && (
-          <button type="button" disabled={isRefetching} onClick={() => setPage((p) => p + 1)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-            Load more ({payouts.length} of {pagination.total})
-          </button>
-        )}
       </div>
 
       {failed.length > 0 && (
@@ -208,7 +202,7 @@ const OrganizerPayoutDashboardPage = () => {
         </div>
       )}
 
-      {!loading && !error && payouts.length === 0 && (
+      {!loading && !error && displayPayouts.length === 0 && (
         <div className="rounded-lg border border-slate-200 bg-white p-8 text-center">
           {hasActiveFilters ? (
             <>
@@ -254,7 +248,7 @@ const OrganizerPayoutDashboardPage = () => {
       )}
 
       <div className="bg-white shadow rounded-lg overflow-hidden">
-        <PayoutTable payouts={displayPayouts} columns={COLUMNS} loading={loading} initialExpandedId={deepLinkPayoutId ?? null}
+        <PayoutTable payouts={displayPayouts} columns={COLUMNS} loading={loading} hideEmptyState initialExpandedId={deepLinkPayoutId ?? null}
           onAction={handleRetry} allowedActions={['retry']} actingId={retryingId} />
         <div className="px-4">
           <PaginationControls

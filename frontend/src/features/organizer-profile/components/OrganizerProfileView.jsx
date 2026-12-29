@@ -22,7 +22,7 @@ const safeColor = (c) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c
 const hasAnyProfileContent = (organizer) =>
   Boolean(organizer?.displayName || organizer?.bio || organizer?.avatarUrl);
 
-const OrganizerProfileView = ({ organizerId, actions = null }) => {
+const OrganizerProfileView = ({ organizerId, actions = null, isOwner = false }) => {
   const { user } = useAuthContext();
   const navigate = useNavigate();
   const [followBusy, setFollowBusy] = useState(false);
@@ -213,6 +213,27 @@ const OrganizerProfileView = ({ organizerId, actions = null }) => {
   }
 
   if (notFound || !organizer) {
+    // Owner with organizer role but no profile row: setup state, not a
+    // dead-end "not found" about their own profile.
+    if (isOwner) {
+      return (
+        <div className="bg-white rounded-xl border border-slate-200 p-6 sm:p-12 text-center shadow-sm">
+          <div className="text-4xl mb-4" aria-hidden="true">🌱</div>
+          <h1 className="text-xl font-bold text-slate-900 mb-2">Profile Not Set Up Yet</h1>
+          <p className="text-sm text-slate-500 max-w-md mx-auto">
+            Your organizer profile doesn&apos;t exist yet. Finish organizer
+            setup, then add your display name and bio.
+          </p>
+          <Link
+            to="/dashboard/become-organizer"
+            className="mt-4 inline-block px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700"
+          >
+            Finish organizer setup
+          </Link>
+          {actions}
+        </div>
+      );
+    }
     return (
       <div className="bg-white rounded-xl border border-slate-200 p-6 sm:p-12 text-center shadow-sm">
         <svg aria-hidden="true" className="mx-auto mb-4 h-10 w-10 text-indigo-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg>
