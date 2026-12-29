@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { FraudMetricCard } from '../FraudMetricCard';
 import { VelocityMetricsPanel } from '../VelocityMetricsPanel';
 import { ActionButtons } from '../ActionButtons';
@@ -30,10 +30,10 @@ describe('step 174 fraud components', () => {
   it('ActionButtons terminal disabled; ConfirmationDialog confirm/cancel/escape', () => {
     const onApprove = vi.fn();
     render(<ActionButtons status="approved" onApprove={onApprove} />);
-    expect(screen.getByRole('button', { name: /approve this alert/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Allow transaction' })).toBeDisabled();
     const onConfirm = vi.fn(); const onCancel = vi.fn();
-    render(<ConfirmationDialog isOpen title="Reject?" message="Final." confirmText="Reject alert" isDangerous onConfirm={onConfirm} onCancel={onCancel} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Reject alert' }));
+    render(<ConfirmationDialog isOpen title="Keep the fraud hold?" message="Final." confirmText="Keep hold" isDangerous onConfirm={onConfirm} onCancel={onCancel} />);
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Keep hold' }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onCancel).toHaveBeenCalled();

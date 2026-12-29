@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fraudApi, fraudErrorMessage } from '../services/fraudApi';
 import { showToast } from '../../../lib/api';
 import {
+  FRAUD_ACTION_LABELS,
   fraudStatusLabel,
   isTerminalFraudStatus,
   reviewActionsForStatus,
@@ -134,7 +135,7 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
       // Success: parent closes the modal, refetches and restores focus.
     } catch (err) {
       setSubmitError(
-        fraudErrorMessage(err, `Could not ${action} this alert. Please try again.`),
+        fraudErrorMessage(err, `Could not ${FRAUD_ACTION_LABELS[action].toLowerCase()} — please try again.`),
       );
       setSubmittingAction(null);
     }
@@ -145,7 +146,7 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-2 backdrop-blur-sm sm:p-4"
       onClick={(event) => {
         if (event.target === event.currentTarget) requestClose();
       }}
@@ -157,7 +158,7 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
         aria-labelledby="fraud-review-title"
         aria-busy={submitting || loading}
         tabIndex={-1}
-        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-2xl focus:outline-none"
+        className="max-h-[92dvh] w-full min-w-0 max-w-2xl overflow-x-hidden overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-2xl focus:outline-none sm:p-6"
       >
         <div className="mb-4 flex items-center justify-between">
           <h2 id="fraud-review-title" className="text-lg font-bold text-slate-800">
@@ -340,13 +341,13 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
       </div>
       <ConfirmationDialog
         isOpen={confirmAction !== null}
-        title={confirmAction === 'approve' ? 'Approve this alert?' : confirmAction === 'dismiss' ? 'Dismiss this alert?' : 'Reject this alert?'}
+        title={confirmAction === 'approve' ? 'Allow this transaction?' : confirmAction === 'dismiss' ? 'Dismiss this alert?' : 'Keep the fraud hold?'}
         message={confirmAction === 'approve'
-          ? 'Approving lifts the fraud hold on this transaction. This outcome is final.'
+          ? 'Allowing lifts the fraud hold on this transaction. This outcome is final.'
           : confirmAction === 'dismiss'
             ? 'Dismissing clears the fraud hold on this transaction. This outcome is final.'
-            : 'Rejecting sustains the hold on this transaction. This outcome is final.'}
-        confirmText={confirmAction === 'approve' ? 'Approve alert' : confirmAction === 'dismiss' ? 'Dismiss alert' : 'Reject alert'}
+            : 'Keeping the hold leaves this transaction blocked. This outcome is final.'}
+        confirmText={confirmAction ? FRAUD_ACTION_LABELS[confirmAction] : ''}
         isDangerous={confirmAction === 'reject'}
         isLoading={submitting}
         onCancel={() => setConfirmAction(null)}

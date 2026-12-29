@@ -69,11 +69,24 @@ export const FRAUD_RISK_LABELS: Record<FraudRiskLevel, string> = {
   critical: 'Critical',
 };
 
+/**
+ * Action buttons are labelled by outcome, not by the raw API action:
+ * bare "Approve"/"Reject" reads as approving the fraud flag itself.
+ * Approve/dismiss clear the hold; reject/escalate sustain it
+ * (backend FraudEvent::BLOCKING_STATUSES). API codes are unchanged.
+ */
 export const FRAUD_ACTION_LABELS: Record<FraudReviewAction, string> = {
-  approve: 'Approve',
-  reject: 'Reject',
-  dismiss: 'Dismiss',
+  approve: 'Allow transaction',
+  reject: 'Keep hold',
+  dismiss: 'Dismiss alert',
   escalate: 'Escalate',
+};
+
+export const FRAUD_ACTION_DESCRIPTIONS: Record<FraudReviewAction, string> = {
+  approve: 'Clears the fraud hold',
+  reject: 'Transaction stays blocked',
+  dismiss: 'Close without approving',
+  escalate: 'Mark for further review',
 };
 
 /** Static Tailwind classes (literal strings so the JIT scanner emits them). */

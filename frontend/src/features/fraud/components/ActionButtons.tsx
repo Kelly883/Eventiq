@@ -1,5 +1,5 @@
 import React from 'react';
-import { FRAUD_ACTION_LABELS, isTerminalFraudStatus, type FraudReviewAction } from '../types/fraud';
+import { FRAUD_ACTION_DESCRIPTIONS, FRAUD_ACTION_LABELS, isTerminalFraudStatus, type FraudReviewAction } from '../types/fraud';
 
 const CLASSES: Record<string, string> = {
   approve: 'bg-green-600 text-white hover:bg-green-700 focus:ring-green-300',
@@ -29,12 +29,13 @@ export function ActionButtons({ status, actions, onApprove, onReject, onAction, 
     else if (action === 'reject') onReject?.();
   };
   return (
-    <div className="flex flex-wrap gap-2" aria-label="Review actions">
+    <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2" aria-label="Review actions">
       {list.map((action) => (
         <button key={action} type="button" onClick={() => fire(action)} disabled={blocked}
-          aria-label={`${FRAUD_ACTION_LABELS[action]} this alert`}
-          className={`flex-1 rounded-lg px-4 py-2 text-sm font-medium transition-colors focus:outline-none focus:ring-2 disabled:pointer-events-none disabled:opacity-50 ${CLASSES[action]}`}>
-          {submittingAction === action ? `${FRAUD_ACTION_LABELS[action]}…` : FRAUD_ACTION_LABELS[action]}
+          aria-label={FRAUD_ACTION_LABELS[action]}
+          className={`min-w-0 break-words rounded-lg px-3 py-2 sm:px-4 text-sm font-medium transition-colors focus:outline-none focus:ring-2 disabled:pointer-events-none disabled:opacity-50 ${CLASSES[action]}`}>
+          <span className="block">{submittingAction === action ? `${FRAUD_ACTION_LABELS[action]}…` : FRAUD_ACTION_LABELS[action]}</span>
+          <span className="block text-xs font-normal opacity-80">{FRAUD_ACTION_DESCRIPTIONS[action]}</span>
         </button>
       ))}
     </div>

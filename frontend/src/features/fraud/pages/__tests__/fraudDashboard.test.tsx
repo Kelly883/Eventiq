@@ -206,9 +206,21 @@ describe('review modal', () => {
     expect(within(dialog).getAllByText(/25,000/).length).toBeGreaterThan(0);
     expect(within(dialog).getByText(/Velocity exceeded/)).toBeInTheDocument();
     expect(within(dialog).getByText('Not reviewed yet.')).toBeInTheDocument();
-    for (const label of ['Approve', 'Reject', 'Dismiss', 'Escalate']) {
-      expect(within(dialog).getByRole('button', { name: `${label} this alert` })).toBeEnabled();
+    for (const label of ['Allow transaction', 'Keep hold', 'Dismiss alert', 'Escalate']) {
+      expect(within(dialog).getByRole('button', { name: label })).toBeEnabled();
     }
+    // Outcome labels with plain-English consequences; no bare
+    // Approve/Reject (reads as approving the fraud flag itself).
+    for (const text of ['Clears the fraud hold', 'Transaction stays blocked', 'Close without approving', 'Mark for further review']) {
+      expect(within(dialog).getByText(text)).toBeInTheDocument();
+    }
+    expect(within(dialog).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
+    // Mobile width: dialog never exceeds viewport, no horizontal scroll.
+    expect(dialog.className).toContain('w-full');
+    expect(dialog.className).toContain('min-w-0');
+    expect(dialog.className).toContain('overflow-x-hidden');
+    expect(dialog.className).toContain('p-4');
     expect(api.getAlert).toHaveBeenCalledWith(7);
   });
 
@@ -221,8 +233,8 @@ describe('review modal', () => {
     fireEvent.change(within(dialog).getByLabelText(/Review note/), {
       target: { value: 'looks legit' },
     });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Approve this alert' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Approve alert' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Allow transaction' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Allow transaction' }));
 
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Already reviewed');
     expect(screen.getByRole('dialog')).toBeInTheDocument(); // still open
@@ -237,16 +249,16 @@ describe('review modal', () => {
     let rejectReview: (e: unknown) => void = () => {};
     api.reviewAlert.mockReturnValue(new Promise((_, reject) => { rejectReview = reject; }));
     const { dialog } = await openModal();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Reject this alert' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Keep hold' }));
     // Reject is destructive: confirmation dialog first.
-    fireEvent.click(await screen.findByRole('button', { name: 'Reject alert' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Keep hold' }));
     await waitFor(() =>
-      expect(within(dialog).getByRole('button', { name: 'Approve this alert' })).toBeDisabled(),
+      expect(within(dialog).getByRole('button', { name: 'Allow transaction' })).toBeDisabled(),
     );
     expect(within(dialog).getByText('Submitting review…')).toBeInTheDocument();
     rejectReview(new Error('nope'));
     expect(await within(dialog).findByRole('alert')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Approve this alert' })).toBeEnabled();
+    expect(within(dialog).getByRole('button', { name: 'Allow transaction' })).toBeEnabled();
   });
 
   it('success closes, refetches list AND stats, toasts, and restores focus to the row', async () => {
@@ -254,8 +266,8 @@ describe('review modal', () => {
     const listCalls = api.listAlerts.mock.calls.length;
     const statsCalls = api.getStats.mock.calls.length;
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Approve this alert' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Approve alert' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Allow transaction' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Allow transaction' }));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.listAlerts.mock.calls.length).toBe(listCalls + 1);
@@ -279,13 +291,13 @@ describe('review modal', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/outcome is final/)).toBeInTheDocument();
     expect(within(dialog).getByText(/Score above threshold/)).toBeInTheDocument();
-    expect(within(dialog).queryByRole('button', { name: 'Approve this alert' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Allow transaction' })).not.toBeInTheDocument();
     expect(within(dialog).queryByLabelText(/Review note/)).not.toBeInTheDocument();
   });
 
   it('Esc closes and restores focus to the invoking row; Tab is trapped', async () => {
     const { row, dialog } = await openModal();
-    const escalate = within(dialog).getByRole('button', { name: 'Escalate this alert' });
+    const escalate = within(dialog).getByRole('button', { name: 'Escalate' });
     escalate.focus();
     fireEvent.keyDown(escalate, { key: 'Tab' });
     // Wrapped from the last focusable back to the first (close button).
@@ -318,9 +330,9 @@ describe('PRD 202 dashboard additions', () => {
     render(<MemoryRouter><FraudDetectionDashboardPage /></MemoryRouter>);
     fireEvent.click(await screen.findByLabelText('Select fraud alert 7 for bulk review'));
     fireEvent.click(screen.getByLabelText('Select fraud alert 8 for bulk review'));
-    fireEvent.click(screen.getByRole('button', { name: 'Approve selected' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Allow selected' }));
     // Confirmation dialog has the same label; click the dialog's button.
-    const confirmButtons = await screen.findAllByRole('button', { name: 'Approve selected' });
+    const confirmButtons = await screen.findAllByRole('button', { name: 'Allow selected' });
     fireEvent.click(confirmButtons[confirmButtons.length - 1]);
     await waitFor(() => expect(api.reviewAlert).toHaveBeenCalledTimes(2));
     expect(api.reviewAlert).toHaveBeenCalledWith(7, 'approve');
@@ -334,7 +346,7 @@ describe('PRD 202 dashboard additions', () => {
     render(<MemoryRouter><FraudDetectionDashboardPage /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: /Review fraud alert 7/ }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('button', { name: 'Approve this alert' })).toBeEnabled();
+    expect(within(dialog).getByRole('button', { name: 'Allow transaction' })).toBeEnabled();
     expect(within(dialog).getByText('203.0.113.7')).toBeInTheDocument();
     expect(within(dialog).getByText(/card country NG/)).toBeInTheDocument();
   });

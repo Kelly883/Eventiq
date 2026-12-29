@@ -483,11 +483,11 @@ const FraudDetectionDashboardPage = () => {
               <span className="text-sm font-medium text-indigo-900">{bulkIds.size} selected</span>
               <button type="button" disabled={bulkBusy} onClick={() => setBulkAction('approve')}
                 className="rounded bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50">
-                Approve selected
+                Allow selected
               </button>
               <button type="button" disabled={bulkBusy} onClick={() => setBulkAction('reject')}
                 className="rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50">
-                Reject selected
+                Keep hold on selected
               </button>
               <button type="button" disabled={bulkBusy} onClick={() => setBulkIds(new Set())}
                 className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700">
@@ -573,11 +573,11 @@ const FraudDetectionDashboardPage = () => {
 
         <ConfirmationDialog
           isOpen={bulkAction !== null}
-          title={bulkAction === 'approve' ? 'Approve selected alerts?' : 'Reject selected alerts?'}
+          title={bulkAction === 'approve' ? 'Allow selected transactions?' : 'Keep hold on selected alerts?'}
           message={bulkAction === 'approve'
-            ? `Approving ${bulkIds.size} alert(s) lifts their fraud holds. This outcome is final.`
-            : `Rejecting ${bulkIds.size} alert(s) sustains their fraud holds. This outcome is final.`}
-          confirmText={bulkAction === 'approve' ? 'Approve selected' : 'Reject selected'}
+            ? `Allowing ${bulkIds.size} transaction(s) lifts their fraud holds. This outcome is final.`
+            : `Keeping the hold on ${bulkIds.size} alert(s) leaves them blocked. This outcome is final.`}
+          confirmText={bulkAction === 'approve' ? 'Allow selected' : 'Keep hold on selected'}
           isDangerous={bulkAction === 'reject'}
           isLoading={bulkBusy}
           onCancel={() => setBulkAction(null)}

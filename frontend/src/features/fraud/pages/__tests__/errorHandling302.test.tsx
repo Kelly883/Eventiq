@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 
@@ -122,8 +122,8 @@ describe('PRD 302 fraud error handling', () => {
   it('modal submit failure keeps the modal open for retry', async () => {
     const onReview = vi.fn().mockRejectedValue({ response: { status: 429, data: { message: 'slow down' } } });
     render(<FraudAlertReviewModal alertId={7} initialAlert={ALERT} onClose={vi.fn()} onReview={onReview} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Approve this alert' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Approve alert' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow transaction' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Allow transaction' }));
     await waitFor(() => expect(onReview).toHaveBeenCalled());
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
