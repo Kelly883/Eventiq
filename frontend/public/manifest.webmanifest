@@ -1,0 +1,25 @@
+{
+    "background_color": "#F7F8FA",
+    "description": "Discover concerts, festivals, comedy, sports and conferences on EventIQ — or host your own event and sell tickets from day one.",
+    "display": "standalone",
+    "icons": [
+        {
+            "purpose": "any",
+            "sizes": "any",
+            "src": "/favicon.svg",
+            "type": "image/svg+xml"
+        },
+        {
+            "purpose": "maskable",
+            "sizes": "any",
+            "src": "/favicon.svg",
+            "type": "image/svg+xml"
+        }
+    ],
+    "id": "/",
+    "name": "EventIQ — Discover Events & Buy Tickets",
+    "scope": "/",
+    "short_name": "EventIQ",
+    "start_url": "/",
+    "theme_color": "#4F46E5"
+}
