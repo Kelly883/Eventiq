@@ -27,9 +27,9 @@ export function ConfirmationDialog({ isOpen, title, message, confirmText = 'Conf
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-2 sm:p-4"
       onClick={(e) => { if (e.target === e.currentTarget && !isLoading) onCancel(); }}>
       <div role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message"
-        className="w-full min-w-0 max-w-md rounded-xl bg-white p-4 shadow-2xl sm:p-6">
-        <h2 id="confirm-title" className="text-lg font-bold text-slate-900">{title}</h2>
-        <p id="confirm-message" className="mt-2 text-sm text-slate-600">{message}</p>
+        className="max-h-[calc(100dvh-2rem)] w-full min-w-0 max-w-md overflow-y-auto overscroll-contain rounded-xl bg-white p-4 shadow-2xl sm:p-6">
+        <h2 id="confirm-title" className="break-words text-lg font-bold text-slate-900">{title}</h2>
+        <p id="confirm-message" className="mt-2 break-words text-sm text-slate-600">{message}</p>
         <div className="mt-6 flex flex-col-reverse gap-3 min-[420px]:flex-row">
           <button type="button" onClick={onCancel} disabled={isLoading}
             className="flex-1 rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-50 disabled:opacity-50">

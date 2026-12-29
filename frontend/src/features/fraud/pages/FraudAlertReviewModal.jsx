@@ -17,9 +17,12 @@ import { ConfirmationDialog } from '../components/ConfirmationDialog';
 
 function DetailItem({ label, children }) {
   return (
-    <div>
+    // min-w-0: grid items default to min-content width, so a long
+    // fingerprint/reference would otherwise blow the column (and the
+    // modal) past the viewport instead of wrapping.
+    <div className="min-w-0">
       <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</dt>
-      <dd className="mt-0.5 text-sm font-medium text-slate-800">{children}</dd>
+      <dd className="mt-0.5 break-words text-sm font-medium text-slate-800">{children}</dd>
     </div>
   );
 }
@@ -89,6 +92,17 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
     dialogRef.current?.focus();
   }, []);
 
+  // Lock background scroll while open: on mobile the page behind the
+  // backdrop otherwise scrolls with the modal and the dialog drifts
+  // out of the viewport. Restore whatever was there before.
+  useEffect(() => {
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, []);
+
   const requestClose = useCallback(() => {
     if (!submitting) onClose();
   }, [onClose, submitting]);
@@ -146,7 +160,7 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-2 backdrop-blur-sm sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-3 backdrop-blur-sm sm:p-4"
       onClick={(event) => {
         if (event.target === event.currentTarget) requestClose();
       }}
@@ -158,10 +172,15 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
         aria-labelledby="fraud-review-title"
         aria-busy={submitting || loading}
         tabIndex={-1}
-        className="max-h-[92dvh] w-full min-w-0 max-w-2xl overflow-x-hidden overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-2xl focus:outline-none sm:p-6"
+        // 100dvh (not vh) tracks mobile browser chrome, and the calc()
+        // subtracts the backdrop padding so the dialog never touches
+        // or overflows the viewport edge; content scrolls inside.
+        className="max-h-[calc(100dvh-1.5rem)] w-full min-w-0 max-w-2xl overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white p-4 shadow-2xl focus:outline-none sm:max-h-[calc(100dvh-2rem)] sm:p-6"
       >
-        <div className="mb-4 flex items-center justify-between">
-          <h2 id="fraud-review-title" className="text-lg font-bold text-slate-800">
+        <div className="mb-4 flex items-start justify-between gap-3">
+          {/* Alert ids are UUIDs: break-all + min-w-0 wraps the title
+              instead of pushing the close button off-screen. */}
+          <h2 id="fraud-review-title" className="min-w-0 break-all text-lg font-bold text-slate-800">
             Fraud Alert Review{alert ? ` #${alert.id}` : ''}
           </h2>
           <button
@@ -169,7 +188,7 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
             onClick={requestClose}
             disabled={submitting}
             aria-label="Close fraud alert review"
-            className="rounded px-2 py-1 text-sm text-slate-500 transition-colors hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
+            className="shrink-0 rounded px-2 py-1 text-sm text-slate-500 transition-colors hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
           >
             ✕
           </button>
@@ -315,7 +334,9 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
                   placeholder="Why are you taking this action?"
                   className="w-full rounded border px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
                 />
-                <div className="sticky bottom-0 mt-4 bg-white py-2">
+                {/* Negative margins span the dialog padding so scrolled
+                    content does not show through beside the sticky bar. */}
+                <div className="sticky bottom-0 -mx-4 mt-4 border-t border-slate-100 bg-white px-4 py-2 sm:-mx-6 sm:px-6">
                   <ActionButtons
                     status={alert.status}
                     actions={actions}
