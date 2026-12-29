@@ -3,6 +3,7 @@
 namespace App\Features\Ticketing\Requests;
 
 use App\Models\Event;
+use App\Support\TierImageUrl;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\Gate;
@@ -203,37 +204,8 @@ class UpdateTicketTiersRequest extends FormRequest
                 }
 
                 $tierImageUrl = $tier['tier_image_url'] ?? $tier['tierImageUrl'] ?? null;
-                if ($tierImageUrl) {
-                    if (str_starts_with($tierImageUrl, 'data:')) {
-                        // PRD 280: only raster image data URLs; text/html
-                        // and svg+xml data URLs are stored-XSS carriers.
-                        if (! preg_match('#^data:image/(png|jpe?g|webp|gif);base64,#i', $tierImageUrl)) {
-                            $v->errors()->add("ticketTiers.{$index}.tier_image_url", 'Tier image URL must be a valid URL.');
-                        }
-                    } elseif (str_starts_with($tierImageUrl, 'blob:')) {
-                        // blob: URLs are session-local and dangle once stored.
-                        $v->errors()->add("ticketTiers.{$index}.tier_image_url", 'Tier image URL must be a valid URL.');
-                    } elseif (str_contains($tierImageUrl, '@')) {
-                        $v->errors()->add("ticketTiers.{$index}.tier_image_url", 'Tier image URL must not contain userinfo.');
-                    } elseif (filter_var($tierImageUrl, FILTER_VALIDATE_URL) === false) {
-                        $v->errors()->add("ticketTiers.{$index}.tier_image_url", 'Tier image URL must be a valid URL.');
-                    } else {
-                        $allowedHosts = array_filter(array_map('trim', explode(',', config('ticketing.tier_image_allowed_hosts', ''))));
-                        if (empty($allowedHosts)) {
-                            $allowedHosts = array_filter([
-                                parse_url(config('app.url'), PHP_URL_HOST),
-                                parse_url(config('filesystems.disks.s3.url') ?? '', PHP_URL_HOST),
-                                parse_url(config('filesystems.disks.s3.endpoint') ?? '', PHP_URL_HOST),
-                                parse_url(env('AWS_URL', ''), PHP_URL_HOST),
-                                'localhost',
-                                '127.0.0.1',
-                            ]);
-                        }
-                        $host = parse_url($tierImageUrl, PHP_URL_HOST);
-                        if (!$host || !in_array($host, $allowedHosts, true)) {
-                            $v->errors()->add("ticketTiers.{$index}.tier_image_url", 'Tier image URL must be from our storage.');
-                        }
-                    }
+                if ($error = TierImageUrl::error($tierImageUrl)) {
+                    $v->errors()->add("ticketTiers.{$index}.tier_image_url", $error);
                 }
             }
         });

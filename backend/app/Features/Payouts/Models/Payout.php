@@ -486,35 +486,86 @@ class Payout extends Model
 
     public function markAsCancelled(?string $reason = null): static
     {
-        $payout = $this->transitionTo(PayoutStatus::Cancelled, [
-            'cancelled_at' => now(),
-            'failure_reason' => $reason ?? $this->failure_reason,
-        ]);
-        // Release settled items so the earnings can settle again, and
-        // reverse the carry-balance delta this payout applied.
-        try {
-            if (\Illuminate\Support\Facades\Schema::hasTable('settlement_consumptions')) {
-                \Illuminate\Support\Facades\DB::table('settlement_consumptions')
-                    ->where('payout_id', $this->id)->whereNull('released_at')
-                    ->update(['released_at' => now(), 'updated_at' => now()]);
+        // Never release earnings for re-settlement while a gateway
+        // transfer may have paid (or may still pay) them: cancelling
+        // a payout whose transfer state is ambiguous is a double-pay
+        // path. A failed transfer is reconciled against the gateway
+        // first (outside any DB transaction); only a definitively
+        // failed transfer may be cancelled/released.
+        $transfer = $this->transfer()->first();
+        if ($transfer) {
+            $transferStatus = $transfer->status instanceof \BackedEnum
+                ? $transfer->status->value : (string) $transfer->status;
+            if ($transferStatus === 'failed') {
+                $transfer = app(\App\Features\Payment\Services\PayoutService::class)
+                    ->reconcileByReference($transfer);
+                $transferStatus = $transfer->status instanceof \BackedEnum
+                    ? $transfer->status->value : (string) $transfer->status;
             }
-            $details = $this->calculation?->calculation_details ?? [];
-            $delta = $details['balance_delta'] ?? null;
-            if ($delta !== null && Money::compare((string) $delta, '0') !== 0) {
-                OrganizerBalance::adjust(
-                    (int) $this->organizer_id,
-                    $this->currency ?? 'NGN',
-                    Money::sub('0', (string) $delta),
+            if ($transferStatus !== 'failed') {
+                throw new RuntimeException(
+                    "Payout cannot be cancelled: its gateway transfer is '{$transferStatus}', "
+                    .'not definitively failed. Reconcile the transfer before cancelling so '
+                    .'released earnings cannot be paid twice.'
                 );
             }
-        } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::error('Payout cancel release failed', [
-                'payout_id' => $this->id, 'error' => $e->getMessage(),
-            ]);
-            throw $e;
         }
 
-        return $payout;
+        // Transition + consumption release + balance reversal are
+        // ONE transaction: previously a failure after the status
+        // flip left a cancelled payout whose earnings stayed
+        // consumed (or released without the balance reversal).
+        try {
+            return \Illuminate\Support\Facades\DB::transaction(function () use ($reason) {
+                // Re-check the transfer under lock inside the
+                // transaction so a concurrent reconcile/completion
+                // cannot slip between the guard above and release.
+                $lockedTransfer = $this->transfer()->lockForUpdate()->first();
+                if ($lockedTransfer) {
+                    $lockedStatus = $lockedTransfer->status instanceof \BackedEnum
+                        ? $lockedTransfer->status->value : (string) $lockedTransfer->status;
+                    if ($lockedStatus !== 'failed') {
+                        throw new RuntimeException(
+                            "Payout cannot be cancelled: its gateway transfer is '{$lockedStatus}', "
+                            .'not definitively failed.'
+                        );
+                    }
+                }
+
+                $payout = $this->transitionTo(PayoutStatus::Cancelled, [
+                    'cancelled_at' => now(),
+                    'failure_reason' => $reason ?? $this->failure_reason,
+                ]);
+                // Release settled items so the earnings can settle
+                // again, and reverse the carry-balance delta.
+                if (\Illuminate\Support\Facades\Schema::hasTable('settlement_consumptions')) {
+                    \Illuminate\Support\Facades\DB::table('settlement_consumptions')
+                        ->where('payout_id', $this->id)->whereNull('released_at')
+                        ->update(['released_at' => now(), 'updated_at' => now()]);
+                }
+                $details = $this->calculation?->calculation_details ?? [];
+                $delta = $details['balance_delta'] ?? null;
+                if ($delta !== null && Money::compare((string) $delta, '0') !== 0) {
+                    OrganizerBalance::adjust(
+                        (int) $this->organizer_id,
+                        $this->currency ?? 'NGN',
+                        Money::sub('0', (string) $delta),
+                    );
+                }
+
+                return $payout;
+            });
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('Payout cancel failed; transaction rolled back', [
+                'payout_id' => $this->id, 'error' => $e->getMessage(),
+            ]);
+            // In-memory state may have been mutated by transitionTo
+            // before the rollback; resync with the database.
+            if ($this->exists) {
+                $this->refresh();
+            }
+            throw $e;
+        }
     }
 
     public function calculateNetAmount(): string

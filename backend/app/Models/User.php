@@ -59,6 +59,7 @@ class User extends Authenticatable
         'pending_email_token_hash',
         'two_factor_secret',
         'two_factor_recovery_codes',
+        'two_factor_confirmed_at',
         'permissions',
     ];
 
@@ -117,6 +118,7 @@ class User extends Authenticatable
             'suspension_date' => 'datetime',
             'suspended_until' => 'datetime',
             'must_change_password' => 'boolean',
+            'two_factor_confirmed_at' => 'datetime',
         ];
     }
 
@@ -661,36 +663,163 @@ class User extends Authenticatable
         }
     }
 
-    public function hasTwoFactorEnabled(): bool
+    private static ?bool $twoFactorConfirmedColumn = null;
+
+    private static function hasTwoFactorConfirmedColumn(): bool
     {
-        return ! empty($this->two_factor_secret);
+        return self::$twoFactorConfirmedColumn ??= \Illuminate\Support\Facades\Schema::hasColumn('users', 'two_factor_confirmed_at');
     }
 
+    /** Enabled = secret stored AND confirmed with a valid code. */
+    public function hasTwoFactorEnabled(): bool
+    {
+        if (empty($this->two_factor_secret)) {
+            return false;
+        }
+        // Pre-migration schemas have no confirmed flag; a secret
+        // there could only have been set deliberately, keep gating.
+        return ! self::hasTwoFactorConfirmedColumn()
+            || ! empty($this->two_factor_confirmed_at);
+    }
+
+    /** Setup started but not yet confirmed — must not gate login. */
+    public function hasPendingTwoFactor(): bool
+    {
+        return ! empty($this->two_factor_secret)
+            && self::hasTwoFactorConfirmedColumn()
+            && empty($this->two_factor_confirmed_at);
+    }
+
+    /** Store a pending (unconfirmed) secret, encrypted at rest. */
+    public function beginTwoFactorSetup(string $secret): void
+    {
+        $fill = [
+            'two_factor_secret' => \Illuminate\Support\Facades\Crypt::encryptString($secret),
+            'two_factor_recovery_codes' => null,
+        ];
+        if (self::hasTwoFactorConfirmedColumn()) {
+            $fill['two_factor_confirmed_at'] = null;
+        }
+        $this->forceFill($fill)->save();
+    }
+
+    /**
+     * Confirm/enable: secret encrypted at rest, recovery codes
+     * stored only as sha256 hashes (high-entropy random codes;
+     * plaintext is shown to the user once by the caller).
+     */
     public function enableTwoFactor(string $secret, array $recoveryCodes): void
     {
-        $this->forceFill([
-            'two_factor_secret' => $secret,
-            'two_factor_recovery_codes' => json_encode($recoveryCodes),
-        ])->save();
+        $fill = [
+            'two_factor_secret' => \Illuminate\Support\Facades\Crypt::encryptString($secret),
+            'two_factor_recovery_codes' => json_encode(array_map(
+                fn ($c) => hash('sha256', self::normalizeRecoveryCode((string) $c)),
+                $recoveryCodes
+            )),
+        ];
+        if (self::hasTwoFactorConfirmedColumn()) {
+            $fill['two_factor_confirmed_at'] = now();
+        }
+        $this->forceFill($fill)->save();
     }
 
     public function disableTwoFactor(): void
     {
-        $this->forceFill([
+        $fill = [
             'two_factor_secret' => null,
             'two_factor_recovery_codes' => null,
-        ])->save();
+        ];
+        if (self::hasTwoFactorConfirmedColumn()) {
+            $fill['two_factor_confirmed_at'] = null;
+        }
+        $this->forceFill($fill)->save();
     }
 
+    /** Plaintext TOTP secret, or null. Legacy plaintext rows still read. */
+    public function twoFactorSecret(): ?string
+    {
+        if (empty($this->two_factor_secret)) {
+            return null;
+        }
+        try {
+            return \Illuminate\Support\Facades\Crypt::decryptString($this->two_factor_secret);
+        } catch (\Throwable) {
+            // Legacy row stored before encryption: accept only a
+            // plausible base32 secret; it is re-encrypted on the
+            // next successful verification.
+            $stored = strtoupper(preg_replace('/[\s=-]+/', '', (string) $this->two_factor_secret));
+
+            return preg_match('/^[A-Z2-7]{16,}$/', $stored) ? $stored : null;
+        }
+    }
+
+    /**
+     * Verify a TOTP code or a single-use recovery code. A matched
+     * recovery code is consumed immediately.
+     */
+    public function verifyTwoFactorCode(string $code): bool
+    {
+        if (! $this->hasTwoFactorEnabled() && ! $this->hasPendingTwoFactor()) {
+            return false;
+        }
+        $secret = $this->twoFactorSecret();
+        if ($secret !== null && \App\Support\Totp::verify($secret, $code)) {
+            // Opportunistically encrypt a legacy plaintext secret.
+            try {
+                \Illuminate\Support\Facades\Crypt::decryptString((string) $this->two_factor_secret);
+            } catch (\Throwable) {
+                $this->forceFill([
+                    'two_factor_secret' => \Illuminate\Support\Facades\Crypt::encryptString($secret),
+                ])->save();
+            }
+
+            return true;
+        }
+
+        if (! $this->hasTwoFactorEnabled()) {
+            return false; // recovery codes exist only once enabled
+        }
+        $normalized = self::normalizeRecoveryCode($code);
+        if ($normalized === '') {
+            return false;
+        }
+        $hash = hash('sha256', $normalized);
+        $stored = $this->getTwoFactorRecoveryCodes();
+        foreach ($stored as $i => $entry) {
+            $entry = (string) $entry;
+            // Hashed entries, plus legacy plaintext entries.
+            if (hash_equals($entry, $hash)
+                || hash_equals(self::normalizeRecoveryCode($entry), $normalized)) {
+                unset($stored[$i]);
+                $this->forceFill([
+                    'two_factor_recovery_codes' => json_encode(array_values($stored)),
+                ])->save();
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function normalizeRecoveryCode(string $code): string
+    {
+        return strtoupper(preg_replace('/[^A-Za-z0-9]+/', '', trim($code)));
+    }
+
+    /** Stored recovery-code hashes (never plaintext). */
     public function getTwoFactorRecoveryCodes(): array
     {
-        return json_decode($this->two_factor_recovery_codes, true) ?: [];
+        return json_decode($this->two_factor_recovery_codes ?? '', true) ?: [];
     }
 
     public function replaceTwoFactorRecoveryCodes(array $recoveryCodes): void
     {
         $this->forceFill([
-            'two_factor_recovery_codes' => json_encode($recoveryCodes),
+            'two_factor_recovery_codes' => json_encode(array_map(
+                fn ($c) => hash('sha256', self::normalizeRecoveryCode((string) $c)),
+                $recoveryCodes
+            )),
         ])->save();
     }
 }

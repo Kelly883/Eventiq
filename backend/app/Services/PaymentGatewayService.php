@@ -77,6 +77,20 @@ class PaymentGatewayService
     {
         $refundRequest = RefundRequest::with('ticket.order')->findOrFail($refundRequestId);
 
+        // Only original-payment-method refunds may execute at the
+        // gateway. Store credit / alternative methods have no
+        // implementation; executing them here would silently turn
+        // them into a gateway refund to the original card.
+        $method = $refundRequest->refund_method instanceof \BackedEnum
+            ? $refundRequest->refund_method->value
+            : (string) ($refundRequest->refund_method ?? '');
+        if ($method !== '' && $method !== \App\Features\Refunds\Enums\RefundMethodEnum::ORIGINAL_PAYMENT_METHOD->value) {
+            throw new \RuntimeException(
+                "Refund request {$refundRequestId}: refund method '{$method}' is not supported for gateway processing; "
+                .'only original_payment_method refunds can be processed.'
+            );
+        }
+
         // Already recorded at the gateway (crash after finalize, before
         // the job marked the request completed): never refund again.
         if ($refundRequest->payment_gateway_refund_id) {
@@ -124,19 +138,112 @@ class PaymentGatewayService
             ? $refundRequest->reason->value
             : (string) ($refundRequest->reason ?? '');
 
-        $result = $this->executeGatewayRefund(
-            gateway: (string) $order->payment_gateway,
-            gatewayTransactionId: (string) $gatewayTransactionId,
-            amount: $amount,
-            reason: $reason,
-            reference: $reference,
-            payment: $payment,
-            refundRequest: $refundRequest,
-        );
+        // Serialize refunds for the same order across the cap check,
+        // the gateway call and finalize: two refund requests for
+        // different tickets on one order must not both pass the
+        // cumulative cap against the same pre-refund total. (The
+        // per-reference lock inside executeGatewayRefund only
+        // serializes retries of the SAME request.)
+        $orderLock = Cache::lock('refund-cap:order:' . $order->id, 180);
 
-        $this->finalizeRefundRequest($refundRequest, $order, $payment, $amount, $reason, $reference, $result);
+        return $orderLock->block(45, function () use (
+            $refundRequest, $order, $payment, $amount, $reason, $reference, $gatewayTransactionId
+        ) {
+            $this->assertCumulativeRefundCap($refundRequest, $order, $payment, $amount);
 
-        return $result;
+            $result = $this->executeGatewayRefund(
+                gateway: (string) $order->payment_gateway,
+                gatewayTransactionId: (string) $gatewayTransactionId,
+                amount: $amount,
+                reason: $reason,
+                reference: $reference,
+                payment: $payment,
+                refundRequest: $refundRequest,
+            );
+
+            $this->finalizeRefundRequest($refundRequest, $order, $payment, $amount, $reason, $reference, $result);
+
+            return $result;
+        });
+    }
+
+    /**
+     * Cumulative refund cap: completed + in-flight (approved /
+     * processing / failed-retryable) refund requests for the order,
+     * plus gateway-only refunds already recorded on the payment
+     * (refunded_amount beyond completed requests — e.g. a dashboard
+     * refund or chargeback), plus this request, may never exceed
+     * what was actually paid. The same cap applies per ticket
+     * against the ticket's paid amount, so one ticket cannot be
+     * refunded twice just because the order total is larger.
+     * Caller must hold the per-order lock (see processRefund).
+     */
+    private function assertCumulativeRefundCap(
+        RefundRequest $refundRequest,
+        Order $order,
+        ?Payment $payment,
+        float $amount,
+    ): void {
+        $paidAmount = $payment && (float) $payment->amount > 0
+            ? (float) $payment->amount
+            : (float) ($order->total_amount ?? 0);
+        if ($paidAmount <= 0) {
+            throw new \RuntimeException(
+                "Refund request {$refundRequest->id}: cannot verify cumulative refund cap, paid amount unknown."
+            );
+        }
+
+        $committedStatuses = ['completed', 'approved', 'processing', 'failed'];
+        // Match by order_id, and by ticket for legacy rows whose
+        // order_id was never backfilled.
+        $orderTicketIds = DB::table('tickets')->where('order_id', $order->id)->pluck('id')->all();
+        $others = RefundRequest::where(function ($q) use ($order, $orderTicketIds) {
+                $q->where('order_id', $order->id);
+                if ($orderTicketIds !== []) {
+                    $q->orWhereIn('ticket_id', $orderTicketIds);
+                }
+            })
+            ->where('id', '!=', $refundRequest->id)
+            ->whereIn('status', $committedStatuses)
+            ->get(['id', 'ticket_id', 'status', 'approved_amount', 'refund_amount', 'requested_amount']);
+        $requestAmount = fn ($r) => (float) ($r->approved_amount ?? $r->refund_amount ?? $r->requested_amount ?? 0);
+
+        $committed = $others->sum($requestAmount);
+        // Gateway-only money already out: recorded on the payment but
+        // not represented by a completed refund request.
+        $completedRequests = $others
+            ->filter(fn ($r) => ($r->status?->value ?? (string) $r->status) === 'completed')
+            ->sum($requestAmount);
+        $freshPayment = $payment ? Payment::find($payment->id) : null;
+        $gatewayOnly = max(0.0, (float) ($freshPayment?->refunded_amount ?? 0) - $completedRequests);
+
+        // 1-kobo-per-refund rounding tolerance: per-ticket paid
+        // amounts are rounded shares of the order total, so a
+        // legitimate full refund of every ticket can sum a few
+        // kobo over the paid amount.
+        $toleranceKobo = $others->count() + 1;
+        if ((int) round(($committed + $gatewayOnly + $amount) * 100)
+            > (int) round($paidAmount * 100) + $toleranceKobo) {
+            throw new \RuntimeException(
+                "Refund request {$refundRequest->id}: cumulative refunds for order {$order->id} would exceed "
+                ."the paid amount ({$paidAmount}); already committed "
+                .round($committed + $gatewayOnly, 2).", this request {$amount}."
+            );
+        }
+
+        $ticketPaid = (float) ($refundRequest->original_amount ?? 0);
+        if ($refundRequest->ticket_id && $ticketPaid > 0) {
+            $ticketCommitted = $others
+                ->filter(fn ($r) => (string) $r->ticket_id === (string) $refundRequest->ticket_id)
+                ->sum($requestAmount);
+            if ((int) round(($ticketCommitted + $amount) * 100) > (int) round($ticketPaid * 100) + 1) {
+                throw new \RuntimeException(
+                    "Refund request {$refundRequest->id}: cumulative refunds for ticket {$refundRequest->ticket_id} "
+                    ."would exceed its paid amount ({$ticketPaid}); already committed "
+                    .round($ticketCommitted, 2).", this request {$amount}."
+                );
+            }
+        }
     }
 
     /**
@@ -571,8 +678,30 @@ class PaymentGatewayService
                 $refundedTotal = $alreadyFullyRecorded
                     ? (float) $lockedPayment->refunded_amount
                     : round((float) ($lockedPayment->refunded_amount ?? 0) + $amount, 2);
+                if ((float) $lockedPayment->amount > 0
+                    && (int) round($refundedTotal * 100) > (int) round(((float) $lockedPayment->amount) * 100)) {
+                    // Gateway already moved the money; never record
+                    // more refunded than was paid, and surface it.
+                    Log::error('Finalized refund exceeds paid amount; clamping refunded_amount', [
+                        'refund_request_id' => $locked->id,
+                        'payment_id' => $lockedPayment->id,
+                        'paid_amount' => (float) $lockedPayment->amount,
+                        'refunded_total' => $refundedTotal,
+                    ]);
+                    $refundedTotal = (float) $lockedPayment->amount;
+                }
                 $fullyRefunded = $refundedTotal >= (float) $lockedPayment->amount;
-                $paymentAttrs = ['status' => $fullyRefunded ? 'refunded' : $lockedPayment->status];
+                // A partial refund MUST move the payment out of
+                // 'success': leaving it there defeats the refund
+                // webhook's own-refund guard (which keys on
+                // refunded/partially_refunded), so the gateway's
+                // confirmation webhook double-counted the refund.
+                $currentStatus = $lockedPayment->status?->value ?? (string) $lockedPayment->status;
+                $paymentAttrs = ['status' => $fullyRefunded
+                    ? 'refunded'
+                    : (in_array($currentStatus, ['charged_back', 'refunded'], true)
+                        ? $currentStatus
+                        : 'partially_refunded')];
                 foreach ([
                     'refunded_amount' => $refundedTotal,
                     'is_fully_refunded' => $fullyRefunded,

@@ -76,6 +76,19 @@ class RefundService
             }
         }
 
+        // Only original-payment-method refunds are implemented.
+        // Store credit / alternative methods must be rejected here,
+        // before any auto-approval: previously they were accepted
+        // and then executed as a gateway refund to the original
+        // card, which is not what the customer chose.
+        if ($refundMethod !== RefundMethodEnum::ORIGINAL_PAYMENT_METHOD->value) {
+            throw new \RuntimeException(
+                'Refund method "' . $refundMethod . '" is not supported. '
+                . 'Only refunds to the original payment method are available.',
+                422
+            );
+        }
+
         if ($ticket->status !== 'valid') {
             throw new \RuntimeException('This ticket is not eligible for refund. Current status: ' . $ticket->status, 403);
         }
@@ -116,7 +129,7 @@ class RefundService
                 if ($refundMethod === RefundMethodEnum::ORIGINAL_PAYMENT_METHOD->value && $ticket->order) {
                     $userModel = $isGuestTicket ? null : \App\Models\User::find($userId);
                     if ($userModel && !$userModel->hasPaymentMethod()) {
-                        throw new \RuntimeException('Cannot issue refund to original payment: no valid payment method on file. Choose ' . RefundMethodEnum::STORE_CREDIT->value . ' or ' . RefundMethodEnum::ALTERNATIVE_PAYMENT_METHOD->value . '.', 422);
+                        throw new \RuntimeException('Cannot issue refund to original payment: no valid payment method on file.', 422);
                     }
                     if (!$ticket->order->payment_gateway || !$ticket->order->gateway_transaction_id) {
                         throw new \RuntimeException('Cannot process refund to original payment: no gateway transaction found.', 422);
@@ -132,7 +145,15 @@ class RefundService
 
                 $requiresApproval = $policy ? (bool) $policy->requires_approval : true;
                 $autoApproveThreshold = $policy?->auto_approve_threshold;
-                $status = (!$requiresApproval || ($autoApproveThreshold !== null && $refundAmount <= (float) $autoApproveThreshold))
+                // Guest tickets are verified by email only — anyone
+                // who knows/guesses the attendee email could trigger
+                // an auto-approved refund. Guests ALWAYS require
+                // admin approval, whatever the policy says.
+                // (Follow-up, not done here: a signed token sent to
+                // the guest email would prove mailbox control and
+                // could restore auto-approval for guests.)
+                $status = (!$isGuestTicket
+                    && (!$requiresApproval || ($autoApproveThreshold !== null && $refundAmount <= (float) $autoApproveThreshold)))
                     ? RefundStatusEnum::APPROVED : RefundStatusEnum::PENDING;
 
                 $payment = $ticket->order
@@ -172,7 +193,11 @@ class RefundService
                     'status' => $status->value,
                     'refund_method' => $refundMethod,
                     'is_guest_ticket' => $isGuestTicket,
-                ], $isGuestTicket ? null : $userId);
+                    // Guest requests are email-verified only; record
+                    // the authenticated caller who submitted it so an
+                    // admin reviewing/approving can see who asked.
+                    'submitted_by_user_id' => $userId,
+                ], $userId);
 
                 if ($status === RefundStatusEnum::APPROVED) {
                     ProcessRefundJob::dispatch($refundRequest->id);
@@ -370,7 +395,14 @@ class RefundService
             'estimatedRefundAmount' => number_format(round($originalAmount * $percentage / 100, 2), 2, '.', ''),
             'currency' => $ticket->order?->currency ?? $event?->currency ?? 'NGN',
             'policy' => $policy ? (new RefundPolicyResource($policy))->resolve() : null,
-            'allowedRefundMethods' => $policy?->allowed_refund_methods,
+            // Only implemented methods are offered, even if a legacy
+            // policy lists store credit / alternative methods.
+            'allowedRefundMethods' => $policy?->allowed_refund_methods
+                ? array_values(array_intersect(
+                    $policy->allowed_refund_methods,
+                    [RefundMethodEnum::ORIGINAL_PAYMENT_METHOD->value]
+                ))
+                : [RefundMethodEnum::ORIGINAL_PAYMENT_METHOD->value],
             'allowedReasons' => $policy?->refund_reasons,
             'existingRefund' => $latest ? [
                 'refundRequestId' => $latest->id,
@@ -488,10 +520,35 @@ class RefundService
                     403
                 );
             }
+            // Guest refunds carry user_id=null: the same admin
+            // buying as a guest under their own email must not
+            // approve it either.
+            if ($refundRequest->guest_email !== null) {
+                $actorEmail = \App\Models\User::whereKey($adminUserId)->value('email');
+                if ($actorEmail !== null
+                    && strcasecmp(trim($refundRequest->guest_email), trim($actorEmail)) === 0) {
+                    throw new \RuntimeException(
+                        'Cannot approve your own refund request — a second admin must review it.',
+                        403
+                    );
+                }
+            }
 
             if ($refundRequest->status !== RefundStatusEnum::PENDING) {
                 throw new \RuntimeException(
                     "Only pending refund requests can be approved (current status: {$refundRequest->status->value}).",
+                    422
+                );
+            }
+
+            // Legacy rows may carry an unimplemented method; approving
+            // one would execute it as a gateway refund. Reject instead.
+            $method = $refundRequest->refund_method instanceof \BackedEnum
+                ? $refundRequest->refund_method->value
+                : (string) ($refundRequest->refund_method ?? '');
+            if ($method !== '' && $method !== RefundMethodEnum::ORIGINAL_PAYMENT_METHOD->value) {
+                throw new \RuntimeException(
+                    "Refund method '{$method}' is not supported; only original_payment_method refunds can be approved.",
                     422
                 );
             }
@@ -678,6 +735,15 @@ class RefundService
         }
         if ($refundRequest->processing_attempts >= (int) config('refunds.max_processing_attempts', 3)) {
             throw new \RuntimeException('Maximum processing attempts reached for this refund.', 422);
+        }
+        $method = $refundRequest->refund_method instanceof \BackedEnum
+            ? $refundRequest->refund_method->value
+            : (string) ($refundRequest->refund_method ?? '');
+        if ($method !== '' && $method !== RefundMethodEnum::ORIGINAL_PAYMENT_METHOD->value) {
+            throw new \RuntimeException(
+                "Refund method '{$method}' is not supported; only original_payment_method refunds can be processed.",
+                422
+            );
         }
 
         ProcessRefundJob::dispatch($refundRequest->id);

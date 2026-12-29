@@ -112,7 +112,7 @@ Route::middleware('bearer')->group(function () {
     Route::post('/auth/2fa/setup', [\App\Http\Controllers\TwoFactorController::class, 'setup'])->middleware('throttle:10,1');
     Route::post('/auth/2fa/confirm', [\App\Http\Controllers\TwoFactorController::class, 'confirm'])->middleware('throttle:10,1');
     Route::post('/auth/2fa/disable', [\App\Http\Controllers\TwoFactorController::class, 'disable'])->middleware('throttle:10,1');
-    Route::get('/admin/csp-reports', [\App\Http\Controllers\CspReportController::class, 'summary']);
+    Route::get('/admin/csp-reports', [\App\Http\Controllers\CspReportController::class, 'summary'])->middleware('role:admin');
 
     // User-facing permission routes
     Route::post('/permissions/request', [PermissionController::class, 'submitPermissionRequest']);
@@ -135,7 +135,7 @@ Route::middleware('bearer')->group(function () {
         Route::get('/events', [\App\Http\Controllers\Venue\VenueStaffController::class, 'events']);
         Route::get('/events/{eventId}', [\App\Http\Controllers\Venue\VenueStaffController::class, 'event'])->where('eventId', '[0-9]{1,18}');
         Route::get('/events/{eventId}/staff', [\App\Http\Controllers\Venue\VenueStaffController::class, 'staff'])->where('eventId', '[0-9]{1,18}');
-        Route::post('/events/{eventId}/staff', [\App\Http\Controllers\Venue\VenueStaffController::class, 'assign'])->where('eventId', '[0-9]{1,18}');
+        Route::post('/events/{eventId}/staff', [\App\Http\Controllers\Venue\VenueStaffController::class, 'assign'])->where('eventId', '[0-9]{1,18}')->middleware('throttle:10,1');
         Route::delete('/events/{eventId}/staff/{userId}', [\App\Http\Controllers\Venue\VenueStaffController::class, 'unassign'])->where('eventId', '[0-9]{1,18}')->whereUuid('userId');
     });
 

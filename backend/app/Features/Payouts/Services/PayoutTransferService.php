@@ -82,6 +82,17 @@ class PayoutTransferService
         if (! $method) {
             throw new RuntimeException('Organizer has no payout method on file.');
         }
+        // Destination is pinned once a transfer attempt has claimed
+        // a payout method: a retry after a bank change must not
+        // silently redirect the settlement to the new account
+        // (PayoutService enforces the same pin by fingerprint).
+        if ($payout->payout_method_id
+            && (int) $payout->payout_method_id !== (int) $method->id) {
+            throw new RuntimeException(
+                'Payout destination is pinned to the payout method used on the first attempt; '
+                .'refusing to switch bank accounts on retry.'
+            );
+        }
         if ($method->isCoolingOff()) {
             throw new RuntimeException(
                 'Payout bank account is in cooling-off until '

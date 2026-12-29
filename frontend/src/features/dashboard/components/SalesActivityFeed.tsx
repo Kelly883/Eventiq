@@ -8,6 +8,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { useSearchParams } from 'react-router-dom';
 import { useNavigate } from 'react-router-dom';
 import { useReducedMotion } from '../hooks/useReducedMotion';
+import { escapeCsvCell } from '../../admin/utils/csv';
 
 interface ActivityFilters {
   event?: string;
@@ -355,16 +356,7 @@ export const SalesActivityFeed = ({
     setFilters({ event: '', tier: '', dateFrom: '', dateTo: '' });
   }, []);
 
-  const csvCell = (value: string | number | undefined | null): string => {
-    let str = String(value === null || value === undefined ? '' : value);
-    // Neutralize spreadsheet formula injection from buyer/event text.
-    if (/^[=+\-@\t\r]/.test(str)) str = `'${str}`;
-    // If value contains comma, quote, or newline, wrap in quotes and escape existing quotes
-    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-      return `"${str.replace(/"/g, '""')}"`;
-    }
-    return str;
-  };
+  const csvCell = escapeCsvCell;
 
   const exportToCSV = async () => {
     if (sortedActivities.length === 0) return;

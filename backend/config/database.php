@@ -60,7 +60,9 @@ return [
             'prefix' => '',
             'prefix_indexes' => true,
             'search_path' => 'public',
-            'sslmode' => env('DB_SSL_MODE', 'prefer'),
+            // Require TLS to Postgres by default; local dev without
+            // SSL sets DB_SSL_MODE=prefer explicitly.
+            'sslmode' => env('DB_SSL_MODE', 'require'),
         ],
 
     ],

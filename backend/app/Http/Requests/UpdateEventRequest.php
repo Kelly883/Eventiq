@@ -135,7 +135,8 @@ class UpdateEventRequest extends FormRequest
             'ticket_tiers.*.currency' => ['nullable', 'string', 'size:3', 'alpha'],
             'ticket_tiers.*.status' => ['nullable', 'string', 'in:published,draft,archived'],
             'ticket_tiers.*.is_active' => ['nullable', 'boolean'],
-            'ticket_tiers.*.tier_image_url' => ['nullable', 'url', 'max:2048'],
+            'ticket_tiers.*.tier_image_url' => ['nullable', 'string', 'max:2048'],
+            'ticket_tiers.*.tierImageUrl' => ['nullable', 'string', 'max:2048'],
             'ticket_tiers.*.max_per_customer' => ['nullable', 'integer', 'gt:0'],
             'ticket_tiers.*.tier_order' => ['nullable', 'integer', 'min:0'],
             'ticket_tiers.*.description' => ['nullable', 'string', 'max:2000'],
@@ -186,6 +187,12 @@ class UpdateEventRequest extends FormRequest
                         $validator->errors()->add("ticket_tiers.{$index}.name", 'A tier with this name already exists for this event.');
                     }
                     $seenNames[] = $normalized;
+                }
+                foreach (['tier_image_url', 'tierImageUrl'] as $imageKey) {
+                    if (array_key_exists($imageKey, $tier)
+                        && ($imageError = \App\Support\TierImageUrl::error($tier[$imageKey]))) {
+                        $validator->errors()->add("ticket_tiers.{$index}.{$imageKey}", $imageError);
+                    }
                 }
                 $earlyBirdPrice = $tier['early_bird_price'] ?? $tier['earlyBirdPrice'] ?? null;
                 $price = $tier['price'] ?? null;

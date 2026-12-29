@@ -23,7 +23,7 @@ class ClamAvVirusScanner implements VirusScannerInterface
         try {
             $output = [];
             $returnCode = 0;
-            exec($this->clamscanPath . ' --version 2>&1', $output, $returnCode);
+            exec(escapeshellarg($this->clamscanPath) . ' --version 2>&1', $output, $returnCode);
 
             return $returnCode === 0 && !empty($output);
         } catch (\Throwable $e) {
@@ -48,7 +48,7 @@ class ClamAvVirusScanner implements VirusScannerInterface
         try {
             $output = [];
             $returnCode = 0;
-            $command = escapeshellcmd($this->clamscanPath) . ' --no-summary ' . escapeshellarg($tempPath) . ' 2>&1';
+            $command = escapeshellarg($this->clamscanPath) . ' --no-summary ' . escapeshellarg($tempPath) . ' 2>&1';
             exec($command, $output, $returnCode);
 
             $rawOutput = implode("\n", $output);

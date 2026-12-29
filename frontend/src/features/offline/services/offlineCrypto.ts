@@ -15,9 +15,9 @@ import { openDB } from 'idb';
  *   unlocked device: any script on the origin can ask WebCrypto to
  *   decrypt, exactly like the app does.
  * - WebCrypto requires a secure context (https / localhost). Where it is
- *   unavailable, encryptJson returns null and callers store plaintext
- *   (previous behaviour) with a one-time console warning, rather than
- *   breaking check-in.
+ *   unavailable, encryptJson returns null and callers FAIL CLOSED:
+ *   ticket/PII/check-in records are not cached at all (with a one-time
+ *   console warning) rather than stored as plaintext.
  * - If the key store is evicted while data remains, records become
  *   undecryptable: decryptJson returns null and callers drop them (the
  *   ticket cache re-syncs; a queued scan that cannot be decrypted cannot
@@ -66,7 +66,7 @@ async function getOrCreateDeviceKey(): Promise<CryptoKey | null> {
   if (!cryptoSubtle) {
     if (!warnedUnavailable) {
       warnedUnavailable = true;
-      console.warn('[offline] WebCrypto unavailable (insecure context?) — offline data stored unencrypted.');
+      console.warn('[offline] WebCrypto unavailable (insecure context?) — refusing to cache offline ticket/PII data unencrypted.');
     }
     return null;
   }

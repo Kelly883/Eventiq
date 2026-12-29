@@ -113,6 +113,17 @@ class AdminUserController extends Controller
             && $user->id === $actor->id) {
             return response()->json(['message' => 'You cannot deactivate your own account.'], 422);
         }
+        // Reactivation is the mirror of suspension: a plain admin
+        // must not resurrect a suspended admin (undoing a
+        // superadmin's lockout), and deleted/anonymized accounts
+        // never come back through status=active.
+        if (isset($validated['status'])
+            && $validated['status'] === UserStatus::Active->value
+            && ($user->status instanceof UserStatus ? $user->status->value : $user->status) !== UserStatus::Active->value) {
+            if ($guard = $this->reactivationGuard($actor, $user)) {
+                return $guard;
+            }
+        }
 
         $roleChange = isset($validated['role']) && $validated['role'] !== $user->role;
         if ($roleChange) {
@@ -252,6 +263,13 @@ class AdminUserController extends Controller
     {
         $user = User::findOrFail($id);
 
+        // Bulk unsuspend runs this same path per item.
+        if (($user->status instanceof UserStatus ? $user->status->value : $user->status) !== UserStatus::Active->value) {
+            if ($guard = $this->reactivationGuard($request->user(), $user)) {
+                return $guard;
+            }
+        }
+
         $user->forceFill([
             'status' => UserStatus::Active->value,
             'suspension_reason' => null,
@@ -327,6 +345,21 @@ class AdminUserController extends Controller
                 'results' => $results,
             ],
         ]);
+    }
+
+    private function reactivationGuard(User $actor, User $target): ?JsonResponse
+    {
+        $status = $target->status instanceof UserStatus ? $target->status->value : $target->status;
+        if ($status === 'deleted' || ! empty($target->anonymized_at)) {
+            return response()->json(['message' => 'Deleted accounts cannot be reactivated.'], 422);
+        }
+        if ($target->isAdmin() && ! $actor->isSuperAdmin()) {
+            return response()->json([
+                'message' => 'Only a superadmin can reactivate an admin account.',
+            ], 403);
+        }
+
+        return null;
     }
 
     private function suspensionGuard(User $actor, User $target): ?JsonResponse

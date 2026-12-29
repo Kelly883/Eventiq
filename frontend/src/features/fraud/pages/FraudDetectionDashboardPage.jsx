@@ -17,6 +17,7 @@ import FraudAlertReviewModal from './FraudAlertReviewModal';
 import { ConfirmationDialog } from '../components/ConfirmationDialog';
 import { mergeById } from '../../../lib/mergeList';
 import { captureUnexpected } from '../../../lib/monitoring';
+import { escapeCsvCell } from '../../admin/utils/csv';
 
 const PER_PAGE = 15;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -230,7 +231,7 @@ const FraudDetectionDashboardPage = () => {
 
   const exportCsv = useCallback(() => {
     try {
-    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const esc = escapeCsvCell;
     const rows = [
       ['alert_id', 'order_id', 'amount', 'currency', 'buyer_email', 'timestamp', 'risk_score', 'risk_level', 'status', 'reason', 'gateway'],
       ...alerts.map((a) => [a.id, a.order?.id ?? '', a.amount ?? '', a.currency ?? '', a.user?.email ?? '', a.created_at ?? '', a.risk_score ?? '', a.risk_level ?? '', a.status ?? '', a.event_type ?? '', a.gateway ?? '']),

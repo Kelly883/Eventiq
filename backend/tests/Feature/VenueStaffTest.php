@@ -46,17 +46,14 @@ class VenueStaffTest extends TestCase
 
         $response = $this->actingAs($organizer, 'sanctum')
             ->postJson("/api/venue/events/{$event->id}/staff", ['email' => strtoupper($staff->email)]);
-        $response->assertCreated()
-            ->assertJsonPath('data.user.id', $staff->id)
-            ->assertJsonPath('data.event_id', $event->id)
-            ->assertJsonPath('data.role', 'venue_staff');
-        $this->assertNotEmpty($response->json('data.id'));
+        // Generic anti-enumeration response: no id/name/email.
+        $response->assertStatus(202)->assertJsonMissingPath('data');
         $this->assertTrue($staff->fresh()->hasRole('venue_staff'));
 
         // Idempotent re-assign returns the same assignment.
         $again = $this->actingAs($organizer, 'sanctum')
             ->postJson("/api/venue/events/{$event->id}/staff", ['email' => $staff->email]);
-        $again->assertCreated()->assertJsonPath('data.id', $response->json('data.id'));
+        $again->assertStatus(202);
         $this->assertDatabaseCount('event_venue_staff', 1);
 
         $this->actingAs($organizer, 'sanctum')
@@ -75,7 +72,7 @@ class VenueStaffTest extends TestCase
 
         $this->actingAs($organizer, 'sanctum')
             ->postJson("/api/venue/events/{$event->id}/staff", ['email' => 'nobody@example.com'])
-            ->assertStatus(422)->assertJsonValidationErrors('email');
+            ->assertStatus(202); // unknown email: same generic response
 
         $this->actingAs($other, 'sanctum')
             ->postJson("/api/venue/events/{$event->id}/staff", ['email' => $staff->email])
@@ -85,7 +82,7 @@ class VenueStaffTest extends TestCase
 
         $this->actingAs($admin, 'sanctum')
             ->postJson("/api/venue/events/{$event->id}/staff", ['email' => $staff->email])
-            ->assertCreated();
+            ->assertStatus(202);
     }
 
     public function test_unassign_removes_role_only_when_no_assignments_left(): void
@@ -98,7 +95,7 @@ class VenueStaffTest extends TestCase
         foreach ([$eventA, $eventB] as $event) {
             $this->actingAs($organizer, 'sanctum')
                 ->postJson("/api/venue/events/{$event->id}/staff", ['email' => $staff->email])
-                ->assertCreated();
+                ->assertStatus(202);
         }
 
         $this->actingAs($organizer, 'sanctum')
@@ -136,7 +133,7 @@ class VenueStaffTest extends TestCase
 
         $this->actingAs($organizer, 'sanctum')
             ->postJson("/api/venue/events/{$private->id}/staff", ['email' => $staff->email])
-            ->assertCreated();
+            ->assertStatus(202);
 
         // Multi-role: assigned (private/draft included) + own, not unassigned.
         $response = $this->actingAs($staff->fresh(), 'sanctum')->getJson('/api/venue/events?per_page=10');
@@ -194,7 +191,7 @@ class VenueStaffTest extends TestCase
 
         $this->actingAs($organizer, 'sanctum')
             ->postJson("/api/venue/events/{$event->id}/staff", ['email' => $staff->email])
-            ->assertCreated();
+            ->assertStatus(202);
 
         $this->actingAs($staff->fresh(), 'sanctum')
             ->postJson('/api/venue/check-in/manual', ['ticket_id' => 'TKT-DOOR', 'event_id' => (string) $event->id])

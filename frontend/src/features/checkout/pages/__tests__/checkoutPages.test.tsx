@@ -101,7 +101,7 @@ describe('CheckoutPage', () => {
     svc.verifyCart.mockResolvedValue(verifyOk(5500));
     svc.createPaymentIntent.mockResolvedValue({
       order_id: 'ord-1', total_amount: 11000, currency: 'NGN',
-      gateway_data: { authorization_url: 'https://pay.example/abc' },
+      gateway_data: { authorization_url: 'https://checkout.paystack.com/abc' },
     });
     render(<CheckoutPage />);
     expect(await screen.findByText(/Prices have changed/)).toBeInTheDocument();
@@ -113,14 +113,14 @@ describe('CheckoutPage', () => {
     await waitFor(() => expect(svc.createPaymentIntent).toHaveBeenCalledTimes(1));
     expect(svc.createPaymentIntent.mock.calls[0][0]).toMatchObject({ eventId: 7 });
     expect(svc.createPaymentIntent.mock.calls[0][0].idempotencyKey).toBeTruthy();
-    await waitFor(() => expect(window.location.assign).toHaveBeenCalledWith('https://pay.example/abc'));
+    await waitFor(() => expect(window.location.assign).toHaveBeenCalledWith('https://checkout.paystack.com/abc'));
   });
 
   it('unknown outcome disables repay and the safe check reuses the same idempotency key', async () => {
     svc.createPaymentIntent
       .mockRejectedValueOnce(new Error('Network Error'))
       .mockResolvedValueOnce({
-        order_id: 'ord-1', gateway_data: { authorization_url: 'https://pay.example/abc' },
+        order_id: 'ord-1', gateway_data: { authorization_url: 'https://checkout.paystack.com/abc' },
       });
     render(<CheckoutPage />);
     const pay = await goToPaymentStep();

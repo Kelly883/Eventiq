@@ -1,75 +1,166 @@
 <?php
+
 namespace App\Http\Controllers;
 
-use App\Support\TotpService;
+use App\Support\Totp;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 
-/** Admin TOTP 2FA: setup -> confirm (recovery codes once) -> login gate. */
+/**
+ * Admin TOTP two-factor enrolment. Contract (frontend
+ * TwoFactorSettings / authService):
+ *   GET  /api/auth/2fa/status  -> {enabled, pending, required, recovery_codes_remaining}
+ *   POST /api/auth/2fa/setup   -> {secret, otpauth_uri}
+ *   POST /api/auth/2fa/confirm {code} -> {recovery_codes[]}
+ *   POST /api/auth/2fa/disable {password, code}
+ * Admin-only: the settings UI is admin-only and a non-admin gets
+ * the same 403 the frontend maps to its admin-only message.
+ * Login enforcement lives in AuthController::login().
+ */
 class TwoFactorController extends Controller
 {
-    public function setup(Request $request): JsonResponse
+    private function adminOr403(Request $request): ?JsonResponse
     {
         $user = $request->user();
-        if (!$user->isAdmin()) return response()->json(['message' => 'Admins only.'], 403);
-        $secret = TotpService::generateSecret();
-        $user->forceFill(['two_factor_secret' => Crypt::encryptString($secret), 'two_factor_confirmed_at' => null])->save();
-        return response()->json(['secret' => $secret, 'otpauth_uri' => TotpService::otpauthUri($secret, $user->email)]);
-    }
+        if (! $user || ! $user->isAdmin()) {
+            return response()->json([
+                'message' => 'Two-factor authentication is available to admin accounts only.',
+            ], 403);
+        }
 
-    public function confirm(Request $request): JsonResponse
-    {
-        $request->validate(['code' => ['required', 'string', 'max:10']]);
-        $user = $request->user();
-        if (!$user->isAdmin() || !$user->two_factor_secret) return response()->json(['message' => 'Start 2FA setup first.'], 422);
-        $secret = Crypt::decryptString($user->two_factor_secret);
-        if (!TotpService::verify($secret, $request->input('code'))) {
-            return response()->json(['message' => 'Invalid code.'], 422);
-        }
-        $codes = TotpService::generateRecoveryCodes();
-        $user->forceFill([
-            'two_factor_confirmed_at' => now(),
-            'two_factor_recovery_codes' => Crypt::encryptString(json_encode(array_map([TotpService::class, 'hashRecoveryCode'], $codes))),
-        ])->save();
-        return response()->json(['message' => 'Two-factor authentication enabled.', 'recovery_codes' => $codes]);
-    }
-
-    public function disable(Request $request): JsonResponse
-    {
-        $request->validate(['password' => ['required', 'string'], 'code' => ['required', 'string', 'max:20']]);
-        $user = $request->user();
-        if (!Hash::check($request->input('password'), $user->passwordHash)) {
-            return response()->json(['message' => 'Invalid password.'], 422);
-        }
-        if (!self::verifyUserCode($user, $request->input('code'), consumeRecovery: true)) {
-            return response()->json(['message' => 'Invalid code.'], 422);
-        }
-        $user->forceFill(['two_factor_secret' => null, 'two_factor_recovery_codes' => null, 'two_factor_confirmed_at' => null])->save();
-        return response()->json(['message' => 'Two-factor authentication disabled.']);
+        return null;
     }
 
     public function status(Request $request): JsonResponse
     {
+        if ($error = $this->adminOr403($request)) {
+            return $error;
+        }
         $user = $request->user();
-        return response()->json(['enabled' => (bool) ($user->two_factor_confirmed_at ?? null), 'is_admin' => $user->isAdmin()]);
+
+        return response()->json([
+            'enabled' => $user->hasTwoFactorEnabled(),
+            'pending' => $user->hasPendingTwoFactor(),
+            'required' => (bool) config('setup.require_admin_2fa', false),
+            'recovery_codes_remaining' => $user->hasTwoFactorEnabled()
+                ? count($user->getTwoFactorRecoveryCodes()) : 0,
+        ]);
     }
 
-    /** TOTP or one-time recovery code (consumed on use). */
-    public static function verifyUserCode($user, ?string $code, bool $consumeRecovery = true): bool
+    public function setup(Request $request): JsonResponse
     {
-        if (!$code || !$user->two_factor_secret) return false;
-        try { $secret = Crypt::decryptString($user->two_factor_secret); } catch (\Throwable) { return false; }
-        if (TotpService::verify($secret, $code)) return true;
-        if (!$user->two_factor_recovery_codes) return false;
-        try { $hashes = json_decode(Crypt::decryptString($user->two_factor_recovery_codes), true) ?: []; } catch (\Throwable) { return false; }
-        $hash = TotpService::hashRecoveryCode($code);
-        if (!in_array($hash, $hashes, true)) return false;
-        if ($consumeRecovery) {
-            $hashes = array_values(array_diff($hashes, [$hash]));
-            $user->forceFill(['two_factor_recovery_codes' => Crypt::encryptString(json_encode($hashes))])->save();
+        if ($error = $this->adminOr403($request)) {
+            return $error;
         }
-        return true;
+        $user = $request->user();
+        if ($user->hasTwoFactorEnabled()) {
+            return response()->json(['message' => 'Two-factor is already enabled.'], 422);
+        }
+
+        $secret = Totp::generateSecret();
+        // Pending only: login is not gated until confirm() succeeds.
+        $user->beginTwoFactorSetup($secret);
+
+        return response()->json([
+            'secret' => $secret,
+            'otpauth_uri' => Totp::otpauthUri(
+                $secret,
+                (string) $user->email,
+                (string) config('app.name', 'Eventiq')
+            ),
+        ]);
+    }
+
+    public function confirm(Request $request): JsonResponse
+    {
+        if ($error = $this->adminOr403($request)) {
+            return $error;
+        }
+        $validated = $request->validate([
+            'code' => ['required', 'string', 'max:32'],
+        ]);
+        $user = $request->user();
+        if ($user->hasTwoFactorEnabled()) {
+            return response()->json(['message' => 'Two-factor is already enabled.'], 422);
+        }
+        if (! $user->hasPendingTwoFactor()) {
+            return response()->json([
+                'message' => 'Start two-factor setup first.',
+                'errors' => ['code' => ['Start two-factor setup first.']],
+            ], 422);
+        }
+        $secret = $user->twoFactorSecret();
+        if ($secret === null || ! Totp::verify($secret, $validated['code'])) {
+            return response()->json([
+                'message' => 'That code was not accepted.',
+                'errors' => ['code' => ['That code was not accepted. Check your authenticator app and try again.']],
+            ], 422);
+        }
+
+        $recoveryCodes = self::generateRecoveryCodes();
+        $user->enableTwoFactor($secret, $recoveryCodes);
+        Log::info('admin two-factor enabled', ['user_id' => $user->id]);
+
+        return response()->json([
+            'message' => 'Two-factor authentication enabled.',
+            'enabled' => true,
+            // Shown once; only hashes are stored.
+            'recovery_codes' => $recoveryCodes,
+        ]);
+    }
+
+    public function disable(Request $request): JsonResponse
+    {
+        if ($error = $this->adminOr403($request)) {
+            return $error;
+        }
+        $validated = $request->validate([
+            'password' => ['required', 'string', 'max:72'],
+            'code' => ['required', 'string', 'max:32'],
+        ]);
+        $user = $request->user();
+        if (! $user->hasTwoFactorEnabled()) {
+            return response()->json(['message' => 'Two-factor is not enabled.'], 422);
+        }
+        // Password re-authentication: a stolen session alone must
+        // not be able to strip the second factor.
+        if (! Hash::check($validated['password'], (string) $user->passwordHash)) {
+            return response()->json([
+                'message' => 'Password is incorrect.',
+                'errors' => ['password' => ['Password is incorrect.']],
+            ], 422);
+        }
+        if (! $user->verifyTwoFactorCode($validated['code'])) {
+            return response()->json([
+                'message' => 'That code was not accepted.',
+                'errors' => ['code' => ['That code was not accepted. Check your authenticator app and try again.']],
+            ], 422);
+        }
+
+        $user->disableTwoFactor();
+        Log::info('admin two-factor disabled', ['user_id' => $user->id]);
+
+        return response()->json([
+            'message' => 'Two-factor authentication disabled.',
+            'enabled' => false,
+        ]);
+    }
+
+    /** @return string[] e.g. "K7QX2-9M4PD" (50 bits each) */
+    private static function generateRecoveryCodes(int $count = 8): array
+    {
+        $alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+        $codes = [];
+        for ($i = 0; $i < $count; $i++) {
+            $raw = '';
+            for ($j = 0; $j < 10; $j++) {
+                $raw .= $alphabet[random_int(0, strlen($alphabet) - 1)];
+            }
+            $codes[] = substr($raw, 0, 5).'-'.substr($raw, 5);
+        }
+
+        return $codes;
     }
 }

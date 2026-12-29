@@ -36,7 +36,12 @@ export const indexedDbStore = {
   async saveCheckIn(checkIn: QueuedCheckIn): Promise<void> {
     const db = await getDB();
     const encrypted = await encryptJson(checkIn);
-    await db.put(STORE_NAME, encrypted ? { id: checkIn.id, ...encrypted } : checkIn);
+    if (!encrypted) {
+      // Fail closed: a queued check-in carries a ticket code; it stays
+      // in memory only and is never persisted as plaintext.
+      throw new Error('Offline encryption unavailable; refusing to queue check-in unencrypted.');
+    }
+    await db.put(STORE_NAME, { id: checkIn.id, ...encrypted });
   },
 
   /**

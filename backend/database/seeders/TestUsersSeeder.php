@@ -12,6 +12,12 @@ class TestUsersSeeder extends Seeder
 {
     public function run(): void
     {
+        // Known-password test accounts (incl. an admin) must never
+        // be seeded into production.
+        if (app()->environment('production')) {
+            throw new \RuntimeException('TestUsersSeeder must not run in production.');
+        }
+
         $adminRole = Role::firstOrCreate(
             ['name' => 'admin'],
             ['description' => 'Administrator', 'isSystemRole' => true]

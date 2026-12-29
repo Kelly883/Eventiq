@@ -16,11 +16,16 @@ export function normalizeFromPath(from) {
 }
 
 import { getUserRoles, getDashboardTarget } from '../../../lib/authRoles';
+import { safeInternalPath } from '../../../lib/safeInternalPath';
 
 // Given the requested path and the current user's roles, return the safest
 // landing path (user can never be tracked into a route they lack permission for).
 export function safeRedirectPath(from, user, fallback = '/dashboard') {
-  const target = normalizeFromPath(from) || fallback;
+  // Same-origin absolute paths only: an external/protocol-relative/
+  // script `from` (open redirect after login) falls back safely.
+  const target = safeInternalPath(normalizeFromPath(from))
+    ?? safeInternalPath(fallback)
+    ?? '/dashboard';
   const pathname = target.split(/[?#]/)[0];
   const roles = getUserRoles(user);
 

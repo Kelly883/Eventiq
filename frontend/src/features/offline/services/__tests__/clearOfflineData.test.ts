@@ -29,6 +29,16 @@ describe('clearOfflineData (logout / session expiry)', () => {
     expect(deleteOfflineDeviceKey).toHaveBeenCalledOnce();
   });
 
+  it('clears check-in recent searches, recent events and fcm_token residue', async () => {
+    localStorage.setItem('eventiq-checkin-recent-searches', '["amina"]');
+    localStorage.setItem('eventiq_recent_events', '["7"]');
+    localStorage.setItem('fcm_token', 'push-token-1');
+    await clearOfflineData();
+    expect(localStorage.getItem('eventiq-checkin-recent-searches')).toBeNull();
+    expect(localStorage.getItem('eventiq_recent_events')).toBeNull();
+    expect(localStorage.getItem('fcm_token')).toBeNull();
+  });
+
   it('never throws when a store wipe fails', async () => {
     clearAllStores.mockRejectedValueOnce(new Error('idb gone'));
     await expect(clearOfflineData()).resolves.toBeUndefined();

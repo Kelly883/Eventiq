@@ -55,19 +55,27 @@ class PermissionController extends Controller
         $actor = $request->user();
         $permissions = Permission::whereIn('id', $validated['permissions'])->get();
 
-        // Privilege boundary: editing a privileged role's
-        // permissions, or granting audit.view_restricted to any
-        // role, is superadmin-only. A plain admin previously added
-        // audit.view_restricted to their own role and became
-        // 'superadmin' under the old definition.
-        if (($role->isPrivileged() || $permissions->contains('name', 'audit.view_restricted'))
+        // Privilege boundary (superadmin-only): privileged roles,
+        // system roles, and high-risk permissions — granting OR
+        // removing them (sync replaces the whole set, so check the
+        // outgoing set too). A plain admin previously added
+        // audit.view_restricted to a role and widened their access.
+        $isHighRisk = fn ($perm) => $perm->isHighRisk()
+            || in_array(strtolower((string) $perm->name), ['audit.view_restricted', 'admin-access'], true);
+        $touchesHighRisk = $permissions->contains($isHighRisk)
+            || $role->permissions()->get()->contains($isHighRisk);
+        if (($role->isPrivileged() || $role->isSystemRole || $touchesHighRisk)
             && ! $actor->isSuperAdmin()) {
             return response()->json([
-                'message' => 'Only a superadmin can modify privileged role permissions or grant audit.view_restricted.',
+                'message' => 'Only a superadmin can modify privileged or system role permissions, or grant/remove high-risk permissions.',
             ], 403);
         }
-        // No self-escalation through a role the actor holds.
-        if (! $actor->isSuperAdmin() && $actor->roles()->where('roles.id', $role->id)->exists()) {
+        // No self-escalation through a role the actor holds — via
+        // the pivot, the primary role_id, or the legacy role name.
+        $holdsRole = $actor->roles()->where('roles.id', $role->id)->exists()
+            || (string) ($actor->role_id ?? '') === (string) $role->id
+            || (string) ($actor->role ?? '') === (string) $role->name;
+        if (! $actor->isSuperAdmin() && $holdsRole) {
             return response()->json([
                 'message' => 'Cannot modify permissions of a role you hold — requires another admin.',
             ], 403);

@@ -171,10 +171,14 @@ class UserManagementController extends Controller
             return response()->json(['message' => 'Only a superadmin can create administrator accounts'], 403);
         }
 
+        if (is_string($request->input('email'))) {
+            $request->merge(['email' => strtolower(trim($request->input('email')))]);
+        }
         $validated = $request->validate([
             'name' => ['required', 'string', 'min:2', 'max:255'],
             'email' => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
-            'password' => ['required', 'string', 'min:8', 'confirmed'],
+            // max:72 — bcrypt truncates beyond 72 bytes.
+            'password' => ['required', 'string', 'min:8', 'max:72', 'confirmed'],
         ]);
 
         $approval = app(AdminApprovalService::class)->request(
@@ -389,7 +393,8 @@ class UserManagementController extends Controller
             ]);
         } catch (\RuntimeException $e) {
             $code = $e->getCode();
-            return response()->json(['message' => $e->getMessage()], $code >= 400 && $code < 600 ? $code : 422);
+            \Log::warning('admin user management action failed', ['error' => $e->getMessage()]);
+            return response()->json(['message' => 'The request could not be completed.'], $code >= 400 && $code < 600 ? $code : 422);
         } catch (\Throwable $e) {
             \Log::error('admin role assign failed', ['error' => $e->getMessage()]);
             return response()->json(['message' => 'Database error'], 500);
@@ -564,7 +569,8 @@ class UserManagementController extends Controller
             ]);
         } catch (\RuntimeException $e) {
             $code = $e->getCode();
-            return response()->json(['message' => $e->getMessage()], $code >= 400 && $code < 600 ? $code : 422);
+            \Log::warning('admin user management action failed', ['error' => $e->getMessage()]);
+            return response()->json(['message' => 'The request could not be completed.'], $code >= 400 && $code < 600 ? $code : 422);
         } catch (\Throwable $e) {
             \Log::error('admin permissions update failed', ['error' => $e->getMessage()]);
             return response()->json(['message' => 'Database error'], 500);
@@ -782,7 +788,8 @@ class UserManagementController extends Controller
             return response()->json(['message' => 'Role assignment approved', 'request' => $req->fresh()]);
         } catch (\RuntimeException $e) {
             $code = $e->getCode();
-            return response()->json(['message' => $e->getMessage()], $code >= 400 && $code < 600 ? $code : 422);
+            \Log::warning('admin user management action failed', ['error' => $e->getMessage()]);
+            return response()->json(['message' => 'The request could not be completed.'], $code >= 400 && $code < 600 ? $code : 422);
         } catch (\Throwable $e) {
             \Log::error('approve role request failed', ['error' => $e->getMessage()]);
             return response()->json(['message' => 'Database error'], 500);
@@ -837,7 +844,8 @@ class UserManagementController extends Controller
             });
         } catch (\RuntimeException $e) {
             $code = $e->getCode();
-            return response()->json(['message' => $e->getMessage()], $code >= 400 && $code < 600 ? $code : 422);
+            \Log::warning('admin user management action failed', ['error' => $e->getMessage()]);
+            return response()->json(['message' => 'The request could not be completed.'], $code >= 400 && $code < 600 ? $code : 422);
         }
 
         return response()->json(['message' => 'Request rejected']);

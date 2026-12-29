@@ -28,5 +28,7 @@ describe('getDeviceToken', () => {
     expect(token).toMatch(/^[a-f0-9]{64}$/);
     expect(getDeviceToken()).toBe(token);
     expect(localStorage.getItem('eventiqDeviceToken')).toBe(token);
+    // No window global accessor for the device identity.
+    expect((window as unknown as Record<string, unknown>).EventiqDevice).toBeUndefined();
   });
 });

@@ -110,11 +110,27 @@ class PayoutService
         $reference = $gatewayReference ?: self::deterministicReference($idempotencyKey);
         $existing = OrganizerPayout::where('payout_idempotency_key', $idempotencyKey)->first();
 
+        if ($existing && (int) $existing->organizer_id !== (int) $organizer->id) {
+            throw new \RuntimeException('Payout idempotency key belongs to a different organizer.');
+        }
         if ($existing && $existing->status === PaymentStatus::SUCCESS) {
             return $existing;
         }
         if ($existing && $existing->status === PaymentStatus::PROCESSING) {
             return $this->refreshTransferStatus($existing);
+        }
+
+        if ($existing) {
+            // A retry may issue a NEW transfer, so it must be the
+            // SAME transfer: gateway, amount, currency, destination
+            // and settlement are pinned to the first attempt. A
+            // changed bank/gateway on retry is exactly how a lost
+            // first transfer becomes a double payment to a second
+            // destination.
+            $this->assertPinnedAttemptMatches($existing, $organizer, $amount, $gateway, $bankDetails, $settlementId);
+            $gateway = $existing->gateway instanceof \BackedEnum
+                ? $existing->gateway->value : (string) $existing->gateway;
+            $amount = (float) $existing->amount;
         }
 
         $this->assertTransferAllowed($organizer, $gateway, $fraudOverride, (int) round($amount * 100));
@@ -141,6 +157,12 @@ class PayoutService
                 'reference' => $existing->reference ?: $reference,
             ])->save();
         } else {
+            if (self::destinationFingerprint($bankDetails) === null) {
+                throw new \RuntimeException(
+                    'Payout bank details are incomplete (account_number and bank_code are required); '
+                    .'refusing to start a transfer whose destination cannot be pinned for retries.'
+                );
+            }
             try {
                 $payout = OrganizerPayout::create([
                     'organizer_id' => $organizer->id,
@@ -162,6 +184,10 @@ class PayoutService
                         'bank_account_last4' => isset($bankDetails['account_number'])
                             ? substr(preg_replace('/\D/', '', (string) $bankDetails['account_number']), -4)
                             : null,
+                        // Pin the destination for retries without
+                        // storing the account number itself.
+                        'destination_fingerprint' => self::destinationFingerprint($bankDetails),
+                        'bank_code' => $bankDetails['bank_code'] ?? null,
                         'fraud_override' => $fraudOverride ?: null,
                     ],
                 ]);
@@ -221,21 +247,113 @@ class PayoutService
         return $payout->fresh();
     }
 
+    /** Hash of bank code + account number; never the number itself. */
+    public static function destinationFingerprint(array $bankDetails): ?string
+    {
+        $account = preg_replace('/\D/', '', (string) ($bankDetails['account_number'] ?? ''));
+        $bankCode = trim((string) ($bankDetails['bank_code'] ?? ''));
+        if ($account === '' || $bankCode === '') {
+            return null;
+        }
+
+        return hash('sha256', $bankCode . '|' . $account);
+    }
+
     /**
-     * Query the gateway by our deterministic reference. Unknown /
-     * not-found means the transfer never landed: the row stays FAILED
-     * and the caller may re-attempt with the same reference.
+     * Reject a retry that changes anything about the first attempt.
+     * Legacy rows created before destination pinning have no
+     * fingerprint: sameness cannot be proven, so the retry fails
+     * closed (reconcile + cancel + regenerate the settlement is the
+     * recovery path once the gateway state is definitively failed).
+     */
+    private function assertPinnedAttemptMatches(
+        OrganizerPayout $existing,
+        Organizer $organizer,
+        float $amount,
+        string $gateway,
+        array $bankDetails,
+        ?string $settlementId,
+    ): void {
+        $pinnedGateway = $existing->gateway instanceof \BackedEnum
+            ? $existing->gateway->value : (string) $existing->gateway;
+        if (strtolower($gateway) !== strtolower($pinnedGateway)) {
+            throw new \RuntimeException(
+                "Payout retry gateway '{$gateway}' does not match the first attempt's gateway '{$pinnedGateway}'; refusing to switch gateways."
+            );
+        }
+        if ((int) round($amount * 100) !== (int) round(((float) $existing->amount) * 100)) {
+            throw new \RuntimeException(
+                "Payout retry amount {$amount} does not match the first attempt's amount {$existing->amount}; refusing to change the amount."
+            );
+        }
+        $currency = strtoupper((string) ($organizer->currency ?? 'NGN'));
+        if ($existing->currency && strtoupper((string) $existing->currency) !== $currency) {
+            throw new \RuntimeException(
+                "Payout retry currency {$currency} does not match the first attempt's currency {$existing->currency}."
+            );
+        }
+        if ($settlementId !== null && $existing->settlement_id !== null
+            && (string) $settlementId !== (string) $existing->settlement_id) {
+            throw new \RuntimeException('Payout retry settlement does not match the first attempt\'s settlement.');
+        }
+        $pinnedFingerprint = ($existing->metadata ?? [])['destination_fingerprint'] ?? null;
+        $fingerprint = self::destinationFingerprint($bankDetails);
+        if (! $pinnedFingerprint) {
+            throw new \RuntimeException(
+                'Payout retry destination cannot be verified against the first attempt '
+                .'(no destination fingerprint recorded); failing closed. Reconcile the transfer, '
+                .'then cancel and regenerate the settlement if it definitively failed.'
+            );
+        }
+        if (! $fingerprint || ! hash_equals((string) $pinnedFingerprint, $fingerprint)) {
+            throw new \RuntimeException(
+                'Payout retry bank destination does not match the first attempt\'s destination; refusing to switch bank accounts.'
+            );
+        }
+    }
+
+    /**
+     * Reconcile a failed/pending transfer against the gateway before
+     * any re-attempt. Paystack verifies by our reference; Flutterwave
+     * verifies by its numeric transfer ID ONLY — querying it with our
+     * reference 404s even when the transfer exists, which previously
+     * read as "safe to retry" and could double-pay. A Flutterwave
+     * attempt with no recorded transfer ID is therefore AMBIGUOUS:
+     * fail closed (PENDING, no new transfer) for manual reconciliation.
+     * Paystack not-found by reference is definitive: the row stays
+     * FAILED and the caller may re-attempt with the same reference.
      */
     public function reconcileByReference(OrganizerPayout $payout): OrganizerPayout
     {
-        if (! $payout->reference) {
+        if (! $payout->reference && ! $payout->gateway_transfer_id) {
             return $payout;
         }
         $gateway = $payout->gateway instanceof \BackedEnum ? $payout->gateway->value : (string) $payout->gateway;
+
+        if ($gateway === 'flutterwave') {
+            $transferId = (string) ($payout->gateway_transfer_id ?? '');
+            if ($transferId === '' || $transferId === (string) $payout->reference) {
+                Log::warning('Payout reconcile ambiguous: Flutterwave attempt has no gateway transfer id; failing closed (no retry transfer)', [
+                    'payout_id' => $payout->id, 'reference' => $payout->reference,
+                ]);
+                if ($payout->status === PaymentStatus::FAILED) {
+                    $payout->forceFill(['status' => PaymentStatus::PENDING])->save();
+                }
+
+                return $payout->fresh();
+            }
+            $lookup = $transferId;
+        } else {
+            $lookup = (string) $payout->reference;
+        }
+
         try {
-            $result = $this->paymentGatewayService->checkTransferStatus($gateway, $payout->reference);
+            $result = $this->paymentGatewayService->checkTransferStatus($gateway, $lookup);
         } catch (\Throwable $e) {
-            if (! preg_match('/not found|no transfer|does not exist|404/i', $e->getMessage())) {
+            $notFound = (bool) preg_match('/not found|no transfer|does not exist|404/i', $e->getMessage());
+            if (! $notFound || $gateway === 'flutterwave') {
+                // Flutterwave not-found by transfer ID is not proof
+                // the money never moved (wrong/rotated ID, list lag).
                 Log::warning('Payout reconcile ambiguous; failing closed (no retry transfer)', [
                     'payout_id' => $payout->id, 'error' => $e->getMessage(),
                 ]);
@@ -262,7 +380,14 @@ class PayoutService
         // Verify by OUR reference (Paystack /transfer/verify/{reference});
         // fall back to the gateway id for legacy rows.
         // Paystack verifies by reference; Flutterwave by transfer id.
-        $lookup = $gateway === 'flutterwave' && $payout->gateway_transfer_id
+        // Flutterwave status is by transfer ID only; querying it with
+        // our reference is meaningless, so without an ID the transfer
+        // stays PROCESSING for manual reconciliation (fail closed).
+        if ($gateway === 'flutterwave'
+            && (! $payout->gateway_transfer_id || (string) $payout->gateway_transfer_id === (string) $payout->reference)) {
+            return $payout;
+        }
+        $lookup = $gateway === 'flutterwave'
             ? $payout->gateway_transfer_id
             : ($payout->reference ?: $payout->gateway_transfer_id);
         if (! $lookup) {
@@ -283,6 +408,21 @@ class PayoutService
 
     private function applyGatewayStatus(OrganizerPayout $payout, array $result): OrganizerPayout
     {
+        // A gateway record for a DIFFERENT reference must never
+        // settle this payout; treat it as ambiguous.
+        if (! empty($result['reference']) && $payout->reference
+            && (string) $result['reference'] !== (string) $payout->reference) {
+            Log::warning('Payout reconcile returned a different reference; failing closed', [
+                'payout_id' => $payout->id,
+                'expected_reference' => $payout->reference,
+                'returned_reference' => (string) $result['reference'],
+            ]);
+            if ($payout->status === PaymentStatus::FAILED) {
+                $payout->forceFill(['status' => PaymentStatus::PENDING])->save();
+            }
+
+            return $payout->fresh();
+        }
         $status = strtolower((string) ($result['status'] ?? ''));
         if (in_array($status, ['success', 'successful', 'completed', 'paid'], true)) {
             $payout->forceFill([

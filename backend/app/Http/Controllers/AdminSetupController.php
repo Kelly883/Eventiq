@@ -73,11 +73,15 @@ class AdminSetupController extends Controller
             return $this->limitReachedResponse();
         }
 
+        if (is_string($request->input('email'))) {
+            $request->merge(['email' => strtolower(trim($request->input('email')))]);
+        }
         $validated = $request->validate([
             'name' => ['required', 'string', 'min:2', 'max:255'],
             'email' => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
-            'password' => ['required', 'string', 'min:8'],
-            'password_confirmation' => ['required', 'string'],
+            // max:72 — bcrypt truncates beyond 72 bytes.
+            'password' => ['required', 'string', 'min:8', 'max:72'],
+            'password_confirmation' => ['required', 'string', 'max:72'],
         ]);
 
         if ($validated['password'] !== $validated['password_confirmation']) {

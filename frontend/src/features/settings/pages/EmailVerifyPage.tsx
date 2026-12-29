@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { extractErrorMessage, verifyEmailChange } from '../services/accountApi';
+import { scrubSensitiveQueryParams } from '../../../lib/scrubSensitiveQueryParams';
 
 /**
  * Landing page for the email-change verification link (?token=…).
@@ -9,7 +10,8 @@ import { extractErrorMessage, verifyEmailChange } from '../services/accountApi';
  */
 const EmailVerifyPage: React.FC = () => {
   const [searchParams] = useSearchParams();
-  const token = searchParams.get('token');
+  const [token] = useState(() => searchParams.get('token'));
+  useEffect(() => { scrubSensitiveQueryParams(); }, []);
   const [state, setState] = useState<'working' | 'done' | 'error'>(
     token ? 'working' : 'error',
   );

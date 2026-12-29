@@ -111,6 +111,15 @@ class AdminEventController extends Controller
         $validated = $request->validate(['reason' => ['nullable', 'string', 'max:1000']]);
         $event = Event::findOrFail($id);
 
+        // Self-dealing: unflagging your own event restores it to
+        // published — the same decision as approve.
+        $ownerId = $event->organizer?->user_id ?? $event->organizer?->userId ?? $event->user_id ?? null;
+        if ($ownerId !== null && (string) $ownerId === (string) $request->user()->id) {
+            return response()->json([
+                'message' => 'You cannot unflag your own event — a second admin must review it.',
+            ], 403);
+        }
+
         if ($event->status !== EventStatus::Flagged->value) {
             return response()->json(['message' => 'Only flagged events can be unflagged.'], 422);
         }
@@ -157,6 +166,16 @@ class AdminEventController extends Controller
     {
         $validated = $request->validate(['reason' => ['nullable', 'string', 'max:1000']]);
         $event = Event::findOrFail($id);
+
+        // Self-dealing: an admin-organizer must not approve (and
+        // thereby publish / first-publish-unlock) their own event.
+        // Bulk approve runs this same path per item.
+        $ownerId = $event->organizer?->user_id ?? $event->organizer?->userId ?? $event->user_id ?? null;
+        if ($ownerId !== null && (string) $ownerId === (string) $request->user()->id) {
+            return response()->json([
+                'message' => 'You cannot approve your own event — a second admin must review it.',
+            ], 403);
+        }
 
         if (! in_array($event->status, [EventStatus::Draft->value, EventStatus::Flagged->value, EventStatus::PendingReview->value], true)) {
             return response()->json(['message' => 'Only draft, flagged or pending-review events can be approved.'], 422);

@@ -11,7 +11,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Validation\ValidationException;
 
 /**
  * Venue = door staff only (no marketplace). Organizers assign
@@ -137,39 +136,31 @@ class VenueStaffController extends Controller
         $email = strtolower(trim($validated['email']));
 
         $staff = User::whereRaw('LOWER(email) = ?', [$email])->first();
-        if (! $staff) {
-            throw ValidationException::withMessages([
-                'email' => ['No account exists for this email. Ask them to register first, then assign them.'],
-            ]);
-        }
 
-        $existing = DB::table('event_venue_staff')
-            ->where('event_id', $event->id)->where('user_id', $staff->id)->first();
+        // Anti-enumeration: existent, nonexistent, suspended,
+        // deleted and admin/superadmin targets all get the exact
+        // same generic response with no id/name — this endpoint
+        // must not be an account-existence oracle for organizers.
+        // Only an eligible account is actually assigned; the
+        // organizer sees real assignments via the staff list.
+        $eligible = $staff
+            && (($staff->status ?? 'active') === 'active')
+            && empty($staff->anonymized_at)
+            && ! $staff->isAdmin();
 
-        if (! $existing) {
+        if ($eligible) {
             DB::table('event_venue_staff')->insertOrIgnore([
                 'event_id' => $event->id,
                 'user_id' => $staff->id,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
-            $existing = DB::table('event_venue_staff')
-                ->where('event_id', $event->id)->where('user_id', $staff->id)->first();
+            $this->grantVenueStaffRole($staff);
         }
 
-        $this->grantVenueStaffRole($staff);
-
         return response()->json([
-            'data' => [
-                'id' => $existing->id ?? ($event->id . ':' . $staff->id),
-                'user' => ['id' => $staff->id, 'name' => $staff->name, 'email' => $staff->email],
-                'event_id' => $event->id,
-                'role' => 'venue_staff',
-                'created_at' => isset($existing->created_at)
-                    ? \Illuminate\Support\Carbon::parse($existing->created_at)->toIso8601String()
-                    : null,
-            ],
-        ], 201);
+            'message' => 'If an account exists for this email and is eligible, it has been assigned as door staff for this event.',
+        ], 202);
     }
 
     public function unassign(Request $request, string $eventId, string $userId): JsonResponse
@@ -190,14 +181,21 @@ class VenueStaffController extends Controller
         // comes from that role, and removing venue_staff must not
         // disturb a primary role they rely on).
         $staff = User::find($userId);
+        $legacyPrivileged = in_array($staff?->role, ['organizer', 'admin', 'superadmin', 'super_admin', 'super-admin'], true);
         if ($staff
             && ! DB::table('event_venue_staff')->where('user_id', $userId)->exists()
+            && ! $legacyPrivileged
             && ! $staff->hasRole('organizer') && ! $staff->hasRole('admin')) {
             $role = Role::where('name', 'venue_staff')->first();
             if ($role) {
                 $staff->roles()->detach($role->id);
                 if ((string) $staff->role_id === (string) $role->id) {
-                    $staff->forceFill(['role_id' => null, 'role' => 'attendee'])->save();
+                    // Never overwrite a privileged legacy role.
+                    $fill = ['role_id' => null];
+                    if (in_array($staff->role, [null, '', 'venue_staff'], true)) {
+                        $fill['role'] = 'attendee';
+                    }
+                    $staff->forceFill($fill)->save();
                 }
             }
         }
@@ -239,7 +237,12 @@ class VenueStaffController extends Controller
         if (! $staff->roles()->whereKey($role->id)->exists()) {
             $staff->roles()->attach($role->id);
         }
-        if (empty($staff->role_id)) {
+        // Only promote the primary role when there is none worth
+        // keeping: an organizer/admin legacy role (role_id may be
+        // empty on legacy rows) must never be overwritten with
+        // venue_staff — that was a silent demotion.
+        if (empty($staff->role_id)
+            && in_array($staff->role, [null, '', 'attendee', 'venue_staff'], true)) {
             $staff->forceFill(['role_id' => $role->id, 'role' => 'venue_staff'])->save();
         }
     }

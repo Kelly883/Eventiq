@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { showToast } from '../../../lib/api';
 import { formatUserDate } from '../../../lib/userPreferences';
 import { useAuthContext } from '../../auth/context/AuthContext';
+import { scrubSensitiveQueryParams } from '../../../lib/scrubSensitiveQueryParams';
 import TwoFactorSettings from '../../admin/components/TwoFactorSettings';
 import {
   changePassword,
@@ -173,7 +174,8 @@ const AccountSettingsPage: React.FC = () => {
   }, [loadProfile, loadSessions, loadOrders]);
 
   // Email-change verification landing: /settings/account?token=…
-  const verifyToken = searchParams.get('token');
+  const [verifyToken] = useState(() => searchParams.get('token'));
+  useEffect(() => { scrubSensitiveQueryParams(); }, []);
   const verifyAttempted = useRef(false);
   useEffect(() => {
     if (!verifyToken || verifyAttempted.current) return;

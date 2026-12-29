@@ -278,9 +278,28 @@ class RefundWebhookService
             // there): the webhook is confirmation, not a second
             // refund — never double-count it.
             $refundRef = self::refundReference($payload, $gateway);
-            if ($refundRef !== null && $payment->refund_reference === $refundRef
+            // Precise own-refund check: our deterministic reference
+            // names the refund request; if it is already finalized
+            // (gateway refund id recorded), this webhook is only the
+            // confirmation of money finalize already counted.
+            $ownFinalized = false;
+            if (! str_contains($eventType, 'dispute')
+                && $refundRef !== null && str_starts_with($refundRef, 'rfnd-')
+                && \Illuminate\Support\Str::isUuid(substr($refundRef, 5))) {
+                $ownFinalized = \App\Features\Refunds\Models\RefundRequest::whereKey(substr($refundRef, 5))
+                    ->whereNotNull('payment_gateway_refund_id')
+                    ->exists();
+            }
+            if ($ownFinalized
+                || (! str_contains($eventType, 'dispute')
+                && $refundRef !== null && $payment->refund_reference === $refundRef
                 && (int) round(((float) ($payment->refunded_amount ?? 0)) * 100) >= (int) round($amount * 100)
-                && in_array($payment->status?->value ?? (string) $payment->status, ['refunded', 'partially_refunded'], true)) {
+                // 'success' included for legacy partial refunds
+                // finalized before they transitioned the payment to
+                // partially_refunded; refunded_amount >= amount with
+                // our own reference on the payment means finalize
+                // already counted this money.
+                && in_array($payment->status?->value ?? (string) $payment->status, ['refunded', 'partially_refunded', 'success'], true))) {
                 $record([]);
                 Log::info("RefundWebhook: {$eventType} for order {$order->id} already recorded via intent {$refundRef}");
 
@@ -297,7 +316,21 @@ class RefundWebhookService
                 ]);
                 $record([
                     'status' => 'charged_back',
-                    'refunded_amount' => $amount,
+                    // Total money out, not just this dispute:
+                    // overwriting with the dispute amount erased
+                    // prior partial refunds and made settlement's
+                    // remainder math deduct zero on a full
+                    // chargeback. Cap at what was paid (a dispute
+                    // reporting the full transaction amount after a
+                    // partial refund must not double-count it).
+                    'refunded_amount' => min(
+                        $paidAmount,
+                        round((float) ($payment->refunded_amount ?? 0) + $amount, 2)
+                    ),
+                    'is_fully_refunded' => (int) round(min(
+                        $paidAmount,
+                        round((float) ($payment->refunded_amount ?? 0) + $amount, 2)
+                    ) * 100) >= (int) round($paidAmount * 100),
                     'gateway_transaction_id' => $gatewayTxId ?? $payment->gateway_transaction_id,
                     'last_error' => "Chargeback: {$eventType}",
                 ]);

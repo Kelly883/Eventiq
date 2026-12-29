@@ -10,6 +10,7 @@ import {
 import { downloadCsvFile, type CurrencyTotals } from '../services/analyticsService';
 // @ts-ignore plain JSX shared admin header
 import { AdminPageHeader } from '../../admin/components/common/AdminPageHeader';
+import { escapeCsvCell } from '../../admin/utils/csv';
 
 /**
  * Platform-wide admin analytics, wired to the real admin dashboard metrics
@@ -72,10 +73,7 @@ function TrendChip({ label, direction }: { label: string; direction: Trend }) {
   );
 }
 
-const csvCell = (value: string | number): string => {
-  const text = String(value);
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-};
+const csvCell = escapeCsvCell;
 
 const AdminAnalyticsPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();

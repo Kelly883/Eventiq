@@ -141,25 +141,9 @@ if (typeof window !== 'undefined') {
   // network call matters. If localStorage is intact this is a no-op.
   restoreDeviceToken();
 
-  window.EventiqDevice = {
-    getDeviceToken,
-    forceNewDeviceToken,
-    storageKey: DEVICE_TOKEN_STORAGE_KEY,
-    clearToken: clearStoredDeviceToken,
-    restoreToken: restoreDeviceToken,
-  };
-}
-
-declare global {
-  interface Window {
-    EventiqDevice?: {
-      getDeviceToken: () => string;
-      forceNewDeviceToken: () => string;
-      storageKey: string;
-      clearToken: () => Promise<void>;
-      restoreToken: () => Promise<string | null>;
-    };
-  }
+  // No window.EventiqDevice global: any script/console on the origin
+  // could mint/clear/read the device identity through it. Consumers
+  // import the functions above directly (or read the storage key).
 }
 
 export function getDeviceSecret(): string | null {

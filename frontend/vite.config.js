@@ -72,6 +72,27 @@ function firebaseServiceWorker(env) {
   };
 }
 
+// MSW is dev-only (main.jsx gates it behind import.meta.env.DEV), but
+// Vite copies public/ verbatim into dist, which would ship
+// mockServiceWorker.js to production. Deleting the file would break
+// dev MSW (the worker must be served from public/), so strip the
+// copied file from build output instead — every build except an
+// explicit --mode mock build.
+function excludeMockServiceWorker(mode) {
+  let outDir = 'dist'
+  return {
+    name: 'exclude-mock-service-worker',
+    apply: 'build',
+    configResolved(config) {
+      outDir = config.build.outDir
+    },
+    closeBundle() {
+      if (mode === 'mock') return
+      fs.rmSync(path.resolve(__dirname, outDir, 'mockServiceWorker.js'), { force: true })
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   if (mode === 'production' && !env.VITE_API_BASE_URL) {
@@ -87,7 +108,7 @@ export default defineConfig(({ mode }) => {
         '@': path.resolve(__dirname, 'src')
       }
     },
-    plugins: [react({ jsxRuntime: 'automatic' }), firebaseServiceWorker(env), buildVersion()],
+    plugins: [react({ jsxRuntime: 'automatic' }), firebaseServiceWorker(env), buildVersion(), excludeMockServiceWorker(mode)],
   server: {
     port: 3000,
     // Loopback only by default: binding 0.0.0.0 with allowedHosts: true is

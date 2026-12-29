@@ -401,6 +401,12 @@ class AdminSettlementController extends Controller
     public function approve(Request $request, Payout $payout)
     {
         $this->requireAdmin($request);
+        $ownerId = $payout->organizer?->user_id ?? $payout->organizer?->userId ?? null;
+        if ($ownerId !== null && (string) $ownerId === (string) $request->user()->id) {
+            throw ValidationException::withMessages([
+                'payout' => ['You cannot approve a settlement for your own organizer account — another admin must approve it.'],
+            ]);
+        }
         $maker = $payout->makerId();
         if ($maker !== null && $maker === (string) $request->user()->id) {
             throw ValidationException::withMessages([
@@ -478,6 +484,11 @@ class AdminSettlementController extends Controller
     public function retry(Request $request, Payout $payout)
     {
         $this->requireAdmin($request);
+        // Retry dispatches the transfer job: same own-payout bar
+        // as process.
+        if (! (new PayoutPolicy())->process($request->user(), $payout)) {
+            abort(403);
+        }
         if (!$payout->canRetry()) {
             throw ValidationException::withMessages([
                 'payout' => ['Payout is not retryable (status, retry limit, or backoff).'],
@@ -640,7 +651,7 @@ class AdminSettlementController extends Controller
         $escape = function ($value) {
             $text = $value === null ? '' : (string) $value;
             // Spreadsheet formula-injection guard.
-            if (preg_match('/^[=+\-@\t\r]/', $text)) {
+            if (preg_match('/^\s*[=+\-@|]/', $text)) {
                 $text = "'" . $text;
             }
 

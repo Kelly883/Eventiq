@@ -3,6 +3,7 @@
 namespace App\Features\Refunds\Controllers;
 
 use App\Features\Refunds\Models\RefundRequest;
+use Illuminate\Support\Facades\Log;
 use App\Features\Refunds\Requests\StoreRefundAppealRequest;
 use App\Features\Refunds\Requests\StoreRefundRequest;
 use App\Features\Refunds\Resources\RefundRequestResource;
@@ -167,7 +168,10 @@ class RefundController extends Controller
     private function runtimeError(\RuntimeException $e): JsonResponse
     {
         $code = $e->getCode() >= 400 && $e->getCode() < 600 ? $e->getCode() : 422;
+        // Detail goes to the log, never the response: exception
+        // text can carry internal state (amounts, statuses, ids).
+        Log::warning('refund request failed', ['error' => $e->getMessage(), 'code' => $code]);
 
-        return response()->json(['message' => $e->getMessage()], $code);
+        return response()->json(['message' => 'The refund request could not be completed.'], $code);
     }
 }

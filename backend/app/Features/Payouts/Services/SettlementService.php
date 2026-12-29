@@ -31,8 +31,11 @@ use Illuminate\Support\Facades\Schema;
  *   the old completed-only gross double-counted every refund.
  * - Deductions (each consumed exactly once via settlement_consumptions):
  *   a) completed refund_requests (approved ?? refund amount);
- *   b) chargebacks: payment amount minus what was already refunded
- *      (partial-refund remainder clawback);
+ *   b) chargebacks: payment amount minus completed refund_requests
+ *      and already-consumed gateway refunds for that payment
+ *      (partial-refund remainder clawback; refunded_amount is NOT
+ *      subtracted — the dispute webhook records the chargeback
+ *      itself there, which zeroed the deduction);
  *   c) gateway refunds with no refund_request: payments.refunded_amount
  *      minus refund_requests already counted for that order and minus
  *      gateway-refund amounts already consumed.
@@ -397,17 +400,29 @@ class SettlementService
             if ($notBefore && $when && Carbon::parse($when)->lessThan($notBefore)) {
                 continue;
             }
-            $alreadyRefunded = Money::max(
-                Money::normalize((string) ($payment->refunded_amount ?? 0)),
-                Money::normalize((string) ($refundSums[$payment->order_id] ?? 0)),
-            );
             if ($payment->status === 'charged_back') {
                 if (in_array((string) $payment->id, array_map('strval', $consumedChargebacks), true)) {
                     continue;
                 }
-                // Partial-refund remainder: gateway clawed back what
-                // had not already been refunded.
-                $remainder = Money::sub(Money::normalize((string) $payment->amount), $alreadyRefunded);
+                // A chargeback claws back the whole payment. The
+                // deduction is what has NOT already been deducted:
+                // completed refund_requests for the order (deducted
+                // separately, this period or an earlier one) and
+                // gateway-only refunds already consumed. Never
+                // subtract payments.refunded_amount here: the
+                // dispute webhook records the chargeback itself in
+                // refunded_amount, so amount - refunded_amount was
+                // ZERO on a full chargeback and the organizer was
+                // paid for a charged-back order. (Partial refund
+                // then chargeback: refund 4000 deducted as a refund
+                // request + 6000 here = the full 10000.)
+                $remainder = Money::sub(
+                    Money::sub(
+                        Money::normalize((string) $payment->amount),
+                        Money::normalize((string) ($refundSums[$payment->order_id] ?? 0)),
+                    ),
+                    Money::normalize((string) ($consumedGateway[$payment->id] ?? 0)),
+                );
                 if (Money::isPositive($remainder)) {
                     $deductions[] = [
                         'kind' => 'chargeback',

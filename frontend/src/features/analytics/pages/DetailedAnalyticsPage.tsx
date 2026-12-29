@@ -16,6 +16,7 @@ import { useAnalyticsRangeParams } from '../hooks/useAnalyticsRangeParams';
 import { useDetailedAnalytics } from '../hooks/useDetailedAnalytics';
 import { analyticsService, downloadCsvFile, type BreakdownRow } from '../services/analyticsService';
 import { track } from '../../../lib/analytics';
+import { escapeCsvCell } from '../../admin/utils/csv';
 
 const DETAILED_TABS = [
   { id: 'overview', label: 'Overview' },
@@ -29,10 +30,7 @@ const DETAILED_TABS = [
 ] as const;
 type DetailedTab = (typeof DETAILED_TABS)[number]['id'];
 
-function csvCell(value: string | number): string {
-  const text = String(value);
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
+const csvCell = escapeCsvCell;
 
 function BreakdownSection({
   title,

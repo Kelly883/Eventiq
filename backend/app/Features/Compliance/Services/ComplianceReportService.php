@@ -245,7 +245,7 @@ class ComplianceReportService
     /** Spreadsheet formula-injection guard for exported cells. */
     private function escapeCell(mixed $cell): mixed
     {
-        if (is_string($cell) && $cell !== '' && ! is_numeric($cell) && preg_match('/^[=+\-@\t\r]/', $cell)) {
+        if (is_string($cell) && $cell !== '' && ! is_numeric($cell) && preg_match('/^\s*[=+\-@|]/', $cell)) {
             return "'" . $cell;
         }
 

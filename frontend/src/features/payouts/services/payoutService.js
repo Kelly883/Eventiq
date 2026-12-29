@@ -1,4 +1,5 @@
 import { api } from '../../../lib/api';
+import { escapeCsvCell } from '../../admin/utils/csv';
 
 // Backend contract in tree (Features\Payouts\Routes\api.php) — admin
 // payouts are "settlements", there is no /admin/payouts* route:
@@ -158,10 +159,8 @@ export const settlementParams = (filters = {}) => {
   return params;
 };
 
-const csvCell = (value) => {
-  const text = value == null ? '' : String(value);
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-};
+// Formula-injection-safe cell encoding (shared admin CSV helper).
+const csvCell = escapeCsvCell;
 
 export const payoutsToCsv = (rows = []) => {
   const header = ['id', 'organizer', 'event_id', 'status', 'currency', 'amount',

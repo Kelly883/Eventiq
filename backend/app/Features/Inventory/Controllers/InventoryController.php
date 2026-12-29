@@ -52,7 +52,7 @@ class InventoryController extends Controller
     /** Neutralise spreadsheet formula injection in CSV text cells. */
     private function escapeCsvCell(mixed $cell): mixed
     {
-        if (is_string($cell) && $cell !== '' && !is_numeric($cell) && preg_match('/^[=+\-@\t\r]/', $cell)) {
+        if (is_string($cell) && $cell !== '' && !is_numeric($cell) && preg_match('/^\s*[=+\-@|]/', $cell)) {
             return "'" . $cell;
         }
 

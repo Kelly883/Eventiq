@@ -12,6 +12,7 @@
  */
 
 import { api } from '../../../lib/api';
+import { isAllowedPassUrl } from '../../../lib/externalUrl';
 
 const TICKET_PRINT_STYLE = `
   <style>
@@ -144,6 +145,16 @@ export async function addToWallet({ ticketId, baseUrl = '' }: { ticketId: string
     throw new Error(err?.response?.data?.message || err?.response?.data?.error || `Wallet provisioning failed (${err?.response?.status ?? 'network'})`);
   }
   const passUrl = data.data?.passUrl || data.passUrl || data.data?.url || data.url;
+  if (passUrl) {
+    // Only navigate to a pass URL on our own (SPA/API) origin over
+    // https — never to an arbitrary server-supplied host.
+    const allowedOrigins = [];
+    try { if (api.defaults?.baseURL) allowedOrigins.push(new URL(api.defaults.baseURL).origin); } catch { /* ignore */ }
+    try { if (baseUrl) allowedOrigins.push(new URL(baseUrl).origin); } catch { /* ignore */ }
+    if (!isAllowedPassUrl(passUrl, allowedOrigins)) {
+      throw new Error('Wallet pass link could not be verified. Download the ticket PDF instead.');
+    }
+  }
   
   // If we got a pass URL, navigate to it to trigger the download
   if (passUrl) {

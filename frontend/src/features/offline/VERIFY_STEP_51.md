@@ -7,17 +7,17 @@ Use these checks before building the offline ticket sync flow.
 - `idb` is available via `import { openDB } from 'idb'` in `services/offlineTicketStore.ts`.
 - The offline ticket database is versioned and currently uses schema version 2. Version 2 adds lookup indexes for ticket code, event ID, and update timestamp before lookup-heavy sync logic is built on top.
 - `axios` is centralized in `src/lib/api.ts` and reads `import.meta.env.VITE_API_BASE_URL`.
-- `getDeviceToken()` persists the generated token in `localStorage` under `eventiqDeviceToken` and also exposes `window.EventiqDevice.getDeviceToken()` for manual browser-console verification.
+- `getDeviceToken()` persists the generated token in `localStorage` under `eventiqDeviceToken`. There is deliberately no `window.EventiqDevice` global accessor.
 - The shared axios request interceptor adds `X-Device-Token` to every request made through `api`.
 - Backend offline-sync routes remain protected by `auth:sanctum`; `X-Device-Token` is validated as a 64-character pseudonymous identifier for sync attribution/idempotency only, not as an authentication credential.
 
 Manual browser check:
 
 ```js
-const first = window.EventiqDevice.getDeviceToken();
+const first = localStorage.getItem('eventiqDeviceToken');
 window.location.reload();
 // after reload
-const second = window.EventiqDevice.getDeviceToken();
+const second = localStorage.getItem('eventiqDeviceToken');
 console.assert(first === second, 'device token should persist across reloads');
 ```
 

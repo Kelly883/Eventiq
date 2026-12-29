@@ -237,9 +237,9 @@ export const AuthProvider = ({ children }) => {
     }
 
     try {
-      const deviceToken = typeof window !== 'undefined' && window.EventiqDevice?.getDeviceToken
-        ? window.EventiqDevice.getDeviceToken()
-        : null;
+      // Read the stored token directly (no window global, and no
+      // minting a fresh identity just to mark it offline).
+      const deviceToken = localStorage.getItem('eventiqDeviceToken');
       if (deviceToken) {
         await api.patch(`/notifications/device-tokens/${deviceToken}/offline-status`, {
           offline_enabled: false,
@@ -462,11 +462,8 @@ export const AuthProvider = ({ children }) => {
         // Sync device token across tabs when it changes in another tab.
         try {
           const newToken = e.newValue;
-          if (typeof window !== 'undefined' && window.EventiqDevice?.getDeviceToken) {
-            const currentToken = window.EventiqDevice.getDeviceToken();
-            if (currentToken !== newToken) {
-              localStorage.setItem('eventiqDeviceToken', newToken);
-            }
+          if (localStorage.getItem('eventiqDeviceToken') !== newToken) {
+            localStorage.setItem('eventiqDeviceToken', newToken);
           }
         } catch {
           // ignore token sync failures

@@ -35,7 +35,7 @@ class AuthController extends Controller
             'captcha_token' => ['nullable', 'string'],
             'remember_me' => ['nullable', 'boolean'],
             'device_name' => ['nullable', 'string', 'max:255'],
-            'two_factor_code' => ['nullable', 'string', 'max:20'],
+            'two_factor_code' => ['nullable', 'string', 'max:32'],
         ]);
 
         // CAPTCHA after 2 failures in 15m (per IP or per email) when enabled.
@@ -96,24 +96,38 @@ class AuthController extends Controller
             return response()->json(['message' => 'Account is not active'], 403);
         }
 
+        // Two-factor challenge: an enrolled (confirmed) account must
+        // present a valid TOTP/recovery code before any session is
+        // issued. Missing code -> 428 {two_factor_required:true},
+        // which the login page turns into a code field + resubmit.
+        // Unenrolled admins are never locked out here, even when
+        // REQUIRE_ADMIN_2FA is on (enrolment is surfaced instead).
+        if ($user->hasTwoFactorEnabled()) {
+            $twoFactorCode = trim((string) ($validated['two_factor_code'] ?? ''));
+            if ($twoFactorCode === '') {
+                return response()->json([
+                    'message' => 'Two-factor authentication code required',
+                    'two_factor_required' => true,
+                ], 428);
+            }
+            if (! $user->verifyTwoFactorCode($twoFactorCode)) {
+                CaptchaService::recordFailure($ip, $emailForCaptcha);
+                foreach ($loginKeys as $key => $max) {
+                    RateLimiter::hit($key, 15 * 60);
+                }
+                self::auditAuth($request, 'auth.two_factor_failed', $user, 'failure');
+                return response()->json([
+                    'message' => 'That code was not accepted.',
+                    'two_factor_required' => true,
+                    'errors' => ['two_factor_code' => ['That code was not accepted. Check your authenticator app and try again.']],
+                ], 422);
+            }
+        }
+
         // Success → clear per-email failure counters (not per-IP: an
         // attacker must not reset the IP bound via their own login).
         CaptchaService::clearFailures($ip, $emailForCaptcha);
         RateLimiter::clear(array_key_last($loginKeys));
-
-        // Admin 2FA gate: confirmed TOTP admins must present a code
-        // (or one-time recovery code) before any session is issued.
-        if ($user->isAdmin() && ($user->two_factor_confirmed_at ?? null)) {
-            $code = $validated['two_factor_code'] ?? $request->input('two_factor_code');
-            if (!$code) {
-                return response()->json(['message' => 'Two-factor code required', 'two_factor_required' => true], 428);
-            }
-            if (!TwoFactorController::verifyUserCode($user, (string) $code)) {
-                foreach ($loginKeys as $key => $max) { RateLimiter::hit($key, 15 * 60); }
-                self::auditAuth($request, 'auth.two_factor_failed', $user, 'failure', []);
-                return response()->json(['message' => 'Invalid two-factor code', 'two_factor_required' => true], 428);
-            }
-        }
 
         $plainToken = Str::random(64);
 
@@ -159,6 +173,8 @@ class AuthController extends Controller
         return response()->json([
             'token' => $plainToken,
             'must_change_password' => (bool) ($user->must_change_password ?? false),
+            'two_factor_enrollment_required' => (bool) config('setup.require_admin_2fa', false)
+                && $user->isAdmin() && ! $user->hasTwoFactorEnabled(),
             'two_factor_setup_required' => $user->isAdmin() && !($user->two_factor_confirmed_at ?? null) && (bool) config('security.require_admin_2fa', false),
             'remember_me' => $rememberMe,
             'expires_at' => $session->expiresAt->toIso8601String(),
@@ -516,7 +532,20 @@ class AuthController extends Controller
                 }
             }
 
-            // Revoke the current Bearer session if one was used.
+            // Revoke the current Sanctum personal access token, if
+            // this request authenticated with one (the custom
+            // Session token below is a separate credential).
+            try {
+                $accessToken = $user->currentAccessToken();
+                if ($accessToken && method_exists($accessToken, 'delete')
+                    && ! ($accessToken instanceof \Laravel\Sanctum\TransientToken)) {
+                    $accessToken->delete();
+                }
+            } catch (\Throwable) {
+                // personal_access_tokens may not exist in partial schemas.
+            }
+
+            // Revoke the current session credential if one was used.
             $header = $request->header('Authorization', '');
             if (str_starts_with($header, 'Bearer ')) {
                 $plainToken = substr($header, 7);

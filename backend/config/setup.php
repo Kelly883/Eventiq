@@ -19,4 +19,11 @@ return [
     // Recommended in production before first bootstrap; remove/rotate
     // it once the first admin exists. Empty = gate disabled.
     'setup_token' => env('ADMIN_SETUP_TOKEN'),
+
+    // When true, admins are expected to enrol in TOTP two-factor
+    // (exposed via GET /api/auth/2fa/status and the login response).
+    // Enrolled admins are always challenged at login; unenrolled
+    // admins are NOT locked out by this flag alone, so enabling it
+    // cannot brick the only admin account before enrolment.
+    'require_admin_2fa' => env('REQUIRE_ADMIN_2FA', false),
 ];

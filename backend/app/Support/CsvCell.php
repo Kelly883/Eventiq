@@ -16,7 +16,7 @@ class CsvCell
     {
         $string = $value instanceof \BackedEnum ? (string) $value->value : (string) ($value ?? '');
 
-        if ($string !== '' && preg_match('/^[\s]*[=+\-@\t\r]/', $string) === 1) {
+        if ($string !== '' && preg_match('/^\s*[=+\-@|]/', $string) === 1) {
             $string = "'".$string;
         }
 

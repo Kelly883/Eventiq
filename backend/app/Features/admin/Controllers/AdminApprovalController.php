@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AdminApprovalRequest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Maker-checker queue: list pending destructive-action requests
@@ -54,7 +55,8 @@ class AdminApprovalController extends Controller
         try {
             $outcome = $this->approvals->approve($approval, $request->user());
         } catch (\RuntimeException $e) {
-            return response()->json(['message' => $e->getMessage()], $this->code($e));
+            Log::warning('admin approval action failed', ['error' => $e->getMessage()]);
+            return response()->json(['message' => 'The approval action could not be completed.'], $this->code($e));
         }
 
         return response()->json([
@@ -72,7 +74,8 @@ class AdminApprovalController extends Controller
         try {
             $rejected = $this->approvals->reject($approval, $request->user(), $validated['reason'] ?? null);
         } catch (\RuntimeException $e) {
-            return response()->json(['message' => $e->getMessage()], $this->code($e));
+            Log::warning('admin approval action failed', ['error' => $e->getMessage()]);
+            return response()->json(['message' => 'The approval action could not be completed.'], $this->code($e));
         }
 
         return response()->json([

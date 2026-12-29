@@ -5,12 +5,16 @@ import BrandLogo from '../../common/components/BrandLogo';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter';
 import { api, showToast } from '../../../lib/api';
 import { friendlyErrorMessage } from '../../../lib/friendlyError';
+import { scrubSensitiveQueryParams } from '../../../lib/scrubSensitiveQueryParams';
 import './AuthPage.css';
 
 const ResetPasswordPage = () => {
   const [searchParams] = useSearchParams();
-  const token = searchParams.get('token');
-  const email = searchParams.get('email');
+  // Capture once, then scrub token/email from the URL (analytics /
+  // referrer / screenshot leak) without losing them for the submit.
+  const [token] = useState(() => searchParams.get('token'));
+  const [email] = useState(() => searchParams.get('email'));
+  useEffect(() => { scrubSensitiveQueryParams(); }, []);
   const navigate = useNavigate();
   const { resetPassword } = useAuthContext();
 

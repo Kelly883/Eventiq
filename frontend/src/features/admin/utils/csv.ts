@@ -1,10 +1,10 @@
 /**
  * CSV building + browser download helpers for admin exports.
- * Cells starting with =, +, -, @ (or tab/CR) are prefixed with a single
+ * Cells whose first non-whitespace char is =, +, -, @ or | are prefixed with a single
  * quote so spreadsheet apps cannot execute them as formulas — audit and
  * user data is attacker-influenced (names, reasons, references).
  */
-const FORMULA_PREFIX = /^[=+\-@\t\r]/;
+const FORMULA_PREFIX = /^\s*[=+\-@|]/;
 
 export function escapeCsvCell(value: unknown): string {
   if (value === null || value === undefined) return '';

@@ -19,6 +19,7 @@ use Illuminate\Support\Str;
  * inbox engine — funnels through here so the gates cannot diverge:
  *
  *  - fraud hold (blocking fraud event on ticket OR order)
+ *  - QR revocation and QR expiry (qr_code_expires_at) at scan time
  *  - selected-event match when the caller supplies an event
  *  - event-ended (by end_datetime) judged at scan time, so an
  *    offline scan made during the event still applies when synced
@@ -135,6 +136,17 @@ class CheckInService
             }
             if (! empty($locked->qr_revoked_at)) {
                 return $this->result('invalid_status', $locked, 'Ticket QR has been revoked.');
+            }
+            // QR expiry is a credential expiry, judged at scan time
+            // (an offline scan made before expiry still applies when
+            // synced after it, same as event-ended). Previously
+            // check-in ignored qr_code_expires_at entirely, so an
+            // expired QR screenshot worked forever.
+            if (! empty($locked->qr_code_expires_at)
+                && $scannedAt->greaterThan(Carbon::parse($locked->qr_code_expires_at))) {
+                $this->audit($locked, $actor, 'check_in_rejected', $method, ['reason' => 'qr_expired']);
+
+                return $this->result('invalid_status', $locked, 'Ticket QR has expired.');
             }
             if ($scannedAt->gt(now()->addMinutes(15))) {
                 return $this->result('invalid_status', $locked, 'Scan time is in the future.');

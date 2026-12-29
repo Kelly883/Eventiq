@@ -28,10 +28,23 @@ use Illuminate\Support\Facades\Log;
  * max_per_customer counting tickets the user already owns (valid /
  * checked-in) plus quantities on their other pending orders, and tier
  * availability (quantity - sold_count, sold_count includes live
- * reservations; quantity null = unlimited).
+ * reservations; quantity null = unlimited). Plus an aggregate
+ * per-order cap (MAX_TOTAL_QUANTITY_PER_ORDER) across all lines.
  */
 class CartValidationService
 {
+    /**
+     * Aggregate per-order quantity cap, independent of line count.
+     * Per-line validation allows up to 1000 units on each of up to
+     * 50 lines (50,000 units), so without an aggregate cap one
+     * pending order could hoard an event's whole inventory across
+     * tiers. 1000 total units matches the existing single-line max,
+     * so no previously-valid single-line order changes; only the
+     * multi-line multiplication is removed. Tier-level
+     * max_purchase / max_per_customer still apply on top.
+     */
+    public const MAX_TOTAL_QUANTITY_PER_ORDER = 1000;
+
     public function __construct(private EffectivePricingService $pricing)
     {
     }
@@ -93,6 +106,22 @@ class CartValidationService
             $requested[$tierId] = ($requested[$tierId] ?? 0) + (int) $item['quantity'];
         }
         ksort($requested);
+
+        $totalQuantity = array_sum($requested);
+        if ($totalQuantity > self::MAX_TOTAL_QUANTITY_PER_ORDER) {
+            return [
+                'valid' => false,
+                'currency' => $currency,
+                'total' => 0.0,
+                'event_id' => $expectedEventId,
+                'lines' => [],
+                'errors' => [
+                    'total_quantity' => 'You can purchase at most '
+                        . self::MAX_TOTAL_QUANTITY_PER_ORDER
+                        . " ticket(s) per order in total (requested {$totalQuantity}).",
+                ],
+            ];
+        }
 
         // Checkout passes its lockForUpdate() rows so revalidation
         // under lock needs no second ticket_tiers select (prod

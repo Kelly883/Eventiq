@@ -131,19 +131,51 @@ class WebhookHttpClient
                 return $this->result(null, null, $check['error'], $started);
             }
 
+            // Cap the response DURING download, not after, via the
+            // Guzzle abstractions (raw CURLOPT_WRITEFUNCTION /
+            // PROGRESSFUNCTION are rejected by Guzzle's conflicting-
+            // options validation): a sink stream that spills past
+            // $cap bytes out of memory, plus a progress callback that
+            // aborts the transfer at a hard ceiling so a hostile
+            // receiver cannot stream forever (bounded additionally by
+            // the request timeout). Aborting loses the status code,
+            // so the ceiling sits well above the stored-body cap:
+            // ordinary oversized 2xx bodies still complete and count
+            // as delivered, only abusive streams become errors.
+            // Non-cURL handlers (Http::fake in tests) ignore sink /
+            // progress and the body is truncated below.
+            $tooLarge = false;
+            $sink = null;
             try {
-                $request = Http::timeout(max(1, $timeoutSeconds))
-                    ->withHeaders($headers)
-                    ->withOptions(['allow_redirects' => false]);
-
+                $options = ['allow_redirects' => false]
+                    + $this->downloadCapOptions($cap, $tooLarge, $sink);
                 $pin = $this->curlPinOptions($current, $check['ips']);
                 if ($pin !== []) {
-                    $request = $request->withOptions(['curl' => $pin]);
+                    $options['curl'] = $pin;
                 }
+                $request = Http::timeout(max(1, $timeoutSeconds))
+                    ->withHeaders($headers)
+                    ->withOptions($options);
 
                 $response = $request->withBody($body, 'application/json')->post($current);
             } catch (\Throwable $e) {
+                if (is_resource($sink)) {
+                    fclose($sink);
+                }
+                if ($tooLarge) {
+                    return $this->result(null, null, 'Webhook response exceeded the size cap.', $started);
+                }
+
                 return $this->result(null, null, $e->getMessage(), $started);
+            }
+
+            // Read back at most $cap bytes from the sink; handlers that
+            // ignored it (tests) fall back to truncating the body.
+            $captured = '';
+            if (is_resource($sink)) {
+                rewind($sink);
+                $captured = (string) stream_get_contents($sink, $cap);
+                fclose($sink);
             }
 
             if (in_array($response->status(), [301, 302, 303, 307, 308], true) && $response->header('Location')) {
@@ -154,7 +186,9 @@ class WebhookHttpClient
                 continue;
             }
 
-            return $this->result($response->status(), substr((string) $response->body(), 0, $cap), null, $started);
+            $responseBody = $captured !== '' ? $captured : substr((string) $response->body(), 0, $cap);
+
+            return $this->result($response->status(), $responseBody, null, $started);
         }
 
         return $this->result(null, null, 'Too many redirects.', $started);
@@ -189,6 +223,33 @@ class WebhookHttpClient
         $ip = collect($ips)->first(fn ($i) => filter_var($i, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) ?? $ips[0];
 
         return [CURLOPT_RESOLVE => ["{$host}:{$port}:{$ip}"]];
+    }
+
+    /**
+     * Guzzle request options bounding a webhook response download:
+     * 'sink' is a temp stream holding at most $cap bytes in memory
+     * (overflow spills to a temp file, itself bounded by the progress
+     * abort), and 'progress' throws once more than max($cap, 256 KiB)
+     * has downloaded, which Guzzle turns into a transfer abort.
+     * Extracted (protected) so tests can drive the callback directly.
+     *
+     * @param  resource|null  $sink
+     * @return array<string,mixed>
+     */
+    protected function downloadCapOptions(int $cap, bool &$tooLarge, &$sink): array
+    {
+        $hardCeiling = max($cap, 262144);
+        $sink = fopen('php://temp/maxmemory:'.max(1, $cap), 'w+');
+
+        return [
+            'sink' => $sink,
+            'progress' => function ($downloadTotal, $downloaded) use ($hardCeiling, &$tooLarge): void {
+                if ($downloaded > $hardCeiling) {
+                    $tooLarge = true;
+                    throw new \RuntimeException('Webhook response exceeded the size cap.');
+                }
+            },
+        ];
     }
 
     private function resolveRedirect(string $from, string $location): string

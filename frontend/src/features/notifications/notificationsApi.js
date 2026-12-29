@@ -1,4 +1,7 @@
 import { api } from '../../lib/api';
+import { safeInternalPath } from '../../lib/safeInternalPath';
+
+export { safeInternalPath };
 
 /**
  * Canonical notifications contract (shared client baseURL already ends
@@ -20,27 +23,6 @@ export function notifyNotificationsChanged() {
   }
 }
 
-/**
- * Only same-origin absolute paths may be navigated to from a
- * notification payload. Anything else — external URLs, protocol-relative
- * //host, backslash tricks, javascript: schemes, relative paths — is
- * ignored (returns null) so a crafted notification can never send a
- * signed-in user off-site or into a script URL.
- */
-export function safeInternalPath(url) {
-  if (typeof url !== 'string') return null;
-  const trimmed = url.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return null;
-  if (trimmed.includes('\\')) return null;
-  if ([...trimmed].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f)) return null;
-  try {
-    const parsed = new URL(trimmed, 'https://eventiq.invalid');
-    if (parsed.origin !== 'https://eventiq.invalid') return null;
-    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-  } catch {
-    return null;
-  }
-}
 
 function rowsOf(payload) {
   const rows = payload?.data ?? payload;

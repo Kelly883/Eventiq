@@ -84,7 +84,10 @@ async function toStoredRow(
   mirrors: string[],
 ): Promise<StoredRow> {
   const encrypted = await encryptJson(record);
-  if (!encrypted) return record as StoredRow; // WebCrypto unavailable: plaintext fallback
+  if (!encrypted) {
+    // Fail closed: never cache ticket/PII records as plaintext.
+    throw new Error('Offline encryption unavailable; refusing to cache ticket data unencrypted.');
+  }
   const row: StoredRow = { ...encrypted };
   for (const field of mirrors) row[field] = record[field];
   return row;
@@ -305,10 +308,11 @@ export const offlineTicketStore = {
     const db = await getDB();
     const updatedAt = new Date().toISOString();
     const encrypted = await encryptJson({ value, updatedAt });
-    await db.put(
-      METADATA_STORE,
-      encrypted ? { key, ...encrypted } : ({ key, value, updatedAt } satisfies OfflineSyncMetadata),
-    );
+    if (!encrypted) {
+      // Metadata can hold the device token: fail closed, no plaintext.
+      throw new Error('Offline encryption unavailable; refusing to store offline metadata unencrypted.');
+    }
+    await db.put(METADATA_STORE, { key, ...encrypted });
   },
 
   async getMetadata<TValue = unknown>(key: string): Promise<TValue | null> {

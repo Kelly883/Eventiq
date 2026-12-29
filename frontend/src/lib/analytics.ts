@@ -19,6 +19,16 @@ function sanitize(properties?: Record<string, unknown>): Record<string, unknown>
   );
 }
 
+/** Origin + path only: query strings can carry reset/verify tokens and
+ * emails, and the SDK's default $current_url includes them verbatim. */
+export function sanitizedCurrentUrl(): string {
+  try {
+    return `${window.location.origin}${window.location.pathname}`;
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Initialize Mixpanel once, at app startup. Safe to call multiple times.
  * No-ops (with a console warning) if no token is configured, so local/dev
@@ -35,12 +45,30 @@ export function initAnalytics(): void {
   }
 
   mixpanel.init(token, {
-    track_pageview: true,
+    // Auto pageview OFF: even 'url-with-path' only changes the SDK's
+    // change-detection key — $current_url / current_url_search still
+    // carry the full query (reset/verify tokens). The manual pageview
+    // below sends a query-free URL; track_pageview:true only ever
+    // fired on page load, so this is behaviour-equivalent.
+    track_pageview: false,
     persistence: 'localStorage',
     debug: import.meta.env.DEV,
   });
 
   initialized = true;
+  trackPageView();
+}
+
+/** Manual $mp_web_page_view with a sanitized (query-free) URL. */
+export function trackPageView(): void {
+  if (!initialized) return;
+  mixpanel.track('$mp_web_page_view', {
+    $current_url: sanitizedCurrentUrl(),
+    current_url_path: window.location.pathname,
+    current_url_search: '',
+    current_domain: window.location.hostname,
+    current_url_protocol: window.location.protocol,
+  });
 }
 
 /**
@@ -49,7 +77,9 @@ export function initAnalytics(): void {
  */
 export function track(eventName: string, properties?: Record<string, unknown>): void {
   if (!initialized) return;
-  mixpanel.track(eventName, sanitize(properties));
+  // Override the SDK default $current_url (full href incl. query) on
+  // every event, not just pageviews.
+  mixpanel.track(eventName, { ...sanitize(properties), $current_url: sanitizedCurrentUrl() });
 }
 
 /**

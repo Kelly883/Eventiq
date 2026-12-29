@@ -98,6 +98,19 @@ class AdminOrganizerVerificationController extends Controller
         ]);
         $admin = $request->user();
 
+        // Self-dealing: an admin who is this organizer must not
+        // clear their own fraud hold or rescreen their own AML —
+        // a second admin decides. (Restrictive actions on oneself
+        // stay allowed.)
+        if (in_array($validated['action'], ['clear_fraud_hold', 'rescreen_aml'], true)) {
+            $target = Organizer::findOrFail($id);
+            if (self::isOwnOrganizer($admin->id, $target)) {
+                return response()->json([
+                    'message' => 'You cannot clear a fraud hold or rescreen AML for your own organizer account — a second admin must do it.',
+                ], 403);
+            }
+        }
+
         if ($validated['action'] === 'rescreen_aml') {
             $target = Organizer::findOrFail($id);
             $outcome = $this->kyc->screenAml($target, array_filter([
@@ -237,6 +250,15 @@ class AdminOrganizerVerificationController extends Controller
         ]);
         $check = OrganizerVerificationCheck::whereKey($checkId)
             ->where('organizer_id', $id)->firstOrFail();
+        // Self-dealing: never approve your own verification check.
+        if ($validated['decision'] === 'approve') {
+            $organizer = Organizer::findOrFail($id);
+            if (self::isOwnOrganizer($request->user()->id, $organizer)) {
+                return response()->json([
+                    'message' => 'You cannot approve your own verification check — a second admin must review it.',
+                ], 403);
+            }
+        }
         $reviewed = $this->kyc->reviewCheck(
             $check, $validated['decision'], $validated['reason'], $request->user()->id
         );
@@ -246,6 +268,13 @@ class AdminOrganizerVerificationController extends Controller
             'check' => $reviewed->toSafeArray(),
             'organizer' => $this->row(Organizer::findOrFail($id)),
         ]);
+    }
+
+    private static function isOwnOrganizer($userId, Organizer $organizer): bool
+    {
+        $ownerId = $organizer->user_id ?? $organizer->userId ?? null;
+
+        return $ownerId !== null && (string) $ownerId === (string) $userId;
     }
 
     private function row(Organizer $organizer): array

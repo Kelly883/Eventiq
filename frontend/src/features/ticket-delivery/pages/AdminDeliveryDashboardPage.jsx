@@ -6,6 +6,7 @@ import { MetricCard } from '../../delivery/components/MetricCard';
 import { DeliveryStatusBadge } from '../../delivery/components/DeliveryStatusBadge';
 import { deliveryLoadErrorMessage } from '../utils/deliveryErrors';
 import { AdminPageHeader } from '../../admin/components/common/AdminPageHeader';
+import { escapeCsvCell } from '../../admin/utils/csv';
 
 /**
  * Admin ticket-delivery dashboard.
@@ -168,7 +169,7 @@ const AdminDeliveryDashboardPage = () => {
 
   const exportCsv = () => {
     try {
-      const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const esc = escapeCsvCell;
       const csvRows = [
         ['delivery_id', 'ticket', 'event', 'recipient', 'method', 'status', 'timestamp', 'retry_count'],
         ...rows.map((r) => [r.id ?? '', r.ticketRef ?? '', r.eventTitle ?? '', r.recipient ?? '', r.channel ?? '', r.status ?? '', r.updatedAt ?? '', r.attempts ?? '']),

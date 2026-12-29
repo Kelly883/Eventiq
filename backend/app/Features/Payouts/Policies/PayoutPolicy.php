@@ -45,9 +45,24 @@ class PayoutPolicy
         return $this->isAdmin($user);
     }
 
+    /** The payout pays this admin's own organizer account. */
+    private function isOwnPayout(User $user, Payout $payout): bool
+    {
+        $organizer = $payout->organizer;
+        $ownerId = $organizer?->user_id ?? $organizer?->userId ?? null;
+
+        return $ownerId !== null && (string) $ownerId === (string) $user->id;
+    }
+
     public function approve(User $user, Payout $payout): bool
     {
         if (! $this->isAdmin($user)) {
+            return false;
+        }
+        // Self-dealing first: even a system-generated settlement
+        // (null maker) for the admin's own organizer needs another
+        // admin — maker-checker alone let that through.
+        if ($this->isOwnPayout($user, $payout)) {
             return false;
         }
         // Maker-checker: creator/calculator cannot approve own work.
@@ -59,7 +74,7 @@ class PayoutPolicy
 
     public function process(User $user, Payout $payout): bool
     {
-        return $this->isAdmin($user);
+        return $this->isAdmin($user) && ! $this->isOwnPayout($user, $payout);
     }
 
     public function update(User $user, SettlementPolicy $policy): bool

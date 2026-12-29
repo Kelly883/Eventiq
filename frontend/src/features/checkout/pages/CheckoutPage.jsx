@@ -28,6 +28,7 @@ import {
   cartItemTitle,
   cartItemUnitPrice,
 } from '../utils/checkoutFlow';
+import { isAllowedGatewayUrl, isSafeHttpsUrl } from '../../../lib/externalUrl';
 import '../../../styles/shared-pages.css';
 
 const ACTION_COPY = {
@@ -363,9 +364,15 @@ const CheckoutPage = () => {
         setVerificationNotice(true);
       }
       const gatewayUrl = data?.gateway_data?.authorization_url || data?.gateway_data?.link;
-      if (gatewayUrl) {
+      if (gatewayUrl && isAllowedGatewayUrl(gatewayUrl)) {
         window.location.assign(gatewayUrl);
         return;
+      }
+      if (gatewayUrl) {
+        // Untrusted payment link (non-https or non-gateway host): never
+        // navigate to it. The order exists, so poll it like an
+        // idempotent replay instead of inviting a second payment.
+        setError('The payment link returned could not be verified, so we did not open it. Do not pay again — check this order status below.');
       }
       // Idempotent replay of an existing order (no fresh gateway URL):
       // resume by polling that order instead of creating a second one.
@@ -444,6 +451,9 @@ const CheckoutPage = () => {
         setActionError(paymentApiError(err, 'Could not complete that step. Please try again.'));
       }
     } finally {
+      // PIN/OTP/phone/birthday must not linger in state after submit,
+      // success or failure — re-entry is required for another attempt.
+      setActionValue('');
       setActionSubmitting(false);
     }
   };
@@ -682,12 +692,18 @@ const CheckoutPage = () => {
               </p>
 
               {actionType === 'open_url' && pendingCharge.action?.url && (
-                <p style={{ fontSize: 14, marginBottom: 16 }}>
-                  <a href={pendingCharge.action.url} target="_blank" rel="noreferrer">
-                    Complete authorization with your bank
-                  </a>
-                  , then check your order status here — confirmation arrives automatically.
-                </p>
+                isSafeHttpsUrl(pendingCharge.action.url) ? (
+                  <p style={{ fontSize: 14, marginBottom: 16 }}>
+                    <a href={pendingCharge.action.url} target="_blank" rel="noreferrer">
+                      Complete authorization with your bank
+                    </a>
+                    , then check your order status here — confirmation arrives automatically.
+                  </p>
+                ) : (
+                  <p style={{ fontSize: 14, marginBottom: 16 }} role="alert">
+                    The bank authorization link could not be verified, so it was not shown. Check your order status here — do not pay again.
+                  </p>
+                )
               )}
 
               {actionCopy && (

@@ -1397,6 +1397,9 @@ AuditLogger::forEvent(
             'Cache-Control' => 'public, max-age=31536000, immutable',
             'ETag' => '"' . $row->sha256 . '"',
             'X-Content-Type-Options' => 'nosniff',
+            // Uploaded bytes must never execute as a document (e.g. SVG
+            // script) when navigated to directly.
+            'Content-Security-Policy' => "default-src 'none'; sandbox",
         ]);
     }
 

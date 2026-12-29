@@ -18,7 +18,12 @@ class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        $this->command->info('Seeding database...');
+        // Demo data with known-password accounts: never production.
+        if (app()->environment('production')) {
+            throw new \RuntimeException('DatabaseSeeder must not run in production.');
+        }
+
+        $this->command?->info('Seeding database...');
 
         $organizer = User::factory()->create([
             'name' => 'Test Organizer',
@@ -115,6 +120,6 @@ class DatabaseSeeder extends Seeder
             'device_name' => 'Seeded Test Device',
         ]);
 
-        $this->command->info('Database seeded successfully!');
+        $this->command?->info('Database seeded successfully!');
     }
 }

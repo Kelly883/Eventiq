@@ -3,6 +3,7 @@
 namespace App\Features\Refunds\Controllers;
 
 use App\Features\Refunds\Models\RefundRequest;
+use Illuminate\Support\Facades\Log;
 use App\Features\Refunds\Requests\UpdateRefundRequest;
 use App\Features\Refunds\Resources\RefundRequestResource;
 use App\Features\Refunds\Services\RefundService;
@@ -196,7 +197,7 @@ class AdminRefundController extends Controller
                 // Spreadsheet formula-injection guard (PRD 291): a
                 // buyer email/reference starting =,+,-,@ must not
                 // execute when the export is opened.
-                if (preg_match('/^[=+\-@\t\r]/', $text)) {
+                if (preg_match('/^\s*[=+\-@|]/', $text)) {
                     $text = "'".$text;
                 }
 
@@ -303,7 +304,10 @@ class AdminRefundController extends Controller
     private function runtimeError(\RuntimeException $e): JsonResponse
     {
         $code = $e->getCode() >= 400 && $e->getCode() < 600 ? $e->getCode() : 422;
+        // Detail goes to the log, never the response: exception
+        // text can carry internal state (amounts, statuses, ids).
+        Log::warning('refund request failed', ['error' => $e->getMessage(), 'code' => $code]);
 
-        return response()->json(['message' => $e->getMessage()], $code);
+        return response()->json(['message' => 'The refund request could not be completed.'], $code);
     }
 }
