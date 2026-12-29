@@ -5,8 +5,10 @@ namespace App\Features\Fraud\Http\Controllers;
 use App\Features\Fraud\Models\FraudEvent;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
@@ -178,8 +180,24 @@ class AdminFraudController extends Controller
      * (not from escalated). Approved/rejected/dismissed are terminal.
      * Approve/dismiss clear the holds that block check-in, delivery,
      * payout and refund (those paths block on FraudEvent::BLOCKING_STATUSES);
-     * reject/escalate sustain them. Every review writes an audit log row
-     * in the same transaction.
+     * reject/escalate sustain them. Every review writes an audit log row.
+     *
+     * Autocommit essential path (prod 2026-12-29): the previous
+     * DB::transaction + lockForUpdate shape died on the Neon pooler —
+     * the locked select succeeded, then the UPDATE 500ed SQLSTATE
+     * 25P02 "current transaction is aborted", same class as
+     * publish/checkout/become-organizer. So: pre-read with no lock,
+     * claim the transition with ONE conditional UPDATE keyed on the
+     * exact stored status read (compare-and-swap: a concurrent
+     * reviewer who already moved the alert makes the claim affect
+     * 0 rows, and the loser gets the same 422 the locked version
+     * produced), then insert the audit row as its own statement.
+     * If the audit insert fails, the claim is compensated back to
+     * the snapshot before the error surfaces, so a review never
+     * lands unaudited. Transient pooler states where the statement
+     * provably did not apply (25P02/40001/40P01/55P03) retry the
+     * whole attempt after clearing the connection; ambiguous
+     * connection-drop states are not retried for the claim.
      */
     public function review(Request $request, string $id)
     {
@@ -196,55 +214,179 @@ class AdminFraudController extends Controller
         $action = $validated['action'];
         $newStatus = self::REVIEW_ACTIONS[$action];
 
-        $result = DB::transaction(function () use ($id, $admin, $action, $newStatus, $validated, $request) {
-            $event = FraudEvent::whereKey($id)->lockForUpdate()->first();
-            if (! $event) {
-                return null;
+        // Pre-generated so an audit insert that committed but
+        // reported an error is recognised on retry (duplicate key
+        // = already audited), never double-audited.
+        $auditId = (string) Str::uuid();
+        $result = null;
+        $invalidFrom = null;
+
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                // Autocommit pre-read, no lock (see docblock).
+                $event = FraudEvent::whereKey($id)->first();
+                if (! $event) {
+                    return response()->json(['message' => 'Fraud alert not found.'], 404);
+                }
+
+                $from = $event->canonicalStatusValue();
+                $allowed = in_array($from, self::REVIEWABLE_FROM, true)
+                    && ! ($action === 'escalate' && $from === 'escalated');
+                if (! $allowed) {
+                    $invalidFrom = $from;
+                    break;
+                }
+
+                $snapshot = [
+                    'status' => $event->status,
+                    'reviewed_by' => $event->reviewed_by,
+                    'reviewed_at' => $event->reviewed_at,
+                    'review_notes' => $event->review_notes,
+                    'escalated_at' => $event->escalated_at,
+                    'resolution' => $event->resolution,
+                    'updated_at' => $event->updated_at,
+                ];
+                $reviewedAt = now();
+                $claim = [
+                    'status' => $newStatus,
+                    'reviewed_by' => $admin->id,
+                    'reviewed_at' => $reviewedAt,
+                    'review_notes' => $validated['note'] ?? $event->review_notes,
+                    'escalated_at' => $action === 'escalate' ? $reviewedAt : $event->escalated_at,
+                    'resolution' => $newStatus,
+                ];
+
+                // Single conditional UPDATE = the claim. Keyed on
+                // the exact stored status (legacy 'flagged' etc.
+                // included), so a concurrent review that already
+                // transitioned the alert makes this affect 0 rows.
+                $claimed = FraudEvent::whereKey($id)
+                    ->where('status', $snapshot['status'])
+                    ->update($claim);
+
+                if ($claimed === 0) {
+                    $fresh = FraudEvent::whereKey($id)->first();
+                    if (! $fresh) {
+                        return response()->json(['message' => 'Fraud alert not found.'], 404);
+                    }
+                    $invalidFrom = $fresh->canonicalStatusValue();
+                    break;
+                }
+
+                try {
+                    $audit = new AuditLog();
+                    $audit->forceFill([
+                        'id' => $auditId,
+                        'user_id' => $admin->id,
+                        'action' => 'fraud_review_' . $action,
+                        'target_type' => 'fraud_event',
+                        'target_id' => $event->id,
+                        'status' => 'success',
+                        'ip_address' => $request->ip(),
+                        'description' => "Fraud alert {$from} -> {$newStatus} via {$action}",
+                        'metadata' => [
+                            'from_status' => $from,
+                            'to_status' => $newStatus,
+                            'note' => $validated['note'] ?? null,
+                            'order_id' => $event->order_id,
+                            'risk_score' => (int) round((float) $event->risk_score),
+                        ],
+                    ])->save();
+                } catch (UniqueConstraintViolationException $uniqueError) {
+                    // This review's audit row already landed (an
+                    // earlier attempt committed it but saw an
+                    // error): audited exactly once, proceed. The
+                    // id is a fresh uuid, so a duplicate key is
+                    // that row; only a clean "not exists" answer
+                    // means an unrelated constraint fired.
+                    try {
+                        $alreadyAudited = AuditLog::whereKey($auditId)->exists();
+                    } catch (\Throwable) {
+                        $alreadyAudited = true;
+                    }
+                    if (! $alreadyAudited) {
+                        throw $uniqueError;
+                    }
+                } catch (\Throwable $auditError) {
+                    // Never leave a review unaudited: compensate
+                    // the claim back to the snapshot (conditional
+                    // on our own claim still being in place, so a
+                    // later legitimate transition is not undone),
+                    // then surface/retry the original error.
+                    $reverted = false;
+                    try {
+                        \App\Support\AbortedConnectionGuard::clear('fraud_review.compensate');
+                        $reverted = FraudEvent::whereKey($id)
+                            ->where('status', $newStatus)
+                            ->where('reviewed_by', $admin->id)
+                            ->where('reviewed_at', $reviewedAt)
+                            ->update($snapshot) > 0;
+                    } catch (\Throwable $compensationError) {
+                        Log::error('fraud_review.compensation_failed', [
+                            'fraud_event_id' => $id,
+                            'action' => $action,
+                            'error' => $compensationError->getMessage(),
+                        ]);
+                    }
+                    if (! $reverted) {
+                        Log::error('fraud_review.audit_failed_claim_kept', [
+                            'fraud_event_id' => $id,
+                            'action' => $action,
+                            'error' => $auditError->getMessage(),
+                        ]);
+                        // Do not let the retry loop re-read the
+                        // now-terminal status and mask this as a
+                        // 422: the claim stands, unaudited, and
+                        // the admin must see the failure.
+                        throw new \RuntimeException(
+                            'Fraud review landed but its audit row could not be written.',
+                            0,
+                            $auditError
+                        );
+                    }
+                    throw $auditError;
+                }
+
+                // Mass update fires no model events, so run the
+                // FraudEventObserver's cache invalidation by hand.
+                // Best-effort: the review has landed.
+                try {
+                    \App\Services\AdminDashboardCacheService::invalidateAlerts();
+                } catch (\Throwable $cacheError) {
+                    Log::warning('fraud_review.cache_invalidate_failed', [
+                        'fraud_event_id' => $id,
+                        'error' => $cacheError->getMessage(),
+                    ]);
+                }
+
+                // Reflect the claim locally instead of re-reading:
+                // a transient failure on a refresh here would
+                // retry into the now-terminal status and 422 a
+                // review that already landed and was audited.
+                $result = $event->forceFill($claim + ['updated_at' => $reviewedAt]);
+                $result->syncOriginal();
+                break;
+            } catch (QueryException $e) {
+                $state = (string) ($e->errorInfo[0] ?? $e->getCode());
+                // Only states where the failed statement provably
+                // did not apply are safe to retry for the claim.
+                if ($attempt >= 3 || ! in_array($state, ['25P02', '40001', '40P01', '55P03'], true)) {
+                    throw $e;
+                }
+                Log::warning('fraud_review.retrying_pooler_state', [
+                    'fraud_event_id' => $id,
+                    'action' => $action,
+                    'attempt' => $attempt,
+                    'sqlstate' => $state,
+                ]);
+                \App\Support\AbortedConnectionGuard::clear('fraud_review.retry');
             }
-
-            $from = $event->canonicalStatusValue();
-            $allowed = in_array($from, self::REVIEWABLE_FROM, true)
-                && ! ($action === 'escalate' && $from === 'escalated');
-            if (! $allowed) {
-                return ['invalid_from' => $from];
-            }
-
-            $event->forceFill([
-                'status' => $newStatus,
-                'reviewed_by' => $admin->id,
-                'reviewed_at' => now(),
-                'review_notes' => $validated['note'] ?? $event->review_notes,
-                'escalated_at' => $action === 'escalate' ? now() : $event->escalated_at,
-                'resolution' => $newStatus,
-            ])->save();
-
-            AuditLog::create([
-                'user_id' => $admin->id,
-                'action' => 'fraud_review_' . $action,
-                'target_type' => 'fraud_event',
-                'target_id' => $event->id,
-                'status' => 'success',
-                'ip_address' => $request->ip(),
-                'description' => "Fraud alert {$from} -> {$newStatus} via {$action}",
-                'metadata' => [
-                    'from_status' => $from,
-                    'to_status' => $newStatus,
-                    'note' => $validated['note'] ?? null,
-                    'order_id' => $event->order_id,
-                    'risk_score' => (int) round((float) $event->risk_score),
-                ],
-            ]);
-
-            return $event;
-        });
-
-        if ($result === null) {
-            return response()->json(['message' => 'Fraud alert not found.'], 404);
         }
-        if (is_array($result)) {
+
+        if ($invalidFrom !== null) {
             return response()->json([
-                'message' => "Cannot {$action} a fraud alert in status {$result['invalid_from']}.",
-                'errors' => ['action' => ["Invalid transition: {$result['invalid_from']} -> {$newStatus}."]],
+                'message' => "Cannot {$action} a fraud alert in status {$invalidFrom}.",
+                'errors' => ['action' => ["Invalid transition: {$invalidFrom} -> {$newStatus}."]],
             ], 422);
         }
 
