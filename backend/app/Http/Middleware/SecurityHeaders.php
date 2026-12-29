@@ -35,12 +35,61 @@ class SecurityHeaders
             config('app.frontend_url', env('FRONTEND_URL')),
         ]));
 
+        // CSP violation reporting: the intake endpoint already
+        // exists (POST /api/csp-report, throttled, aggregate-only);
+        // wire report-uri (legacy) + report-to/Reporting-Endpoints
+        // (Reporting API) to it. Absolute URL from APP_URL when
+        // configured, same-origin path otherwise.
+        $appUrl = rtrim((string) config('app.url'), '/');
+        $reportUrl = (parse_url($appUrl, PHP_URL_HOST) ? $appUrl : '').'/api/csp-report';
+        $reportDirectives = "report-uri $reportUrl; report-to csp-endpoint";
         if (!$response->headers->has('Content-Security-Policy')) {
-            $response->headers->set('Content-Security-Policy', trim("img-src 'self' $cspHosts data: blob:; default-src 'self'; frame-ancestors 'none'"));
+            $response->headers->set('Content-Security-Policy', trim("img-src 'self' $cspHosts data: blob:; default-src 'self'; frame-ancestors 'none'; $reportDirectives"));
+        } elseif (!str_contains((string) $response->headers->get('Content-Security-Policy'), 'report-to')) {
+            // Endpoint-specific CSP (banner sandbox, email preview):
+            // keep it, just add reporting.
+            $response->headers->set(
+                'Content-Security-Policy',
+                rtrim((string) $response->headers->get('Content-Security-Policy'), '; ').'; '.$reportDirectives
+            );
+        }
+        if (!$response->headers->has('Reporting-Endpoints')) {
+            $response->headers->set('Reporting-Endpoints', 'csp-endpoint="'.$reportUrl.'"');
+        }
+        if (!$response->headers->has('Report-To')) {
+            $response->headers->set('Report-To', json_encode([
+                'group' => 'csp-endpoint',
+                'max_age' => 86400,
+                'endpoints' => [['url' => $reportUrl]],
+            ]));
         }
         $response->headers->set('X-Content-Type-Options', 'nosniff');
         $response->headers->set('X-Frame-Options', 'DENY');
         $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
+        if (!$response->headers->has('Permissions-Policy')) {
+            $response->headers->set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+        }
+
+        // Authenticated API responses must never be stored by
+        // browsers/shared caches (tokens, orders, tickets, PII).
+        // Respect an explicit public Cache-Control from the
+        // controller (public event/calendar/banner payloads);
+        // otherwise credential-bearing API/GraphQL requests — and
+        // auth endpoints whose responses carry tokens — are
+        // no-store.
+        $cacheControl = (string) $response->headers->get('Cache-Control', '');
+        $isApi = $request->is('api/*') || $request->is('graphql') || $request->is('graphql/*');
+        if ($isApi && !str_contains($cacheControl, 'public')) {
+            $credentialed = $request->user() !== null
+                || $request->headers->has('Authorization')
+                || $request->headers->has('X-Api-Key')
+                || $request->is('api/auth/*')
+                || $request->is('api/login')
+                || $request->is('api/register');
+            if ($credentialed) {
+                $response->headers->set('Cache-Control', 'no-store, private');
+            }
+        }
 
         if (app()->environment('production') && $request->isSecure()) {
             $response->headers->set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');

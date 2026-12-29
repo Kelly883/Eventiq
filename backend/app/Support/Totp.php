@@ -37,19 +37,30 @@ class Totp
     /** Accept the neighbouring steps too (clock skew), constant-time. */
     public static function verify(string $secret, string $code, int $window = 1): bool
     {
+        return self::verifyCounter($secret, $code, $window) !== null;
+    }
+
+    /**
+     * Like verify(), but returns the matched time-step counter so
+     * callers can enforce single use: a counter at or below the last
+     * accepted one is a replay and must be rejected even inside its
+     * validity window (pentest 2026-12-29).
+     */
+    public static function verifyCounter(string $secret, string $code, int $window = 1): ?int
+    {
         $code = preg_replace('/\s+/', '', trim($code));
         if (! preg_match('/^\d{6}$/', $code)) {
-            return false;
+            return null;
         }
         $now = time();
         for ($i = -$window; $i <= $window; $i++) {
             $expected = self::code($secret, $now + $i * 30);
             if ($expected !== null && hash_equals($expected, $code)) {
-                return true;
+                return intdiv($now + $i * 30, 30);
             }
         }
 
-        return false;
+        return null;
     }
 
     public static function otpauthUri(string $secret, string $account, string $issuer): string

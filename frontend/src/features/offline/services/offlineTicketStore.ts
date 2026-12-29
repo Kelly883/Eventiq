@@ -121,6 +121,17 @@ function noteCorruption(store: string, count: number): void {
   };
 }
 
+/** SHA-256 hex of a scanned QR payload, or null when WebCrypto is unavailable. */
+export async function sha256Hex(value: string): Promise<string | null> {
+  try {
+    if (typeof crypto === 'undefined' || !crypto.subtle) return null;
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return null;
+  }
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 const hasId = (v: unknown): boolean =>
@@ -130,7 +141,8 @@ const hasId = (v: unknown): boolean =>
 export const cacheRecordValidators = {
   tickets: (v: unknown): boolean =>
     hasId(v) && isRecord(v)
-    && (typeof v.ticket_code === 'string' || typeof v.qrCodeData === 'string' || v.ticket_code === null)
+    && (typeof v.ticket_code === 'string' || typeof v.qrCodeData === 'string'
+      || typeof v.qrCodeHash === 'string' || v.ticket_code === null)
     && (typeof v.eventId === 'string' || typeof v.event_id === 'string' || typeof v.event_id === 'number'),
   events: (v: unknown): boolean => hasId(v),
   tiers: (v: unknown): boolean => hasId(v),
@@ -255,11 +267,22 @@ export const offlineTicketStore = {
   },
 
   async getTicketByCode(ticketCode: string): Promise<OfflineTicketRecord | undefined> {
-    // ticket_code is inside the encrypted payload (not an index mirror),
-    // so this decrypt-scans the cache. Cache sizes are venue-scale.
+    // The server syncs only the SHA-256 hash of each QR payload
+    // (never the raw bearer payload), so hash the scanned code and
+    // match on qrCodeHash. Manual TCK-/TKT- codes match orderNumber.
+    // Legacy cached rows with a raw payload still match directly
+    // until the next sync rewrites them. Decrypt-scans the cache;
+    // cache sizes are venue-scale.
+    const code = ticketCode.trim();
+    const hash = await sha256Hex(code);
     const tickets = await this.getTickets();
     return tickets.find(
-      (ticket) => ticket.ticket_code === ticketCode || ticket.qrCodeData === ticketCode,
+      (ticket) => (hash !== null && typeof ticket.qrCodeHash === 'string'
+          && ticket.qrCodeHash.toLowerCase() === hash)
+        || ticket.ticket_code === code
+        || ticket.qrCodeData === code
+        || (typeof ticket.orderNumber === 'string'
+          && ticket.orderNumber.toLowerCase() === code.toLowerCase()),
     );
   },
 

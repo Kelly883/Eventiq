@@ -516,7 +516,13 @@ class Payout extends Model
         // flip left a cancelled payout whose earnings stayed
         // consumed (or released without the balance reversal).
         try {
-            return \Illuminate\Support\Facades\DB::transaction(function () use ($reason) {
+            // Same per-organizer lock as settlement generation:
+            // releasing consumptions + reversing the carry delta
+            // must not interleave with a settlement reading that
+            // carry. (Gateway reconcile above stays outside.)
+            return \App\Features\Payouts\Services\SettlementService::withOrganizerLock(
+                (int) $this->organizer_id,
+                fn () => \Illuminate\Support\Facades\DB::transaction(function () use ($reason) {
                 // Re-check the transfer under lock inside the
                 // transaction so a concurrent reconcile/completion
                 // cannot slip between the guard above and release.
@@ -554,7 +560,8 @@ class Payout extends Model
                 }
 
                 return $payout;
-            });
+                })
+            );
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::error('Payout cancel failed; transaction rolled back', [
                 'payout_id' => $this->id, 'error' => $e->getMessage(),

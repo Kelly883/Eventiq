@@ -30,7 +30,8 @@ class StoreApiKeyRequest extends FormRequest
                 'string',
                 Rule::in(ApiKeyScope::availableValues()),
             ],
-            'expires_at' => ['nullable', 'date', 'after:now'],
+            'expires_at' => ['nullable', 'date', 'after:now',
+                'before_or_equal:'.now()->addDays(\App\Models\ApiKey::MAX_EXPIRY_DAYS)->toDateTimeString()],
         ];
     }
 

@@ -22,7 +22,14 @@ return [
 
     'expire_on_close' => env('SESSION_EXPIRE_ON_CLOSE', false),
 
-    'encrypt' => env('SESSION_ENCRYPT', false),
+    // Encrypted by default: with the cookie driver the whole session
+    // payload travels in the cookie, so encrypt=false made it an
+    // unsigned, client-forgeable blob (critical auth bypass via a
+    // hand-crafted login_web_* payload, pentest 2026-12-29). Only an
+    // explicit SESSION_ENCRYPT=false opts out, and even then the
+    // session no longer authenticates API requests (sanctum guard=[]
+    // and no unconditional StartSession in bootstrap/app.php).
+    'encrypt' => env('SESSION_ENCRYPT', true),
 
     'files' => storage_path('framework/sessions'),
 

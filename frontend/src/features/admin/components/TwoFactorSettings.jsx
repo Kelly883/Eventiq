@@ -7,8 +7,8 @@ import { authService } from '../../auth/services/authService';
  *
  * Backend contract (admin bearer token attached by the shared api
  * interceptor):
- *   POST /api/auth/2fa/setup   -> { secret, otpauth_uri }
- *   POST /api/auth/2fa/confirm { code } -> { recovery_codes[] }
+ *   POST /api/auth/2fa/setup   { password } -> { secret, otpauth_uri }
+ *   POST /api/auth/2fa/confirm { password, code } -> { recovery_codes[] }
  *   POST /api/auth/2fa/disable { password, code }
  * There is no status endpoint in the contract, so this section does not
  * claim to know whether 2FA is currently on: it offers setup, and a
@@ -46,16 +46,17 @@ const TwoFactorSettings = () => {
   const [secret, setSecret] = React.useState('');
   const [otpauthUri, setOtpauthUri] = React.useState('');
   const [confirmCode, setConfirmCode] = React.useState('');
+  const [setupPassword, setSetupPassword] = React.useState('');
   const [recoveryCodes, setRecoveryCodes] = React.useState([]);
   const [showDisable, setShowDisable] = React.useState(false);
   const [disablePassword, setDisablePassword] = React.useState('');
-  const [setupPassword, setSetupPassword] = React.useState('');
   const [disableCode, setDisableCode] = React.useState('');
 
   const clearSetup = () => {
     setSecret('');
     setOtpauthUri('');
     setConfirmCode('');
+    setSetupPassword('');
   };
 
   const startSetup = async () => {
@@ -87,7 +88,7 @@ const TwoFactorSettings = () => {
     setBusy(true);
     setError('');
     try {
-      const data = await authService.confirmTwoFactor(confirmCode.trim(), setupPassword);
+      const data = await authService.confirmTwoFactor(setupPassword, confirmCode.trim());
       setSetupPassword('');
       setRecoveryCodes(Array.isArray(data?.recovery_codes) ? data.recovery_codes : []);
       clearSetup();
@@ -138,6 +139,23 @@ const TwoFactorSettings = () => {
         <p role="alert" className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
           {error}
         </p>
+      )}
+
+      {phase === 'idle' && !showDisable && (
+        <div>
+          <label htmlFor="two-factor-setup-password" className={labelClass}>
+            Current password (to set up two-factor)
+          </label>
+          <input
+            id="two-factor-setup-password"
+            type="password"
+            className={inputClass}
+            value={setupPassword}
+            onChange={(e) => setSetupPassword(e.target.value)}
+            autoComplete="current-password"
+            disabled={busy}
+          />
+        </div>
       )}
 
       {phase === 'idle' && (

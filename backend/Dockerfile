@@ -26,6 +26,7 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
     libpng-dev \
     libjpeg62-turbo-dev \
     libfreetype6-dev \
+    libwebp-dev \
     libonig-dev \
     libicu-dev \
     libxml2-dev \
@@ -45,7 +46,7 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
     unzip \
     && rm -rf /var/lib/apt/lists/*
 
-RUN docker-php-ext-configure gd --with-freetype --with-jpeg \
+RUN docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp \
     && docker-php-ext-install -j$(nproc) \
     pdo_pgsql \
     pgsql \

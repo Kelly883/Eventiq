@@ -88,6 +88,41 @@ class ProcessRefundJob implements ShouldQueue
 
         $refundRequest = RefundRequest::findOrFail($this->refundRequestId);
 
+        // Recheck checked-in at execution time: a ticket can be
+        // admitted after the refund was requested/approved (door
+        // scan racing approval), and refunding it then pays the
+        // attendee for an event they attended. Event-cancellation
+        // refunds are exempt — a checked-in attendee is still owed
+        // their money when the event is cancelled. A refund the
+        // gateway already accepted (recorded id or persisted intent)
+        // is also exempt: the money may already have moved, so it
+        // must reconcile/complete rather than be rejected here.
+        $reason = $refundRequest->reason instanceof \BackedEnum
+            ? $refundRequest->reason->value : (string) ($refundRequest->reason ?? '');
+        $intentPersisted = is_array($refundRequest->payment_gateway_response)
+            && isset($refundRequest->payment_gateway_response['refund_intent']);
+        $eventCancelled = $refundRequest->event()->value('status') === 'cancelled';
+        if ($reason !== \App\Features\Refunds\Enums\RefundReasonEnum::EVENT_CANCELLED->value
+            && ! $eventCancelled
+            && ! $refundRequest->payment_gateway_refund_id
+            && ! $intentPersisted) {
+            $ticket = $refundRequest->ticket()->first();
+            if ($ticket && ($ticket->status === 'checked_in' || $ticket->checked_in || $ticket->checked_in_at !== null)) {
+                RefundRequest::where('id', $this->refundRequestId)
+                    ->where('status', RefundStatusEnum::PROCESSING->value)
+                    ->update([
+                        'status' => RefundStatusEnum::REJECTED->value,
+                        'rejection_reason' => 'Ticket was checked in before the refund was processed.',
+                        'admin_notes' => 'Auto-rejected at processing: ticket checked in.',
+                        'reviewed_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                $this->logAudit('refund.rejected', 'Refund rejected at processing: ticket already checked in');
+
+                return;
+            }
+        }
+
         try {
             $result = app(PaymentGatewayService::class)->processRefund($refundRequest->id);
 
@@ -118,6 +153,8 @@ class ProcessRefundJob implements ShouldQueue
                 ]);
 
             $this->logAudit('refund.completed', 'Refund successfully processed through payment gateway');
+
+            $this->queueCancellationTopUp($refundRequest->fresh() ?? $refundRequest);
         } catch (\Throwable $e) {
             Log::error("ProcessRefundJob failed for refund request {$this->refundRequestId}: " . $e->getMessage(), [
                 'exception' => $e,
@@ -146,6 +183,87 @@ class ProcessRefundJob implements ShouldQueue
             if ($refundRequest->fresh()->processing_attempts < $maxAttempts) {
                 throw $e;
             }
+        }
+    }
+
+    /**
+     * Event cancellation while this refund was already approved /
+     * processing / failed could not create a second active refund
+     * for the ticket (one-active unique index), so it recorded the
+     * remaining top-up due in admin_notes
+     * (event_cancelled_topup_due=<amount>, see
+     * EventCancellationService). Now that this refund has completed,
+     * queue that remainder as its own pre-approved cancellation
+     * refund. The cumulative cap in processRefund still guards the
+     * total against the amount actually paid.
+     */
+    private function queueCancellationTopUp(RefundRequest $completed): void
+    {
+        if (! preg_match('/event_cancelled_topup_due=([0-9]+(?:\.[0-9]{1,2})?)/', (string) $completed->admin_notes, $m)) {
+            return;
+        }
+        $amount = round((float) $m[1], 2);
+        if ($amount <= 0) {
+            return;
+        }
+
+        try {
+            $topUp = DB::transaction(function () use ($completed, $amount) {
+                $locked = RefundRequest::whereKey($completed->id)->lockForUpdate()->first();
+                if (! $locked || ! preg_match('/event_cancelled_topup_due=/', (string) $locked->admin_notes)) {
+                    return null; // already consumed by a racing completion
+                }
+                // Consume the marker first, in the same transaction
+                // as the top-up row, so it can never queue twice.
+                $locked->forceFill([
+                    'admin_notes' => trim(preg_replace(
+                        '/event_cancelled_topup_due=[0-9]+(?:\.[0-9]{1,2})?/',
+                        'event_cancelled_topup_queued=' . number_format($amount, 2, '.', ''),
+                        (string) $locked->admin_notes
+                    )),
+                ])->save();
+
+                if (RefundRequest::where('ticket_id', $locked->ticket_id)
+                    ->whereIn('status', RefundStatusEnum::activeValues())->exists()) {
+                    return null;
+                }
+
+                return RefundRequest::create([
+                    'ticket_id' => $locked->ticket_id,
+                    'order_id' => $locked->order_id,
+                    'user_id' => $locked->user_id,
+                    'guest_email' => $locked->guest_email,
+                    'event_id' => $locked->event_id,
+                    'payment_id' => $locked->payment_id,
+                    'original_amount' => $locked->original_amount,
+                    'refund_amount' => $amount,
+                    'approved_amount' => $amount,
+                    'refund_percentage' => (float) $locked->original_amount > 0
+                        ? round($amount / (float) $locked->original_amount * 100, 2) : 100,
+                    'requested_amount' => $amount,
+                    'currency' => $locked->currency,
+                    'reason' => \App\Features\Refunds\Enums\RefundReasonEnum::EVENT_CANCELLED->value,
+                    'explanation' => 'Event cancellation top-up after partial refund.',
+                    'refund_method' => \App\Features\Refunds\Enums\RefundMethodEnum::ORIGINAL_PAYMENT_METHOD->value,
+                    'status' => RefundStatusEnum::APPROVED->value,
+                    'approved_at' => now(),
+                    'reviewed_at' => now(),
+                    'reference_number' => 'REF-' . strtoupper(\Illuminate\Support\Str::random(10)),
+                    'expected_processing_days' => 3,
+                    'idempotency_key' => 'event-cancel-topup:' . $locked->id,
+                ]);
+            });
+
+            if ($topUp) {
+                self::dispatch($topUp->id);
+            }
+        } catch (\Throwable $e) {
+            // The completed refund stands; a failed top-up queue is
+            // logged for manual follow-up, never a reason to fail
+            // (and retry) the refund that already paid out.
+            Log::error('ProcessRefundJob: cancellation top-up queue failed: ' . $e->getMessage(), [
+                'refund_request_id' => $completed->id,
+            ]);
         }
     }
 

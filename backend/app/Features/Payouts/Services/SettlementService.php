@@ -14,6 +14,7 @@ use App\Features\Payouts\Support\Money;
 use App\Models\Organizer;
 use Carbon\Carbon;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -60,9 +61,39 @@ class SettlementService
     public const PAID_ORDER_STATUSES = ['completed', 'partially_refunded', 'refunded', 'chargeback'];
 
     /**
+     * Per-organizer settlement serialization. The carry balance is
+     * read, applied and zeroed/carried across the whole computation,
+     * so two concurrent settlements for one organizer (manual +
+     * auto, or two periods) must never interleave: both would read
+     * the same negative carry and apply it twice. A database-backed
+     * cache lock (the established pattern for refund-cap/gateway
+     * locks) serializes across processes without holding a DB row
+     * lock across the computation behind the pooler.
+     */
+    public static function withOrganizerLock(int $organizerId, callable $callback, int $waitSeconds = 60): mixed
+    {
+        return Cache::lock('settlement:organizer:' . $organizerId, 300)
+            ->block($waitSeconds, $callback);
+    }
+
+    /**
      * @return array{payout: ?Payout, created: bool, skipped_reason: ?string, historical_excluded: int}
      */
     public function generateForOrganizer(
+        Organizer $organizer,
+        Carbon $periodStart,
+        Carbon $periodEnd,
+        bool $carryForward = true,
+        bool $force = false,
+        ?string $calculatedBy = null,
+        ?string $calculatedByUserId = null,
+    ): array {
+        return self::withOrganizerLock((int) $organizer->id, fn () => $this->generateForOrganizerLocked(
+            $organizer, $periodStart, $periodEnd, $carryForward, $force, $calculatedBy, $calculatedByUserId
+        ));
+    }
+
+    private function generateForOrganizerLocked(
         Organizer $organizer,
         Carbon $periodStart,
         Carbon $periodEnd,
@@ -315,7 +346,7 @@ class SettlementService
                         'net_amount' => Money::sub('0', $deduction['amount']),
                         'item_details' => ['type' => $deduction['kind'], 'payment_id' => $deduction['payment_id']],
                     ]);
-                    $this->consume($payout, $deduction['kind'], $deduction['order_id'], null, $deduction['payment_id'], $deduction['amount'], $currency);
+                    $this->consume($payout, $deduction['kind'], $deduction['order_id'], null, $deduction['payment_id'], $deduction['amount'], $currency, $deduction['consumption_key'] ?? null);
                 }
 
                 if (Money::compare($balanceDelta, '0') !== 0) {
@@ -354,10 +385,14 @@ class SettlementService
 
     /**
      * Chargeback + gateway-only refund deductions not yet consumed.
+     * $onlyOrderIds scopes deductions to orders whose gross this
+     * settlement consumes (or already consumed): deducting a
+     * chargeback before its order's gross settles would let the
+     * gross pay out in full later with the deduction already spent.
      *
-     * @return array<int, array{kind:string, payment_id:string, order_id:string, event_id:int, amount:string, currency:?string}>
+     * @return array<int, array{kind:string, payment_id:string, order_id:string, event_id:int, amount:string, currency:?string, consumption_key:string}>
      */
-    private function gatewayDeductions(Organizer $organizer, Carbon $baseline, Carbon $periodEnd, ?Carbon $notBefore): array
+    public function gatewayDeductions(Organizer $organizer, Carbon $baseline, Carbon $periodEnd, ?Carbon $notBefore, ?array $onlyOrderIds = null): array
     {
         if (! Schema::hasTable('payments') || ! Schema::hasColumn('payments', 'refunded_amount')) {
             return [];
@@ -372,6 +407,7 @@ class SettlementService
                 $q->where('payments.status', 'charged_back')
                     ->orWhere('payments.refunded_amount', '>', 0);
             })
+            ->when($onlyOrderIds !== null, fn ($q) => $q->whereIn('payments.order_id', $onlyOrderIds))
             ->get([
                 'payments.id', 'payments.order_id', 'payments.amount', 'payments.currency',
                 'payments.status', 'payments.refunded_amount', 'payments.refunded_at',
@@ -439,6 +475,7 @@ class SettlementService
                         'event_id' => (int) $payment->event_id,
                         'amount' => $remainder,
                         'currency' => $payment->currency ?? $payment->order_currency,
+                        'consumption_key' => 'chargeback:' . $payment->id,
                     ];
                 }
                 continue;
@@ -456,6 +493,12 @@ class SettlementService
                     'event_id' => (int) $payment->event_id,
                     'amount' => $unconsumed,
                     'currency' => $payment->currency ?? $payment->order_currency,
+                    // Unique per cumulative gateway-refunded total:
+                    // a later partial refund raises the cumulative
+                    // and consumes a new delta under a new key,
+                    // while a concurrent duplicate computes the
+                    // same key and hits the unique index.
+                    'consumption_key' => 'gateway_refund:' . $payment->id . ':' . Money::normalize($gatewayOnly),
                 ];
             }
         }
@@ -463,12 +506,12 @@ class SettlementService
         return $deductions;
     }
 
-    private function consume(Payout $payout, string $kind, ?string $orderId, ?string $refundId, ?string $paymentId, string $amount, string $currency): void
+    private function consume(Payout $payout, string $kind, ?string $orderId, ?string $refundId, ?string $paymentId, string $amount, string $currency, ?string $consumptionKey = null): void
     {
         if (! Schema::hasTable('settlement_consumptions')) {
             return;
         }
-        SettlementConsumption::create([
+        $attrs = [
             'payout_id' => $payout->id,
             'organizer_id' => $payout->organizer_id,
             'kind' => $kind,
@@ -477,7 +520,11 @@ class SettlementService
             'payment_id' => $paymentId,
             'amount' => $amount,
             'currency' => $currency,
-        ]);
+        ];
+        if ($consumptionKey !== null && Schema::hasColumn('settlement_consumptions', 'consumption_key')) {
+            $attrs['consumption_key'] = $consumptionKey;
+        }
+        SettlementConsumption::create($attrs);
     }
 
     /** Baseline for an organizer, establishing it on first run. */

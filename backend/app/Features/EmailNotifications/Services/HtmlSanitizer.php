@@ -77,7 +77,7 @@ class HtmlSanitizer
         if ($isDocument) {
             $out = $dom->saveHTML() ?: '';
 
-            return trim(preg_replace('/^<!DOCTYPE[^>]*>/i', '', $out) ?? $out);
+            return trim(self::restorePlaceholders(preg_replace('/^<!DOCTYPE[^>]*>/i', '', $out) ?? $out));
         }
 
         $body = $dom->getElementsByTagName('body')->item(0);
@@ -89,7 +89,22 @@ class HtmlSanitizer
             $out .= $dom->saveHTML($child);
         }
 
-        return trim($out);
+        return trim(self::restorePlaceholders($out));
+    }
+
+    /**
+     * libxml percent-encodes braces in href/src on saveHTML
+     * (%7B%7Bevent_url%7D%7D), which would break template
+     * substitution at render. Restore well-formed placeholders
+     * only — the URL already passed isSafeUrl() above.
+     */
+    private static function restorePlaceholders(string $html): string
+    {
+        return preg_replace_callback(
+            '/%7B%7B(\s*[A-Za-z0-9_.\-]+\s*(?::[^%]*?)?)%7D%7D/i',
+            fn (array $m): string => '{{'.rawurldecode($m[1]).'}}',
+            $html
+        ) ?? $html;
     }
 
     private static function walk(\DOMNode $node): void
@@ -170,9 +185,15 @@ class HtmlSanitizer
         if ($trimmed === '') {
             return false;
         }
-        // Template placeholders are substituted (and escaped) at render.
+        // Template placeholders are substituted at render, so a
+        // placeholder must never be able to complete or become a
+        // URL scheme: href="java{{x}}script:...", href="{{x}}:..."
+        // (x=javascript), href="{{x:javascript:...}}" (default is
+        // substituted verbatim) and href="{{x}}/..." (x=javascript:)
+        // all smuggled a javascript: URL past the old check, which
+        // allowed any value merely containing '{{'.
         if (str_contains($trimmed, '{{')) {
-            return ! preg_match('/^\s*(javascript|data|vbscript)\s*:/i', $trimmed);
+            return self::isSafePlaceholderUrl($trimmed, $isImage);
         }
         // Control chars / whitespace inside the scheme are a classic
         // javascript: smuggling vector.
@@ -186,6 +207,68 @@ class HtmlSanitizer
         // Relative / root-relative / fragment links only; no
         // protocol-relative //host.
         return (bool) preg_match('#^(/[^/]|\#|\./|\../|[A-Za-z0-9._~-])#', $compact);
+    }
+
+    /**
+     * A placeholder URL is safe only when the placeholder sits in
+     * the path/query/fragment, after a complete safe scheme, or is
+     * the entire URL (its default, if any, must itself be safe).
+     * The URL with placeholders removed / replaced by their
+     * defaults must also be safe, so a missing variable rendering
+     * empty (or its default) cannot form a dangerous scheme.
+     */
+    private static function isSafePlaceholderUrl(string $url, bool $isImage): bool
+    {
+        $pattern = '/\{\{\s*[A-Za-z0-9_.\-]+\s*(?::([^}]*))?\}\}/';
+        if (! preg_match_all($pattern, $url, $matches, PREG_OFFSET_CAPTURE)
+            || count($matches[0]) !== substr_count($url, '{{')) {
+            return false; // malformed placeholder
+        }
+        $firstPos = $matches[0][0][1];
+        $prefix = substr($url, 0, $firstPos);
+        $isWhole = count($matches[0]) === 1 && trim($url) === $matches[0][0][0];
+        if ($isWhole) {
+            $default = $matches[1][0][0] ?? null;
+
+            return $default === null || $default === ''
+                || (! str_contains($default, '{{') && self::isSafeUrl(trim($default), $isImage));
+        }
+        if ($prefix === '' || str_starts_with($prefix, '//')) {
+            return false;
+        }
+        // http(s) must be complete with '//' — 'https:{{x}}' lets
+        // the value supply '//evil.example' as the authority.
+        $hasSafeScheme = (bool) preg_match('#^(https?://|mailto:|tel:)#i', $prefix);
+        if (str_contains($prefix, ':') && ! $hasSafeScheme) {
+            return false;
+        }
+        if (! $hasSafeScheme && ! preg_match('#[/?\\#]#', $prefix)) {
+            // Partial first segment ("java", "event-"): the
+            // substituted value could complete a scheme.
+            return false;
+        }
+        $empty = preg_replace($pattern, '', $url) ?? '';
+        $withDefaults = preg_replace_callback(
+            $pattern,
+            fn (array $m): string => $m[1] ?? '',
+            $url
+        ) ?? '';
+        // Defaults are substituted verbatim, so that variant must
+        // be a fully safe URL. The empty variant (missing variable)
+        // only must not collapse into a dangerous scheme — it may
+        // legitimately be a bare '/' or 'https://' host placeholder.
+        $hasDefault = array_filter(array_column($matches[1], 0)) !== [];
+        if ($hasDefault && (str_contains($withDefaults, '{{')
+            || ! self::isSafeUrl($withDefaults, $isImage))) {
+            return false;
+        }
+        $compactEmpty = preg_replace('/[\x00-\x20]+/', '', trim($empty)) ?? '';
+        if (preg_match('/^(javascript|vbscript|data|file|blob):/i', $compactEmpty)
+            || str_starts_with($compactEmpty, '//')) {
+            return false;
+        }
+
+        return true;
     }
 
     private static function cleanStyleAttribute(string $style): string
@@ -244,19 +327,19 @@ class HtmlSanitizer
         // Event-handler attributes (quoted or bare).
         $mjml = preg_replace('/\son[a-z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $mjml) ?? $mjml;
         // Dangerous URL schemes in href/src (whitespace/control-char
-        // smuggling included); placeholder URLs are left alone.
+        // and placeholder scheme smuggling included) via the same
+        // placeholder-aware check as HTML; quoted and bare values.
         $mjml = preg_replace_callback(
-            '/\b(href|src)\s*=\s*("([^"]*)"|\'([^\']*)\')/i',
+            '/\b(href|src)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))/i',
             function (array $m): string {
-                $value = $m[3] !== '' ? $m[3] : ($m[4] ?? '');
-                if (str_contains($value, '{{')) {
-                    return $m[0];
-                }
-                $compact = preg_replace('/[\x00-\x20]+/', '', trim($value)) ?? $value;
+                // Unmatched groups arrive as '' when a later
+                // alternative matched; take the first non-empty.
+                $value = ($m[2] ?? '') !== '' ? $m[2]
+                    : (($m[3] ?? '') !== '' ? $m[3] : ($m[4] ?? ''));
 
-                return preg_match('/^(javascript|vbscript|data|file|blob):/i', $compact)
-                    ? $m[1].'="#"'
-                    : $m[0];
+                return $value === '' || self::isSafeUrl($value, strtolower($m[1]) === 'src')
+                    ? $m[0]
+                    : $m[1].'="#"';
             },
             $mjml
         ) ?? $mjml;

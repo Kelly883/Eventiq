@@ -203,6 +203,17 @@ class AdminSettlementController extends Controller
             ]);
         }
 
+        // Same per-organizer lock as the auto engine: manual and
+        // auto settlements must never read/apply the same negative
+        // carry (or consume the same deductions) concurrently.
+        return SettlementService::withOrganizerLock(
+            (int) $organizer->id,
+            fn () => $this->storeLocked($request, $settlements, $validated, $organizer, $policy)
+        );
+    }
+
+    private function storeLocked(StorePayoutRequest $request, SettlementService $settlements, array $validated, Organizer $organizer, SettlementPolicy $policy)
+    {
         $periodStart = Carbon::parse($validated['settlement_period_start_date'])->startOfDay();
         $periodEnd = Carbon::parse($validated['settlement_period_end_date'])->endOfDay();
         $baseline = $settlements->baselineFor($organizer, $periodStart, $request->user()?->id);
@@ -244,29 +255,45 @@ class AdminSettlementController extends Controller
             ->get(['refund_requests.id', 'refund_requests.event_id', 'refund_requests.order_id',
                 'refund_requests.approved_amount', 'refund_requests.refund_amount', 'refund_requests.currency']);
 
-        $consumedCurrencies = $orders->pluck('currency')->merge($refunds->pluck('currency'))
+        // Gateway refunds / chargebacks with no (or beyond) refund
+        // requests: the auto engine deducts these, manual settlement
+        // previously ignored them and paid the organizer money the
+        // gateway had already clawed back. Scope to orders whose
+        // gross this settlement consumes or already consumed.
+        $deductions = $settlements->gatewayDeductions(
+            $organizer, $baseline, $periodEnd, null,
+            array_values(array_unique(array_merge($orders->pluck('id')->map(fn ($id) => (string) $id)->all(), $settledOrderIds)))
+        );
+
+        // One currency per settlement: paying NGN amounts computed
+        // from USD orders/refunds (or vice versa) misstates money.
+        $itemCurrencies = $orders->pluck('currency')->merge($refunds->pluck('currency'))
+            ->merge(collect($deductions)->pluck('currency'))
             ->filter()->map(fn ($c) => strtoupper((string) $c))->unique()->values();
-        if ($consumedCurrencies->count() > 1
-            || ($consumedCurrencies->count() === 1 && $consumedCurrencies->first() !== $currency)) {
+        if ($itemCurrencies->count() > 1 || ($itemCurrencies->count() === 1 && $itemCurrencies->first() !== $currency)) {
             throw ValidationException::withMessages([
-                'currency' => ['Currency must match the consumed orders/refunds currency.'],
+                'currency' => ['Settlement currency (' . $currency . ') does not match the consumed orders/refunds currency ('
+                    . $itemCurrencies->implode(', ') . '). Settle each currency separately.'],
             ]);
         }
 
         $gross = Money::normalize((string) $validated['gross_revenue']);
         $refundsDeducted = Money::normalize((string) ($validated['refunds_deducted'] ?? 0));
         $ordersTotal = Money::add(...$orders->map(fn ($o) => (string) $o->total_amount)->all() ?: ['0']);
-        $refundsTotal = Money::add(...$refunds->map(
+        $refundRequestsTotal = Money::add(...$refunds->map(
             fn ($r) => (string) ($r->approved_amount ?? $r->refund_amount))->all() ?: ['0']);
+        $gatewayDeductionsTotal = Money::add(...collect($deductions)->map(fn ($d) => $d['amount'])->all() ?: ['0']);
+        $refundsTotal = Money::add($refundRequestsTotal, $gatewayDeductionsTotal);
 
         if ($orders->isNotEmpty() && Money::compare($gross, $ordersTotal) !== 0) {
             throw ValidationException::withMessages([
                 'gross_revenue' => ["Gross must equal the consumed orders total ({$ordersTotal}) so no earnings are silently dropped or double-paid. Pass order_ids to settle a subset."],
             ]);
         }
-        if ($refunds->isNotEmpty() && Money::compare($refundsDeducted, $refundsTotal) !== 0) {
+        if (($orders->isNotEmpty() || $refunds->isNotEmpty() || $deductions !== [])
+            && Money::compare($refundsDeducted, $refundsTotal) !== 0) {
             throw ValidationException::withMessages([
-                'refunds_deducted' => ["Refunds deducted must equal unsettled completed refunds total ({$refundsTotal})."],
+                'refunds_deducted' => ["Refunds deducted must equal unsettled completed refunds ({$refundRequestsTotal}) plus gateway refunds/chargebacks ({$gatewayDeductionsTotal}) = {$refundsTotal}."],
             ]);
         }
         if ($orders->isEmpty() && empty($validated['notes'])) {
@@ -293,7 +320,7 @@ class AdminSettlementController extends Controller
 
         try {
         $payout = DB::transaction(function () use (
-            $request, $validated, $organizer, $policy, $orders, $refunds,
+            $request, $validated, $organizer, $policy, $orders, $refunds, $deductions,
             $periodStart, $periodEnd, $gross, $refundsDeducted, $net,
             $commission, $processing, $tax, $rawAmount, $amount,
             $priorBalance, $balanceDelta, $carryApplied, $currency, $baseline
@@ -330,11 +357,11 @@ class AdminSettlementController extends Controller
                 'organizer_id' => $organizer->id,
                 'settlement_period_start_date' => $periodStart,
                 'settlement_period_end_date' => $periodEnd,
-                'event_ids' => $orders->pluck('event_id')->merge($refunds->pluck('event_id'))->unique()->values()->all(),
+                'event_ids' => $orders->pluck('event_id')->merge($refunds->pluck('event_id'))->merge(collect($deductions)->pluck('event_id'))->unique()->values()->all(),
                 'order_ids' => $orders->pluck('id')->all(),
                 'refund_request_ids' => $refunds->pluck('id')->all(),
                 'total_order_count' => $orders->count(),
-                'total_refunds_processed' => $refunds->count(),
+                'total_refunds_processed' => $refunds->count() + count($deductions),
                 'calculation_details' => [
                     'manual' => true,
                     'notes' => $validated['notes'] ?? null,
@@ -350,6 +377,7 @@ class AdminSettlementController extends Controller
                     'balance_after' => '0.00',
                     'balance_delta' => $balanceDelta,
                     'balance_carry_applied' => $carryApplied,
+                    'gateway_deductions' => $deductions,
                     'baseline_at' => $baseline->toISO8601String(),
                     'currency' => $currency,
                     'policy_snapshot' => $policy->snapshot(),
@@ -402,6 +430,32 @@ class AdminSettlementController extends Controller
                         'refund_request_id' => $refund->id,
                         'amount' => $refundAmount, 'currency' => $currency,
                     ]);
+                }
+            }
+            foreach ($deductions as $deduction) {
+                \App\Features\Payouts\Models\PayoutCalculationItem::create([
+                    'payout_calculation_id' => $calculation->id,
+                    'event_id' => $deduction['event_id'],
+                    'order_id' => $deduction['order_id'],
+                    'refund_request_id' => null,
+                    'gross_amount' => Money::sub('0', $deduction['amount']),
+                    'commission_amount' => '0.00',
+                    'processing_fee_amount' => '0.00',
+                    'tax_withholding_amount' => '0.00',
+                    'net_amount' => Money::sub('0', $deduction['amount']),
+                    'item_details' => ['type' => $deduction['kind'], 'payment_id' => $deduction['payment_id'], 'manual' => true],
+                ]);
+                if (\Illuminate\Support\Facades\Schema::hasTable('settlement_consumptions')) {
+                    $attrs = [
+                        'payout_id' => $payout->id, 'organizer_id' => $organizer->id,
+                        'kind' => $deduction['kind'], 'order_id' => $deduction['order_id'],
+                        'payment_id' => $deduction['payment_id'],
+                        'amount' => $deduction['amount'], 'currency' => $currency,
+                    ];
+                    if (\Illuminate\Support\Facades\Schema::hasColumn('settlement_consumptions', 'consumption_key')) {
+                        $attrs['consumption_key'] = $deduction['consumption_key'] ?? null;
+                    }
+                    \App\Features\Payouts\Models\SettlementConsumption::create($attrs);
                 }
             }
             if (Money::compare($balanceDelta, '0') !== 0) {

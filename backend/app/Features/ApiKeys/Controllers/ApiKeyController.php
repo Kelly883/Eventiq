@@ -62,7 +62,7 @@ class ApiKeyController extends Controller
     {
         $organizer = $request->user()?->organizer;
 
-        if (! $organizer) {
+        if (! $organizer || ! ApiKey::ownerEligible($organizer)) {
             return response()->json(['message' => 'Not an organizer account.'], 403);
         }
 
@@ -137,7 +137,7 @@ class ApiKeyController extends Controller
     public function rotate(Request $request, string $keyId): JsonResponse
     {
         $organizer = $request->user()?->organizer;
-        if (! $organizer) {
+        if (! $organizer || ! ApiKey::ownerEligible($organizer)) {
             return response()->json(['message' => 'Not an organizer account.'], 403);
         }
         $apiKey = ApiKey::where('id', $keyId)

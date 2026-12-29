@@ -20,11 +20,14 @@ use Illuminate\Support\Str;
 
 /**
  * Cancelling an event is a financial operation, not a status flip:
- * every still-valid ticket is voided, every paid ticket gets a
- * 100% refund request (reason event_cancelled, pre-approved and
- * queued for the gateway via ProcessRefundJob), and attendees +
- * organizer are notified. Idempotent per ticket: an existing
- * active/completed refund request is never duplicated.
+ * every still-valid ticket is voided, every paid ticket is made
+ * whole (reason event_cancelled, pre-approved and queued for the
+ * gateway via ProcessRefundJob), and attendees + organizer are
+ * notified. A ticket already partially refunded — completed or
+ * in-flight refund request, or a gateway-only partial refund on
+ * the payment — gets a TOP-UP for the remainder only, never a
+ * second full refund and never nothing. Idempotent per ticket:
+ * amounts already refunded/committed are subtracted first.
  */
 class EventCancellationService
 {
@@ -50,9 +53,25 @@ class EventCancellationService
         $result = DB::transaction(function () use ($event, $reason, $actor) {
             $event = Event::whereKey($event->id)->lockForUpdate()->firstOrFail();
 
+            // Valid/checked-in tickets, plus void tickets that were
+            // voided by a (partial) refund: those holders are still
+            // owed the remainder when the event is cancelled. Void
+            // for any other reason (fraud/manual) is not refunded.
             $tickets = Ticket::where('event_id', $event->id)
-                ->whereIn('status', ['valid', 'checked_in'])
+                ->where(function ($q) {
+                    $q->whereIn('status', ['valid', 'checked_in'])
+                        ->orWhere(function ($void) {
+                            $void->where('status', 'void')
+                                ->whereExists(function ($sub) {
+                                    $sub->selectRaw('1')->from('refund_requests')
+                                        ->whereColumn('refund_requests.ticket_id', 'tickets.id')
+                                        ->where('refund_requests.status', RefundStatusEnum::COMPLETED->value)
+                                        ->whereNull('refund_requests.deleted_at');
+                                });
+                        });
+                })
                 ->with(['order.items'])
+                ->orderBy('created_at')
                 ->lockForUpdate()
                 ->get();
 
@@ -60,24 +79,96 @@ class EventCancellationService
             $refundsQueued = 0;
             $refundIds = [];
             $attendeeUserIds = [];
+            // Gateway-only refunded money allocated per order as the
+            // loop walks its tickets (see below).
+            $gatewayOnlyAllocated = [];
 
             foreach ($tickets as $ticket) {
                 $amount = $this->amountPaidForTicket($ticket);
                 $orderPaid = $ticket->order
                     && in_array($ticket->order->status, ['completed', 'paid', 'partially_refunded'], true);
 
+                $topUpQueued = false;
                 if ($amount > 0 && $orderPaid) {
-                    $existing = RefundRequest::where('ticket_id', $ticket->id)
+                    $payment = Payment::where('order_id', $ticket->order_id)
+                        ->whereIn('status', ['success', 'partially_refunded'])
+                        ->orderByRaw("CASE WHEN status = 'success' THEN 0 ELSE 1 END")
+                        ->orderByDesc('created_at')
+                        ->first();
+
+                    $ticketRefunds = RefundRequest::where('ticket_id', $ticket->id)
                         ->whereIn('status', array_merge(
                             RefundStatusEnum::activeValues(),
                             [RefundStatusEnum::COMPLETED->value]
                         ))
-                        ->exists();
-                    if (! $existing) {
-                        $payment = Payment::where('order_id', $ticket->order_id)
-                            ->where('status', 'success')
-                            ->orderByDesc('created_at')
-                            ->first();
+                        ->lockForUpdate()
+                        ->get();
+                    $refundAmountOf = fn ($r) => (float) ($r->approved_amount ?? $r->refund_amount ?? $r->requested_amount ?? 0);
+                    $completedForTicket = $ticketRefunds
+                        ->filter(fn ($r) => ($r->status?->value ?? (string) $r->status) === RefundStatusEnum::COMPLETED->value)
+                        ->sum($refundAmountOf);
+                    $active = $ticketRefunds
+                        ->first(fn ($r) => in_array($r->status?->value ?? (string) $r->status, RefundStatusEnum::activeValues(), true));
+                    $activeAmount = $active ? $refundAmountOf($active) : 0.0;
+
+                    // Gateway-only partial refunds (dashboard refund,
+                    // no refund request): recorded on the payment
+                    // beyond completed requests for the order. The
+                    // payer is the same across the order's tickets,
+                    // so allocating it against this loop's tickets
+                    // keeps the order total exact.
+                    $completedForOrder = (float) RefundRequest::where('order_id', $ticket->order_id)
+                        ->where('status', RefundStatusEnum::COMPLETED->value)
+                        ->sum(DB::raw('COALESCE(approved_amount, refund_amount, requested_amount, 0)'));
+                    $gatewayOnly = max(0.0, (float) ($payment?->refunded_amount ?? 0) - $completedForOrder);
+                    $alreadyAllocated = $gatewayOnlyAllocated[$ticket->order_id] ?? 0.0;
+                    $gatewayForTicket = min(
+                        max(0.0, $gatewayOnly - $alreadyAllocated),
+                        max(0.0, $amount - $completedForTicket - $activeAmount)
+                    );
+                    $gatewayOnlyAllocated[$ticket->order_id] = $alreadyAllocated + $gatewayForTicket;
+
+                    $due = round($amount - $completedForTicket - $activeAmount - $gatewayForTicket, 2);
+
+                    if ($due > 0.005 && $active
+                        && ($active->status?->value ?? (string) $active->status) === RefundStatusEnum::PENDING->value) {
+                        // Not yet approved/queued: fold the top-up
+                        // into the pending request and approve it
+                        // under the cancellation decision.
+                        $newAmount = round($activeAmount + $due, 2);
+                        $active->forceFill([
+                            'refund_amount' => $newAmount,
+                            'approved_amount' => $newAmount,
+                            'requested_amount' => $newAmount,
+                            'original_amount' => $amount,
+                            'refund_percentage' => round($newAmount / $amount * 100, 2),
+                            'reason' => RefundReasonEnum::EVENT_CANCELLED->value,
+                            'explanation' => $reason,
+                            'status' => RefundStatusEnum::APPROVED->value,
+                            'approved_by' => $actor?->id,
+                            'approved_at' => now(),
+                            'reviewed_at' => now(),
+                            'payment_id' => $active->payment_id ?? $payment?->id,
+                        ])->save();
+                        $refundIds[] = $active->id;
+                        $refundsQueued++;
+                        $topUpQueued = true;
+                    } elseif ($due > 0.005 && $active) {
+                        // Approved/processing/failed: a second active
+                        // refund would violate the one-active index
+                        // and its gateway intent may already exist.
+                        // Record the remainder due; ProcessRefundJob
+                        // queues it as a top-up when this refund
+                        // completes.
+                        $marker = 'event_cancelled_topup_due=' . number_format($due, 2, '.', '');
+                        if (! str_contains((string) $active->admin_notes, 'event_cancelled_topup_due=')) {
+                            $active->forceFill([
+                                'admin_notes' => trim(((string) $active->admin_notes) . ' ' . $marker),
+                            ])->save();
+                        }
+                        $topUpQueued = true;
+                    } elseif ($due > 0.005) {
+                        $isTopUp = $completedForTicket > 0 || $gatewayForTicket > 0;
                         $refund = RefundRequest::create([
                             'ticket_id' => $ticket->id,
                             'order_id' => $ticket->order_id,
@@ -86,10 +177,10 @@ class EventCancellationService
                             'event_id' => $event->id,
                             'payment_id' => $payment?->id,
                             'original_amount' => $amount,
-                            'refund_amount' => $amount,
-                            'approved_amount' => $amount,
-                            'refund_percentage' => 100,
-                            'requested_amount' => $amount,
+                            'refund_amount' => $due,
+                            'approved_amount' => $due,
+                            'refund_percentage' => round($due / $amount * 100, 2),
+                            'requested_amount' => $due,
                             'currency' => $ticket->order?->currency ?? 'NGN',
                             'reason' => RefundReasonEnum::EVENT_CANCELLED->value,
                             'explanation' => $reason,
@@ -103,19 +194,25 @@ class EventCancellationService
                             'reviewed_at' => now(),
                             'reference_number' => 'REF-'.strtoupper(Str::random(10)),
                             'expected_processing_days' => 3,
-                            'idempotency_key' => 'event-cancel:'.$event->id.':'.$ticket->id,
+                            'idempotency_key' => 'event-cancel:'.$event->id.':'.$ticket->id
+                                .($isTopUp ? ':topup:'.number_format($completedForTicket + $gatewayForTicket, 2, '.', '') : ''),
                         ]);
                         $refundIds[] = $refund->id;
                         $refundsQueued++;
+                        $topUpQueued = true;
                     }
                 }
 
-                $attrs = ['status' => 'void'];
-                if (Schema::hasColumn('tickets', 'refund_status')) {
-                    $attrs['refund_status'] = $amount > 0 && $orderPaid ? 'pending' : $ticket->refund_status;
+                if ($ticket->status !== 'void') {
+                    $attrs = ['status' => 'void'];
+                    if (Schema::hasColumn('tickets', 'refund_status')) {
+                        $attrs['refund_status'] = $amount > 0 && $orderPaid ? 'pending' : $ticket->refund_status;
+                    }
+                    $ticket->forceFill($attrs)->save();
+                    $voided++;
+                } elseif ($topUpQueued && Schema::hasColumn('tickets', 'refund_status')) {
+                    $ticket->forceFill(['refund_status' => 'pending'])->save();
                 }
-                $ticket->forceFill($attrs)->save();
-                $voided++;
 
                 if ($ticket->user_id) {
                     $attendeeUserIds[(string) $ticket->user_id] = true;

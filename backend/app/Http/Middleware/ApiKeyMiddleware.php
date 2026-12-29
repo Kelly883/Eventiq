@@ -21,8 +21,10 @@ class ApiKeyMiddleware
 
         $apiKey = $this->findMatchingKey($rawKey);
 
-        $owner = $apiKey?->organizer?->user;
-        if (! $apiKey || ! $apiKey->organizer || ! $owner || (method_exists($owner,'isActiveAccount') && ! $owner->isActiveAccount())) {
+        // Eligibility is re-checked on every use: a demoted /
+        // suspended / must-rotate-password owner loses key access
+        // immediately, not at next mint/rotate.
+        if (! $apiKey || ! ApiKey::ownerEligible($apiKey->organizer)) {
             return $this->unauthorized();
         }
 

@@ -285,10 +285,13 @@ class Organizer extends Model
 
     public function getPublicProfile(): array
     {
+        // Deliberately NO userId/user_id: the owning account id is
+        // exactly the value a forged-session attacker needs to name
+        // a victim, and the public profile has no use for it
+        // (pentest 2026-12-29). Owner surfaces use getPrivateProfile().
         if (! $this->isPublic) {
             return [
                 'id' => $this->id,
-                'userId' => $this->userId,
                 'displayName' => $this->displayName,
                 'isPublic' => false,
                 'createdAt' => $this->created_at,
@@ -297,7 +300,6 @@ class Organizer extends Model
 
         $profile = [
             'id' => $this->id,
-            'userId' => $this->userId,
             'displayName' => $this->displayName,
             'bio' => $this->bio,
             'avatarUrl' => $this->avatarUrl,

@@ -52,8 +52,64 @@ class CheckInService
             return $ticket;
         }
 
+        // Signed QR payloads (current v2: format and legacy CBC):
+        // verify cryptographically instead of relying on the stored
+        // payload string still matching byte-for-byte.
+        $signed = $this->resolveSignedQrPayload($code);
+        if ($signed) {
+            return $signed;
+        }
+
         // Stored QR payloads are exact-match only.
         return Ticket::where('qr_code_data', $code)->first();
+    }
+
+    /**
+     * Resolve a signed QR payload (v2: AES-GCM, or legacy CBC) to
+     * its ticket. Signature, ticket/event binding and nonce
+     * currency are all verified; anything else returns null.
+     * Venue check-in previously only understood the old Laravel
+     * Crypt payload, so every current v2 QR scan was rejected.
+     */
+    public function resolveSignedQrPayload(string $code): ?Ticket
+    {
+        $code = trim($code);
+        if (! str_starts_with($code, 'v2:') && strlen($code) <= 60) {
+            return null;
+        }
+        try {
+            $payload = \App\Features\QRCodeTicketing\Services\QRCodeEncryptionService::decrypt($code);
+        } catch (\Throwable) {
+            return null;
+        }
+        if (! $payload || ! isset($payload['ticket_id'], $payload['signature'])) {
+            return null;
+        }
+        $signature = (string) $payload['signature'];
+        unset($payload['signature']);
+        try {
+            if (! \App\Features\QRCodeTicketing\Services\QRCodeEncryptionService::verifySignature($payload, $signature)) {
+                return null;
+            }
+        } catch (\Throwable) {
+            return null;
+        }
+        if (! Str::isUuid((string) $payload['ticket_id'])) {
+            return null;
+        }
+        $ticket = Ticket::find($payload['ticket_id']);
+        if (! $ticket) {
+            return null;
+        }
+        if (isset($payload['event_id']) && (string) $payload['event_id'] !== (string) $ticket->event_id) {
+            return null;
+        }
+        if ($ticket->qr_nonce && isset($payload['nonce'])
+            && ! hash_equals((string) $ticket->qr_nonce, (string) $payload['nonce'])) {
+            return null; // superseded QR
+        }
+
+        return $ticket;
     }
 
     public function fraudHeld(Ticket $ticket): bool
@@ -223,8 +279,16 @@ class CheckInService
                     'checked_in_at' => $checkedInAt,
                     'client_mutation_id' => $mutationId,
                 ];
+                // Scoped idempotency identity (actor, event,
+                // ticket, mutation) matching the composite unique
+                // index; a bare mutation lookup could return
+                // another actor's/ticket's check-in row.
+                $identity = ['client_mutation_id' => $mutationId, 'scanned_by' => $actor->id, 'ticket_id' => $locked->id];
+                if (Schema::hasColumn('check_ins', 'event_id')) {
+                    $identity['event_id'] = $locked->event_id;
+                }
                 $checkIn = $mutationId
-                    ? CheckIn::firstOrCreate(['client_mutation_id' => $mutationId], $attrs)
+                    ? CheckIn::firstOrCreate($identity, $attrs)
                     : CheckIn::create($attrs);
             }
 

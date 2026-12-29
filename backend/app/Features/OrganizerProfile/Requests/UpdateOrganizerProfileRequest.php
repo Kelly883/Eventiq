@@ -35,25 +35,32 @@ class UpdateOrganizerProfileRequest extends FormRequest
         return [
             'displayName' => 'sometimes|required|string|max:255',
             'bio' => 'nullable|string|max:500',
-            // http(s) or our own /storage path only — never
-            // javascript:/data: URLs rendered into <img src>/href.
+            // Own storage only: an avatar URL is rendered into
+            // <img src> on public pages, so an arbitrary external
+            // URL is a tracking/hotlink (and content-swap) vector.
+            // Only this organizer's own uploaded avatar object —
+            // bare path, /storage path, or https URL on a
+            // configured own-storage host — may be set; new
+            // avatars normally arrive via upload-avatar.
             'avatarUrl' => ['nullable', 'string', 'max:2048', function ($attribute, $value, $fail) {
-                if ($value !== null && ! preg_match('#^(https?://|/storage/)#i', $value)) {
-                    $fail('The avatar url must be a valid URL.');
+                if ($value !== null && ! $this->isOwnStorageAvatarUrl((string) $value)) {
+                    $fail('The avatar url must be an uploaded avatar on this platform.');
                 }
             }],
             'email' => 'nullable|email|max:255',
             'phone' => 'nullable|string|max:50',
-            'website' => 'nullable|url|max:2048',
+            // Public links must be https (no http downgrade, no
+            // javascript:/data:, no embedded credentials).
+            'website' => $this->httpsUrlRules(),
             'socialLinks' => 'nullable|array|max:10',
-            'socialLinks.twitter' => 'nullable|url|max:2048',
-            'socialLinks.instagram' => 'nullable|url|max:2048',
-            'socialLinks.linkedin' => 'nullable|url|max:2048',
-            'socialLinks.youtube' => 'nullable|url|max:2048',
+            'socialLinks.twitter' => $this->httpsUrlRules(),
+            'socialLinks.instagram' => $this->httpsUrlRules(),
+            'socialLinks.linkedin' => $this->httpsUrlRules(),
+            'socialLinks.youtube' => $this->httpsUrlRules(),
             // PRD 279: arbitrary keys are stored and publicly returned,
             // so every value must be a safe URL / hex color / boolean —
             // not just the named ones.
-            'socialLinks.*' => 'nullable|url|max:2048',
+            'socialLinks.*' => $this->httpsUrlRules(),
             'brandingColors' => 'nullable|array|max:10',
             'brandingColors.primaryColor' => ['nullable', 'string', 'regex:/^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/'],
             'brandingColors.accentColor' => ['nullable', 'string', 'regex:/^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/'],
@@ -76,6 +83,80 @@ class UpdateOrganizerProfileRequest extends FormRequest
             'notificationPreferences.platformUpdates' => 'boolean',
             'notificationPreferences.*' => 'boolean',
         ];
+    }
+
+    /** @return array<int,mixed> */
+    private function httpsUrlRules(): array
+    {
+        return ['nullable', 'url', 'max:2048', function ($attribute, $value, $fail) {
+            if ($value === null || $value === '') {
+                return;
+            }
+            $parts = parse_url((string) $value);
+            if (! is_array($parts)
+                || strtolower($parts['scheme'] ?? '') !== 'https'
+                || empty($parts['host'])
+                || isset($parts['user']) || isset($parts['pass'])) {
+                $fail('The :attribute must be a valid https URL.');
+            }
+        }];
+    }
+
+    private function isOwnStorageAvatarUrl(string $value): bool
+    {
+        $userId = (string) ($this->user()?->id ?? '');
+        if ($userId === '' || str_contains($value, '..') || preg_match('/[\x00-\x20]/', $value)) {
+            return false;
+        }
+        $file = '[A-Za-z0-9][A-Za-z0-9._-]*\.(?:jpg|jpeg|png|webp)';
+        $ownPath = '#^(?:storage/)?avatars/'.preg_quote($userId, '#').'/'.$file.'$#i';
+        if (preg_match($ownPath, ltrim($value, '/'))) {
+            return ! str_contains($value, '://');
+        }
+        $parts = parse_url($value);
+        if (! is_array($parts) || empty($parts['host']) || isset($parts['user']) || isset($parts['pass'])) {
+            return false;
+        }
+        $path = ltrim(urldecode($parts['path'] ?? ''), '/');
+        $bucket = (string) config('filesystems.disks.s3.bucket');
+        if ($bucket !== '' && str_starts_with($path, $bucket.'/')) {
+            $path = substr($path, strlen($bucket) + 1); // path-style S3
+        }
+        if (! preg_match($ownPath, $path)) {
+            return false;
+        }
+        $scheme = strtolower($parts['scheme'] ?? '');
+        $host = strtolower($parts['host']);
+        $appHost = strtolower((string) parse_url((string) config('app.url'), PHP_URL_HOST));
+        $appScheme = strtolower((string) parse_url((string) config('app.url'), PHP_URL_SCHEME));
+        // http only for the app's own host when the app itself is
+        // configured http (local dev public-disk URLs).
+        if ($scheme === 'http') {
+            return $appScheme === 'http' && $host === $appHost;
+        }
+        if ($scheme !== 'https') {
+            return false;
+        }
+        $ownHosts = array_filter(array_map(
+            fn ($url) => strtolower((string) parse_url((string) $url, PHP_URL_HOST)),
+            [
+                config('app.url'),
+                config('filesystems.disks.s3.url'),
+                config('filesystems.disks.s3.endpoint'),
+                env('AWS_URL', ''),
+            ]
+        ));
+        if ($bucket !== '') {
+            $region = (string) config('filesystems.disks.s3.region');
+            $ownHosts[] = strtolower($bucket).'.s3.amazonaws.com';
+            $ownHosts[] = 's3.amazonaws.com';
+            if ($region !== '') {
+                $ownHosts[] = strtolower($bucket).'.s3.'.$region.'.amazonaws.com';
+                $ownHosts[] = 's3.'.$region.'.amazonaws.com';
+            }
+        }
+
+        return in_array($host, array_unique($ownHosts), true);
     }
 
     public function messages(): array

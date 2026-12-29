@@ -38,12 +38,34 @@ class AuthController extends Controller
             'two_factor_code' => ['nullable', 'string', 'max:32'],
         ]);
 
-        // CAPTCHA after 2 failures in 15m (per IP or per email) when enabled.
-        // Frontend should show Turnstile widget when it receives 428 or
-        // when /auth/login returns `captcha_required: true`.
         $ip = $request->ip();
         $email = self::normalizeEmail($validated['email']);
         $emailForCaptcha = $email;
+
+        // Total-attempt limiter: EVERY login POST counts, whatever
+        // the outcome. The failure-only limiter below never trips
+        // on outcomes that are neither success nor credential
+        // failure — 428 two-factor challenges (correct password, no
+        // code: an unlimited password-verification/bcrypt oracle),
+        // 403 inactive, captcha blocks — nor on password spraying
+        // spread thin across accounts. Bounds are generous vs the
+        // failure bounds so shared-NAT legitimate logins still fit:
+        // 20 total/15m per email, 100 total/15m per IP. Success
+        // never clears these (only the per-email failure key).
+        $totalKeys = self::loginTotalLimiterKeys($ip, $email);
+        foreach ($totalKeys as $key => $max) {
+            if (RateLimiter::tooManyAttempts($key, $max)) {
+                return response()->json(['message' => 'Too many login attempts. Please try again later.'], 429)
+                    ->header('Retry-After', (string) max(1, RateLimiter::availableIn($key)));
+            }
+        }
+        foreach (array_keys($totalKeys) as $key) {
+            RateLimiter::hit($key, 15 * 60);
+        }
+
+        // CAPTCHA after 2 failures in 15m (per IP or per email) when enabled.
+        // Frontend should show Turnstile widget when it receives 428 or
+        // when /auth/login returns `captcha_required: true`.
         if (CaptchaService::shouldChallenge($ip, $emailForCaptcha)) {
             $token = $validated['captcha_token'] ?? $request->input('captcha_token');
             if (!CaptchaService::verify($token, $ip)) {
@@ -481,6 +503,15 @@ class AuthController extends Controller
         ];
     }
 
+    /** @return array<string,int> limiter key => max total attempts / 15m */
+    private static function loginTotalLimiterKeys(?string $ip, string $email): array
+    {
+        return [
+            'login-total-ip:'.sha1((string) $ip) => 100,
+            'login-total-email:'.sha1($email) => 20,
+        ];
+    }
+
     /**
      * GET /api/auth/me — returns the authenticated user.
      * Supports both Sanctum sessions and Bearer token auth.
@@ -564,9 +595,14 @@ class AuthController extends Controller
             self::auditAuth($request, 'auth.logout', $user);
         }
 
-        Auth::guard('web')->logout();
-        $request->session()->invalidate();
-        $request->session()->regenerateToken();
+        // Bearer requests carry no started session (StartSession only
+        // runs for stateful frontend origins now); touching
+        // $request->session() unconditionally would 500 logout.
+        if ($request->hasSession()) {
+            Auth::guard('web')->logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+        }
 
         return response()->json(['message' => 'Logged out successfully']);
     }

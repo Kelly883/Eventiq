@@ -27,7 +27,13 @@ return [
     |--------------------------------------------------------------------------
     */
 
-    'guard' => ['web'],
+    // PAT-only: the web/session guard is deliberately NOT consulted.
+    // Nothing in this app logs a user into the web guard (login issues
+    // a custom bearer Session token), so a session cookie — forged or
+    // otherwise — must never authenticate an API request. With
+    // ['web'] here, a forged unsigned cookie-driver session payload
+    // naming any user id was a full auth bypass (pentest 2026-12-29).
+    'guard' => [],
 
     /*
     |--------------------------------------------------------------------------

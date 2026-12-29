@@ -50,6 +50,7 @@ return [
     'pagination' => [
         'default_page_size' => (int) env('GRAPHQL_DEFAULT_PAGE_SIZE', 25),
         'max_page_size' => (int) env('GRAPHQL_MAX_PAGE_SIZE', 100),
+        'max_page' => (int) env('GRAPHQL_MAX_PAGE', 1000),
     ],
     'cache' => [
         'ttl' => (int) env('GRAPHQL_QUERY_CACHE_TTL', 120),

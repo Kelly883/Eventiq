@@ -1031,6 +1031,19 @@ AuditLogger::forEvent(
             }
         }
 
+        // Re-encode fail-closed before anything is stored: strips
+        // EXIF/GPS and any appended payload/polyglot tail. Animated
+        // GIF/WebP keep their frames via container rebuild (see
+        // ImageReencoder); undecodable bytes are rejected, never
+        // stored raw.
+        $rawBytes = file_get_contents($file->getRealPath());
+        $bannerBytes = $rawBytes === false
+            ? null
+            : \App\Support\ImageReencoder::reencode($rawBytes, $mime, $file->getRealPath());
+        if ($bannerBytes === null || $bannerBytes === '') {
+            return response()->json(['message' => 'Invalid image content. File is not a valid image.'], 422);
+        }
+
         $ext = $extByMime[$mime] ?? strtolower($file->getClientOriginalExtension()) ?: 'jpg';
         // Ensure ext is allowed
         if (!in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp'], true)) {
@@ -1063,17 +1076,7 @@ AuditLogger::forEvent(
                 && !empty(config('filesystems.disks.s3.secret'))
                 && !empty(config('filesystems.disks.s3.bucket'));
             if ($s3Configured) {
-                $stream = fopen($file->getRealPath(), 'rb');
-                if ($stream === false) {
-                    return response()->json(['message' => 'Failed to read uploaded file'], 500);
-                }
-                try {
-                    $stored = $disk->put($path, $stream, 'public');
-                } finally {
-                    if (is_resource($stream)) {
-                        fclose($stream);
-                    }
-                }
+                $stored = $disk->put($path, $bannerBytes, 'public');
                 if ($stored === true) {
                     try {
                         $candidate = $disk->url($path);
@@ -1115,7 +1118,7 @@ AuditLogger::forEvent(
             }
             if ($url === null) {
                 $url = $this->retryBannerDbWrite(
-                    fn () => $this->storeBannerInDatabase($event, $file, $mime),
+                    fn () => $this->storeBannerInDatabase($event, $bannerBytes, $mime),
                     $event, $user
                 );
             }
@@ -1344,10 +1347,9 @@ AuditLogger::forEvent(
      * Store banner bytes in Postgres and return the serving URL.
      * Single upsert statement (autocommit; no transaction/lock).
      */
-    private function storeBannerInDatabase($event, $file, string $mime): string
+    private function storeBannerInDatabase($event, string $bytes, string $mime): string
     {
-        $bytes = file_get_contents($file->getRealPath());
-        if ($bytes === false || $bytes === '') {
+        if ($bytes === '') {
             throw new \RuntimeException('Failed to read uploaded banner');
         }
         $hash = hash('sha256', $bytes);

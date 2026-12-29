@@ -146,15 +146,23 @@ class Steps136To140EndpointsTest extends TestCase
         $this->asOrganizer()->patchJson('/api/organizers/me/update', [
             'avatarUrl' => 'javascript:alert(1)',
         ])->assertStatus(422);
+        // Own-storage only: external avatar hosts are rejected,
+        // the organizer's own uploaded avatar path is accepted.
         $this->asOrganizer()->patchJson('/api/organizers/me/update', [
             'avatarUrl' => 'https://example.com/a.png',
+        ])->assertStatus(422);
+        $this->asOrganizer()->patchJson('/api/organizers/me/update', [
+            'avatarUrl' => '/storage/avatars/'.$this->organizerUser->id.'/123_abc.png',
         ])->assertOk();
     }
 
     public function test_avatar_upload_extension_comes_from_mime_not_filename(): void
     {
         Storage::fake('public');
-        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=');
+        // Valid 1x1 PNG (the previous fixture had a corrupt IDAT
+        // and only passed because the original bytes were stored
+        // when GD decoding failed; avatar resize is fail-closed now).
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==');
         // Real UploadedFile so finfo sees PNG content while the
         // client filename claims .webp (fake() would fake the MIME).
         $tmp = tempnam(sys_get_temp_dir(), 'avatar');

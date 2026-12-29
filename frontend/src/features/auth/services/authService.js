@@ -21,13 +21,8 @@ export const authService = {
   // Admin two-factor (TOTP). Bearer token is attached by the shared api
   // interceptor; these endpoints are admin-only server-side.
   // setup -> { secret, otpauth_uri }; confirm -> { recovery_codes[] }.
-  async setupTwoFactor(password) {
-    const res = await api.post('/auth/2fa/setup', { password });
-    return res.data;
-  },
-
-  async confirmTwoFactor(code, password) {
-    const res = await api.post('/auth/2fa/confirm', { code, password });
+  // Setup/confirm require password re-authentication server-side:
+  // a stolen session alone must not enrol an attacker's factor.
     return res.data;
   },
 

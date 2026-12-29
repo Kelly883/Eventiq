@@ -20,7 +20,7 @@ class SettlementConsumption extends Model
 
     protected $fillable = [
         'payout_id', 'organizer_id', 'kind', 'order_id',
-        'refund_request_id', 'payment_id', 'amount', 'currency', 'released_at',
+        'refund_request_id', 'payment_id', 'amount', 'currency', 'released_at', 'consumption_key',
     ];
 
     protected $casts = [

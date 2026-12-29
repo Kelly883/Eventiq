@@ -20,7 +20,12 @@ class CartController extends Controller
      */
     public function index(Request $request)
     {
-        $cart = $request->session()->get(self::CART_SESSION_KEY, []);
+        // Session exists only on stateful frontend requests now
+        // (no unconditional StartSession — forged-cookie bypass fix);
+        // bearer-only callers simply have no server-side cart.
+        $cart = $request->hasSession()
+            ? $request->session()->get(self::CART_SESSION_KEY, [])
+            : [];
 
         return response()->json(['data' => $cart]);
     }
@@ -51,7 +56,9 @@ class CartController extends Controller
             'cart.*.unitPrice' => ['sometimes', 'numeric'],
         ]);
 
-        $request->session()->put(self::CART_SESSION_KEY, $validated['cart']);
+        if ($request->hasSession()) {
+            $request->session()->put(self::CART_SESSION_KEY, $validated['cart']);
+        }
 
         return response()->json(['data' => $validated['cart'], 'message' => 'Cart saved.']);
     }

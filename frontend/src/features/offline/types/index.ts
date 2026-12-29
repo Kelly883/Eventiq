@@ -58,7 +58,11 @@ export interface OfflineTicket {
   readonly updated_at: string | null;
   readonly eventId: string;
   readonly ticketTierId: string | null;
+  /** Always null from the server: raw QR payloads never sync. */
   readonly qrCodeData: string | null;
+  /** SHA-256 hex of the QR payload; scanned codes match by hash. */
+  readonly qrCodeHash?: string | null;
+  readonly qrCodeHashAlgorithm?: string;
   readonly orderId: string | null;
   readonly orderNumber: string | null;
   readonly orderDate: string | null;

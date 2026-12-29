@@ -135,7 +135,7 @@ class CheckInController extends Controller
         $this->authorizeVenueStaff($request->user());
 
         $validated = $request->validate([
-            'ticket_code' => ['required', 'string', 'max:255'],
+            'ticket_code' => ['required', 'string', 'max:8192'],
             'event_id' => ['required', 'integer', 'min:1'],
             'scanned_at' => ['nullable', 'date'],
             'client_mutation_id' => ['nullable', 'string', 'max:64'],
@@ -145,22 +145,6 @@ class CheckInController extends Controller
         $eventId = $validated['event_id'];
         $scannedAt = $validated['scanned_at'] ?? now()->toIso8601String();
         $clientMutationId = $validated['client_mutation_id'] ?? null;
-
-        if ($clientMutationId) {
-            $existingCheckIn = AuditLog::where('action', 'check_in')
-                ->where('metadata->client_mutation_id', $clientMutationId)
-                ->first();
-
-            if ($existingCheckIn) {
-                return response()->json([
-                    'success' => true,
-                    'message' => 'Check-in already processed (idempotent duplicate).',
-                    'id' => $existingCheckIn->id,
-                    'ticket_id' => $existingCheckIn->target_id,
-                    'is_duplicate' => true,
-                ]);
-            }
-        }
 
         // Shared check-in service: case-insensitive manual codes,
         // fraud hold, selected-event match, ended, conditional
@@ -172,6 +156,35 @@ class CheckInController extends Controller
                 'success' => false,
                 'message' => 'Ticket not found or invalid.',
             ], 404);
+        }
+
+        // Idempotency scoped to (actor, event, ticket) — see
+        // Venue\\CheckInController. Another actor's mutation id
+        // must never produce a false success or leak a ticket id.
+        if ($clientMutationId) {
+            $existingCheckIn = AuditLog::where('action', 'check_in')
+                ->where('user_id', $request->user()->id)
+                ->where('metadata->client_mutation_id', $clientMutationId)
+                ->first();
+
+            if ($existingCheckIn) {
+                $sameScope = (string) $existingCheckIn->target_id === (string) $resolved->id
+                    && (string) ($existingCheckIn->metadata['event_id'] ?? $eventId) === (string) $eventId;
+                if (! $sameScope) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'client_mutation_id was already used for a different check-in.',
+                        'reason' => 'idempotency_conflict',
+                    ], 409);
+                }
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Check-in already processed (idempotent duplicate).',
+                    'id' => $existingCheckIn->id,
+                    'ticket_id' => $existingCheckIn->target_id,
+                    'is_duplicate' => true,
+                ]);
+            }
         }
 
         $outcome = $service->checkIn($resolved, $request->user(), [

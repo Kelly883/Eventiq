@@ -2,11 +2,37 @@ import { z } from 'zod';
 
 const hexColorRegex = /^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/;
 
+// Public profile links must be https (server enforces the same):
+// no http downgrade, javascript:/data:, or embedded credentials.
+const httpsUrl = z
+  .string()
+  .url()
+  .refine((value) => {
+    try {
+      const url = new URL(value);
+      return url.protocol === 'https:' && !url.username && !url.password;
+    } catch {
+      return false;
+    }
+  }, 'Must be a valid https URL');
+
+// Avatars live on platform storage only (uploaded via
+// upload-avatar): a bare avatars/… path, a /storage/avatars/…
+// path, or an https URL whose path is an avatars/… object. The
+// server additionally pins the host and the owner's id segment.
+const ownStorageAvatarUrl = z.string().refine((value) => {
+  if (value.includes('..')) return false;
+  const path = value.startsWith('https://')
+    ? (() => { try { return new URL(value).pathname; } catch { return ''; } })()
+    : value;
+  return /^\/?(?:storage\/)?avatars\/[A-Za-z0-9-]+\/[A-Za-z0-9][A-Za-z0-9._-]*\.(?:jpg|jpeg|png|webp)$/i.test(path);
+}, 'Avatar must be an uploaded image on this platform');
+
 const normalizeSocialLinks = z.object({
-  twitter: z.string().url().optional().or(z.literal('')).nullable(),
-  instagram: z.string().url().optional().or(z.literal('')).nullable(),
-  linkedin: z.string().url().optional().or(z.literal('')).nullable(),
-  youtube: z.string().url().optional().or(z.literal('')).nullable(),
+  twitter: httpsUrl.optional().or(z.literal('')).nullable(),
+  instagram: httpsUrl.optional().or(z.literal('')).nullable(),
+  linkedin: httpsUrl.optional().or(z.literal('')).nullable(),
+  youtube: httpsUrl.optional().or(z.literal('')).nullable(),
 }).transform((val) => {
   if (!val || typeof val !== 'object') return val;
   const cleaned: Record<string, string | null> = {};
@@ -21,10 +47,10 @@ const normalizeSocialLinks = z.object({
 });
 
 export const SocialLinksSchema = z.object({
-  twitter: z.string().url().optional().or(z.literal('')).nullable(),
-  instagram: z.string().url().optional().or(z.literal('')).nullable(),
-  linkedin: z.string().url().optional().or(z.literal('')).nullable(),
-  youtube: z.string().url().optional().or(z.literal('')).nullable(),
+  twitter: httpsUrl.optional().or(z.literal('')).nullable(),
+  instagram: httpsUrl.optional().or(z.literal('')).nullable(),
+  linkedin: httpsUrl.optional().or(z.literal('')).nullable(),
+  youtube: httpsUrl.optional().or(z.literal('')).nullable(),
 });
 
 export const BrandingColorsSchema = z.object({
@@ -54,10 +80,10 @@ export const NotificationPreferencesSchema = z.object({
 export const OrganizerUpdateSchema = z.object({
   displayName: z.string().min(1, 'Display name is required'),
   bio: z.string().max(500, 'Bio must be at most 500 characters').optional().nullable(),
-  avatarUrl: z.string().url().optional().nullable().or(z.literal('')),
+  avatarUrl: ownStorageAvatarUrl.optional().nullable().or(z.literal('')),
   email: z.string().email().optional().nullable().or(z.literal('')),
   phone: z.string().optional().nullable().or(z.literal('')),
-  website: z.string().url().optional().nullable().or(z.literal('')),
+  website: httpsUrl.optional().nullable().or(z.literal('')),
   socialLinks: SocialLinksSchema.optional().nullable(),
   brandingColors: BrandingColorsSchema.optional().nullable(),
   timezone: z.string().optional().nullable().or(z.literal('')),

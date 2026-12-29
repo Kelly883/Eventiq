@@ -41,8 +41,19 @@ class ProcessAvatarUpload implements ShouldQueue
             return;
         }
 
-        // Resize (same GD logic as controller fallback)
+        // Only ever write inside an avatars/<id>/<file> prefix.
+        if (!preg_match('#^avatars/[A-Za-z0-9-]+/[A-Za-z0-9._-]+$#', $this->path)
+            || str_contains($this->path, '..')) {
+            return;
+        }
+
+        // Resize/re-encode, fail-closed (same rule as the
+        // controller): undecodable/polyglot bytes are never stored
+        // and the profile is left pointing at the previous avatar.
         $resized = $this->resizeImageTo400($this->content, $this->mime);
+        if ($resized === null || $resized === '') {
+            return;
+        }
 
         $disk = $this->disk();
         $disk->put($this->path, $resized, 'public');
@@ -79,42 +90,70 @@ class ProcessAvatarUpload implements ShouldQueue
         }
     }
 
-    private function resizeImageTo400(string $content, string $mime): string
+    /** Re-encode to 400x400 of the same format, or null (fail-closed). */
+    private function resizeImageTo400(string $content, string $mime): ?string
     {
+        if (!extension_loaded('gd')) return null;
+        if ($mime === 'image/webp' && !function_exists('imagewebp')) return null;
+        if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp'], true)) return null;
+        $src = @imagecreatefromstring($content);
+        if (!$src) return null;
         try {
-            if (!extension_loaded('gd')) return $content;
-            $src = @imagecreatefromstring($content);
-            if (!$src) return $content;
             $w = imagesx($src); $h = imagesy($src);
+            if ($w < 1 || $h < 1) return null;
             $dst = imagecreatetruecolor(400, 400);
-            if (in_array($mime, ['image/png','image/webp'], true)) {
-                imagealphablending($dst, false);
-                imagesavealpha($dst, true);
-                $t = imagecolorallocatealpha($dst, 0,0,0,127);
-                imagefill($dst,0,0,$t);
+            if (!$dst) return null;
+            try {
+                if (in_array($mime, ['image/png','image/webp'], true)) {
+                    imagealphablending($dst, false);
+                    imagesavealpha($dst, true);
+                    $t = imagecolorallocatealpha($dst, 0,0,0,127);
+                    if ($t !== false) imagefill($dst,0,0,$t);
+                }
+                $size = min($w,$h);
+                $sx = (int)(($w - $size)/2); $sy = (int)(($h - $size)/2);
+                if (!imagecopyresampled($dst,$src,0,0,$sx,$sy,400,400,$size,$size)) return null;
+                ob_start();
+                $encoded = match ($mime) {
+                    'image/png' => imagepng($dst),
+                    'image/webp' => imagewebp($dst),
+                    default => imagejpeg($dst,null,90),
+                };
+                $out = ob_get_clean();
+                if (!$encoded || $out === false || $out === '') return null;
+                $check = @getimagesizefromstring($out);
+                $expected = match ($mime) {
+                    'image/png' => IMAGETYPE_PNG,
+                    'image/webp' => IMAGETYPE_WEBP,
+                    default => IMAGETYPE_JPEG,
+                };
+                return ($check && $check[2] === $expected) ? $out : null;
+            } finally {
+                imagedestroy($dst);
             }
-            $size = min($w,$h);
-            $sx = (int)(($w - $size)/2); $sy = (int)(($h - $size)/2);
-            imagecopyresampled($dst,$src,0,0,$sx,$sy,400,400,$size,$size);
-            ob_start();
-            if ($mime==='image/png') imagepng($dst);
-            elseif ($mime==='image/webp' && function_exists('imagewebp')) imagewebp($dst);
-            else imagejpeg($dst,null,90);
-            $out = ob_get_clean();
-            imagedestroy($src); imagedestroy($dst);
-            return $out ?: $content;
-        } catch (\Throwable $e) { return $content; }
+        } catch (\Throwable $e) {
+            return null;
+        } finally {
+            imagedestroy($src);
+        }
     }
 
     private function extractStoragePath(?string $url): ?string
     {
         if (!$url) return null;
-        if (str_starts_with($url, 'avatars/')) return $url;
-        $path = parse_url($url, PHP_URL_PATH);
+        $path = str_starts_with($url, 'avatars/') ? $url : parse_url($url, PHP_URL_PATH);
         if (!$path) return null;
         $path = ltrim($path,'/');
         if (str_starts_with($path,'storage/')) $path = substr($path,8);
         $pos = strpos($path,'avatars/');
-        return $pos!==false ? substr($path,$pos) : null;
+        $path = $pos!==false ? substr($path,$pos) : null;
+        // avatarUrl is user-settable: never delete outside a plain
+        // avatars/<id>/<file> object (no traversal to other prefixes).
+        if ($path === null
+            || !preg_match('#^avatars/[A-Za-z0-9-]+/[A-Za-z0-9._-]+$#', urldecode($path))
+            || str_contains($path, '..')) {
+            return null;
+        }
+        return $path;
     }
 }

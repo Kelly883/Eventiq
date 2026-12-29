@@ -23,17 +23,17 @@ describe('admin two-factor settings', () => {
     svc.confirmTwoFactor.mockResolvedValue({ recovery_codes: ['aaaa-1111', 'bbbb-2222'] });
     render(<TwoFactorSettings />);
 
-    fireEvent.change(screen.getByLabelText(/Current password \(to set up/), { target: { value: 'admin-password' } });
+    fireEvent.change(screen.getByLabelText(/Current password \(to set up/), { target: { value: 'secret123' } });
     fireEvent.click(screen.getByRole('button', { name: /Set up two-factor/ }));
     expect(await screen.findByText('JBSWY3DPEHPK3PXP')).toBeInTheDocument();
-    expect(svc.setupTwoFactor).toHaveBeenCalledWith('admin-password');
+    expect(svc.setupTwoFactor).toHaveBeenCalledWith('secret123');
 
     fireEvent.change(screen.getByLabelText(/Confirmation code/), { target: { value: '123456' } });
     fireEvent.click(screen.getByRole('button', { name: /Confirm and enable/ }));
 
     expect(await screen.findByText('aaaa-1111')).toBeInTheDocument();
     expect(screen.getByText('bbbb-2222')).toBeInTheDocument();
-    expect(svc.confirmTwoFactor).toHaveBeenCalledWith('123456', 'admin-password');
+    expect(svc.confirmTwoFactor).toHaveBeenCalledWith('secret123', '123456');
     // Secret is gone once confirmed.
     expect(screen.queryByText('JBSWY3DPEHPK3PXP')).not.toBeInTheDocument();
 
@@ -59,7 +59,7 @@ describe('admin two-factor settings', () => {
   it('setup failure surfaces an error and keeps disable available', async () => {
     svc.setupTwoFactor.mockRejectedValue({ response: { status: 422, data: { message: 'Two-factor is already enabled.' } } });
     render(<TwoFactorSettings />);
-    fireEvent.change(screen.getByLabelText(/Current password \(to set up/), { target: { value: 'admin-password' } });
+    fireEvent.change(screen.getByLabelText(/Current password \(to set up/), { target: { value: 'secret123' } });
     fireEvent.click(screen.getByRole('button', { name: /Set up two-factor/ }));
     expect(await screen.findByText(/already enabled/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Disable two-factor/ })).toBeInTheDocument();

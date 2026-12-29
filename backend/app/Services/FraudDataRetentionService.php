@@ -120,6 +120,14 @@ class FraudDataRetentionService
      */
     public function exportArchivedRecords(string $format = 'json', int $batchSize = 1000): string
     {
+        // Format allowlist: $format becomes the file extension, so
+        // an arbitrary value (../../x, php, ...) was a path
+        // traversal / arbitrary-file write.
+        $format = strtolower(trim($format));
+        if (!in_array($format, ['csv', 'json'], true)) {
+            throw new \InvalidArgumentException("Unsupported export format: {$format}");
+        }
+        $batchSize = max(1, min(10000, $batchSize));
         $fileName = 'fraud_events_archive_' . now()->format('Y_m_d_H_i_s') . '.' . $format;
         $filePath = storage_path('app/archives/' . $fileName);
 
@@ -129,14 +137,18 @@ class FraudDataRetentionService
         }
 
         $handle = fopen($filePath, 'w');
+        if ($handle === false) {
+            throw new \RuntimeException('Unable to open archive export file for writing');
+        }
 
         if ($format === 'csv') {
-            // Write CSV header
-            fputcsv($handle, [
+            // CsvCell guards spreadsheet formula injection in every
+            // cell (fraud fields are attacker-influenced).
+            fwrite($handle, \App\Support\CsvCell::line([
                 'id', 'order_id', 'user_id', 'fraud_type', 'risk_score', 'risk_level',
                 'detection_method', 'status', 'created_at', 'archived_at',
                 'payment_details', 'velocity_metrics', 'device_info'
-            ]);
+            ]) . "\n");
         }
 
         FraudEvent::where('is_archived', true)
@@ -146,7 +158,7 @@ class FraudDataRetentionService
                     if ($format === 'json') {
                         fwrite($handle, json_encode($record) . "\n");
                     } else {
-                        fputcsv($handle, [
+                        fwrite($handle, \App\Support\CsvCell::line([
                             $record->id,
                             $record->order_id,
                             $record->user_id,
@@ -155,12 +167,14 @@ class FraudDataRetentionService
                             $record->risk_level,
                             $record->detection_method,
                             $record->status,
-                            $record->created_at,
-                            $record->archived_at,
-                            $record->payment_details,
-                            $record->velocity_metrics,
-                            $record->device_info,
-                        ]);
+                            $record->created_at?->toDateTimeString(),
+                            $record->archived_at?->toDateTimeString(),
+                            // Array casts must be JSON-encoded, not
+                            // cast to the literal string "Array".
+                            is_array($record->payment_details) ? json_encode($record->payment_details) : $record->payment_details,
+                            is_array($record->velocity_metrics) ? json_encode($record->velocity_metrics) : $record->velocity_metrics,
+                            is_array($record->device_info) ? json_encode($record->device_info) : $record->device_info,
+                        ]) . "\n");
                     }
                 }
             });

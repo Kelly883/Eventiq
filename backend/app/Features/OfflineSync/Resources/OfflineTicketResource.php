@@ -9,8 +9,11 @@ use Illuminate\Http\Resources\Json\JsonResource;
  * into sibling events[]/tiers[] arrays — not repeated per ticket.
  *
  * Leakage policy: no attendee email, no payment intent/gateway ids,
- * no staff ids, no QR secret/nonce. Attendee name is kept for door
- * identity checks. Null-safe for missing/soft-deleted relations.
+ * no staff ids, no QR secret/nonce, and NO raw QR payload: the QR
+ * is a bearer credential, so the device only receives its SHA-256
+ * hash and matches a scanned payload by hashing it locally.
+ * Attendee name is kept for door identity checks. Null-safe for
+ * missing/soft-deleted relations.
  */
 class OfflineTicketResource extends JsonResource
 {
@@ -32,12 +35,16 @@ class OfflineTicketResource extends JsonResource
         return [
             'id' => (string) $ticket->id,
             // IndexedDB index mirrors (by_ticket_code/by_event_id/by_updated_at).
-            'ticket_code' => $ticket->qr_code_data,
+            // Raw QR payload is never synced (bearer credential);
+            // qrCodeHash below is the offline matching key.
+            'ticket_code' => null,
             'event_id' => (string) $ticket->event_id,
             'updated_at' => $ticket->updated_at?->toIso8601String(),
             'eventId' => (string) $ticket->event_id,
             'ticketTierId' => $ticket->ticket_tier_id !== null ? (string) $ticket->ticket_tier_id : null,
-            'qrCodeData' => $ticket->qr_code_data,
+            'qrCodeData' => null,
+            'qrCodeHash' => $ticket->qr_code_data ? hash('sha256', (string) $ticket->qr_code_data) : null,
+            'qrCodeHashAlgorithm' => 'sha256',
             'orderId' => $ticket->order_id !== null ? (string) $ticket->order_id : null,
             // Human order reference, not the gateway payment intent.
             'orderNumber' => $ticket->ticket_id ?? null,

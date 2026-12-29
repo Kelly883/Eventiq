@@ -50,12 +50,19 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->append(App\Http\Middleware\AssignCorrelationId::class);
 
-        // Enable Sanctum's stateful SPA authentication for the API guard.
-        // This allows the frontend to authenticate using secure cookies
-        // instead of bearer tokens.
+        // Sanctum stateful handling ONLY for requests from a configured
+        // stateful frontend origin: EnsureFrontendRequestsAreStateful
+        // conditionally adds EncryptCookies + StartSession + CSRF for
+        // those. StartSession must NEVER run unconditionally here:
+        // with the cookie session driver an unsigned/forged session
+        // cookie payload (login_web_* = any user id) was accepted on
+        // every API request and Sanctum's web guard authenticated it
+        // (critical auth bypass, pentest 2026-12-29). Authentication
+        // is bearer-token based (custom Session tokens + Sanctum
+        // PATs, see config/sanctum.php guard=[]); no code path ever
+        // establishes a web-guard session login.
         $middleware->api(append: [
             \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class,
-            \Illuminate\Session\Middleware\StartSession::class,
             // platform.maintenance_mode: 503 for non-admins when on.
             App\Http\Middleware\MaintenanceMode::class,
             // Generic `api` limiter on every mutating route that does

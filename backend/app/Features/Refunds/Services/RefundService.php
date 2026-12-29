@@ -126,12 +126,32 @@ class RefundService
                     throw new \RuntimeException('A refund request for this ticket is already in progress.', 409);
                 }
 
+                // Original-payment-method refunds go back through the
+                // gateway transaction that funded the order — a saved
+                // payment method on the buyer's account is NOT required
+                // (most buyers never save one; requiring it blocked
+                // every ordinary refund). orders.gateway_transaction_id
+                // is never written by checkout/webhook fulfilment, so
+                // resolve the funding payment instead: the captured
+                // payment row carries the gateway + transaction id
+                // (payment_intent_id is the Paystack reference fallback,
+                // mirroring PaymentGatewayService::processRefund).
+                $payment = null;
                 if ($refundMethod === RefundMethodEnum::ORIGINAL_PAYMENT_METHOD->value && $ticket->order) {
-                    $userModel = $isGuestTicket ? null : \App\Models\User::find($userId);
-                    if ($userModel && !$userModel->hasPaymentMethod()) {
-                        throw new \RuntimeException('Cannot issue refund to original payment: no valid payment method on file.', 422);
-                    }
-                    if (!$ticket->order->payment_gateway || !$ticket->order->gateway_transaction_id) {
+                    $payment = $this->fundingPayment($ticket);
+                    $gateway = $payment?->gateway?->value ?? (string) ($payment?->gateway ?? $ticket->order->payment_gateway ?? '');
+                    $gatewayTransactionId = $payment?->gateway_transaction_id
+                        ?? $payment?->payment_intent_id
+                        ?? $ticket->order->gateway_transaction_id
+                        ?? $ticket->order->payment_intent_id;
+                    // Legacy orders with no payment rows at all can
+                    // still refund via the order's own gateway
+                    // identifiers (processRefund supports that);
+                    // payment rows that exist but never captured
+                    // mean the money never landed — reject.
+                    $legacyOrderOnly = !$payment
+                        && !\App\Features\Checkout\Models\Payment::where('order_id', $ticket->order_id)->exists();
+                    if ((!$payment && !$legacyOrderOnly) || $gateway === '' || !$gatewayTransactionId) {
                         throw new \RuntimeException('Cannot process refund to original payment: no gateway transaction found.', 422);
                     }
                 }
@@ -155,11 +175,6 @@ class RefundService
                 $status = (!$isGuestTicket
                     && (!$requiresApproval || ($autoApproveThreshold !== null && $refundAmount <= (float) $autoApproveThreshold)))
                     ? RefundStatusEnum::APPROVED : RefundStatusEnum::PENDING;
-
-                $payment = $ticket->order
-                    ? Payment::where('order_id', $ticket->order_id)
-                        ->where('status', 'success')->orderByDesc('created_at')->first()
-                    : null;
 
                 $refundRequest = RefundRequest::create([
                     'ticket_id' => $ticketId,
@@ -238,6 +253,25 @@ class RefundService
             }
             throw $e;
         }
+    }
+
+    /**
+     * The captured payment that funded this ticket's order. A
+     * partially-refunded payment still funds the remainder; failed /
+     * pending / charged-back attempts never captured (or no longer
+     * hold) the money and cannot fund a refund.
+     */
+    private function fundingPayment(Ticket $ticket): ?Payment
+    {
+        if (!$ticket->order_id) {
+            return null;
+        }
+
+        return Payment::where('order_id', $ticket->order_id)
+            ->whereIn('status', ['success', 'partially_refunded'])
+            ->orderByRaw("CASE WHEN status = 'success' THEN 0 ELSE 1 END")
+            ->orderByDesc('created_at')
+            ->first();
     }
 
     /**

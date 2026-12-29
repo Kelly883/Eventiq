@@ -159,7 +159,7 @@ class ReconcilePayments extends Command
                 if (! $dryRun) {
                     $this->logDiscrepancy($payment, $mismatch, $verification, false);
                     $order = Order::find($payment->order_id);
-                    if ($order && in_array($order->status, ['expired', 'failed', 'abandoned', 'cancelled'], true)) {
+                    if ($order && $this->stillLatePayment($order)) {
                         $this->refundLatePayment($payment, $order, $gateway, $verification,
                             \App\Features\Checkout\Services\GatewayVerification::amountMajor($gateway, $verification));
                     }
@@ -230,6 +230,12 @@ class ReconcilePayments extends Command
 
         // A released reservation (expired/failed order) must fit again
         // before completing, or inventory/pricing-window quantity oversells.
+        // Re-read: the copy loaded before gateway verification is stale.
+        $order = $order->fresh() ?? $order;
+        if (in_array($order->status, ['refunded', 'chargeback', 'partially_refunded'], true)) {
+            $this->results['discrepancies']++;
+            return;
+        }
         $isLate = in_array($order->status, ['expired', 'failed', 'abandoned', 'cancelled'], true);
         $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
         $inventory = app(\App\Features\Checkout\Services\TierInventoryReservationService::class);
@@ -238,15 +244,19 @@ class ReconcilePayments extends Command
             $this->results['discrepancies']++;
             if (! $dryRun) {
                 $this->logDiscrepancy($payment, 'inventory_exhausted_late_payment', $verification, false);
-                $gateway = $payment->gateway?->value ?? (string) $payment->gateway;
-                $this->refundLatePayment($payment, $order, $gateway, $verification, null);
+                // Only refund if still late under lock: a concurrent
+                // completion must win over the auto-refund.
+                if ($this->stillLatePayment($order)) {
+                    $gateway = $payment->gateway?->value ?? (string) $payment->gateway;
+                    $this->refundLatePayment($payment, $order, $gateway, $verification, null);
+                }
             }
             return;
         }
 
         if (! $dryRun) {
             try {
-                $completed = DB::transaction(function () use ($payment, $order, $verification, $isLate, $pricing, $inventory, $fulfilment) {
+                $completed = DB::transaction(function () use ($payment, $order, $verification, $pricing, $inventory, $fulfilment) {
                     $locked = Order::whereKey($order->id)->lockForUpdate()->first() ?? $order;
                     if (in_array($locked->status, ['refunded', 'chargeback', 'partially_refunded'], true)) {
                         return false;
@@ -256,6 +266,11 @@ class ReconcilePayments extends Command
                         && ($lockedPayment->status?->value ?? (string) $lockedPayment->status) === 'refund_pending') {
                         return false;
                     }
+                    // Derive late-ness from the LOCKED row: an order
+                    // that expired after our read has released
+                    // reservations to re-reserve; one revived
+                    // meanwhile must not be re-reserved twice.
+                    $isLate = in_array($locked->status, ['expired', 'failed', 'abandoned', 'cancelled'], true);
                     if ($isLate && (! $inventory->reReserveOrder($locked) || ! $pricing->reReserveOrder($locked))) {
                         // Roll back any partial re-reservation.
                         throw new \RuntimeException('inventory_no_longer_available');
@@ -298,6 +313,17 @@ class ReconcilePayments extends Command
             $this->captureSavedMethod($payment, $order->fresh(), $verification);
             $this->logDiscrepancy($payment, 'missed_webhook_success_recovered', $verification, false);
         }
+    }
+
+    /** True only if the order is STILL terminal non-paid under its row lock. */
+    private function stillLatePayment(Order $order): bool
+    {
+        return DB::transaction(function () use ($order) {
+            $locked = Order::whereKey($order->id)->lockForUpdate()->first();
+
+            return $locked !== null
+                && in_array($locked->status, ['expired', 'failed', 'abandoned', 'cancelled'], true);
+        });
     }
 
     /**

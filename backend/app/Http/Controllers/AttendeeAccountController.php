@@ -101,7 +101,11 @@ class AttendeeAccountController extends Controller
         }
         $scale = min(1, 400 / max($info[0], $info[1]));
         $dst = imagescale($src, max(1,(int)($info[0]*$scale)), max(1,(int)($info[1]*$scale)));
-        ob_start(); imagejpeg($dst ?: $src, null, 85); $bytes = ob_get_clean();
+        ob_start(); $encoded = imagejpeg($dst ?: $src, null, 85); $bytes = ob_get_clean();
+        // Fail closed: never fall back to the original bytes.
+        if (!$encoded || $bytes === false || $bytes === '') {
+            throw \Illuminate\Validation\ValidationException::withMessages(['avatar' => ['Invalid image.']]);
+        }
         $ext = 'jpg';
         $path = 'avatars/' . $user->id . '/' . time() . '_' . Str::random(8) . '.' . $ext;
 

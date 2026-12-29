@@ -23,6 +23,12 @@ class ApiKey extends Model
 {
     use HasFactory, HasApiTokens;
 
+    /** Keys minted without an explicit expiry live this long. */
+    public const DEFAULT_EXPIRY_DAYS = 90;
+
+    /** Hard ceiling: no key may live longer than this. */
+    public const MAX_EXPIRY_DAYS = 365;
+
     protected $fillable = [
         'organizer_id',
         'name',
@@ -64,6 +70,17 @@ class ApiKey extends Model
                         'scopes' => 'Scopes cannot be granted: '.implode(', ', $invalid),
                     ]);
                 }
+            }
+            if (! $key->exists && $key->expires_at === null) {
+                // Never-expiring keys are not mintable: default expiry.
+                $key->expires_at = now()->addDays(self::DEFAULT_EXPIRY_DAYS);
+            }
+            if ((! $key->exists || $key->isDirty('expires_at'))
+                && $key->expires_at !== null
+                && \Illuminate\Support\Carbon::parse($key->expires_at)->gt(now()->addDays(self::MAX_EXPIRY_DAYS))) {
+                throw ValidationException::withMessages([
+                    'expires_at' => 'API keys may live at most '.self::MAX_EXPIRY_DAYS.' days.',
+                ]);
             }
             if ($key->rate_limit_period !== null
                 && ! in_array($key->rate_limit_period, ['minute', 'minutes', 'hour', 'hours', 'day', 'days', 'month', 'months'], true)
@@ -145,7 +162,42 @@ class ApiKey extends Model
 
     public function isExpired(): bool
     {
-        return $this->expires_at !== null && $this->expires_at->isPast();
+        if ($this->expires_at !== null) {
+            return $this->expires_at->isPast();
+        }
+        // Legacy never-expiring keys (minted before the default
+        // existed) still die at the maximum lifetime from creation.
+        return $this->created_at !== null
+            && $this->created_at->lt(now()->subDays(self::MAX_EXPIRY_DAYS));
+    }
+
+    /**
+     * Owner eligibility, re-checked at use time (not just mint
+     * time): demotion must kill the key. The organizer row alone
+     * is not enough — an account demoted to attendee keeps its
+     * (historical) organizer row. Eligible = organizer role
+     * (pivot/role_id or legacy role column, mirroring how the
+     * rest of the app recognises organizers) or admin, on an
+     * active account that is not forced to rotate its password.
+     */
+    public static function ownerEligible(?Organizer $organizer): bool
+    {
+        $owner = $organizer?->user;
+        if (! $organizer || ! $owner) {
+            return false;
+        }
+        if (method_exists($owner, 'isActiveAccount') && ! $owner->isActiveAccount()) {
+            return false;
+        }
+        if (! empty($owner->must_change_password)) {
+            return false;
+        }
+
+        // Cheap column check first; role queries only if needed.
+        return strtolower((string) $owner->role) === 'organizer'
+            || $owner->hasRole('organizer')
+            || $owner->hasRole('Organizer')
+            || $owner->isAdmin();
     }
 
     public function isRevoked(): bool
@@ -165,8 +217,9 @@ class ApiKey extends Model
 
     /**
      * Revoke this key and issue a replacement.
-     * Expiry: remaining lifetime is preserved (rotating an expired key
-     * grants the original lifetime from now; no expiry stays no expiry).
+     * Expiry: remaining lifetime is preserved, capped at the
+     * maximum (rotating an expired key grants the original lifetime
+     * from now; a legacy no-expiry key gets the default expiry).
      *
      * @return array{0: self, 1: string} [new model, raw key shown once]
      */
@@ -177,7 +230,10 @@ class ApiKey extends Model
             $lifetime = $this->created_at && $this->expires_at->gt($this->created_at)
                 ? $this->created_at->diffInSeconds($this->expires_at)
                 : 90 * 86400;
-            $expiresAt = now()->addSeconds(max(3600, (int) $lifetime));
+            $expiresAt = now()->addSeconds(min(
+                self::MAX_EXPIRY_DAYS * 86400,
+                max(3600, (int) $lifetime)
+            ));
         }
 
         [$newKey, $rawKey] = self::createKey(
@@ -221,7 +277,12 @@ class ApiKey extends Model
     {
         return $query->whereNull('revoked_at')
             ->where(function ($q) {
-                $q->whereNull('expires_at')->orWhere('expires_at', '>', now());
+                $q->where('expires_at', '>', now())
+                    // Legacy no-expiry keys: only inside max lifetime.
+                    ->orWhere(function ($legacy) {
+                        $legacy->whereNull('expires_at')
+                            ->where('created_at', '>', now()->subDays(self::MAX_EXPIRY_DAYS));
+                    });
             });
     }
 

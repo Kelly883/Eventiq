@@ -94,8 +94,8 @@ require base_path('app/Features/ApiKeys/Routes/api.php');
 
 // Public routes
 Route::post('/auth/register', [AuthController::class, 'register'])->middleware('throttle:auth');
-// Login limiting is failure-only inside AuthController (successes
-// must not consume shared-NAT quota), so no throttle middleware here.
+// Login limiting lives inside AuthController (tight failure bounds
+// plus generous total-attempt bounds), so no throttle middleware here.
 Route::post('/auth/login', [AuthController::class, 'login']);
 Route::post('/csp-report', [\App\Http\Controllers\CspReportController::class, 'store'])->middleware('throttle:60,1');
 Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:forgot-password');

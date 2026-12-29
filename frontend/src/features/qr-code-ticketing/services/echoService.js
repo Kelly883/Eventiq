@@ -35,9 +35,11 @@ export const getEchoInstance = () => {
         cluster: cluster,
         forceTLS: true,
         wsHost: wsHost,
-        wsPort: wsPort ? parseInt(wsPort, 10) : undefined,
+        // TLS only: the configured port is the wss port; never
+        // offer a plaintext ws endpoint.
+        wssPort: wsPort ? parseInt(wsPort, 10) : undefined,
         disableStats: true,
-        enabledTransports: ['ws', 'wss'],
+        enabledTransports: ['wss'],
         // Private/presence channels authorize against the API with the
         // same bearer token as axios, read fresh per authorization so a
         // login/rotation after Echo init is honoured.

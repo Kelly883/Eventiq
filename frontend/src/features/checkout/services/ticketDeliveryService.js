@@ -160,7 +160,7 @@ export function buildTicketIcs({ ticket, event }) {
     'VERSION:2.0',
     'PRODID:-//Eventiq//Ticket//EN',
     'BEGIN:VEVENT',
-    `UID:ticket-${ticket.id}@eventiq`,
+    `UID:ticket-${String(ticket.id).replace(/[^A-Za-z0-9._-]/g, '')}@eventiq`,
     `DTSTAMP:${stamp(new Date())}`,
     `DTSTART:${stamp(start)}`,
     `DTEND:${stamp(end)}`,

@@ -27,9 +27,13 @@ use Illuminate\Support\Facades\Schema;
  * Auth: bearer user + X-Device-Token + X-Device-Secret; the device
  * must belong to the caller and have offline_enabled=true.
  * Scope: events the caller organizes or is venue staff for, within
- * the check-in window (not yet ended >24h ago — started-today events
- * are included). Void/refunded tickets are tombstone-only. Fraud-held tickets sync
- * with fraudHeld=true so the offline scanner refuses admission.
+ * the door window (starting within config door_window_hours, not
+ * ended >24h ago — started-today events are included). Only
+ * status=valid tickets sync, and only as a SHA-256 hash of the QR
+ * payload, never the raw bearer payload; non-valid tickets are
+ * delivered as deleted ids so stale cache rows are evicted.
+ * Fraud-held tickets sync with fraudHeld=true so the offline
+ * scanner refuses admission.
  */
 class OfflineSyncService
 {
@@ -112,7 +116,7 @@ class OfflineSyncService
         $eventIds = $this->accessibleEventIds($user);
 
         $ticketsQuery = Ticket::whereIn('event_id', $eventIds)
-            ->where('status', '!=', 'void')
+            ->where('status', 'valid')
             ->with(['event', 'event.organizer', 'ticketTier', 'order', 'order.items', 'fraudEvents', 'order.fraudEvents']);
 
         if ($since !== null) {
@@ -138,7 +142,10 @@ class OfflineSyncService
         $events = $this->eventsFor($eventIds, $since, $tickets->pluck('event_id')->all());
         $tiers = $this->tiersFor($eventIds, $since, $tickets->pluck('ticket_tier_id')->filter()->all());
 
-        $deletedTicketIds = $this->tombstoneIds($user, $eventIds, $since);
+        $deletedTicketIds = array_values(array_unique(array_merge(
+            $this->tombstoneIds($user, $eventIds, $since),
+            $this->invalidTicketIds($eventIds, $since),
+        )));
 
         $serverTime = now();
         $syncVersion = $this->syncVersion($tickets, $events, $tiers, $deletedTicketIds, $since);
@@ -194,19 +201,25 @@ class OfflineSyncService
     }
 
     /**
-     * Events the caller organizes or staffs, still inside the
-     * check-in window: not ended more than 24h ago. Started-today
-     * events ARE included (doors-open is when offline matters).
+     * Events the caller organizes or staffs, inside the door
+     * window: starting within door_window_hours (default 24h,
+     * matching max cache age) and not ended more than 24h ago.
+     * Started-today events ARE included (doors-open is when offline
+     * matters); far-future events never sync to staff devices.
      */
     private function accessibleEventIds(User $user): array
     {
         $cutoff = now()->subHours(24)->format('Y-m-d H:i:s');
+        $doorOpensBy = now()->addHours(max(1, (int) config('offline_sync.door_window_hours', 24)))
+            ->format('Y-m-d H:i:s');
 
         return Event::query()
             ->where(function ($q) use ($user) {
                 $q->whereHas('organizer', fn ($o) => $o->where('user_id', $user->id))
                     ->orWhereHas('venueStaff', fn ($v) => $v->whereKey($user->id));
             })
+            ->whereNotIn('status', ['cancelled', 'flagged', 'archived'])
+            ->where('start_datetime', '<=', $doorOpensBy)
             ->where(function ($q) use ($cutoff) {
                 $q->where('end_datetime', '>=', $cutoff)
                     ->orWhere(function ($q2) use ($cutoff) {
@@ -216,6 +229,27 @@ class OfflineSyncService
             })
             ->pluck('id')
             ->all();
+    }
+
+    /**
+     * Non-valid tickets in door-window events, as eviction ids:
+     * valid-only sync must still tell devices to drop rows that
+     * were checked in / voided / refunded since they cached them.
+     *
+     * @return string[]
+     */
+    private function invalidTicketIds(array $eventIds, ?Carbon $since): array
+    {
+        if ($eventIds === []) {
+            return [];
+        }
+        $query = Ticket::whereIn('event_id', $eventIds)
+            ->where('status', '!=', 'valid');
+        if ($since !== null) {
+            $query->where('tickets.updated_at', '>', $since->format('Y-m-d H:i:s'));
+        }
+
+        return $query->pluck('id')->map(fn ($id) => (string) $id)->all();
     }
 
     private function eventsFor(array $eventIds, ?Carbon $since, array $referencedIds)
@@ -274,7 +308,7 @@ class OfflineSyncService
         // syncable for the same organizer (delta delivers the update;
         // deleting it client-side would lose the valid ticket).
         $liveTickets = Ticket::whereIn('id', $tombstones->pluck('ticket_id')->all())
-            ->where('status', '!=', 'void')
+            ->where('status', 'valid')
             ->with('event.organizer')
             ->get()
             ->keyBy(fn ($t) => (string) $t->id);

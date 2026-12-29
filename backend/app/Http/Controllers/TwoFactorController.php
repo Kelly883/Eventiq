@@ -2,22 +2,34 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Session;
+use App\Models\User;
 use App\Support\Totp;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Admin TOTP two-factor enrolment. Contract (frontend
  * TwoFactorSettings / authService):
  *   GET  /api/auth/2fa/status  -> {enabled, pending, required, recovery_codes_remaining}
- *   POST /api/auth/2fa/setup   -> {secret, otpauth_uri}
- *   POST /api/auth/2fa/confirm {code} -> {recovery_codes[]}
+ *   POST /api/auth/2fa/setup   {password} -> {secret, otpauth_uri}
+ *   POST /api/auth/2fa/confirm {password, code} -> {recovery_codes[]}
  *   POST /api/auth/2fa/disable {password, code}
  * Admin-only: the settings UI is admin-only and a non-admin gets
  * the same 403 the frontend maps to its admin-only message.
  * Login enforcement lives in AuthController::login().
+ *
+ * Setup/confirm/disable all require password re-authentication: a
+ * stolen session alone must neither enrol an attacker's
+ * authenticator (locking the real admin behind a factor they do
+ * not hold, with recovery codes the attacker owns) nor strip the
+ * existing factor. Enabling or disabling also revokes every OTHER
+ * session/PAT, so credentials issued under the old factor state
+ * do not survive the change.
  */
 class TwoFactorController extends Controller
 {
@@ -28,6 +40,22 @@ class TwoFactorController extends Controller
             return response()->json([
                 'message' => 'Two-factor authentication is available to admin accounts only.',
             ], 403);
+        }
+
+        return null;
+    }
+
+    /** Password re-auth gate shared by setup/confirm/disable. */
+    private function passwordOr422(Request $request): ?JsonResponse
+    {
+        $validated = $request->validate([
+            'password' => ['required', 'string', 'max:72'],
+        ]);
+        if (! Hash::check($validated['password'], (string) $request->user()->passwordHash)) {
+            return response()->json([
+                'message' => 'Password is incorrect.',
+                'errors' => ['password' => ['Password is incorrect.']],
+            ], 422);
         }
 
         return null;
@@ -54,18 +82,10 @@ class TwoFactorController extends Controller
         if ($error = $this->adminOr403($request)) {
             return $error;
         }
-        $validated = $request->validate([
-            'password' => ['required', 'string', 'max:72'],
-        ]);
-        $user = $request->user();
-        // Password re-authentication: a stolen session alone must
-        // not enrol an attacker-known second factor.
-        if (! Hash::check($validated['password'], (string) $user->passwordHash)) {
-            return response()->json([
-                'message' => 'Password is incorrect.',
-                'errors' => ['password' => ['Password is incorrect.']],
-            ], 422);
+        if ($error = $this->passwordOr422($request)) {
+            return $error;
         }
+        $user = $request->user();
         if ($user->hasTwoFactorEnabled()) {
             return response()->json(['message' => 'Two-factor is already enabled.'], 422);
         }
@@ -93,13 +113,10 @@ class TwoFactorController extends Controller
             'password' => ['required', 'string', 'max:72'],
             'code' => ['required', 'string', 'max:32'],
         ]);
-        $user = $request->user();
-        if (! Hash::check($validated['password'], (string) $user->passwordHash)) {
-            return response()->json([
-                'message' => 'Password is incorrect.',
-                'errors' => ['password' => ['Password is incorrect.']],
-            ], 422);
+        if ($error = $this->passwordOr422($request)) {
+            return $error;
         }
+        $user = $request->user();
         if ($user->hasTwoFactorEnabled()) {
             return response()->json(['message' => 'Two-factor is already enabled.'], 422);
         }
@@ -109,16 +126,18 @@ class TwoFactorController extends Controller
                 'errors' => ['code' => ['Start two-factor setup first.']],
             ], 422);
         }
-        $secret = $user->twoFactorSecret();
-        if ($secret === null || ! Totp::verify($secret, $validated['code'])) {
+
+        $recoveryCodes = self::generateRecoveryCodes();
+        // Atomic: replay-checked TOTP claim + enable in one
+        // row-locked transaction (the confirming code cannot be
+        // replayed at login, nor confirmed twice concurrently).
+        if (! $user->confirmTwoFactorSetup($validated['code'], $recoveryCodes)) {
             return response()->json([
                 'message' => 'That code was not accepted.',
                 'errors' => ['code' => ['That code was not accepted. Check your authenticator app and try again.']],
             ], 422);
         }
-
-        $recoveryCodes = self::generateRecoveryCodes();
-        $user->enableTwoFactor($secret, $recoveryCodes);
+        $this->revokeOtherCredentials($request, $user);
         Log::info('admin two-factor enabled', ['user_id' => $user->id]);
 
         return response()->json([
@@ -135,7 +154,6 @@ class TwoFactorController extends Controller
             return $error;
         }
         $validated = $request->validate([
-            'password' => ['required', 'string', 'max:72'],
             'code' => ['required', 'string', 'max:32'],
         ]);
         $user = $request->user();
@@ -144,11 +162,8 @@ class TwoFactorController extends Controller
         }
         // Password re-authentication: a stolen session alone must
         // not be able to strip the second factor.
-        if (! Hash::check($validated['password'], (string) $user->passwordHash)) {
-            return response()->json([
-                'message' => 'Password is incorrect.',
-                'errors' => ['password' => ['Password is incorrect.']],
-            ], 422);
+        if ($error = $this->passwordOr422($request)) {
+            return $error;
         }
         if (! $user->verifyTwoFactorCode($validated['code'])) {
             return response()->json([
@@ -158,12 +173,62 @@ class TwoFactorController extends Controller
         }
 
         $user->disableTwoFactor();
+        $this->revokeOtherCredentials($request, $user);
         Log::info('admin two-factor disabled', ['user_id' => $user->id]);
 
         return response()->json([
             'message' => 'Two-factor authentication disabled.',
             'enabled' => false,
         ]);
+    }
+
+    /**
+     * Revoke every credential except the one making this request:
+     * other custom bearer Sessions and other Sanctum PATs. The
+     * current session/token stays usable so the admin is not
+     * signed out by their own enrolment change.
+     */
+    private function revokeOtherCredentials(Request $request, User $user): void
+    {
+        $currentSession = $request->attributes->get('auth_session');
+        if (! $currentSession instanceof Session) {
+            $header = (string) $request->header('Authorization', '');
+            if (str_starts_with($header, 'Bearer ') && ! str_contains(substr($header, 7), '|')) {
+                $currentSession = Session::where('token', hash('sha256', substr($header, 7)))
+                    ->where('userId', $user->id)
+                    ->first();
+            }
+        }
+        $others = $user->sessions()->whereNull('revokedAt');
+        if ($currentSession) {
+            $others->where('id', '!=', $currentSession->id);
+        }
+        $others->update(['revokedAt' => now()]);
+
+        if (! method_exists($user, 'tokens')) {
+            return;
+        }
+        // Postgres: personal_access_tokens.tokenable_id is bigint vs
+        // uuid users.id, so no PAT can exist there and the delete
+        // itself raises 22P02 — check before issuing it (a caught
+        // error inside a transaction still aborts it, 25P02).
+        if (DB::getDriverName() === 'pgsql'
+            && Schema::hasTable('personal_access_tokens')
+            && in_array(Schema::getColumnType('personal_access_tokens', 'tokenable_id'), ['bigint', 'integer', 'int8', 'int4'], true)) {
+            return;
+        }
+        try {
+            $tokens = $user->tokens();
+            $currentTokenId = $user->currentAccessToken()?->id ?? null;
+            if ($currentTokenId) {
+                $tokens->where('id', '!=', $currentTokenId);
+            }
+            $tokens->delete();
+        } catch (\Illuminate\Database\QueryException $e) {
+            if ((string) $e->getCode() !== '22P02') {
+                throw $e;
+            }
+        }
     }
 
     /** @return string[] e.g. "K7QX2-9M4PD" (50 bits each) */

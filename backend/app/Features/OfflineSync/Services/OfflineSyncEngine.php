@@ -169,10 +169,36 @@ class OfflineSyncEngine
 
         $payload = $item->payload ?? [];
 
-        // Idempotent replay of the same mutation.
+        $ticket = $this->resolveTicket($item, $payload);
+        if (!$ticket) {
+            return [
+                'status' => 'conflict',
+                'error' => 'Ticket not found.',
+                'server_state' => ['ticketId' => (string) $item->entity_id, 'status' => 'not_found'],
+            ];
+        }
+
+        // Idempotent replay, scoped to (actor, event, ticket):
+        // only THIS actor's mutation for THIS ticket is a noop.
+        // Another actor's mutation id is invisible; this actor
+        // reusing the id for a different ticket/event conflicts
+        // instead of silently succeeding against the wrong ticket.
         if (Schema::hasTable('check_ins')) {
-            $existing = CheckIn::where('client_mutation_id', $item->client_mutation_id)->first();
+            $existing = CheckIn::where('client_mutation_id', $item->client_mutation_id)
+                ->where('scanned_by', $actor->id)
+                ->first();
             if ($existing) {
+                $payloadEventId = $payload['event_id'] ?? $ticket->event_id;
+                $sameScope = (string) $existing->ticket_id === (string) $ticket->id
+                    && (! isset($existing->event_id)
+                        || (string) $existing->event_id === (string) $payloadEventId);
+                if (! $sameScope) {
+                    return [
+                        'status' => 'conflict',
+                        'error' => 'client_mutation_id was already used for a different check-in.',
+                        'server_state' => ['ticketId' => (string) $ticket->id, 'reason' => 'idempotency_conflict'],
+                    ];
+                }
                 return [
                     'status' => 'applied_noop',
                     'server_state' => [
@@ -181,15 +207,6 @@ class OfflineSyncEngine
                     ],
                 ];
             }
-        }
-
-        $ticket = $this->resolveTicket($item, $payload);
-        if (!$ticket) {
-            return [
-                'status' => 'conflict',
-                'error' => 'Ticket not found.',
-                'server_state' => ['ticketId' => (string) $item->entity_id, 'status' => 'not_found'],
-            ];
         }
 
         // One shared check-in path: fraud hold (ticket or order),
@@ -241,7 +258,18 @@ class OfflineSyncEngine
         $ticketId = $payload['ticket_id'] ?? null;
         $ticketCode = $payload['ticket_code'] ?? null;
 
-        // Signed QR payload: verify before trusting the embedded id.
+        // Current signed QR payload (v2: / legacy CBC): verify
+        // signature + nonce before trusting the embedded id. The
+        // exact stored-payload match below is only a fallback.
+        if (is_string($ticketCode)) {
+            $signed = app(\App\Features\CheckIn\Services\CheckInService::class)
+                ->resolveSignedQrPayload($ticketCode);
+            if ($signed) {
+                return $signed;
+            }
+        }
+
+        // Legacy Laravel Crypt QR payload.
         if (is_string($ticketCode) && (str_starts_with($ticketCode, 'ey') || strlen($ticketCode) > 60)) {
             try {
                 $decoded = json_decode(Crypt::decryptString($ticketCode), true);

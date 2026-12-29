@@ -200,6 +200,15 @@ class WebhookController extends Controller
         // (expired/failed/abandoned/cancelled) and its inventory +
         // pricing-window reservations were released before the money
         // arrived. A later success must re-reserve both, or be refunded.
+        // The order row loaded before the (slow) gateway verification
+        // call is stale by now — it may have expired, or been
+        // completed/refunded by a concurrent delivery, meanwhile.
+        // Re-read for the pre-transaction branches; the authoritative
+        // derivation happens again under the row lock below.
+        $order = $order->fresh() ?? $order;
+        if (in_array($order->status, ['completed', 'refunded', 'chargeback', 'partially_refunded'], true)) {
+            return response()->json(['received' => true]);
+        }
         $isLatePayment = in_array($order->status, ['expired', 'failed', 'abandoned', 'cancelled'], true);
 
         if ($status === 'success') {
@@ -291,6 +300,7 @@ class WebhookController extends Controller
             return response()->json(['received' => true]);
         }
 
+        $derivedLatePayment = false;
         try {
             // Autocommit conditional transition + shortfall fulfilment
             // + payment success last (see CompletesVerifiedPayment):
@@ -304,7 +314,13 @@ class WebhookController extends Controller
                     return response()->json(['received' => true]);
                 }
 
-                if ($isLatePayment) {
+                // Derive late-ness from the freshly re-read row, never the
+                // pre-verification copy: an order that expired while
+                // verification was in flight has released reservations
+                // that must be re-reserved, and an order revived
+                // meanwhile must not be re-reserved twice.
+                $derivedLatePayment = in_array($fresh->status, ['expired', 'failed', 'abandoned', 'cancelled'], true);
+                if ($derivedLatePayment) {
                     // A late auto-refund already in flight must win over
                     // fulfilment, or the customer gets tickets AND money.
                     if (\Illuminate\Support\Facades\Schema::hasColumn('payments', 'refund_reference')
@@ -344,8 +360,8 @@ class WebhookController extends Controller
                 $order->forceFill(['status' => 'completed']);
             }
         } catch (\RuntimeException $e) {
-            if (in_array($e->getMessage(), ['inventory_no_longer_available', 'late_refund_in_flight'], true) && $isLatePayment) {
-                // Sold out between the fast-path check and the locked
+            if (in_array($e->getMessage(), ['inventory_no_longer_available', 'late_refund_in_flight'], true) && $derivedLatePayment) {
+                // Sold out between the fast-path check and the
                 // re-reserve (or a late refund is already in flight):
                 // roll everything back and refund / reconcile it.
                 $refunded = $this->handleLateExpiredPayment($order, $gateway, $reference, $verification, null, 'Tickets sold out (raced between availability check and fulfilment)', $eventId);
@@ -412,6 +428,15 @@ class WebhookController extends Controller
         string $reason,
         ?string $eventId = null
     ): bool {
+        // A concurrent delivery may have completed (or refunded)
+        // the order after our stale read: refunding now would hand
+        // back money for tickets already issued. Only a terminal
+        // non-paid (or still-pending mismatched) order is refunded.
+        $freshStatus = Order::whereKey($order->id)->value('status');
+        if (in_array($freshStatus, ['completed', 'refunded', 'chargeback', 'partially_refunded'], true)) {
+            Log::warning("WebhookController: late-payment refund skipped, order {$order->id} is {$freshStatus}");
+            return true;
+        }
         $payment = Payment::where('order_id', $order->id)->orderByDesc('created_at')->first();
 
         $refundAmount = $verifiedAmount ?? (float) ($payment?->amount ?? $order->total_amount);

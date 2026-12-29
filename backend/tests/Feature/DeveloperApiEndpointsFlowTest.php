@@ -689,6 +689,9 @@ class DeveloperApiEndpointsFlowTest extends TestCase
 
     public function test_public_api_throttles_after_many_requests(): void
     {
+        // Fixed-window bucket: freeze mid-window so a slow run
+        // crossing the minute boundary cannot reset the counter.
+        $this->travelTo(now()->startOfMinute()->addSeconds(5));
         ['user' => $user, 'organizer' => $organizer] = $this->makeOrganizer();
         Event::factory()->for($organizer)->count(3)->create(['status' => 'published', 'is_public' => true]);
 

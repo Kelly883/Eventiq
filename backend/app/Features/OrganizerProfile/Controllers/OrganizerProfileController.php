@@ -664,9 +664,17 @@ class OrganizerProfileController extends Controller
             $unique = \Illuminate\Support\Str::random(6);
             $path = "avatars/{$userId}/{$timestamp}_{$unique}.{$ext}";
 
-            // Resize to 400x400 using GD (sharp equivalent)
+            // Resize/re-encode to 400x400 using GD. Fail closed:
+            // the original bytes are NEVER stored, so an image GD
+            // cannot decode/re-encode (e.g. a WebP polyglot with an
+            // appended PHP payload) cannot reach public storage.
             $imageContent = file_get_contents($file->getRealPath());
-            $resizedContent = $this->resizeImageTo400($imageContent, $mime);
+            $resizedContent = $imageContent === false
+                ? null
+                : $this->resizeImageTo400($imageContent, $mime);
+            if ($resizedContent === null || $resizedContent === '') {
+                return response()->json(['message' => 'Invalid image. Avatar could not be processed.', 'errors' => ['avatar' => ['Invalid image.']]], 422);
+            }
 
             // Choose disk: s3 if configured, else public (so tests don't need AWS)
             $disk = null;
@@ -730,47 +738,78 @@ class OrganizerProfileController extends Controller
         }
     }
 
-    private function resizeImageTo400(string $content, string $mime): string
+    /**
+     * Re-encode to a 400x400 image of the same format, or null.
+     * Fail-closed: any decode/encode failure returns null and the
+     * caller rejects the upload; original bytes (EXIF, appended
+     * payloads, polyglots) are never returned as a fallback.
+     */
+    private function resizeImageTo400(string $content, string $mime): ?string
     {
-        // Try GD resize to 400x400, fallback to original if GD not available or fails
+        if (!extension_loaded('gd')) {
+            return null;
+        }
+        // The stored extension comes from $mime, so the encoder for
+        // that exact format must exist (no JPEG bytes in a .webp).
+        if ($mime === 'image/webp' && !function_exists('imagewebp')) {
+            return null;
+        }
+        $src = @imagecreatefromstring($content);
+        if (!$src) {
+            return null;
+        }
         try {
-            if (!extension_loaded('gd')) {
-                return $content;
-            }
-            $src = @imagecreatefromstring($content);
-            if (!$src) {
-                return $content;
-            }
             $width = imagesx($src);
             $height = imagesy($src);
-            // Create 400x400 canvas, crop center
+            if ($width < 1 || $height < 1) {
+                return null;
+            }
             $dst = imagecreatetruecolor(400, 400);
-            // Preserve transparency for png/webp
-            if (in_array($mime, ['image/png', 'image/webp'], true)) {
-                imagealphablending($dst, false);
-                imagesavealpha($dst, true);
-                $transparent = imagecolorallocatealpha($dst, 0, 0, 0, 127);
-                imagefill($dst, 0, 0, $transparent);
+            if (!$dst) {
+                return null;
             }
-            // Calculate crop
-            $size = min($width, $height);
-            $srcX = (int) (($width - $size) / 2);
-            $srcY = (int) (($height - $size) / 2);
-            imagecopyresampled($dst, $src, 0, 0, $srcX, $srcY, 400, 400, $size, $size);
-            ob_start();
-            if ($mime === 'image/png') {
-                imagepng($dst);
-            } elseif ($mime === 'image/webp' && function_exists('imagewebp')) {
-                imagewebp($dst);
-            } else {
-                imagejpeg($dst, null, 90);
+            try {
+                if (in_array($mime, ['image/png', 'image/webp'], true)) {
+                    imagealphablending($dst, false);
+                    imagesavealpha($dst, true);
+                    $transparent = imagecolorallocatealpha($dst, 0, 0, 0, 127);
+                    if ($transparent !== false) {
+                        imagefill($dst, 0, 0, $transparent);
+                    }
+                }
+                $size = min($width, $height);
+                $srcX = (int) (($width - $size) / 2);
+                $srcY = (int) (($height - $size) / 2);
+                if (!imagecopyresampled($dst, $src, 0, 0, $srcX, $srcY, 400, 400, $size, $size)) {
+                    return null;
+                }
+                ob_start();
+                $encoded = match ($mime) {
+                    'image/png' => imagepng($dst),
+                    'image/webp' => imagewebp($dst),
+                    'image/jpeg' => imagejpeg($dst, null, 90),
+                    default => false,
+                };
+                $out = ob_get_clean();
+                if (!$encoded || $out === false || $out === '') {
+                    return null;
+                }
+                // Verify the encoder really produced the claimed
+                // format before those bytes are stored under it.
+                $check = @getimagesizefromstring($out);
+                $expected = match ($mime) {
+                    'image/png' => IMAGETYPE_PNG,
+                    'image/webp' => IMAGETYPE_WEBP,
+                    default => IMAGETYPE_JPEG,
+                };
+                return ($check && $check[2] === $expected) ? $out : null;
+            } finally {
+                imagedestroy($dst);
             }
-            $out = ob_get_clean();
-            imagedestroy($src);
-            imagedestroy($dst);
-            return $out ?: $content;
         } catch (\Throwable $e) {
-            return $content;
+            return null;
+        } finally {
+            imagedestroy($src);
         }
     }
 

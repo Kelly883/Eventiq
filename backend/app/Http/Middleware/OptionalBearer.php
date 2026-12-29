@@ -19,7 +19,20 @@ class OptionalBearer
                 $sanctumUser = null; // suspended/must-change = guest, same as custom path
             }
             if ($sanctumUser) {
+                // Same account-state gate as the custom-session path
+                // below (and BearerTokenAuth): a suspended/pending or
+                // must-rotate-password account must not be treated as
+                // authenticated on public routes just because it
+                // presented a Sanctum PAT. Ineligible = guest here,
+                // never an error (public endpoint semantics).
+                if (! $this->accountEligible($sanctumUser)) {
+                    return $next($request);
+                }
                 $request->setUserResolver(fn () => $sanctumUser);
+                // Gate/policies read the auth manager, not the
+                // request resolver (see BearerTokenAuth).
+                Auth::setUser($sanctumUser);
+
                 return $next($request);
             }
         } catch (\Throwable $e) {
@@ -48,8 +61,7 @@ class OptionalBearer
                 ->first();
             if ($session && !$session->isIdleExpired()) {
                 $user = $session->user;
-                if ($user && ((method_exists($user, 'isActiveAccount') && !$user->isActiveAccount())
-                    || !empty($user->must_change_password))) {
+                if (! $this->accountEligible($user)) {
                     return $next($request);
                 }
                 if ($user && $user->password_changed_at && $session->createdAt) {
@@ -60,9 +72,17 @@ class OptionalBearer
                 if ($user) {
                     $request->setUserResolver(fn () => $user);
                     $request->attributes->set('auth_session', $session);
+                    Auth::setUser($user);
                 }
             }
         }
         return $next($request);
+    }
+
+    private function accountEligible($user): bool
+    {
+        return $user
+            && (! method_exists($user, 'isActiveAccount') || $user->isActiveAccount())
+            && empty($user->must_change_password);
     }
 }

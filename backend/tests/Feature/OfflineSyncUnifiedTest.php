@@ -30,8 +30,8 @@ class OfflineSyncUnifiedTest extends TestCase
         $event = Event::factory()->create(array_merge([
             'organizer_id' => $organizer->id,
             'status' => 'published',
-            'start_datetime' => now()->addDays(2),
-            'end_datetime' => now()->addDays(2)->addHours(4),
+            'start_datetime' => now()->addHours(12), // inside offline door window
+            'end_datetime' => now()->addHours(16),
         ], $eventOverrides));
         $tier = TicketTier::factory()->create(['event_id' => $event->id]);
 

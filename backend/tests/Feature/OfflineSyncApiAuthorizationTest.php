@@ -150,7 +150,7 @@ class OfflineSyncApiAuthorizationTest extends TestCase
         $user = $this->makeUserWithRole('organizer');
         $organizer = \App\Models\Organizer::factory()->create(['user_id' => $user->id]);
         $device = $this->makeDevice($user);
-        $event = \App\Models\Event::factory()->create(['organizer_id' => $organizer->id, 'status' => 'published', 'start_datetime' => now()->addDays(7)]);
+        $event = \App\Models\Event::factory()->create(['organizer_id' => $organizer->id, 'status' => 'published', 'start_datetime' => now()->addHours(12) /* door window */]);
         $ticket = \App\Features\Checkout\Models\Ticket::factory()->create(['event_id' => $event->id]);
 
         $lastSyncAt = now()->subHour()->toIso8601String();
