@@ -31,24 +31,27 @@ class SecurityRemainingItemsTest extends TestCase
         $admin->roles()->syncWithoutDetaching([$role->id]);
         $admin->forceFill(['role' => 'admin'])->save();
 
-        $setup = $this->actingAs($admin, 'sanctum')->postJson('/api/auth/2fa/setup')->assertOk();
+        // Setup/confirm require password re-authentication (stolen
+        // session alone must not enrol an attacker's factor).
+        $setup = $this->actingAs($admin, 'sanctum')->postJson('/api/auth/2fa/setup', ['password' => 'secret-password'])->assertOk();
         $secret = $setup->json('secret');
         $code = TotpService::codeForCounter($secret, intdiv(time(), 30));
-        $confirm = $this->actingAs($admin, 'sanctum')->postJson('/api/auth/2fa/confirm', ['code' => $code])->assertOk();
+        $confirm = $this->actingAs($admin, 'sanctum')->postJson('/api/auth/2fa/confirm', ['password' => 'secret-password', 'code' => $code])->assertOk();
         $this->assertCount(8, $confirm->json('recovery_codes'));
 
-        // Login without code -> 428, wrong code -> 401, right code -> token.
+        // Login without code -> 428, wrong code -> 422, right code -> token.
         $this->postJson('/api/auth/login', ['email' => 'admin2fa@example.com', 'password' => 'secret-password'])
             ->assertStatus(428)->assertJsonPath('two_factor_required', true);
         $this->postJson('/api/auth/login', ['email' => 'admin2fa@example.com', 'password' => 'secret-password', 'two_factor_code' => '000000'])
-            ->assertStatus(428);
-        $code = TotpService::codeForCounter($secret, intdiv(time(), 30));
+            ->assertStatus(422)->assertJsonPath('two_factor_required', true);
+        // Confirming code is consumed (replay protection): use next step.
+        $code = TotpService::codeForCounter($secret, intdiv(time(), 30) + 1);
         $this->postJson('/api/auth/login', ['email' => 'admin2fa@example.com', 'password' => 'secret-password', 'two_factor_code' => $code])
             ->assertOk()->assertJsonStructure(['token']);
         // Recovery code works once.
         $recovery = $confirm->json('recovery_codes.0');
         $this->postJson('/api/auth/login', ['email' => 'admin2fa@example.com', 'password' => 'secret-password', 'two_factor_code' => $recovery])->assertOk();
-        $this->postJson('/api/auth/login', ['email' => 'admin2fa@example.com', 'password' => 'secret-password', 'two_factor_code' => $recovery])->assertStatus(428);
+        $this->postJson('/api/auth/login', ['email' => 'admin2fa@example.com', 'password' => 'secret-password', 'two_factor_code' => $recovery])->assertStatus(422);
     }
 
     public function test_guest_token_signed_expiring_scoped_single_use(): void
@@ -90,8 +93,8 @@ class SecurityRemainingItemsTest extends TestCase
             'blocked-uri' => 'https://evil.example/x.js?token=secret',
             'document-uri' => 'https://eventiq-frontend.onrender.com/events/13?x=1',
         ]];
-        $this->postJson('/api/csp-report', $payload)->assertStatus(202);
-        $this->postJson('/api/csp-report', $payload)->assertStatus(202);
+        $this->postJson('/api/csp-report', $payload)->assertNoContent();
+        $this->postJson('/api/csp-report', $payload)->assertNoContent();
         $this->assertDatabaseCount('csp_violation_reports', 1);
         $row = \Illuminate\Support\Facades\DB::table('csp_violation_reports')->first();
         $this->assertSame(2, (int) $row->hits);

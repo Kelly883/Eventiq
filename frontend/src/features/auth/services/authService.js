@@ -23,6 +23,13 @@ export const authService = {
   // setup -> { secret, otpauth_uri }; confirm -> { recovery_codes[] }.
   // Setup/confirm require password re-authentication server-side:
   // a stolen session alone must not enrol an attacker's factor.
+  async setupTwoFactor(password) {
+    const res = await api.post('/auth/2fa/setup', { password });
+    return res.data;
+  },
+
+  async confirmTwoFactor(password, code) {
+    const res = await api.post('/auth/2fa/confirm', { password, code });
     return res.data;
   },
 

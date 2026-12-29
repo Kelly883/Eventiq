@@ -6,13 +6,17 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * CSP violation reports. POST /api/csp-report is public (browsers
  * send it unauthenticated) and throttled at the route; it stores
- * nothing raw — only a bounded aggregate (directive + blocked
- * origin, capped entries) in cache plus a truncated log line.
+ * nothing raw — only a sanitized aggregate (directive + blocked /
+ * document origins, never paths or queries) in the
+ * csp_violation_reports table (durable, for enforce-readiness
+ * review) plus a bounded cache summary and a truncated log line.
  * GET /api/admin/csp-reports is admin-gated at the route and here.
  */
 class CspReportController extends Controller
@@ -50,6 +54,30 @@ class CspReportController extends Controller
             'document' => $document,
         ]);
 
+        // Durable aggregate: single-statement autocommit writes only
+        // (pooler-safe), sanitized origins only. Intake must never
+        // break if the table is absent or the DB hiccups.
+        try {
+            if (Schema::hasTable('csp_violation_reports')) {
+                $fingerprint = hash('sha256', $directive.'|'.$blocked.'|'.$document);
+                DB::table('csp_violation_reports')->insertOrIgnore([
+                    'fingerprint' => $fingerprint,
+                    'directive' => $directive,
+                    'blocked_uri' => $blocked,
+                    'document_uri' => $document,
+                    'hits' => 0,
+                    'last_seen_at' => now(),
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+                DB::table('csp_violation_reports')
+                    ->where('fingerprint', $fingerprint)
+                    ->increment('hits', 1, ['last_seen_at' => now(), 'updated_at' => now()]);
+            }
+        } catch (\Throwable) {
+            // Aggregation must never break report intake.
+        }
+
         try {
             $summary = Cache::get(self::CACHE_KEY, []);
             if (! is_array($summary)) {
@@ -83,8 +111,30 @@ class CspReportController extends Controller
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
-        $summary = Cache::get(self::CACHE_KEY, []);
-        $rows = is_array($summary) ? array_values($summary) : [];
+        $rows = [];
+        try {
+            if (Schema::hasTable('csp_violation_reports')) {
+                $rows = DB::table('csp_violation_reports')
+                    ->orderByDesc('hits')
+                    ->limit(self::MAX_ENTRIES)
+                    ->get()
+                    ->map(fn ($row) => [
+                        'directive' => $row->directive,
+                        'blocked' => $row->blocked_uri,
+                        'document' => $row->document_uri,
+                        'count' => (int) $row->hits,
+                        'last_seen_at' => $row->last_seen_at,
+                    ])
+                    ->all();
+            }
+        } catch (\Throwable) {
+            $rows = [];
+        }
+
+        if ($rows === []) {
+            $summary = Cache::get(self::CACHE_KEY, []);
+            $rows = is_array($summary) ? array_values($summary) : [];
+        }
         usort($rows, fn ($a, $b) => ($b['count'] ?? 0) <=> ($a['count'] ?? 0));
 
         return response()->json([
