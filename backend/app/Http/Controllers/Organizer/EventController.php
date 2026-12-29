@@ -1020,13 +1020,15 @@ AuditLogger::forEvent(
             'image/webp' => 'webp',
         ];
         if (!in_array($mime, $allowedMimes, true)) {
-            // Try to allow mime from extension if finfo is ambiguous
-            $guessedExt = strtolower($file->getClientOriginalExtension());
-            $allowedExts = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
-            if (!in_array($guessedExt, $allowedExts, true)) {
+            // Derive the stored/served MIME from the image content
+            // itself, never from the client extension, and never
+            // persist a non-allowlisted MIME (polyglot -> stored XSS
+            // when served back as Content-Type).
+            $info = @getimagesize($file->getRealPath());
+            $mime = $info['mime'] ?? null;
+            if (!in_array($mime, $allowedMimes, true)) {
                 return response()->json(['message' => 'Invalid file type. Only jpg, png, gif, webp allowed.'], 422);
             }
-            $mime = $mime ?? 'image/jpeg';
         }
 
         $ext = $extByMime[$mime] ?? strtolower($file->getClientOriginalExtension()) ?: 'jpg';

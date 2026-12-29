@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Features\admin\Support\AdminGuard;
 use App\Features\Checkout\Models\Order;
 use App\Features\Checkout\Models\Ticket;
 use App\Features\Payouts\Models\Payout;
@@ -170,6 +171,7 @@ class AttendeeAccountController extends Controller
         if (! Hash::check($validated['password'], $user->passwordHash)) {
             throw ValidationException::withMessages(['password' => 'Current password is incorrect.']);
         }
+
 
         $newEmail = strtolower(trim($validated['email']));
         if ($newEmail === strtolower((string) $user->email)) {
@@ -577,6 +579,15 @@ class AttendeeAccountController extends Controller
         $user = $request->user();
         if (! Hash::check($validated['password'], $user->passwordHash)) {
             throw ValidationException::withMessages(['password' => 'Current password is incorrect.']);
+        }
+
+// Pentest fix: the last active admin/superadmin cannot
+        // self-delete into a permanent lockout (bootstrap counts
+        // role holders, so there is no self-service recovery).
+        if ($user->isAdmin() && ($error = AdminGuard::lockoutError($user))) {
+            return response()->json([
+                'message' => $error.' Transfer admin access before deleting your account.',
+            ], 422);
         }
 
         $organizer = $user->organizer()->first();

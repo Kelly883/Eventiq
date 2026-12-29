@@ -72,9 +72,8 @@ class ProcessFlutterwaveWebhookJob implements ShouldQueue
             return;
         }
 
-        $webhookEventId = (string) (data_get($this->payload, 'data.id')
-            ?? data_get($this->payload, 'id')
-            ?? '');
+        $rawId = data_get($this->payload, 'data.id') ?? data_get($this->payload, 'id');
+        $webhookEventId = $rawId !== null && $rawId !== '' ? 'flutterwave:'.$rawId : '';
         $paymentStatus = $payment->status?->value ?? (string) $payment->status;
         $order = $payment->order_id ? Order::find($payment->order_id) : null;
 

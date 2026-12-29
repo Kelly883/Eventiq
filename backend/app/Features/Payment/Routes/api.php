@@ -23,8 +23,9 @@ use App\Features\Payment\Controllers\TransactionController;
 Route::post('/payments/paystack/webhook', [PaystackController::class, 'webhook'])->middleware('throttle:webhooks');
 Route::post('/payments/flutterwave/webhook', [FlutterwaveController::class, 'webhook'])->middleware('throttle:webhooks');
 
-Route::get('/payments/paystack/callback', [PaystackCallbackController::class, 'handle']);
-Route::get('/payments/flutterwave/callback', [FlutterwaveCallbackController::class, 'handle']);
+// Throttled: each hit triggers a gateway verify API call.
+Route::get('/payments/paystack/callback', [PaystackCallbackController::class, 'handle'])->middleware('throttle:30,1');
+Route::get('/payments/flutterwave/callback', [FlutterwaveCallbackController::class, 'handle'])->middleware('throttle:30,1');
 
 // Organizer payout methods (auth + organizer role enforced)
 Route::middleware(['bearer', 'role:organizer'])->prefix('organizer/payout-methods')->group(function () {

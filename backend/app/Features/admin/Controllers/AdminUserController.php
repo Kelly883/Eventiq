@@ -98,7 +98,13 @@ class AdminUserController extends Controller
         $user = User::findOrFail($id);
         $actor = $request->user();
 
-        if (($validated['status'] ?? null) === UserStatus::Suspended->value) {
+        // Any non-active status (suspended, pending, deleted, ...)
+        // revokes credentials and blocks login, so the admin-target
+        // guard must apply to all of them — not just 'suspended',
+        // or a plain admin can lock out a superadmin via 'pending'.
+        if (isset($validated['status'])
+            && $validated['status'] !== UserStatus::Active->value
+            && $validated['status'] !== ($user->status instanceof UserStatus ? $user->status->value : $user->status)) {
             if ($guard = $this->suspensionGuard($actor, $user)) {
                 return $guard;
             }

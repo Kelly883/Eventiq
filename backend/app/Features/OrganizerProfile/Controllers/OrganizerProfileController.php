@@ -777,24 +777,26 @@ class OrganizerProfileController extends Controller
     private function extractStoragePath(?string $url, string $userId): ?string
     {
         if (!$url) return null;
-        // If url is already a path like avatars/{userId}/...
-        if (str_starts_with($url, 'avatars/')) {
-            return $url;
-        }
-        // Try to parse URL and extract path
-        $path = parse_url($url, PHP_URL_PATH);
-        if (!$path) return null;
-        // Remove leading /storage/ or bucket prefix
-        $path = ltrim($path, '/');
+        $path = str_starts_with($url, 'avatars/')
+            ? $url
+            : ltrim((string) parse_url($url, PHP_URL_PATH), '/');
         if (str_starts_with($path, 'storage/')) {
             $path = substr($path, strlen('storage/'));
         }
-        // Find avatars/ segment
         $pos = strpos($path, 'avatars/');
         if ($pos !== false) {
-            return substr($path, $pos);
+            $path = substr($path, $pos);
         }
-        return null;
+        // Pentest fix: avatarUrl is user-settable, so only ever delete
+        // objects inside the caller's own avatar prefix. Anything else
+        // (another organizer's avatar, ../ traversal to banners, ...)
+        // is not ours to delete.
+        $path = urldecode($path);
+        if (!preg_match('#^avatars/'.preg_quote($userId, '#').'/[A-Za-z0-9._-]+$#', $path)
+            || str_contains($path, '..')) {
+            return null;
+        }
+        return $path;
     }
 
     public function auditLog(Request $request)

@@ -70,7 +70,8 @@ class ProcessPaystackWebhookJob implements ShouldQueue
             return;
         }
 
-        $webhookEventId = (string) data_get($this->payload, 'data.id', '');
+        $rawId = data_get($this->payload, 'data.id');
+        $webhookEventId = $rawId !== null && $rawId !== '' ? 'paystack:'.$rawId : '';
         $paymentStatus = $payment->status?->value ?? (string) $payment->status;
         $order = $payment->order_id ? Order::find($payment->order_id) : null;
 

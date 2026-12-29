@@ -469,17 +469,20 @@ class WebhookController extends Controller
 
     private function extractEventId(Request $request, string $gateway): ?string
     {
+        // Gateway-prefix the id: both gateways use bare numeric ids
+        // and webhook_event_id is globally unique, so an unprefixed
+        // collision wedges the second gateway's payment. Never use
+        // the verif-hash header (a shared secret) as an event id.
         if ($gateway === 'paystack') {
-            return $request->input('data.id')
+            $id = $request->input('data.id')
                 ?? $request->input('data.event.id')
-                ?? $request->header('x-paystack-event-id')
-                ?? null;
+                ?? $request->header('x-paystack-event-id');
+            return $id !== null && $id !== '' ? 'paystack:'.$id : null;
         }
 
         if ($gateway === 'flutterwave') {
-            return $request->input('data.id')
-                ?? $request->header('verif-hash')
-                ?? null;
+            $id = $request->input('data.id');
+            return $id !== null && $id !== '' ? 'flutterwave:'.$id : null;
         }
 
         return null;

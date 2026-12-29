@@ -11,6 +11,7 @@ use App\Features\CheckIn\Http\Resources\TicketResource;
 use App\Features\CheckIn\Http\Resources\AuditLogResource;
 use App\Features\CheckIn\Http\Resources\FraudEventResource;
 use App\Features\CheckIn\Policies\CheckInPolicy;
+use App\Support\CsvCell;
 
 class CheckInController extends Controller
 {
@@ -389,7 +390,9 @@ class CheckInController extends Controller
                 'checked_in_by', 'created_at',
             ]);
             foreach ($tickets as $ticket) {
-                fputcsv($handle, [
+                // CsvCell guards spreadsheet formula injection from
+                // user-controlled attendee/event names.
+                fwrite($handle, CsvCell::line([
                     $ticket->ticket_id,
                     $ticket->attendee_name ?? '',
                     $ticket->attendee_email ?? '',
@@ -398,7 +401,7 @@ class CheckInController extends Controller
                     $ticket->checked_in_at ?? '',
                     $ticket->checked_in_by ?? '',
                     $ticket->created_at?->toIso8601String() ?? '',
-                ]);
+                ])."\n");
             }
             fclose($handle);
         };

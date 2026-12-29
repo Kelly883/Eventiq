@@ -42,8 +42,12 @@ class OptionalBearer
                 ->whereNull('revokedAt')
                 ->where('expiresAt', '>', now())
                 ->first();
-            if ($session) {
+            if ($session && !$session->isIdleExpired()) {
                 $user = $session->user;
+                if ($user && ((method_exists($user, 'isActiveAccount') && !$user->isActiveAccount())
+                    || !empty($user->must_change_password))) {
+                    return $next($request);
+                }
                 if ($user && $user->password_changed_at && $session->createdAt) {
                     if ($session->createdAt->lt($user->password_changed_at)) {
                         return $next($request);
