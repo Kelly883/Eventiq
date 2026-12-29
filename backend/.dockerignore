@@ -44,3 +44,5 @@ verify_*.php
 **/seed_*.php
 storage/app/*.json
 backend/storage/app/*.json
+debug_*.php
+php_debug.php

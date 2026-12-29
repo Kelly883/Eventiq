@@ -49,6 +49,7 @@ const TwoFactorSettings = () => {
   const [recoveryCodes, setRecoveryCodes] = React.useState([]);
   const [showDisable, setShowDisable] = React.useState(false);
   const [disablePassword, setDisablePassword] = React.useState('');
+  const [setupPassword, setSetupPassword] = React.useState('');
   const [disableCode, setDisableCode] = React.useState('');
 
   const clearSetup = () => {
@@ -58,11 +59,15 @@ const TwoFactorSettings = () => {
   };
 
   const startSetup = async () => {
+    if (!setupPassword) {
+      setError('Enter your current password to set up two-factor authentication.');
+      return;
+    }
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const data = await authService.setupTwoFactor();
+      const data = await authService.setupTwoFactor(setupPassword);
       setSecret(data?.secret ?? '');
       setOtpauthUri(data?.otpauth_uri ?? '');
       setPhase('setup');
@@ -82,7 +87,8 @@ const TwoFactorSettings = () => {
     setBusy(true);
     setError('');
     try {
-      const data = await authService.confirmTwoFactor(confirmCode.trim());
+      const data = await authService.confirmTwoFactor(confirmCode.trim(), setupPassword);
+      setSetupPassword('');
       setRecoveryCodes(Array.isArray(data?.recovery_codes) ? data.recovery_codes : []);
       clearSetup();
       setPhase('recovery');
@@ -135,6 +141,22 @@ const TwoFactorSettings = () => {
       )}
 
       {phase === 'idle' && (
+        <div className="space-y-3">
+          <div>
+            <label htmlFor="two-factor-setup-password" className={labelClass}>
+              Current password (to set up two-factor)
+            </label>
+            <input
+              id="two-factor-setup-password"
+              type="password"
+              className={inputClass}
+              value={setupPassword}
+              onChange={(e) => setSetupPassword(e.target.value)}
+              autoComplete="current-password"
+              disabled={busy}
+              placeholder="Current password…"
+            />
+          </div>
         <div className="flex flex-wrap gap-3">
           <button type="button" className={primaryBtn} disabled={busy} onClick={() => void startSetup()}>
             {busy ? 'Starting…' : 'Set up two-factor authentication'}
@@ -148,6 +170,7 @@ const TwoFactorSettings = () => {
           >
             {showDisable ? 'Cancel disabling' : 'Disable two-factor authentication'}
           </button>
+        </div>
         </div>
       )}
 

@@ -162,15 +162,19 @@ api.interceptors.request.use(async (config) => {
     // absolute third-party URL passed to api.* must not receive the
     // bearer/device tokens.
     const requestUrl = String(config.url ?? '');
-    if (/^https?:\/\//i.test(requestUrl)) {
-      try {
-        const apiOrigin = new URL(normalizedBaseURL, window.location.origin).origin;
-        if (new URL(requestUrl).origin !== apiOrigin) {
-          return config;
-        }
-      } catch {
+    // Resolve the EFFECTIVE url (baseURL override + url): a foreign
+    // baseURL must not receive credentials either.
+    const effectiveBase = String(config.baseURL ?? normalizedBaseURL);
+    try {
+      const apiOrigin = new URL(normalizedBaseURL, window.location.origin).origin;
+      const effective = /^https?:\/\//i.test(requestUrl)
+        ? new URL(requestUrl)
+        : new URL(requestUrl.replace(/^\//, ''), effectiveBase.endsWith('/') ? effectiveBase : `${effectiveBase}/`);
+      if (effective.origin !== apiOrigin) {
         return config;
       }
+    } catch {
+      return config;
     }
     // Await the IDB→localStorage recovery BEFORE minting a token: the request
     // header must carry the persisted device identity, not a fresh one, when

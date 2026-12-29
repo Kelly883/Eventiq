@@ -22,10 +22,23 @@ class PaymentMethodCaptureService
 {
     public function capture(User $user, string $gateway, array $verification, ?string $orderId = null): ?PaymentMethod
     {
+        // Cardholder binding: when the gateway names the customer,
+        // it must be this account — a card used once at checkout
+        // must not become a chargeable instrument on another
+        // account. Absent customer email (legacy payloads) is
+        // allowed; mismatched is not.
+        $customerEmail = data_get($verification, 'data.customer.email')
+            ?? data_get($verification, 'customer.email');
+        if (is_string($customerEmail) && $customerEmail !== ''
+            && strcasecmp($customerEmail, (string) $user->email) !== 0) {
+            Log::warning('PaymentMethodCapture skipped: gateway customer email mismatch', ['gateway' => $gateway]);
+
+            return null;
+        }
         try {
             $method = $gateway === PaymentGateway::PAYSTACK->value
-                ? $this->capturePaystack($user, $verification)
-                : $this->captureFlutterwave($user, $verification);
+                ? $this->capturePaystack($user, $verification, $orderId)
+                : $this->captureFlutterwave($user, $verification, $orderId);
             // PRD 270: stamp the order so its payload can honestly
             // report payment_method_saved (consent alone is not proof
             // capture succeeded — it is best-effort by design).
@@ -43,7 +56,7 @@ class PaymentMethodCaptureService
         }
     }
 
-    private function capturePaystack(User $user, array $verification): ?PaymentMethod
+    private function capturePaystack(User $user, array $verification, ?string $orderId = null): ?PaymentMethod
     {
         $data = $verification['data'] ?? $verification;
         $auth = $data['authorization'] ?? null;
@@ -71,10 +84,10 @@ class PaymentMethodCaptureService
             'fingerprint' => $auth['signature'] ?? null,
             'paystack_customer_code' => $data['customer']['customer_code'] ?? null,
             'verification_status' => 'verified',
-        ]);
+        ], $orderId);
     }
 
-    private function captureFlutterwave(User $user, array $verification): ?PaymentMethod
+    private function captureFlutterwave(User $user, array $verification, ?string $orderId = null): ?PaymentMethod
     {
         $data = $verification['data'] ?? $verification;
         $card = $data['card'] ?? null;
@@ -100,13 +113,13 @@ class PaymentMethodCaptureService
             'currency' => $data['currency'] ?? null,
             'flutterwave_customer_id' => isset($data['customer']['id']) ? (string) $data['customer']['id'] : null,
             'verification_status' => 'verified',
-        ]);
+        ], $orderId);
     }
 
-    private function upsert(User $user, PaymentGateway $gateway, string $identifier, array $attributes): PaymentMethod
+    private function upsert(User $user, PaymentGateway $gateway, string $identifier, array $attributes, ?string $orderId = null): ?PaymentMethod
     {
         try {
-            return \Illuminate\Support\Facades\DB::transaction(function () use ($user, $gateway, $identifier, $attributes) {
+            return \Illuminate\Support\Facades\DB::transaction(function () use ($user, $gateway, $identifier, $attributes, $orderId) {
                 $method = PaymentMethod::withTrashed()
                     ->where('user_id', $user->id)
                     ->where('gateway', $gateway->value)
@@ -116,6 +129,19 @@ class PaymentMethodCaptureService
 
                 if ($method) {
                     if ($method->trashed()) {
+                        // Deleted means deleted for replays: webhook
+                        // redelivery / reconciliation capture for an
+                        // order created BEFORE the deletion must not
+                        // resurrect the card. A NEW order (created
+                        // after deletion) with save consent is fresh
+                        // consent and may restore it.
+                        $orderCreatedAt = $orderId
+                            ? DB::table('orders')->where('id', $orderId)->value('created_at')
+                            : null;
+                        if (! $orderCreatedAt || ! $method->deleted_at
+                            || \Illuminate\Support\Carbon::parse($orderCreatedAt)->lte($method->deleted_at)) {
+                            return null;
+                        }
                         $method->restore();
                     }
                     $method->fill(array_filter($attributes, fn ($v) => $v !== null));

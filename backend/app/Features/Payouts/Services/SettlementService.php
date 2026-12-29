@@ -319,15 +319,23 @@ class SettlementService
                 }
 
                 if (Money::compare($balanceDelta, '0') !== 0) {
-                    OrganizerBalance::adjust((int) $organizer->id, $currency, $balanceDelta);
+                    OrganizerBalance::adjustExpecting((int) $organizer->id, $currency, $balanceDelta, $priorBalance);
                 }
 
-                if (Money::isPositive($payoutAmount) && $policy->canAutoApprove($payoutAmount)) {
+                // Maker-checker: a human maker who owns this organizer
+                // never gets auto-approval (approved_by=null would
+                // bypass the own-approve bar). System runs
+                // (calculatedByUserId null) keep auto-approve.
+                $makerOwnsOrganizer = $calculatedByUserId !== null
+                    && (string) ($organizer->user_id ?? $organizer->userId ?? '') === (string) $calculatedByUserId;
+                if (! $makerOwnsOrganizer && Money::isPositive($payoutAmount) && $policy->canAutoApprove($payoutAmount)) {
                     $payout->markAsApproved();
                 }
 
                 return $payout->fresh();
             });
+        } catch (\DomainException) {
+            return ['payout' => null, 'created' => false, 'skipped_reason' => 'carry_balance_changed', 'historical_excluded' => $historicalExcluded];
         } catch (QueryException $e) {
             // Concurrent run won the organizer+period or settled-item unique index.
             $existing = Payout::byOrganizer($organizer->id)

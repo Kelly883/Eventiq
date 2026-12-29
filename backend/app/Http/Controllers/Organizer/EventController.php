@@ -1168,7 +1168,11 @@ AuditLogger::forEvent(
             // Optionally delete old if different path
             if ($oldUrl && $oldUrl !== $url) {
                 $oldPath = $this->extractStoragePath($oldUrl);
-                if ($oldPath && $oldPath !== $path) {
+                // Only ever delete this event's own banner file —
+                // a poisoned banner_image_url (events/../avatars/…)
+                // must not turn upload into arbitrary storage deletion.
+                if ($oldPath && $oldPath !== $path
+                    && preg_match('#^events/' . (int) $event->id . '/banner_[A-Za-z0-9_]+\.(jpg|jpeg|png|gif|webp)$#', $oldPath)) {
                     try { $disk->delete($oldPath); } catch (\Throwable $e) {}
                     if (($disk->getConfig()['driver'] ?? null) !== 's3'
                         && !empty(config('filesystems.disks.s3.key'))

@@ -147,7 +147,7 @@ class WebhookHttpClient
             $tooLarge = false;
             $sink = null;
             try {
-                $options = ['allow_redirects' => false]
+                $options = ['allow_redirects' => false, 'decode_content' => false]
                     + $this->downloadCapOptions($cap, $tooLarge, $sink);
                 $pin = $this->curlPinOptions($current, $check['ips']);
                 if ($pin !== []) {
@@ -182,7 +182,13 @@ class WebhookHttpClient
                 if ($hop === $maxRedirects) {
                     return $this->result($response->status(), null, 'Too many redirects.', $started);
                 }
-                $current = $this->resolveRedirect($current, $response->header('Location'));
+                $next = $this->resolveRedirect($current, $response->header('Location'));
+                // Never forward the signed body/signature headers to
+                // a different origin via redirect.
+                if (parse_url($next, PHP_URL_HOST) !== parse_url($current, PHP_URL_HOST)) {
+                    return $this->result($response->status(), null, 'Cross-origin webhook redirect refused.', $started);
+                }
+                $current = $next;
                 continue;
             }
 

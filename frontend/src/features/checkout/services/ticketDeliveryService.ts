@@ -171,7 +171,7 @@ export async function addToWallet({ ticketId, baseUrl = '' }: { ticketId: string
  */
 export function buildTicketIcs({ ticket, event }: TicketDeliveryInput): string {
   const esc = (v: unknown): string =>
-    String(v ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+    String(v ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r\n|\r|\n/g, '\\n');
   const stamp = (d: Date): string => d.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
   const startRaw = event?.date || ticket.eventDate;
   const start = startRaw ? new Date(startRaw) : new Date();

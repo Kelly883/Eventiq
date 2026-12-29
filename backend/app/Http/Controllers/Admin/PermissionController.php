@@ -167,7 +167,16 @@ class PermissionController extends Controller
             ], 403);
         }
 
-        DB::transaction(function () use ($request, $status, $reason) {
+        $resolved = DB::transaction(function () use ($request, $status, $reason) {
+            // Single-winner: lock + re-check pending/self on the
+            // locked row so concurrent approve+reject cannot leave
+            // a grant in place under a 'rejected' status.
+            $locked = PermissionRequest::whereKey($request->id)->lockForUpdate()->first();
+            if (! $locked || ! $locked->isPending()
+                || (string) $locked->userId === (string) auth()->id()) {
+                return false;
+            }
+            $request = $locked;
             $request->update([
                 'status' => $status,
                 'approvedBy' => auth()->id(),
@@ -186,7 +195,14 @@ class PermissionController extends Controller
                     $user->revokeAllCredentials();
                 }
             }
+
+            return true;
         });
+        if (! $resolved) {
+            return response()->json([
+                'message' => 'This request has already been resolved.',
+            ], 409);
+        }
 
         $this->auditLogService->log(
             $status === PermissionRequest::STATUS_APPROVED

@@ -22,6 +22,8 @@ const RESIDUE_STORAGE_KEYS = [
   'eventiq-checkin-recent-searches',
   'eventiq_recent_events',
   'fcm_token',
+  'event-discovery-filters',
+  'dashboard-ui-preferences',
 ] as const;
 
 export async function clearOfflineData(): Promise<void> {

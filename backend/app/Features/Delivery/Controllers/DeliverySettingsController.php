@@ -348,9 +348,16 @@ class DeliverySettingsController extends Controller
         if ($invalid) {
             throw ValidationException::withMessages(['code' => ['That code is invalid or has expired. Request a new one.']]);
         }
+        // Atomically claim one attempt before comparing, so parallel
+        // guesses cannot exceed the cap (check-then-increment race).
+        $claimed = DB::table('delivery_contact_verifications')
+            ->where('id', $row->id)->whereNull('consumed_at')
+            ->where('attempts', '<', self::CODE_MAX_ATTEMPTS)
+            ->increment('attempts');
+        if ($claimed === 0) {
+            throw ValidationException::withMessages(['code' => ['That code is invalid or has expired. Request a new one.']]);
+        }
         if (! hash_equals((string) $row->code_hash, $this->codeHash($channel, $target, $code))) {
-            DB::table('delivery_contact_verifications')->where('id', $row->id)
-                ->increment('attempts');
             throw ValidationException::withMessages(['code' => ['That code is incorrect.']]);
         }
         DB::table('delivery_contact_verifications')->where('id', $row->id)

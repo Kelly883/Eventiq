@@ -54,7 +54,18 @@ class TwoFactorController extends Controller
         if ($error = $this->adminOr403($request)) {
             return $error;
         }
+        $validated = $request->validate([
+            'password' => ['required', 'string', 'max:72'],
+        ]);
         $user = $request->user();
+        // Password re-authentication: a stolen session alone must
+        // not enrol an attacker-known second factor.
+        if (! Hash::check($validated['password'], (string) $user->passwordHash)) {
+            return response()->json([
+                'message' => 'Password is incorrect.',
+                'errors' => ['password' => ['Password is incorrect.']],
+            ], 422);
+        }
         if ($user->hasTwoFactorEnabled()) {
             return response()->json(['message' => 'Two-factor is already enabled.'], 422);
         }
@@ -79,9 +90,16 @@ class TwoFactorController extends Controller
             return $error;
         }
         $validated = $request->validate([
+            'password' => ['required', 'string', 'max:72'],
             'code' => ['required', 'string', 'max:32'],
         ]);
         $user = $request->user();
+        if (! Hash::check($validated['password'], (string) $user->passwordHash)) {
+            return response()->json([
+                'message' => 'Password is incorrect.',
+                'errors' => ['password' => ['Password is incorrect.']],
+            ], 422);
+        }
         if ($user->hasTwoFactorEnabled()) {
             return response()->json(['message' => 'Two-factor is already enabled.'], 422);
         }

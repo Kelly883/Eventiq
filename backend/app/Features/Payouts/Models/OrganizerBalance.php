@@ -35,6 +35,32 @@ class OrganizerBalance extends Model
         return $row ? Money::normalize((string) $row->balance) : '0.00';
     }
 
+    /**
+     * Adjust only if the current balance still equals the prior
+     * balance the caller baked into its payout amount. Two
+     * concurrent settlements over disjoint orders both reading the
+     * same positive carry would otherwise pay it twice (both apply
+     * delta=-prior). On mismatch the caller's transaction rolls
+     * back and generation can be retried against fresh state.
+     */
+    public static function adjustExpecting(int $organizerId, string $currency, string $delta, string $expectedPrior): string
+    {
+        if (! Schema::hasTable('organizer_balances')) {
+            return static::balanceFor($organizerId, $currency);
+        }
+        $row = static::query()->where('organizer_id', $organizerId)
+            ->where('currency', $currency)->lockForUpdate()->first();
+        $current = $row ? Money::normalize((string) $row->balance) : '0.00';
+        if (Money::compare($current, Money::normalize($expectedPrior)) !== 0) {
+            throw new \DomainException('Carry balance changed concurrently; retry settlement generation.');
+        }
+        if (Money::compare($delta, '0') === 0) {
+            return $current;
+        }
+
+        return static::adjust($organizerId, $currency, $delta);
+    }
+
     /** Adjust by a signed delta inside the caller's transaction. */
     public static function adjust(int $organizerId, string $currency, string $delta): string
     {

@@ -10,13 +10,25 @@ let initialized = false;
 // stripped against this denylist at the single choke point below.
 const SENSITIVE_KEYS = new Set([
   'email', 'name', 'phone', 'price', 'revenue', 'amount', 'total',
-  'user_id', 'userid', 'userId', 'distinct_id', 'order_id', 'orderId',
+  'user_id', 'userid', 'distinct_id', 'order_id', 'orderid',
+  'event_id', 'eventid', 'ticket_id', 'ticketid', 'token', 'password',
 ]);
 function sanitize(properties?: Record<string, unknown>): Record<string, unknown> | undefined {
   if (!properties) return properties;
-  return Object.fromEntries(
-    Object.entries(properties).filter(([k]) => !SENSITIVE_KEYS.has(k)),
-  );
+  // Case-insensitive + recursive: nested objects/variants must not
+  // smuggle sensitive keys past the choke point.
+  const clean = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(clean);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(
+        Object.entries(value as Record<string, unknown>)
+          .filter(([k]) => !SENSITIVE_KEYS.has(k.toLowerCase()))
+          .map(([k, v]) => [k, clean(v)]),
+      );
+    }
+    return value;
+  };
+  return clean(properties) as Record<string, unknown>;
 }
 
 /** Origin + path only: query strings can carry reset/verify tokens and
@@ -51,6 +63,12 @@ export function initAnalytics(): void {
     // below sends a query-free URL; track_pageview:true only ever
     // fired on page load, so this is behaviour-equivalent.
     track_pageview: false,
+    // Pin off remote-configurable collection: autocapture/session
+    // recording/IP geo must not be enableable from the Mixpanel
+    // project settings alone.
+    autocapture: false,
+    record_sessions_percent: 0,
+    ip: false,
     persistence: 'localStorage',
     debug: import.meta.env.DEV,
   });
@@ -103,4 +121,3 @@ export function setUserProperties(properties: Record<string, unknown>): void {
   mixpanel.people.set(sanitize(properties) ?? {});
 }
 
-export { mixpanel };

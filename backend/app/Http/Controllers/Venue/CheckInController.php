@@ -201,8 +201,8 @@ class CheckInController extends Controller
                     'event_id' => $eventId,
                 ];
 
-                // Publish update to event.{id}.stats channel
-                $channelName = "event.{$eventId}.stats";
+                // Publish update to the authorized private check-in channel
+                $channelName = "private-event.{$eventId}.checkin"; // authorized in routes/channels.php; never public stats
                 $pusher->trigger($channelName, 'CheckInProcessed', $statsPayload);
                 Log::info("Broadcasted check-in stats successfully to {$channelName}");
             }

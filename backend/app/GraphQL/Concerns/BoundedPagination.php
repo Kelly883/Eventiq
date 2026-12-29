@@ -37,7 +37,7 @@ trait BoundedPagination
         $default = max(1, min($max, (int) config('graphql.pagination.default_page_size', 25)));
 
         $limit = isset($args['first']) ? max(1, min($max, (int) $args['first'])) : $default;
-        $page = isset($args['page']) ? max(1, (int) $args['page']) : 1;
+        $page = isset($args['page']) ? max(1, min(1000, (int) $args['page'])) : 1; // cap deep-offset cost
 
         return [$limit, ($page - 1) * $limit];
     }

@@ -60,6 +60,7 @@ class WebhookIntegrityTest extends TestCase
         $first->assertOk();
 
         $this->assertDatabaseHas('orders', ['id' => $seed['order_id'], 'status' => 'failed']);
+        // Gateway-prefixed dedupe id (cross-gateway collision fix).
         $this->assertSame('paystack:evt_a', DB::table('payments')->where('order_id', $seed['order_id'])->value('webhook_event_id'));
 
         // 2. Replay of evt_a must be skipped (no second verify call, no state churn).

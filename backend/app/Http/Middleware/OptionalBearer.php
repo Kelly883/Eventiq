@@ -14,6 +14,10 @@ class OptionalBearer
     {
         try {
             $sanctumUser = Auth::guard('sanctum')->user();
+            if ($sanctumUser && ((method_exists($sanctumUser, 'isActiveAccount') && ! $sanctumUser->isActiveAccount())
+                || ! empty($sanctumUser->must_change_password))) {
+                $sanctumUser = null; // suspended/must-change = guest, same as custom path
+            }
             if ($sanctumUser) {
                 $request->setUserResolver(fn () => $sanctumUser);
                 return $next($request);

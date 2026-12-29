@@ -21,13 +21,13 @@ export const authService = {
   // Admin two-factor (TOTP). Bearer token is attached by the shared api
   // interceptor; these endpoints are admin-only server-side.
   // setup -> { secret, otpauth_uri }; confirm -> { recovery_codes[] }.
-  async setupTwoFactor() {
-    const res = await api.post('/auth/2fa/setup');
+  async setupTwoFactor(password) {
+    const res = await api.post('/auth/2fa/setup', { password });
     return res.data;
   },
 
-  async confirmTwoFactor(code) {
-    const res = await api.post('/auth/2fa/confirm', { code });
+  async confirmTwoFactor(code, password) {
+    const res = await api.post('/auth/2fa/confirm', { code, password });
     return res.data;
   },
 

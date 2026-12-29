@@ -177,6 +177,7 @@ class AdminSettlementController extends Controller
         $this->requireAdmin($request);
         $validated = $request->validated();
         $organizer = Organizer::findOrFail($validated['organizer_id']);
+        $this->assertNotOwnOrganizer($request, $organizer);
         // Tier gate: manual settlement creation is settlement
         // generation — blocked while unverified / fraud-held, same
         // as SettlementService. Maker-checker approval is unchanged.
@@ -195,11 +196,17 @@ class AdminSettlementController extends Controller
                 'settlement_policy_id' => ['No active settlement policy for this organizer.'],
             ]);
         }
+        if (! $policy->is_active
+            || ($policy->organizer_id !== null && (int) $policy->organizer_id !== (int) $organizer->id)) {
+            throw ValidationException::withMessages([
+                'settlement_policy_id' => ['Settlement policy is inactive or belongs to another organizer.'],
+            ]);
+        }
 
         $periodStart = Carbon::parse($validated['settlement_period_start_date'])->startOfDay();
         $periodEnd = Carbon::parse($validated['settlement_period_end_date'])->endOfDay();
         $baseline = $settlements->baselineFor($organizer, $periodStart, $request->user()?->id);
-        $currency = $validated['currency'] ?? $organizer->currency ?? 'NGN';
+        $currency = strtoupper((string) ($validated['currency'] ?? $organizer->currency ?? 'NGN'));
 
         $settledOrderIds = $settlements->settledIds('order_id', 'order');
         $ordersQuery = DB::table('orders')
@@ -235,7 +242,16 @@ class AdminSettlementController extends Controller
             ->when($settledRefundIds, fn ($q) => $q->whereNotIn('refund_requests.id', $settledRefundIds))
             ->whereNull('refund_requests.deleted_at')
             ->get(['refund_requests.id', 'refund_requests.event_id', 'refund_requests.order_id',
-                'refund_requests.approved_amount', 'refund_requests.refund_amount']);
+                'refund_requests.approved_amount', 'refund_requests.refund_amount', 'refund_requests.currency']);
+
+        $consumedCurrencies = $orders->pluck('currency')->merge($refunds->pluck('currency'))
+            ->filter()->map(fn ($c) => strtoupper((string) $c))->unique()->values();
+        if ($consumedCurrencies->count() > 1
+            || ($consumedCurrencies->count() === 1 && $consumedCurrencies->first() !== $currency)) {
+            throw ValidationException::withMessages([
+                'currency' => ['Currency must match the consumed orders/refunds currency.'],
+            ]);
+        }
 
         $gross = Money::normalize((string) $validated['gross_revenue']);
         $refundsDeducted = Money::normalize((string) ($validated['refunds_deducted'] ?? 0));
@@ -275,6 +291,7 @@ class AdminSettlementController extends Controller
         $balanceDelta = Money::sub('0', $priorBalance);
         $carryApplied = Money::compare($priorBalance, '0') < 0 ? Money::sub('0', $priorBalance) : '0.00';
 
+        try {
         $payout = DB::transaction(function () use (
             $request, $validated, $organizer, $policy, $orders, $refunds,
             $periodStart, $periodEnd, $gross, $refundsDeducted, $net,
@@ -388,11 +405,14 @@ class AdminSettlementController extends Controller
                 }
             }
             if (Money::compare($balanceDelta, '0') !== 0) {
-                \App\Features\Payouts\Models\OrganizerBalance::adjust((int) $organizer->id, $currency, $balanceDelta);
+                \App\Features\Payouts\Models\OrganizerBalance::adjustExpecting((int) $organizer->id, $currency, $balanceDelta, $priorBalance);
             }
 
             return $payout;
         });
+        } catch (\DomainException $e) {
+            throw ValidationException::withMessages(['organizer_id' => [$e->getMessage()]]);
+        }
 
         $payout->load(['calculation', 'organizer', 'settlementPolicy', 'payoutMethod']);
         return (new PayoutResource($payout))->response()->setStatusCode(201);
@@ -573,6 +593,9 @@ class AdminSettlementController extends Controller
     public function storeSettlementPolicy(UpdateSettlementPolicyRequest $request)
     {
         $this->requireAdmin($request);
+        if (! empty($request->validated()['organizer_id'])) {
+            $this->assertNotOwnOrganizer($request, Organizer::findOrFail($request->validated()['organizer_id']));
+        }
         $policy = SettlementPolicy::create($request->validated());
         return (new SettlementPolicyResource($policy))->response()->setStatusCode(201);
     }
@@ -582,6 +605,12 @@ class AdminSettlementController extends Controller
         $this->requireAdmin($request);
         if (!(new PayoutPolicy())->update($request->user(), $policy)) {
             abort(403);
+        }
+        if ($policy->organizer_id !== null) {
+            $this->assertNotOwnOrganizer($request, Organizer::findOrFail($policy->organizer_id));
+        }
+        if (! empty($request->validated()['organizer_id'])) {
+            $this->assertNotOwnOrganizer($request, Organizer::findOrFail($request->validated()['organizer_id']));
         }
         $policy->update($request->validated());
         return new SettlementPolicyResource($policy->fresh());
@@ -665,6 +694,17 @@ class AdminSettlementController extends Controller
         return implode("\n", $lines) . "\n";
     }
 
+    /** Admin self-dealing bar: no policy/baseline/manual settlement for own organizer. */
+    private function assertNotOwnOrganizer(Request $request, Organizer $organizer): void
+    {
+        $ownerId = $organizer->user_id ?? $organizer->userId ?? null;
+        if ($ownerId !== null && (string) $ownerId === (string) $request->user()?->id) {
+            throw ValidationException::withMessages([
+                'organizer_id' => ['You cannot manage settlement policy, baseline, or manual settlements for your own organizer account — another admin must do it.'],
+            ]);
+        }
+    }
+
     /**
      * POST /admin/settlements/baseline {organizer_id, baseline_at, reason}
      * Move an organizer's historical cutoff (audited). Moving it back
@@ -678,6 +718,7 @@ class AdminSettlementController extends Controller
             'baseline_at' => ['required', 'date'],
             'reason' => ['required', 'string', 'min:10', 'max:1000'],
         ]);
+        $this->assertNotOwnOrganizer($request, Organizer::findOrFail($validated['organizer_id']));
         $baseline = \App\Features\Payouts\Models\SettlementBaseline::updateOrCreate(
             ['organizer_id' => $validated['organizer_id']],
             [

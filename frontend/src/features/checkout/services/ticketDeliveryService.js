@@ -150,7 +150,7 @@ export async function addToWallet({ ticketId, baseUrl = '' }) {
 
 /** RFC 5545 calendar file for the ticket (see .ts twin). */
 export function buildTicketIcs({ ticket, event }) {
-  const esc = (v) => String(v ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+  const esc = (v) => String(v ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r\n|\r|\n/g, '\\n');
   const stamp = (d) => d.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
   const startRaw = event?.date || ticket.eventDate;
   const start = startRaw ? new Date(startRaw) : new Date();

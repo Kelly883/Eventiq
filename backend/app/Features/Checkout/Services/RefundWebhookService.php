@@ -144,6 +144,17 @@ class RefundWebhookService
     {
         $eventType = strtolower($eventType);
         $dedupeId = self::dedupeId($payload, $gateway, $eventType);
+        if ($dedupeId === null) {
+            // Fail closed: without a refund/dispute id there is no
+            // replay protection, and a redelivered partial refund
+            // would increment refunded_amount on every replay.
+            Log::error("RefundWebhook: {$eventType} for order {$order->id} missing dedupe id; ignoring");
+            $this->alerts->alert('refund_event_missing_dedupe_id', 'Refund/dispute event without id ignored (fail closed)', [
+                'gateway' => $gateway, 'order_id' => $order->id, 'event_type' => $eventType,
+            ]);
+
+            return;
+        }
         if (self::alreadyProcessed($dedupeId)) {
             Log::info("RefundWebhook: duplicate {$eventType} ({$dedupeId}) for order {$order->id}, skipping");
 
@@ -217,6 +228,19 @@ class RefundWebhookService
                     $record([]);
                 }
                 $this->alerts->alert('refund_failed', 'Gateway reports refund failed', [
+                    'gateway' => $gateway, 'order_id' => $order->id, 'event_type' => $eventType,
+                ]);
+
+                return;
+            }
+
+            if ($eventType === 'charge.dispute.remind') {
+                // Reminder only: dispute still open. Never terminal —
+                // treating it as a chargeback voided tickets and
+                // created a settlement deduction that a later
+                // declined resolution could not reverse.
+                $record([]);
+                $this->alerts->alert('dispute_reminder', 'Dispute reminder received; dispute still open', [
                     'gateway' => $gateway, 'order_id' => $order->id, 'event_type' => $eventType,
                 ]);
 

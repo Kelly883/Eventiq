@@ -201,7 +201,15 @@ class SavedPaymentMethodChargeService
 
         $method = PaymentMethod::withTrashed()->find($payment->payment_method_id);
         $reference = $payment->gateway_reference ?? $payment->payment_intent_id;
-        $payment->increment('action_attempts');
+        // Atomic attempt claim: parallel submits cannot exceed cap.
+        $claimed = \App\Features\Checkout\Models\Payment::whereKey($payment->id)
+            ->where('action_attempts', '<', self::MAX_ACTION_ATTEMPTS)
+            ->increment('action_attempts');
+        if ($claimed === 0) {
+            throw ValidationException::withMessages([
+                'action_type' => 'Too many attempts for this charge. Start a new checkout.',
+            ]);
+        }
 
         try {
             $response = match (true) {
