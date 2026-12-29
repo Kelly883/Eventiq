@@ -70,7 +70,7 @@ class ComplianceReportService
                 . $reportCode . '-' . now()->format('YmdHis') . '.csv';
 
             rewind($handle);
-            Storage::disk('local')->writeStream($path, $handle);
+            \App\Support\ObjectStorage::privateDisk()->writeStream($path, $handle);
         } finally {
             fclose($handle);
         }

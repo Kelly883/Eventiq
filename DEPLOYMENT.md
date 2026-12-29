@@ -155,8 +155,9 @@ CORS variables the same way.
       webhook URLs + Flutterwave secret hash match production env.
 - [ ] `FILESYSTEM_DISK=s3` + `AWS_*` set identically on all three
       services (or accept ephemeral uploads — not recommended).
-- [ ] Redis memory monitored; upgrade from free plan before the queue
-      fills (`noeviction` means writes fail loudly when full).
+- [ ] Redis on a paid plan (`starter` in `render.yaml`): free Key Value
+      has no disk persistence and queued jobs vanish on restart;
+      upgrading free→paid drops existing data, so drain first.
 - [ ] Do **not** rotate `APP_KEY` around a deploy.
 
 ## 5. Local Docker check
@@ -193,3 +194,74 @@ Frontend: the shared axios instance (`frontend/src/lib/api.ts`) injects
 plus `X-Device-Token`. **All authenticated calls must go through that
 instance**; raw `fetch()` sends cookies only and 401s against
 bearer-only endpoints in production.
+
+## 7. Live topology correction + manual worker/scheduler route (2026-12-29 audit)
+
+Live today (verified 2026-12-29): only two manually created Render
+services exist — backend (`eventiq-qvh2.onrender.com`) and static
+frontend (`eventiq-frontend.onrender.com`). `render.yaml` describes
+the target five-service topology (api, worker, scheduler, Redis,
+frontend) but **has never been applied**. Applying it blind is
+dangerous: runtime changes recreate services (new IDs, possible URL
+change) and `APP_KEY generateValue` would mint a fresh key,
+invalidating encrypted data/sessions.
+
+## Recommended route: create worker + scheduler manually
+
+Do not apply the blueprint over the live services. Instead, in the
+Render dashboard, alongside the existing backend:
+
+1. **Before first worker boot — inspect the backlog.** Queued jobs
+   have accumulated with no worker. Check the `jobs` table depth and
+   job types first; the worker will immediately execute stranded
+   refund/payout/webhook jobs. Confirm payout baseline is zero and
+   `PAYOUTS_AUTO_DISPATCH` is off/absent before the scheduler runs.
+2. **Worker** (Background Worker, paid plan, same repo/Docker image):
+   command
+   `php artisan queue:work --queue=default,webhooks,compliance --sleep=3 --tries=3 --max-time=3600`,
+   `RUN_MIGRATIONS=false`.
+3. **Scheduler** (Cron Job, paid plan, same image, `* * * * *`):
+   command `php artisan schedule:run`, `RUN_MIGRATIONS=false`.
+   Note two schedule entries enqueue jobs (order expiry, delivery
+   retry) — scheduler without worker does not complete them.
+4. **Env parity is mandatory**: copy every backend env var to worker
+   and scheduler with identical values (same `APP_KEY`, `DB_URL`,
+   `QR_ENCRYPTION_KEY`, gateway, mail, Firebase, AWS/R2 values).
+   Start on `QUEUE_CONNECTION=database` + `CACHE_STORE=database`
+   (current defaults, durable in Neon). Verify live backend is NOT
+   set to `redis` for queue/cache — no Redis service exists yet.
+   Also verify `SESSION_ENCRYPT` is absent or `true`, and set
+   `APP_TIMEZONE=Africa/Lagos` so schedule times are Lagos wall-clock.
+5. **Deploy hooks**: auto-deploy is off. GitHub secrets
+   `RENDER_DEPLOY_HOOK_API` / `RENDER_DEPLOY_HOOK_FRONTEND` cover the
+   two live services; add `RENDER_DEPLOY_HOOK_WORKER` and
+   `RENDER_DEPLOY_HOOK_SCHEDULER` plus matching CI steps, or worker/
+   scheduler freeze at creation-day code. Never copy one service's
+   hook into another secret.
+6. **Redis (optional, later)**: only if cache/lock pressure shows.
+   If adopted, use a paid Key Value plan (`starter` in render.yaml):
+   free instances have no disk persistence and queued jobs vanish on
+   restart; upgrading free→paid drops existing data, so drain first.
+   Switch queue/cache on api+worker+scheduler together.
+
+## File storage (R2/S3)
+
+Container disks are ephemeral and unshared. Banners already fall
+back to Postgres storage. Avatars/logos and compliance reports use
+S3/R2 when `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` +
+`AWS_BUCKET` are set on all services. `AWS_URL` must be the bucket's
+public/custom domain — if it points at the app host (`/storage`),
+public uploads are treated as unconfigured rather than minting dead
+URLs. Set `AWS_ENDPOINT` to the R2 endpoint and verify
+`AWS_USE_PATH_STYLE_ENDPOINT` for the bucket. Verify by uploading an
+avatar, redeploying, and confirming the image still loads.
+
+## Frontend security headers
+
+The manually created static frontend ignores `render.yaml` headers
+(live: only HSTS + nosniff). Paste the header block from
+`render.yaml` into Render dashboard → eventiq-frontend → Settings →
+Headers, then verify with `curl -I https://eventiq-frontend.onrender.com/`
+(CSP Report-Only, X-Frame-Options, Referrer-Policy,
+Permissions-Policy, HTML/version.json no-store, assets immutable).
+Keep CSP Report-Only until `/api/csp-report` stays quiet, then enforce.

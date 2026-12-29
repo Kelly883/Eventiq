@@ -679,8 +679,7 @@ class OrganizerProfileController extends Controller
             // Choose disk: s3 if configured, else public (so tests don't need AWS)
             $disk = null;
             try {
-                $s3Configured = !empty(config('filesystems.disks.s3.key')) && !empty(config('filesystems.disks.s3.bucket'));
-                $disk = $s3Configured ? Storage::disk('s3') : Storage::disk('public');
+                $disk = \App\Support\ObjectStorage::publicDisk();
             } catch (\Throwable $e) {
                 $disk = Storage::disk('public');
             }

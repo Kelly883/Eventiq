@@ -156,7 +156,7 @@ class ComplianceReportController extends Controller
         }
 
         if ($report->status !== 'ready' || ! $report->result_location
-            || ! Storage::disk('local')->exists($report->result_location)) {
+            || ! \App\Support\ObjectStorage::privateDisk()->exists($report->result_location)) {
             return response()->json($this->present($report, $request->user()), $report->status === 'failed' ? 409 : 200);
         }
 
@@ -164,7 +164,7 @@ class ComplianceReportController extends Controller
             'report_code' => $report->report_code,
         ], $request->user()?->id);
 
-        return Storage::disk('local')->download(
+        return \App\Support\ObjectStorage::privateDisk()->download(
             $report->result_location,
             'compliance-report-' . $report->report_code . '-' . $report->id . '.csv',
             ['Content-Type' => 'text/csv; charset=utf-8']
@@ -201,13 +201,13 @@ class ComplianceReportController extends Controller
             ], 403);
         }
         if ($report->status !== 'ready' || ! $report->result_location
-            || ! Storage::disk('local')->exists($report->result_location)) {
+            || ! \App\Support\ObjectStorage::privateDisk()->exists($report->result_location)) {
             return response()->json($this->present($report, $request->user())
                 + ['preview' => null], $report->status === 'failed' ? 409 : 200);
         }
 
         $limit = max(1, min(100, (int) $request->query('limit', 25)));
-        $handle = Storage::disk('local')->readStream($report->result_location);
+        $handle = \App\Support\ObjectStorage::privateDisk()->readStream($report->result_location);
         $headers = [];
         $rows = [];
         $totalRows = 0;
@@ -253,8 +253,8 @@ class ComplianceReportController extends Controller
                 'message' => 'Report is still generating; delete it once it finishes.',
             ], 409);
         }
-        if ($report->result_location && Storage::disk('local')->exists($report->result_location)) {
-            Storage::disk('local')->delete($report->result_location);
+        if ($report->result_location && \App\Support\ObjectStorage::privateDisk()->exists($report->result_location)) {
+            \App\Support\ObjectStorage::privateDisk()->delete($report->result_location);
         }
         $this->auditLogService->log('compliance_report.deleted', 'compliance_report_generation', $report->id, [
             'report_code' => $report->report_code,

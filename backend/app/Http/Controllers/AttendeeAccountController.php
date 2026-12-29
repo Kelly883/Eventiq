@@ -111,9 +111,7 @@ class AttendeeAccountController extends Controller
 
         // Same storage pattern as organizer avatar/banner uploads:
         // S3 when configured, otherwise the public disk.
-        $s3Configured = ! empty(config('filesystems.disks.s3.key'))
-            && ! empty(config('filesystems.disks.s3.bucket'));
-        $disk = $s3Configured ? Storage::disk('s3') : Storage::disk('public');
+        $disk = \App\Support\ObjectStorage::publicDisk();
 
         $disk->put($path, $bytes, 'public');
         try {

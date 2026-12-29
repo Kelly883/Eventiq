@@ -83,8 +83,7 @@ class ProcessAvatarUpload implements ShouldQueue
     private function disk()
     {
         try {
-            $s3Configured = !empty(config('filesystems.disks.s3.key')) && !empty(config('filesystems.disks.s3.bucket'));
-            return $s3Configured ? Storage::disk('s3') : Storage::disk('public');
+            return \App\Support\ObjectStorage::publicDisk();
         } catch (\Throwable $e) {
             return Storage::disk('public');
         }

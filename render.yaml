@@ -23,7 +23,9 @@
 # Deploys: autoDeploy is OFF everywhere. CI (.github/workflows/ci-cd.yml)
 # triggers Render deploy hooks only after backend+frontend+docker jobs
 # pass on main. Configure the hook secrets BEFORE applying this file or
-# deploys stop (see DEPLOYMENT.md).
+# deploys stop (see DEPLOYMENT.md). Worker and scheduler need their
+# OWN hooks (RENDER_DEPLOY_HOOK_WORKER / _SCHEDULER) + CI steps, or
+# they freeze at creation-day code consuming new queue payloads.
 #
 # Migrations: preDeployCommand on the API service only (paid instance
 # required by Render). The entrypoint also runs `migrate --force` at web
@@ -93,6 +95,19 @@ services:
         value: https://eventiq-qvh2.onrender.com
       - key: SESSION_DRIVER
         value: cookie
+      # Encrypted cookie sessions are load-bearing (forged-cookie
+      # bypass, 2026-12-29): never let a stale dashboard
+      # SESSION_ENCRYPT=false reopen it.
+      - key: SESSION_ENCRYPT
+        value: "true"
+      # Schedule times in routes/console.php are Lagos wall-clock
+      # (settlements 04:00 etc.), not UTC.
+      - key: APP_TIMEZONE
+        value: Africa/Lagos
+      # Scheduler must not auto-dispatch payouts until deliberately
+      # enabled after baseline/bank checks.
+      - key: PAYOUTS_AUTO_DISPATCH
+        value: "false"
       - key: DB_CONNECTION
         value: pgsql
       - key: CACHE_STORE
@@ -196,6 +211,8 @@ services:
         sync: false
       - key: AWS_URL
         sync: false
+      - key: AWS_USE_PATH_STYLE_ENDPOINT
+        sync: false
       - key: VIRUSTOTAL_API_KEY
         sync: false
 
@@ -206,6 +223,7 @@ services:
   # --max-time recycles hourly; Render restarts the container.
   - type: worker
     name: eventiq-worker
+    plan: starter
     runtime: docker
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
@@ -227,6 +245,19 @@ services:
         value: https://eventiq-qvh2.onrender.com
       - key: SESSION_DRIVER
         value: cookie
+      # Encrypted cookie sessions are load-bearing (forged-cookie
+      # bypass, 2026-12-29): never let a stale dashboard
+      # SESSION_ENCRYPT=false reopen it.
+      - key: SESSION_ENCRYPT
+        value: "true"
+      # Schedule times in routes/console.php are Lagos wall-clock
+      # (settlements 04:00 etc.), not UTC.
+      - key: APP_TIMEZONE
+        value: Africa/Lagos
+      # Scheduler must not auto-dispatch payouts until deliberately
+      # enabled after baseline/bank checks.
+      - key: PAYOUTS_AUTO_DISPATCH
+        value: "false"
       - key: DB_CONNECTION
         value: pgsql
       - key: CACHE_STORE
@@ -330,6 +361,8 @@ services:
         sync: false
       - key: AWS_URL
         sync: false
+      - key: AWS_USE_PATH_STYLE_ENDPOINT
+        sync: false
       - key: VIRUSTOTAL_API_KEY
         sync: false
 
@@ -338,6 +371,7 @@ services:
   # minute; Laravel decides what is due.
   - type: cron
     name: eventiq-scheduler
+    plan: starter
     runtime: docker
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
@@ -360,6 +394,19 @@ services:
         value: https://eventiq-qvh2.onrender.com
       - key: SESSION_DRIVER
         value: cookie
+      # Encrypted cookie sessions are load-bearing (forged-cookie
+      # bypass, 2026-12-29): never let a stale dashboard
+      # SESSION_ENCRYPT=false reopen it.
+      - key: SESSION_ENCRYPT
+        value: "true"
+      # Schedule times in routes/console.php are Lagos wall-clock
+      # (settlements 04:00 etc.), not UTC.
+      - key: APP_TIMEZONE
+        value: Africa/Lagos
+      # Scheduler must not auto-dispatch payouts until deliberately
+      # enabled after baseline/bank checks.
+      - key: PAYOUTS_AUTO_DISPATCH
+        value: "false"
       - key: DB_CONNECTION
         value: pgsql
       - key: CACHE_STORE
@@ -463,12 +510,18 @@ services:
         sync: false
       - key: AWS_URL
         sync: false
+      - key: AWS_USE_PATH_STYLE_ENDPOINT
+        sync: false
       - key: VIRUSTOTAL_API_KEY
         sync: false
 
   - type: redis
     name: eventiq-redis
-    plan: free
+    # Paid plan REQUIRED for queue durability: free Key Value has no
+    # disk persistence, so queued jobs vanish on restart/upgrade
+    # (upgrading free->paid also drops existing data: drain first).
+    # Paid instances are disk-backed (appendfsync everysec).
+    plan: starter
     # noeviction: this Redis holds the job queue + cache. Evicting queued
     # jobs under memory pressure silently loses ticket email/push; writes
     # failing loudly is preferable. Monitor memory; upgrade plan if full.
@@ -493,6 +546,9 @@ services:
     # headers in Render dashboard > eventiq-frontend > Settings > Headers,
     # or sync the blueprint, then verify with curl -I.
     headers:
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=315360000; includeSubDomains; preload
       - path: /*
         name: X-Content-Type-Options
         value: nosniff
