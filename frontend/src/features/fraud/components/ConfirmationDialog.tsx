@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 
 export interface ConfirmationDialogProps {
   isOpen: boolean;
@@ -23,11 +24,17 @@ export function ConfirmationDialog({ isOpen, title, message, confirmText = 'Conf
     return () => document.removeEventListener('keydown', onKey);
   }, [isOpen, isLoading, onCancel]);
   if (!isOpen) return null;
-  return (
+  // Portal to <body> for the same reason as the review modal: nested
+  // inside its backdrop-blur backdrop (a containing block for fixed
+  // descendants) or the admin shell, `fixed inset-0` can anchor to an
+  // ancestor instead of the viewport and push the dialog off-screen.
+  // Width is capped in vw units (28rem = max-w-md on desktop) so the
+  // dialog can never exceed the screen width.
+  return createPortal(
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-2 sm:p-4"
       onClick={(e) => { if (e.target === e.currentTarget && !isLoading) onCancel(); }}>
       <div role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message"
-        className="max-h-[calc(100dvh-2rem)] w-full min-w-0 max-w-md overflow-y-auto overscroll-contain rounded-xl bg-white p-4 shadow-2xl sm:p-6">
+        className="mx-auto max-h-[calc(100dvh-2rem)] w-full min-w-0 max-w-[min(28rem,calc(100vw-1rem))] overflow-y-auto overscroll-contain rounded-xl bg-white p-4 shadow-2xl sm:p-6">
         <h2 id="confirm-title" className="break-words text-lg font-bold text-slate-900">{title}</h2>
         <p id="confirm-message" className="mt-2 break-words text-sm text-slate-600">{message}</p>
         <div className="mt-6 flex flex-col-reverse gap-3 min-[420px]:flex-row">
@@ -41,7 +48,8 @@ export function ConfirmationDialog({ isOpen, title, message, confirmText = 'Conf
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 export default ConfirmationDialog;

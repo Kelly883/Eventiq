@@ -83,6 +83,31 @@ describe('fraud review modal viewport fit', () => {
     expect(document.body.style.overflow).toBe('');
   });
 
+  it('portals to body so an offset/transformed ancestor cannot push it off-screen', async () => {
+    // On Kelechi's phone the dialog started ~42% across the screen
+    // and ran off the right edge: rendered in place inside the admin
+    // shell, a containing-block ancestor re-anchors `fixed inset-0`
+    // away from the viewport. The portal must escape any such
+    // ancestor, however it is transformed or width-constrained.
+    const { container } = render(
+      <div style={{ transform: 'translateX(150px)', width: '200px' }}>
+        <FraudAlertReviewModal
+          alertId={ALERT.id}
+          initialAlert={ALERT}
+          onClose={vi.fn()}
+          onReview={vi.fn()}
+        />
+      </div>,
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(container.contains(dialog)).toBe(false);
+    expect(dialog.parentElement?.parentElement).toBe(document.body);
+    // Width capped in vw units: never wider than the screen, even
+    // if the backdrop were wider than the viewport.
+    expect(dialog.className).toContain('max-w-[min(42rem,calc(100vw-1.5rem))]');
+    expect(dialog.className).not.toContain('max-w-2xl');
+  });
+
   it('confirmation dialog also fits the dynamic viewport and scrolls', () => {
     render(
       <ConfirmationDialog
@@ -98,5 +123,24 @@ describe('fraud review modal viewport fit', () => {
     expect(dialog.className).toContain('max-h-[calc(100dvh-2rem)]');
     expect(dialog.className).toContain('overflow-y-auto');
     expect(dialog.className).toContain('overscroll-contain');
+    expect(dialog.className).toContain('max-w-[min(28rem,calc(100vw-1rem))]');
+  });
+
+  it('confirmation dialog portals to body out of the review modal backdrop', () => {
+    const { container } = render(
+      <div style={{ transform: 'translateX(150px)', backdropFilter: 'blur(4px)' }}>
+        <ConfirmationDialog
+          isOpen
+          title="Allow this transaction?"
+          message="Allowing lifts the fraud hold. This outcome is final."
+          confirmText="Allow transaction"
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />
+      </div>,
+    );
+    const dialog = screen.getByRole('alertdialog');
+    expect(container.contains(dialog)).toBe(false);
+    expect(dialog.parentElement?.parentElement).toBe(document.body);
   });
 });

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { fraudApi, fraudErrorMessage } from '../services/fraudApi';
 import { showToast } from '../../../lib/api';
 import {
@@ -158,7 +159,15 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
   const actions = alert ? reviewActionsForStatus(alert.status) : [];
   const terminal = alert ? isTerminalFraudStatus(alert.status) : false;
 
-  return (
+  // Portal to <body>: rendered in place, the modal sits deep inside
+  // the admin shell (app-shell > AdminLayout main column > fraud
+  // page), and any ancestor that creates a containing block for
+  // fixed descendants (transform/filter/contain) or constrains width
+  // re-anchors the `fixed inset-0` backdrop to that ancestor instead
+  // of the viewport — on Kelechi's phone the dialog started ~42%
+  // across the screen and ran off the right edge. At body level the
+  // backdrop always anchors to the viewport.
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-3 backdrop-blur-sm sm:p-4"
       onClick={(event) => {
@@ -175,7 +184,10 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
         // 100dvh (not vh) tracks mobile browser chrome, and the calc()
         // subtracts the backdrop padding so the dialog never touches
         // or overflows the viewport edge; content scrolls inside.
-        className="max-h-[calc(100dvh-1.5rem)] w-full min-w-0 max-w-2xl overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white p-4 shadow-2xl focus:outline-none sm:max-h-[calc(100dvh-2rem)] sm:p-6"
+        // Width is capped in vw units too (42rem = max-w-2xl on
+        // desktop): even if the backdrop were somehow wider than the
+        // screen, the dialog itself can never exceed the viewport.
+        className="mx-auto max-h-[calc(100dvh-1.5rem)] w-full min-w-0 max-w-[min(42rem,calc(100vw-1.5rem))] overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white p-4 shadow-2xl focus:outline-none sm:max-h-[calc(100dvh-2rem)] sm:p-6"
       >
         <div className="mb-4 flex items-start justify-between gap-3">
           {/* Alert ids are UUIDs: break-all + min-w-0 wraps the title
@@ -378,7 +390,8 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
           if (action) void handleAction(action);
         }}
       />
-    </div>
+    </div>,
+    document.body,
   );
 };
 
