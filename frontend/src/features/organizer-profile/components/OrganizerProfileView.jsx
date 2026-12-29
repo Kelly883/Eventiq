@@ -218,7 +218,7 @@ const OrganizerProfileView = ({ organizerId, actions = null, isOwner = false }) 
     if (isOwner) {
       return (
         <div className="bg-white rounded-xl border border-slate-200 p-6 sm:p-12 text-center shadow-sm">
-          <div className="text-4xl mb-4" aria-hidden="true">🌱</div>
+          <svg aria-hidden="true" className="mx-auto mb-4 h-10 w-10 text-indigo-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21v-8" /><path d="M12 13c0-3.3-2.7-6-6-6H4v2c0 3.3 2.7 6 6 6h2Z" /><path d="M12 11c0-3.3 2.7-6 6-6h2v2c0 3.3-2.7 6-6 6h-2Z" /></svg>
           <h1 className="text-xl font-bold text-slate-900 mb-2">Profile Not Set Up Yet</h1>
           <p className="text-sm text-slate-500 max-w-md mx-auto">
             Your organizer profile doesn&apos;t exist yet. Finish organizer
