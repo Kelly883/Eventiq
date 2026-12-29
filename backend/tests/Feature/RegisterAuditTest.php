@@ -54,15 +54,12 @@ class RegisterAuditTest extends TestCase
 
     public function test_register_captcha_enforced_when_turnstile_enabled(): void
     {
-        putenv('TURNSTILE_ENABLED=true');
-        $_ENV['TURNSTILE_ENABLED'] = 'true';
-        try {
-            $this->postJson('/api/auth/register', $this->payload())
-                ->assertStatus(422)->assertJsonValidationErrors(['captcha_token']);
-            $this->assertSame(0, User::count());
-        } finally {
-            putenv('TURNSTILE_ENABLED=false');
-            $_ENV['TURNSTILE_ENABLED'] = 'false';
-        }
+        // CaptchaService reads config (config:cache safe), not env() at
+        // runtime; toggling env here would no longer flip the service.
+        config()->set('services.turnstile.enabled', true);
+        config()->set('services.turnstile.secret', 'test-secret');
+        $this->postJson('/api/auth/register', $this->payload())
+            ->assertStatus(422)->assertJsonValidationErrors(['captcha_token']);
+        $this->assertSame(0, User::count());
     }
 }

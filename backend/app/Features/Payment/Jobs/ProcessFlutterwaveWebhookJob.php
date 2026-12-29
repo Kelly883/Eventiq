@@ -41,7 +41,7 @@ class ProcessFlutterwaveWebhookJob implements ShouldQueue
             if (! $order) {
                 $gatewayTxId = \App\Features\Checkout\Services\RefundWebhookService::gatewayTransactionId($this->payload, 'flutterwave');
                 $orderId = $gatewayTxId
-                    ? Payment::where('gateway_transaction_id', $gatewayTxId)->value('order_id')
+                    ? Payment::where('gateway', 'flutterwave')->where('gateway_transaction_id', $gatewayTxId)->value('order_id')
                     : null;
                 $order = $orderId ? Order::find($orderId) : null;
             }

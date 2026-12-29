@@ -167,6 +167,7 @@ class RefundWebhookService
             $order = Order::whereKey($order->id)->lockForUpdate()->first() ?? $order;
 
             $payment = $order->payments()
+                ->where('gateway', $gateway)
                 ->whereIn('status', ['success', 'partially_refunded', 'refund_pending', 'refunded', 'charged_back'])
                 ->orderByRaw("CASE WHEN status IN ('success','partially_refunded','refund_pending') THEN 0 ELSE 1 END")
                 ->orderByDesc('created_at')

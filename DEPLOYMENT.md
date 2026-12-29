@@ -76,10 +76,16 @@ Render service runtime is immutable, so applying the current
    `queue:work` processing (send a test ticket email); scheduler logs
    show `schedule:run` every minute; log in on the SPA (CORS/Sanctum);
    run a sandbox checkout end-to-end before live payments.
-8. **Re-point webhooks** if the API URL changed: Paystack and
-   Flutterwave dashboard webhook URLs → `https://<api>/api/...`
-   (exact routes in `backend/routes/api.php`); Flutterwave secret hash
-   must equal `FLUTTERWAVE_WEBHOOK_SECRET_HASH`.
+8. **Payment webhooks — one canonical path for both gateways**:
+   Paystack dashboard AND Flutterwave dashboard webhook URL →
+   `https://eventiq-qvh2.onrender.com/api/webhooks/payment-provider`
+   (gateway detected by signature header; Flutterwave secret hash must
+   equal `FLUTTERWAVE_WEBHOOK_SECRET_HASH`). Switch one gateway at a
+   time, test mode first (charge, refund, dispute, duplicate). The old
+   `/api/payments/{paystack,flutterwave}/webhook` routes are deprecated
+   pinned aliases delegating to the same handler; remove them only
+   after deprecation logs show zero hits and queued legacy webhook
+   jobs are drained.
 9. **Delete leftovers**: old PHP-runtime services if Render kept them,
    and the old Render Postgres `eventiq-db` (migrated to Neon) to stop
    charges — only after step 7 passes.
@@ -110,9 +116,9 @@ if a migration is the problem, restore the Neon snapshot/branch instead.
 
 1. Vercel → Add New Project → import this repo.
 2. **Root Directory: `frontend`** (critical — repo root has no SPA).
-   Framework preset: Vite. `frontend/vercel.json` already sets
-   `installCommand: npm ci`, `buildCommand: npm run build`,
-   `outputDirectory: dist`, SPA rewrite, and cache headers.
+   Framework preset: Vite. `frontend/vercel.json` sets only the SPA
+   rewrite and security/cache headers (install/build/output come from
+   the Vercel project settings / framework preset).
 3. Project Settings → General → Node.js Version: **22.x**.
 4. Environment Variables (Production): `VITE_API_BASE_URL` =
    `https://eventiq-qvh2.onrender.com` (API origin; trailing `/api`
@@ -206,43 +212,30 @@ dangerous: runtime changes recreate services (new IDs, possible URL
 change) and `APP_KEY generateValue` would mint a fresh key,
 invalidating encrypted data/sessions.
 
-## Recommended route: create worker + scheduler manually
+## Recommended route: Oracle external worker + scheduler
 
-Do not apply the blueprint over the live services. Instead, in the
-Render dashboard, alongside the existing backend:
+Free Render has no background-worker or cron plan, so worker/scheduler
+run on the Oracle Always Free VM from the prepared pack
+(`eventiq-oracle-worker-pack`): two containers from the same backend
+image, database queue/cache, `RUN_MIGRATIONS=false`,
+`PAYOUTS_AUTO_DISPATCH=false`, env parity with the API (same `APP_KEY`,
+`DB_URL`, `QR_ENCRYPTION_KEY`, gateway/mail/Firebase/AWS values).
+Do not create paid Render worker/scheduler duplicates.
 
-1. **Before first worker boot — inspect the backlog.** Queued jobs
-   have accumulated with no worker. Check the `jobs` table depth and
-   job types first; the worker will immediately execute stranded
-   refund/payout/webhook jobs. Confirm payout baseline is zero and
-   `PAYOUTS_AUTO_DISPATCH` is off/absent before the scheduler runs.
-2. **Worker** (Background Worker, paid plan, same repo/Docker image):
-   command
-   `php artisan queue:work --queue=default,webhooks,compliance --sleep=3 --tries=3 --max-time=3600`,
-   `RUN_MIGRATIONS=false`.
-3. **Scheduler** (Cron Job, paid plan, same image, `* * * * *`):
-   command `php artisan schedule:run`, `RUN_MIGRATIONS=false`.
-   Note two schedule entries enqueue jobs (order expiry, delivery
-   retry) — scheduler without worker does not complete them.
-4. **Env parity is mandatory**: copy every backend env var to worker
-   and scheduler with identical values (same `APP_KEY`, `DB_URL`,
-   `QR_ENCRYPTION_KEY`, gateway, mail, Firebase, AWS/R2 values).
-   Start on `QUEUE_CONNECTION=database` + `CACHE_STORE=database`
-   (current defaults, durable in Neon). Verify live backend is NOT
-   set to `redis` for queue/cache — no Redis service exists yet.
-   Also verify `SESSION_ENCRYPT` is absent or `true`, and set
-   `APP_TIMEZONE=Africa/Lagos` so schedule times are Lagos wall-clock.
-5. **Deploy hooks**: auto-deploy is off. GitHub secrets
-   `RENDER_DEPLOY_HOOK_API` / `RENDER_DEPLOY_HOOK_FRONTEND` cover the
-   two live services; add `RENDER_DEPLOY_HOOK_WORKER` and
-   `RENDER_DEPLOY_HOOK_SCHEDULER` plus matching CI steps, or worker/
-   scheduler freeze at creation-day code. Never copy one service's
-   hook into another secret.
-6. **Redis (optional, later)**: only if cache/lock pressure shows.
-   If adopted, use a paid Key Value plan (`starter` in render.yaml):
-   free instances have no disk persistence and queued jobs vanish on
-   restart; upgrading free→paid drops existing data, so drain first.
-   Switch queue/cache on api+worker+scheduler together.
+1. **Before first worker boot — inspect the backlog** (pack SQL):
+   queued jobs execute immediately, including old refund/payout jobs.
+   Confirm payout baseline zero before the scheduler starts.
+2. **Deploy order**: API + frontend deploy via Render hooks after CI;
+   update the Oracle worker/scheduler to the **same commit** in the
+   same window to bound queue-payload skew. GitHub secrets
+   `RENDER_DEPLOY_HOOK_API` and `RENDER_DEPLOY_HOOK_FRONTEND` are both
+   required; never copy one service's hook into another secret.
+   Confirm both live services have Auto-Deploy **Off**, branch `main`.
+3. **Redis (optional, later)**: only on cache/lock pressure, paid plan,
+   drain first, switch api+worker+scheduler together. Until then
+   `QUEUE_CONNECTION=database` + `CACHE_STORE=database` everywhere;
+   verify the live backend is not set to `redis` (none exists).
+4. Verify `SESSION_ENCRYPT` absent or `true`, `APP_TIMEZONE=Africa/Lagos`.
 
 ## File storage (R2/S3)
 
@@ -264,4 +257,42 @@ The manually created static frontend ignores `render.yaml` headers
 Headers, then verify with `curl -I https://eventiq-frontend.onrender.com/`
 (CSP Report-Only, X-Frame-Options, Referrer-Policy,
 Permissions-Policy, HTML/version.json no-store, assets immutable).
-Keep CSP Report-Only until `/api/csp-report` stays quiet, then enforce.
+Keep CSP Report-Only until `/api/csp-report` stays quiet across a
+checkout + Turnstile + camera check-in cycle, then enforce in the
+dashboard and both config files in one change. Paste list for
+Settings → Headers (path `/*` unless noted): HSTS
+`max-age=31536000; includeSubDomains`, `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: strict-origin-when-cross-origin`,
+`X-Frame-Options: DENY`, Permissions-Policy
+`camera=(self), microphone=(), geolocation=(), payment=(self)`,
+Content-Security-Policy-Report-Only + Reporting-Endpoints (exact
+strings in `render.yaml`), Cache-Control no-store for `/`,
+`/index.html`, `/*.html`, `/firebase-messaging-sw.js`, `/version.json`,
+and `public, max-age=31536000, immutable` for `/assets/*`. Also confirm
+Settings → Redirects/Rewrites has `/* → /index.html` (Render ignores
+`frontend/public/_redirects`). Verify `curl -I` on `/`, a deep link
+(`/events/13`), `/version.json`, and one `/assets/*` file.
+
+## Bot protection (Turnstile) — enable order
+
+1. Cloudflare → Turnstile → create Managed widget for the **frontend**
+   hostnames (not the API host).
+2. Set `VITE_TURNSTILE_SITE_KEY` on the frontend and redeploy it;
+   verify the register widget renders.
+3. Set `TURNSTILE_SECRET_KEY` on the API only (optionally
+   `TURNSTILE_HOSTNAMES` csv).
+4. Set `TURNSTILE_ENABLED=true` on the API and restart. Verify register
+   succeeds and 2 bad logins → captcha challenge → login succeeds.
+   Rollback: `TURNSTILE_ENABLED=false` + restart.
+
+## Virus scanning — pick one explicitly
+
+Scanning is synchronous in the API request (banner + both avatars);
+the Oracle worker does not scan uploads. Current default is basic
+image validation + fail-closed re-encode, which is **not** AV scanning.
+Options: (a) accept that residual risk; (b) VirusTotal — set
+`VIRUSTOTAL_API_KEY` on the API only, accepting unknown files are sent
+to VirusTotal and quota/429s reject uploads (fail closed); (c) ClamAV
+only after a bigger API instance and a clamd-adapter change — do not
+enable the current per-upload `clamscan` exec path on free Render
+(memory/startup risk).

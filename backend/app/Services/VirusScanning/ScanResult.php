@@ -24,7 +24,7 @@ readonly class ScanResult
     public static function unavailable(string $reason): self
     {
         return new self(
-            isClean: true,
+            isClean: false,
             scannerEngine: 'unavailable',
             rawOutput: $reason,
         );

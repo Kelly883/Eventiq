@@ -94,6 +94,20 @@ class AttendeeAccountController extends Controller
         if (! $info || ($info[0] * $info[1]) > 16000000) {
             throw \Illuminate\Validation\ValidationException::withMessages(['avatar' => ['Image dimensions are too large.']]);
         }
+        try {
+            $scanResult = app(\App\Services\VirusScanning\VirusScanner::class)->scan($file);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('Avatar virus scan failed, rejecting upload', ['error' => $e->getMessage()]);
+
+            return response()->json(['message' => 'Security scan failed. Upload rejected.'], 503);
+        }
+        if ($scanResult->scannerEngine === 'unavailable') {
+            return response()->json(['message' => 'Security scan unavailable. Upload rejected.'], 503);
+        }
+        if (! $scanResult->isClean) {
+            return response()->json(['message' => 'File failed security scan. Upload rejected.'], 422);
+        }
+
         // Re-encode to strip EXIF/GPS and any appended payload.
         $src = @imagecreatefromstring(file_get_contents($file->getRealPath()));
         if (! $src) {

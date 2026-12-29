@@ -21,6 +21,8 @@ use Illuminate\Support\Str;
 
 class WebhookController extends Controller
 {
+    use \App\Features\Payment\Concerns\CompletesVerifiedPayment;
+
     public function __construct(
         private PaystackService $paystack,
         private FlutterwaveService $flutterwave,
@@ -42,9 +44,52 @@ class WebhookController extends Controller
      * not that the payload wasn't stale or the transaction is really
      * complete on the gateway's own records.
      */
-    public function handle(Request $request)
+    public function handle(Request $request, ?string $expectedGateway = null)
+    {
+        try {
+            return $this->handleInternal($request, $expectedGateway);
+        } catch (\Throwable $e) {
+            // Gateway redelivery is the retry mechanism. Never ack a
+            // processing failure as success, and never queue the legacy
+            // divergent job from the canonical path.
+            Log::error('WebhookController: processing failed; asking gateway to retry', [
+                'error' => $e->getMessage(),
+                'expected_gateway' => $expectedGateway,
+            ]);
+            $this->webhookAlerts->alert('processing_failed', 'Unified payment webhook processing failed', [
+                'expected_gateway' => $expectedGateway,
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json(['message' => 'Processing failed - retry'], 502);
+        }
+    }
+
+    public function handlePaystack(Request $request)
+    {
+        return $this->handle($request, 'paystack');
+    }
+
+    public function handleFlutterwave(Request $request)
+    {
+        return $this->handle($request, 'flutterwave');
+    }
+
+    private function handleInternal(Request $request, ?string $expectedGateway = null)
     {
         $gateway = $this->detectGateway($request);
+
+        if ($expectedGateway !== null && $gateway !== $expectedGateway) {
+            // Deprecated gateway-specific aliases are pinned: a payload
+            // signed for the other gateway must not be accepted here.
+            Log::warning('Deprecated payment webhook alias rejected wrong/missing gateway header', [
+                'expected_gateway' => $expectedGateway,
+                'detected_gateway' => $gateway,
+                'ip' => $request->ip(),
+            ]);
+
+            return response()->json(['message' => 'Invalid signature'], 401);
+        }
 
         if (! $gateway) {
             Log::warning('WebhookController: could not determine gateway from headers', ['ip' => $request->ip()]);
@@ -65,6 +110,14 @@ class WebhookController extends Controller
         }
 
         $eventType = (string) $request->input('event', $request->input('type', ''));
+        if (preg_match('/^(transfer|subscription|invoice)\./', strtolower($eventType))) {
+            $this->webhookAlerts->notice('non_charge_event_ignored', 'Non-charge payment webhook ignored', [
+                'gateway' => $gateway,
+                'event_type' => $eventType,
+            ]);
+
+            return response()->json(['received' => true]);
+        }
         $isRefundEvent = \App\Features\Checkout\Services\RefundWebhookService::isRefundEvent($eventType);
         // Refund/dispute payloads do not carry the order reference in
         // data.reference (Paystack: transaction_reference /
@@ -80,7 +133,12 @@ class WebhookController extends Controller
         if (! $order && $isRefundEvent) {
             $gatewayTxId = \App\Features\Checkout\Services\RefundWebhookService::gatewayTransactionId($request->all(), $gateway);
             if ($gatewayTxId) {
-                $orderId = Payment::where('gateway_transaction_id', $gatewayTxId)->value('order_id');
+                // Gateway transaction ids are only unique within a
+                // gateway (both use bare numerics): scope the lookup
+                // or a refund can land on the other gateway's order.
+                $orderId = Payment::where('gateway', $gateway)
+                    ->where('gateway_transaction_id', $gatewayTxId)
+                    ->value('order_id');
                 $order = $orderId ? Order::find($orderId) : null;
                 $reference ??= $order?->payment_intent_id;
             }
@@ -122,15 +180,25 @@ class WebhookController extends Controller
         }
 
         if ($order->status === 'completed') {
-            // Already processed - webhook delivery isn't guaranteed
-            // exactly-once. Heal a completed order missing tickets —
-            // unless a refund is in flight, in which case fulfilling
-            // would hand out tickets AND the money back.
-            if (! Payment::where('order_id', $order->id)->where('status', 'refund_pending')->exists()) {
-                app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->healIfNeeded($order);
-            }
+            $completedPaymentStatus = Payment::where('order_id', $order->id)
+                ->where('gateway_reference', $reference)
+                ->value('status');
+            $completedPaymentStatus = $completedPaymentStatus instanceof \BackedEnum
+                ? $completedPaymentStatus->value
+                : (string) $completedPaymentStatus;
+            if (in_array($completedPaymentStatus, ['success', 'refunded', 'partially_refunded', 'charged_back'], true)) {
+                // Already processed - webhook delivery isn't guaranteed
+                // exactly-once. Heal missing tickets unless a refund is
+                // in flight (tickets AND money back must never both land).
+                if (! Payment::where('order_id', $order->id)->where('status', 'refund_pending')->exists()) {
+                    app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->healIfNeeded($order);
+                }
 
-            return response()->json(['received' => true]);
+                return response()->json(['received' => true]);
+            }
+            // Completed order + non-terminal payment is the crash window
+            // between order completion and payment marking. Fall through
+            // to verification + trait so payment/Transaction heal too.
         }
 
         if (in_array($order->status, ['refunded', 'chargeback', 'partially_refunded'], true)) {
@@ -149,7 +217,7 @@ class WebhookController extends Controller
         // itself is transactional/idempotent.
         $eventId = $this->extractEventId($request, $gateway);
         $isSuccessEvent = in_array(strtolower((string) $eventType), ['charge.success', 'charge.completed'], true);
-        $paymentStatus = Payment::where('order_id', $order->id)->value('status');
+        $paymentStatus = Payment::where('order_id', $order->id)->where('gateway_reference', $reference)->value('status');
         $paymentStatus = $paymentStatus instanceof \BackedEnum ? $paymentStatus->value : (string) $paymentStatus;
         $alreadyTerminal = (in_array($paymentStatus, ['success', 'refunded', 'partially_refunded', 'charged_back'], true)
                 && $order->status === 'completed')
@@ -164,22 +232,13 @@ class WebhookController extends Controller
             return response()->json(['received' => true]);
         }
 
-        if ($gateway === 'flutterwave' && empty($request->input('data.id'))) {
-            Log::warning("WebhookController: flutterwave payload missing data.id for reference {$reference}");
-            $this->webhookAlerts->alert('invalid_payload', 'Flutterwave webhook payload missing data.id', [
-                'gateway' => $gateway,
-                'reference' => $reference,
-                'order_id' => $order->id,
-            ]);
-
-            return response()->json(['message' => 'Invalid flutterwave payload'], 422);
-        }
-
         try {
-            $flutterwaveTransactionId = $gateway === 'flutterwave' ? (string) ($request->input('data.id') ?? '') : '';
+            $flutterwaveTransactionId = $gateway === 'flutterwave' ? (string) ($request->input('data.id') ?? $request->input('id') ?? '') : '';
             $verification = $gateway === 'paystack'
                 ? $this->paystack->verifyTransaction($reference)
-                : $this->flutterwave->verifyTransaction($flutterwaveTransactionId);
+                : ($flutterwaveTransactionId !== ''
+                    ? $this->flutterwave->verifyTransaction($flutterwaveTransactionId)
+                    : $this->flutterwave->verifyByReference((string) $reference));
             $verification = is_array($verification) ? $verification : [];
         } catch (\Throwable $e) {
             Log::error("WebhookController: gateway verification call failed for {$reference}: " . $e->getMessage());
@@ -206,7 +265,7 @@ class WebhookController extends Controller
         // Re-read for the pre-transaction branches; the authoritative
         // derivation happens again under the row lock below.
         $order = $order->fresh() ?? $order;
-        if (in_array($order->status, ['completed', 'refunded', 'chargeback', 'partially_refunded'], true)) {
+        if (in_array($order->status, ['refunded', 'chargeback', 'partially_refunded'], true)) {
             return response()->json(['received' => true]);
         }
         $isLatePayment = in_array($order->status, ['expired', 'failed', 'abandoned', 'cancelled'], true);
@@ -265,133 +324,133 @@ class WebhookController extends Controller
             }
         }
 
-        if ($status === 'pending') {
-            // Still settling at the gateway: keep the order as-is (a late
-            // order stays expired until money actually lands), record the
-            // pending payment state, send nothing.
-            // Never clobber a refund intent / terminal money state.
-            Payment::where('order_id', $order->id)
-                ->whereNotIn('status', ['success', 'refunded', 'partially_refunded', 'charged_back', 'refund_pending'])
-                ->update([
-                    'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification),
-                    'webhook_event_id' => $eventId,
-                ]);
+        $payment = $this->resolvePayment($order, $gateway, (string) $reference, $status === 'success');
+        $paymentStatusBefore = $payment->status instanceof \BackedEnum ? $payment->status->value : (string) $payment->status;
+        $wasAlreadyCompletedSuccess = $order->status === 'completed' && $paymentStatusBefore === 'success';
+        $completed = $this->applyVerifiedWebhookStatus(
+            $gateway,
+            $gateway === 'paystack' ? $this->paystack : $this->flutterwave,
+            $payment,
+            $order,
+            $verification,
+            $status,
+            (string) $reference,
+            (string) ($eventId ?? ''),
+        );
 
+        if (! $completed || $wasAlreadyCompletedSuccess) {
             return response()->json(['received' => true]);
         }
 
-        if ($status !== 'success') {
-            // failed / abandoned: only a pending order transitions (the
-            // observer releases its reservations exactly once).
-            // Autocommit conditional updates — explicit transactions
-            // abort on the Neon pooler (25P02).
-            $freshOrder = Order::whereKey($order->id)->first();
-            if ($freshOrder && $freshOrder->status === 'pending') {
-                $freshOrder->update(['status' => $status === 'abandoned' ? 'abandoned' : 'failed']);
-            }
-            Payment::where('order_id', $order->id)
-                ->whereNotIn('status', ['success', 'refunded', 'partially_refunded', 'charged_back', 'refund_pending'])
-                ->update([
-                    'status' => $status,
-                    'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification),
-                    'webhook_event_id' => $eventId,
-                ]);
-
+        $order = $order->fresh() ?? $order;
+        if ($order->status !== 'completed') {
             return response()->json(['received' => true]);
         }
 
-        $derivedLatePayment = false;
+        // Concurrent duplicate deliveries can both pass the before-state
+        // check while the trait serializes money completion. Claim the
+        // post-completion side effects atomically so only one delivery
+        // captures/notifies/delivers; failures below are alerted.
         try {
-            // Autocommit conditional transition + shortfall fulfilment
-            // + payment success last (see CompletesVerifiedPayment):
-            // explicit transactions abort on the Neon pooler (25P02)
-            // and stranded paid orders pending.
-            $fresh = Order::whereKey($order->id)->first() ?? $order;
-            if (! in_array($fresh->status, ['completed', 'refunded', 'chargeback', 'partially_refunded'], true)) {
-                // An in-flight refund (any intent, not just late-)
-                // must win over fulfilment.
-                if (Payment::where('order_id', $fresh->id)->where('status', 'refund_pending')->exists()) {
-                    return response()->json(['received' => true]);
-                }
-
-                // Derive late-ness from the freshly re-read row, never the
-                // pre-verification copy: an order that expired while
-                // verification was in flight has released reservations
-                // that must be re-reserved, and an order revived
-                // meanwhile must not be re-reserved twice.
-                $derivedLatePayment = in_array($fresh->status, ['expired', 'failed', 'abandoned', 'cancelled'], true);
-                if ($derivedLatePayment) {
-                    // A late auto-refund already in flight must win over
-                    // fulfilment, or the customer gets tickets AND money.
-                    if (\Illuminate\Support\Facades\Schema::hasColumn('payments', 'refund_reference')
-                        && Payment::where('order_id', $fresh->id)
-                            ->where('status', 'refund_pending')
-                            ->where('refund_reference', \App\Services\PaymentGatewayService::latePaymentReference((string) $fresh->id))
-                            ->exists()) {
-                        throw new \RuntimeException('late_refund_in_flight');
-                    }
-                    $inventory = app(\App\Features\Checkout\Services\TierInventoryReservationService::class);
-                    $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
-                    if (! $inventory->reReserveOrder($fresh) || ! $pricing->reReserveOrder($fresh)) {
-                        throw new \RuntimeException('inventory_no_longer_available');
-                    }
-                }
-
-                if (in_array($fresh->status, ['pending', 'expired', 'failed', 'abandoned', 'cancelled'], true)) {
-                    $fresh->update(['status' => 'completed']);
-                }
+            if (! Cache::add('webhook-post-completion:' . $order->id, true, now()->addDays(7))) {
+                return response()->json(['received' => true]);
             }
-
-            if ($fresh->status === 'completed') {
-                app(\App\Features\Checkout\Services\OrderFulfilmentService::class)->fulfil($fresh);
-                $paymentAttrs = [
-                    'status' => 'success',
-                    'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification),
-                    'gateway_transaction_id' => \App\Features\Checkout\Services\GatewayVerification::transactionId($verification),
-                    'webhook_event_id' => $eventId,
-                ];
-                if (\Illuminate\Support\Facades\Schema::hasColumn('payments', 'paid_at')) {
-                    $paymentAttrs['paid_at'] = now();
-                }
-                Payment::where('order_id', $fresh->id)
-                    ->whereNotIn('status', ['refund_pending', 'refunded', 'partially_refunded', 'charged_back'])
-                    ->get()
-                    ->each(fn ($p) => $p->forceFill($paymentAttrs)->save());
-                $order->forceFill(['status' => 'completed']);
-            }
-        } catch (\RuntimeException $e) {
-            if (in_array($e->getMessage(), ['inventory_no_longer_available', 'late_refund_in_flight'], true) && $derivedLatePayment) {
-                // Sold out between the fast-path check and the
-                // re-reserve (or a late refund is already in flight):
-                // roll everything back and refund / reconcile it.
-                $refunded = $this->handleLateExpiredPayment($order, $gateway, $reference, $verification, null, 'Tickets sold out (raced between availability check and fulfilment)', $eventId);
-
-                return $refunded
-                    ? response()->json(['received' => true, 'refunded' => true])
-                    : response()->json(['message' => 'Late-payment refund pending - retry'], 502);
-            }
-
-            throw $e;
+        } catch (\Throwable $e) {
+            Log::warning('WebhookController: post-completion claim unavailable', [
+                'order_id' => $order->id, 'error' => $e->getMessage(),
+            ]);
         }
 
-        if ($order->fresh()->status !== 'completed') {
-            // A concurrent terminal transition won; do not notify/email.
-            return response()->json(['received' => true]);
-        }
-
+        // Money state is terminal here. Capture/notification failures are
+        // alerted but must not turn a completed payment into a retry loop
+        // whose redelivery would early-return without retrying them.
         if ($order->save_payment_method && $order->user) {
-            app(\App\Features\Payment\Services\PaymentMethodCaptureService::class)
-                ->capture($order->user, $gateway, $verification, $order->id);
+            try {
+                app(\App\Features\Payment\Services\PaymentMethodCaptureService::class)
+                    ->capture($order->user, $gateway, $verification, $order->id);
+            } catch (\Throwable $e) {
+                Log::error('WebhookController: saved payment method capture failed', [
+                    'order_id' => $order->id, 'error' => $e->getMessage(),
+                ]);
+                $this->webhookAlerts->alert('payment_method_capture_failed', 'Saved payment method capture failed after completion', [
+                    'gateway' => $gateway, 'order_id' => $order->id, 'error' => $e->getMessage(),
+                ]);
+            }
         }
 
-        $this->organizerNotificationService->notifyPaymentSuccess($order);
+        try {
+            $this->organizerNotificationService->notifyPaymentSuccess($order);
+        } catch (\Throwable $e) {
+            Log::error('WebhookController: organizer notification failed', [
+                'order_id' => $order->id, 'error' => $e->getMessage(),
+            ]);
+            $this->webhookAlerts->alert('organizer_notification_failed', 'Organizer notification failed after completion', [
+                'gateway' => $gateway, 'order_id' => $order->id, 'error' => $e->getMessage(),
+            ]);
+        }
 
-        // Ticket email respects email_ticket_updates; per-ticket
-        // DeliveryEvents recorded at fulfilment are marked by the job.
-        app(\App\Features\Delivery\Services\TicketResendService::class)
-            ->dispatchPurchaseEmail($order);
+        try {
+            app(\App\Features\Delivery\Services\TicketResendService::class)
+                ->dispatchPurchaseEmail($order);
+        } catch (\Throwable $e) {
+            Log::error('WebhookController: ticket delivery dispatch failed', [
+                'order_id' => $order->id, 'error' => $e->getMessage(),
+            ]);
+            $this->webhookAlerts->alert('ticket_delivery_dispatch_failed', 'Ticket delivery dispatch failed after completion', [
+                'gateway' => $gateway, 'order_id' => $order->id, 'error' => $e->getMessage(),
+            ]);
+        }
 
         return response()->json(['received' => true]);
+    }
+
+    private function resolvePayment(Order $order, string $gateway, string $reference, bool $verifiedSuccess = false): Payment
+    {
+        $payment = Payment::where('gateway_reference', $reference)->first()
+            ?? Payment::where('order_id', $order->id)->where('payment_intent_id', $reference)->first();
+        if ($payment) {
+            if ((float) $payment->amount !== (float) $order->total_amount
+                || strtoupper((string) $payment->currency) !== strtoupper((string) ($order->currency ?? 'NGN'))) {
+                $this->webhookAlerts->alert('payment_order_amount_divergence', 'Payment amount/currency differs from order total', [
+                    'gateway' => $gateway,
+                    'order_id' => $order->id,
+                    'payment_id' => $payment->id,
+                    'order_amount' => (float) $order->total_amount,
+                    'payment_amount' => (float) $payment->amount,
+                ]);
+                if ($verifiedSuccess) {
+                    // Gateway verification already matched the order
+                    // exactly; heal the divergent payment row so the
+                    // Transaction ledger records the verified amount.
+                    $payment->forceFill([
+                        'amount' => $order->total_amount,
+                        'currency' => $order->currency ?? 'NGN',
+                    ])->save();
+                }
+            }
+
+            return $payment;
+        }
+
+        $this->webhookAlerts->alert('missing_payment_row', 'Webhook order had no payment row; created one from order fields', [
+            'gateway' => $gateway,
+            'order_id' => $order->id,
+            'reference' => $reference,
+        ]);
+
+        return Payment::create([
+            'order_id' => $order->id,
+            'user_id' => $order->user_id,
+            'organizer_id' => $order->event?->organizer_id,
+            'event_id' => $order->event_id ?? null,
+            'payment_intent_id' => $reference,
+            'gateway_reference' => $reference,
+            'amount' => $order->total_amount,
+            'currency' => $order->currency ?? 'NGN',
+            'status' => 'pending',
+            'gateway' => $gateway,
+            'customer_email' => $order->user?->email,
+        ]);
     }
 
     /**
@@ -437,7 +496,10 @@ class WebhookController extends Controller
             Log::warning("WebhookController: late-payment refund skipped, order {$order->id} is {$freshStatus}");
             return true;
         }
-        $payment = Payment::where('order_id', $order->id)->orderByDesc('created_at')->first();
+        $payment = Payment::where('gateway_reference', $reference)->first()
+            ?? Payment::where('order_id', $order->id)->where('payment_intent_id', $reference)->first()
+            ?? Payment::where('order_id', $order->id)->orderByDesc('created_at')->first()
+            ?? $this->resolvePayment($order, $gateway, $reference);
 
         $refundAmount = $verifiedAmount ?? (float) ($payment?->amount ?? $order->total_amount);
 
@@ -461,6 +523,25 @@ class WebhookController extends Controller
             ]);
 
             return false;
+        }
+
+        try {
+            $ledgerPayment = ($payment->fresh() ?? $payment)->replicate();
+            $ledgerPayment->id = $payment->id;
+            $ledgerPayment->amount = $refundAmount;
+            $ledgerPayment->currency = \App\Features\Checkout\Services\GatewayVerification::currency($verification)
+                ?? $payment->currency;
+            $this->upsertTransaction(
+                $gateway, $ledgerPayment, $verification, 'refunded', $reference, (string) ($eventId ?? '')
+            );
+        } catch (\Throwable $e) {
+            Log::error('WebhookController: late-refund transaction ledger write failed', [
+                'order_id' => $order->id, 'error' => $e->getMessage(),
+            ]);
+            $this->webhookAlerts->alert('late_refund_ledger_failed', 'Late-payment refund succeeded but Transaction ledger write failed', [
+                'gateway' => $gateway, 'order_id' => $order->id, 'reference' => $reference,
+                'error' => $e->getMessage(),
+            ]);
         }
 
         $this->webhookAlerts->alert('late_payment_refunded', 'Payment received for expired order - refunded', [
@@ -506,7 +587,7 @@ class WebhookController extends Controller
         }
 
         if ($gateway === 'flutterwave') {
-            $id = $request->input('data.id');
+            $id = $request->input('data.id') ?? $request->input('id');
             return $id !== null && $id !== '' ? 'flutterwave:'.$id : null;
         }
 

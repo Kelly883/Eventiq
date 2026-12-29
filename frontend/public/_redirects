@@ -1,6 +1,8 @@
 # SPA fallback — all routes serve /index.html so React Router handles
-# client-side routing. This is the standard Netlify/Cloudflare/Render
-# compatible rewrite baked into the build output. Without it, deep links
+# client-side routing. This is the Netlify/Cloudflare rewrite. Render static sites IGNORE
+# this file; the live Render service needs a dashboard rewrite
+# (Settings > Redirects/Rewrites: /* -> /index.html) or blueprint routes.
+# Without the host rewrite, deep links
 # like /events or /venue/check-in/123 return HTTP 404 from the static host.
 #
 # Order matters: rules are evaluated top-down, first match wins.

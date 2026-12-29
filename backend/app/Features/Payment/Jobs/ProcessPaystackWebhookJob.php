@@ -41,7 +41,7 @@ class ProcessPaystackWebhookJob implements ShouldQueue
             if (! $order) {
                 $gatewayTxId = \App\Features\Checkout\Services\RefundWebhookService::gatewayTransactionId($this->payload, 'paystack');
                 $orderId = $gatewayTxId
-                    ? Payment::where('gateway_transaction_id', $gatewayTxId)->value('order_id')
+                    ? Payment::where('gateway', 'paystack')->where('gateway_transaction_id', $gatewayTxId)->value('order_id')
                     : null;
                 $order = $orderId ? Order::find($orderId) : null;
             }

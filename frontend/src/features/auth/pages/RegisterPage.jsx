@@ -21,6 +21,8 @@ const RegisterPage = () => {
   const [intent, setIntent] = useState('attendee');
   const [captchaToken, setCaptchaToken] = useState('');
   const formRef = useRef(null);
+  const captchaRef = useRef(null);
+  const captchaWidgetIdRef = useRef(null);
   const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY;
   const navigate = useNavigate();
   const location = useLocation();
@@ -34,22 +36,44 @@ const RegisterPage = () => {
     clearToasts();
   }, []);
 
-  // Turnstile widget when configured (backend enforces when
-  // TURNSTILE_ENABLED; without a site key the form still submits and a
-  // backend 422 explains verification is required).
+  // Explicit Turnstile render: auto-render only runs on script load,
+  // so SPA navigation from login (script already loaded) left a blank
+  // widget and blocked registration forever.
   useEffect(() => {
     if (!turnstileSiteKey) return undefined;
-    window.onRegisterTurnstile = (token) => setCaptchaToken(token);
-    window.onRegisterTurnstileExpired = () => setCaptchaToken('');
-    if (!document.querySelector('script[src*="challenges.cloudflare.com/turnstile"]')) {
+    let interval;
+    const renderWidget = () => {
+      if (window.turnstile && captchaRef.current && captchaWidgetIdRef.current === null) {
+        try {
+          captchaWidgetIdRef.current = window.turnstile.render(captchaRef.current, {
+            sitekey: turnstileSiteKey,
+            callback: (token) => setCaptchaToken(token),
+            'expired-callback': () => setCaptchaToken(''),
+            'error-callback': () => setCaptchaToken(''),
+          });
+        } catch { /* already rendered */ }
+      }
+    };
+    if (window.turnstile) {
+      renderWidget();
+    } else if (document.querySelector('script[src*="challenges.cloudflare.com/turnstile"]')) {
+      interval = setInterval(() => {
+        if (window.turnstile) { clearInterval(interval); renderWidget(); }
+      }, 200);
+    } else {
       const script = document.createElement('script');
       script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js';
       script.async = true;
+      script.defer = true;
+      script.onload = renderWidget;
       document.head.appendChild(script);
     }
     return () => {
-      delete window.onRegisterTurnstile;
-      delete window.onRegisterTurnstileExpired;
+      if (interval) clearInterval(interval);
+      if (window.turnstile && captchaWidgetIdRef.current !== null) {
+        try { window.turnstile.remove(captchaWidgetIdRef.current); } catch { /* ignore */ }
+        captchaWidgetIdRef.current = null;
+      }
     };
   }, [turnstileSiteKey]);
 
@@ -121,7 +145,12 @@ const RegisterPage = () => {
           terms: errors.terms_accepted?.[0],
           captcha: errors.captcha_token?.[0],
         });
-        if (errors.captcha_token) setCaptchaToken('');
+        if (errors.captcha_token) {
+          setCaptchaToken('');
+          if (window.turnstile && captchaWidgetIdRef.current !== null) {
+            try { window.turnstile.reset(captchaWidgetIdRef.current); } catch { /* ignore */ }
+          }
+        }
         if (!errors.name && !errors.email && !errors.password && !errors.terms_accepted && !errors.captcha_token) {
           setError(friendlyErrorMessage(err, 'Please check your details and try again.'));
         }
@@ -310,12 +339,7 @@ const RegisterPage = () => {
 
             {turnstileSiteKey && (
               <div className="register-page__captcha">
-                <div
-                  className="cf-turnstile"
-                  data-sitekey={turnstileSiteKey}
-                  data-callback="onRegisterTurnstile"
-                  data-expired-callback="onRegisterTurnstileExpired"
-                />
+                <div ref={captchaRef} />
                 {fieldErrors.captcha && <p role="alert" className="register-page__error">{fieldErrors.captcha}</p>}
               </div>
             )}

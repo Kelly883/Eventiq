@@ -76,7 +76,7 @@ services:
       - key: SANCTUM_STATEFUL_DOMAINS
         value: eventiq-frontend.onrender.com
       - key: TURNSTILE_ENABLED
-        value: "false"
+        sync: false
       - key: TURNSTILE_SECRET_KEY
         sync: false
       - key: CLAMAV_SOCKET
@@ -129,7 +129,7 @@ services:
       - key: MJML_ENABLED
         value: "false"
       - key: CLAMAV_ENABLED
-        value: "false"
+        sync: false
       - key: TERMII_BASE_URL
         value: https://api.ng.termii.com
       - key: TERMII_CHANNEL
@@ -363,8 +363,6 @@ services:
         sync: false
       - key: AWS_USE_PATH_STYLE_ENDPOINT
         sync: false
-      - key: VIRUSTOTAL_API_KEY
-        sync: false
 
   # Scheduler: routes/console.php (order expiry, QR expiry, pruning,
   # payment/refund reconciliation). Render cron fires schedule:run every
@@ -512,8 +510,6 @@ services:
         sync: false
       - key: AWS_USE_PATH_STYLE_ENDPOINT
         sync: false
-      - key: VIRUSTOTAL_API_KEY
-        sync: false
 
   - type: redis
     name: eventiq-redis
@@ -548,7 +544,7 @@ services:
     headers:
       - path: /*
         name: Strict-Transport-Security
-        value: max-age=315360000; includeSubDomains; preload
+        value: max-age=31536000; includeSubDomains
       - path: /*
         name: X-Content-Type-Options
         value: nosniff
@@ -560,10 +556,13 @@ services:
         value: DENY
       - path: /*
         name: Permissions-Policy
-        value: camera=(self), microphone=(), geolocation=()
+        value: camera=(self), microphone=(), geolocation=(), payment=(self)
       - path: /*
         name: Content-Security-Policy-Report-Only
-        value: "default-src 'self'; script-src 'self' https://js.paystack.co https://checkout.flutterwave.com https://challenges.cloudflare.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https: wss:; frame-src https://checkout.paystack.com https://checkout.flutterwave.com https://challenges.cloudflare.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' https://checkout.paystack.com https://checkout.flutterwave.com; frame-ancestors 'none'; report-uri https://eventiq-qvh2.onrender.com/api/csp-report"
+        value: "default-src 'self'; script-src 'self' https://js.paystack.co https://checkout.flutterwave.com https://challenges.cloudflare.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https: wss:; frame-src https://checkout.paystack.com https://checkout.flutterwave.com https://challenges.cloudflare.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' https://checkout.paystack.com https://checkout.flutterwave.com; frame-ancestors 'none'; report-uri https://eventiq-qvh2.onrender.com/api/csp-report; report-to csp-endpoint"
+      - path: /*
+        name: Reporting-Endpoints
+        value: csp-endpoint="https://eventiq-qvh2.onrender.com/api/csp-report"
       # HTML entry points must never be cached: a stale copy references
       # asset hashes replaced by the next deploy -> old design on first
       # visit, new design only after a manual reload. NOTE: these rules

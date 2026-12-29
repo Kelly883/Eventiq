@@ -34,7 +34,7 @@ class VirusTotalScanner implements VirusScannerInterface
             // First, check if we've already scanned this file
             $reportResponse = Http::withHeaders([
                 'x-apikey' => $this->apiKey,
-            ])->get("{$this->baseUrl}/files/{$fileHash}");
+            ])->connectTimeout(3)->timeout(8)->get("{$this->baseUrl}/files/{$fileHash}");
 
             if ($reportResponse->successful() && $reportResponse->json('data.attributes.analysis_stats')) {
                 $stats = $reportResponse->json('data.attributes.analysis_stats');
@@ -51,7 +51,7 @@ class VirusTotalScanner implements VirusScannerInterface
             // Upload file for scanning
             $uploadResponse = Http::withHeaders([
                 'x-apikey' => $this->apiKey,
-            ])->attach(
+            ])->connectTimeout(3)->timeout(15)->attach(
                 'file',
                 file_get_contents($file->getRealPath()),
                 $file->getClientOriginalName()
@@ -71,15 +71,15 @@ class VirusTotalScanner implements VirusScannerInterface
             }
 
             // Poll for results (with timeout)
-            $maxAttempts = 10;
-            $delay = 2; // seconds
+            $maxAttempts = 8;
+            $delay = 2; // seconds; total polling bounded well under FPM timeout
 
             for ($attempt = 0; $attempt < $maxAttempts; $attempt++) {
                 sleep($delay);
                 
                 $analysisResponse = Http::withHeaders([
                     'x-apikey' => $this->apiKey,
-                ])->get("{$this->baseUrl}/analyses/{$analysisId}");
+                ])->connectTimeout(3)->timeout(5)->get("{$this->baseUrl}/analyses/{$analysisId}");
 
                 if ($analysisResponse->successful()) {
                     $analysis = $analysisResponse->json('data.attributes');

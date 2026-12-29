@@ -651,6 +651,20 @@ class OrganizerProfileController extends Controller
         }
 
         try {
+            $scanResult = app(\App\Services\VirusScanning\VirusScanner::class)->scan($file);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('Avatar virus scan failed, rejecting upload', ['error' => $e->getMessage()]);
+
+            return response()->json(['message' => 'Security scan failed. Upload rejected.'], 503);
+        }
+        if ($scanResult->scannerEngine === 'unavailable') {
+            return response()->json(['message' => 'Security scan unavailable. Upload rejected.'], 503);
+        }
+        if (! $scanResult->isClean) {
+            return response()->json(['message' => 'File failed security scan. Upload rejected.'], 422);
+        }
+
+        try {
             // Extension from the verified MIME type only: the
             // client filename extension is attacker-controlled and
             // must never decide the stored path's suffix.

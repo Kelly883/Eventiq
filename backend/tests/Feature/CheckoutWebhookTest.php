@@ -600,7 +600,12 @@ class CheckoutWebhookTest extends TestCase
         Schema::create('payments', function (Blueprint $table) {
             $table->uuid('id')->primary();
             $table->uuid('order_id');
+            $table->uuid('user_id')->nullable();
+            $table->foreignId('organizer_id')->nullable();
+            $table->foreignId('event_id')->nullable();
+            $table->foreignId('ticket_id')->nullable();
             $table->string('payment_intent_id');
+            $table->string('gateway_reference')->nullable();
             $table->string('gateway_transaction_id')->nullable();
             $table->decimal('amount', 10, 2);
             $table->string('currency', 3)->default('NGN');
@@ -620,6 +625,40 @@ class CheckoutWebhookTest extends TestCase
 
             $table->foreign('order_id')->references('id')->on('orders')->cascadeOnDelete();
             $table->unique('webhook_event_id', 'payments_webhook_event_id_unique');
+        });
+
+        Schema::create('transactions', function (Blueprint $table) {
+            $table->uuid('id')->primary();
+            $table->uuid('user_id')->nullable();
+            $table->foreignId('organizer_id')->nullable();
+            $table->uuid('order_id')->nullable();
+            $table->foreignId('event_id')->nullable();
+            $table->foreignId('ticket_id')->nullable();
+            $table->string('gateway');
+            $table->string('reference');
+            $table->string('gateway_transaction_id')->nullable();
+            $table->string('gateway_reference')->nullable();
+            $table->string('authorization_code')->nullable();
+            $table->string('authorization_type')->nullable();
+            $table->decimal('amount', 10, 2);
+            $table->string('currency', 3)->default('NGN');
+            $table->decimal('fees', 10, 2)->default(0);
+            $table->decimal('net_amount', 10, 2)->default(0);
+            $table->string('status');
+            $table->string('payment_channel')->nullable();
+            $table->string('customer_email')->nullable();
+            $table->string('customer_code')->nullable();
+            $table->json('gateway_response')->nullable();
+            $table->text('last_error')->nullable();
+            $table->dateTime('paid_at')->nullable();
+            $table->decimal('refunded_amount', 10, 2)->default(0);
+            $table->string('refund_reference')->nullable();
+            $table->boolean('is_fully_refunded')->default(false);
+            $table->string('webhook_event_id')->nullable();
+            $table->string('webhook_idempotency_key')->nullable()->unique();
+            $table->integer('attempts')->default(1);
+            $table->timestamps();
+            $table->unique(['reference', 'gateway']);
         });
 
         Schema::create('tickets', function (Blueprint $table) {

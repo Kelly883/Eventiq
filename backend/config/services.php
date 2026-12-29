@@ -27,6 +27,7 @@ return [
         'secret' => env('TURNSTILE_SECRET_KEY'),
         'site_key' => env('TURNSTILE_SITE_KEY'),
         'enabled' => env('TURNSTILE_ENABLED', false),
+        'hostnames' => env('TURNSTILE_HOSTNAMES', ''),
     ],
 
     // VirusTotalScanner reads services.virustotal.* — this block was

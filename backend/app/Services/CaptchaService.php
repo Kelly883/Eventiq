@@ -13,7 +13,7 @@ class CaptchaService
 {
     public static function isEnabled(): bool
     {
-        return filter_var(env('TURNSTILE_ENABLED', false), FILTER_VALIDATE_BOOLEAN);
+        return filter_var(config('services.turnstile.enabled', false), FILTER_VALIDATE_BOOLEAN);
     }
 
     /**
@@ -71,7 +71,7 @@ class CaptchaService
             return true;
         }
 
-        $secret = env('TURNSTILE_SECRET_KEY') ?: config('services.turnstile.secret');
+        $secret = config('services.turnstile.secret');
         if (!$secret) {
             Log::warning('TURNSTILE_ENABLED=true but no secret configured');
             return false;
@@ -88,7 +88,26 @@ class CaptchaService
                 'remoteip' => $ip,
             ]);
 
-            return (bool) ($resp->json('success') ?? false);
+            $success = (bool) ($resp->json('success') ?? false);
+            if (! $success) {
+                Log::warning('Turnstile verification rejected', [
+                    'error_codes' => $resp->json('error-codes') ?? [],
+                    'hostname' => $resp->json('hostname'),
+                ]);
+
+                return false;
+            }
+            $allowedHostnames = array_filter(array_map(
+                'trim',
+                explode(',', (string) config('services.turnstile.hostnames', ''))
+            ));
+            if ($allowedHostnames !== [] && ! in_array((string) $resp->json('hostname'), $allowedHostnames, true)) {
+                Log::warning('Turnstile hostname mismatch', ['hostname' => $resp->json('hostname')]);
+
+                return false;
+            }
+
+            return true;
         } catch (\Throwable $e) {
             Log::error('Turnstile verify failed', ['error' => $e->getMessage()]);
             // Fail closed when enabled

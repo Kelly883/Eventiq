@@ -92,17 +92,19 @@ const LoginPage = () => {
   // and cf-turnstile auto-render only runs on script load — without an
   // explicit turnstile.render the challenge area stays blank forever.
   const captchaRef = useRef(null);
+  const captchaWidgetIdRef = useRef(null);
   useEffect(() => {
     if (!captchaRequired) return;
     const siteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY;
     if (!siteKey) return; // dev with TURNSTILE_ENABLED=false
     const renderWidget = () => {
-      if (window.turnstile && captchaRef.current && !captchaRef.current.hasChildNodes()) {
+      if (window.turnstile && captchaRef.current && captchaWidgetIdRef.current === null) {
         try {
-          window.turnstile.render(captchaRef.current, {
+          captchaWidgetIdRef.current = window.turnstile.render(captchaRef.current, {
             sitekey: siteKey,
             callback: (token) => setCaptchaToken(token),
             'expired-callback': () => setCaptchaToken(''),
+            'error-callback': () => setCaptchaToken(''),
           });
         } catch { /* already rendered */ }
       }
@@ -186,6 +188,12 @@ const LoginPage = () => {
         );
       } else if (err.response?.status === 401) {
         setFieldErrors({ password: 'Invalid email or password' });
+        if (captchaToken) {
+          setCaptchaToken('');
+          if (window.turnstile && captchaWidgetIdRef.current !== null) {
+            try { window.turnstile.reset(captchaWidgetIdRef.current); } catch { /* ignore */ }
+          }
+        }
       } else if (err.response?.status === 429) {
         const retryAfter = Number(err.response.headers?.['retry-after']);
         const minutes = Number.isFinite(retryAfter) && retryAfter > 0
@@ -224,8 +232,8 @@ const LoginPage = () => {
         // Reset token so next submit forces a fresh challenge
         setCaptchaToken('');
         // Re-render Turnstile widget
-        if (window.turnstile) {
-          try { window.turnstile.reset(); } catch { /* ignore */ }
+        if (window.turnstile && captchaWidgetIdRef.current !== null) {
+          try { window.turnstile.reset(captchaWidgetIdRef.current); } catch { /* ignore */ }
         }
       } else {
         // PRD 305: 5xx/server text never reaches the UI.
