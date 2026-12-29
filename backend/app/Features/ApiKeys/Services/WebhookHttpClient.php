@@ -183,6 +183,14 @@ class WebhookHttpClient
                     return $this->result($response->status(), null, 'Too many redirects.', $started);
                 }
                 $next = $this->resolveRedirect($current, $response->header('Location'));
+                // Validate the redirect target before anything else, so a
+                // bounce to a private/metadata address is reported (and
+                // blocked) as the SSRF attempt it is, not as a generic
+                // cross-origin refusal.
+                $nextCheck = $this->validateUrl($next);
+                if (! $nextCheck['ok']) {
+                    return $this->result(null, null, $nextCheck['error'], $started);
+                }
                 // Never forward the signed body/signature headers to
                 // a different origin via redirect.
                 if (parse_url($next, PHP_URL_HOST) !== parse_url($current, PHP_URL_HOST)) {

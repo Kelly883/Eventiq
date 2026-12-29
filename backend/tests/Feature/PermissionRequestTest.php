@@ -24,7 +24,7 @@ class PermissionRequestTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $response = $this->actingAs($user)->postJson('/api/permissions/request', []);
+        $response = $this->actingAs($user, 'sanctum')->postJson('/api/permissions/request', []);
         $response->assertStatus(422);
         $response->assertJsonValidationErrors(['requestedPermission', 'reason']);
     }
@@ -33,7 +33,7 @@ class PermissionRequestTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $response = $this->actingAs($user)->postJson('/api/permissions/request', [
+        $response = $this->actingAs($user, 'sanctum')->postJson('/api/permissions/request', [
             'requestedPermission' => 'superuser-everything',
             'reason' => 'Because I want all the power.',
         ]);
@@ -46,7 +46,7 @@ class PermissionRequestTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $response = $this->actingAs($user)->postJson('/api/permissions/request', [
+        $response = $this->actingAs($user, 'sanctum')->postJson('/api/permissions/request', [
             'requestedPermission' => 'admin-access',
             'reason' => 'Our team admin left and I need to manage roles.',
         ]);
@@ -73,7 +73,7 @@ class PermissionRequestTest extends TestCase
             'status' => PermissionRequest::STATUS_PENDING,
         ]);
 
-        $response = $this->actingAs($user)->postJson('/api/permissions/request', [
+        $response = $this->actingAs($user, 'sanctum')->postJson('/api/permissions/request', [
             'requestedPermission' => 'admin-access',
             'reason' => 'Second attempt while first is still pending.',
         ]);
@@ -97,7 +97,7 @@ class PermissionRequestTest extends TestCase
             'status' => PermissionRequest::STATUS_DENIED,
         ]);
 
-        $response = $this->actingAs($user)->postJson('/api/permissions/request', [
+        $response = $this->actingAs($user, 'sanctum')->postJson('/api/permissions/request', [
             'requestedPermission' => 'admin-access',
             'reason' => 'Circumstances have changed, requesting again.',
         ]);
