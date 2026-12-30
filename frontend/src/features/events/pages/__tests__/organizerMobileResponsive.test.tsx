@@ -60,9 +60,12 @@ describe('organizer pages mobile horizontal overflow', () => {
       .toContain('max-w-full overflow-x-auto');
   });
 
-  it('payouts page has a padded container and profile form collapses to one column', () => {
+  it('payouts page sits in the dashboard shell container and profile form collapses to one column', () => {
+    // DashboardLayout owns horizontal padding/max-width now; the page
+    // itself must stay min-w-0 so cards/tables cannot widen mobile.
     expect(src('src/features/payouts/pages/OrganizerPayoutDashboardPage.jsx'))
-      .toContain('mx-auto w-full max-w-7xl space-y-6 px-4 py-6');
+      .toContain('min-w-0 space-y-5 py-5');
+    expect(src('src/App.jsx')).toContain('path="/organizer/payouts" element={<ProtectedRoute requiredRole="organizer"><DashboardLayout /></ProtectedRoute>}>');
     const edit = src('src/features/organizer-profile/pages/OrganizerProfileEditPage.jsx');
     expect(edit).toContain('grid grid-cols-1 gap-4 sm:grid-cols-2');
     expect(edit).not.toContain("gridTemplateColumns: 'repeat(2, 1fr)'");

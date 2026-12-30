@@ -10,6 +10,35 @@ const SKELETON_LABELS = {
   organizer: ['Total Revenue', 'Pending Payout', 'Last Payout', 'Next Payout', 'Processed'],
   admin: ['Platform Fee (24h)', 'Pending Payouts', 'Settlement Success Rate', 'Avg Processing (hours)'],
 };
+// Dashboard-family metric treatment (MetricCard): gradient icon
+// tile, uppercase label, compact value, honest helper line. Helper
+// copy describes the figure only — no invented state.
+const CARD_META = [
+  [/^Total Revenue/, 'M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6', 'Ticket sales for your events'],
+  [/^Pending Payout/, 'M12 8v4l3 3m6-3a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z', 'Calculated or awaiting payment'],
+  [/^Last Payout/, 'M5 13l4 4L19 7', 'Most recent completed payout'],
+  [/^Next Payout/, 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z', 'Upcoming scheduled payout'],
+  [/^Processed/, 'M3 17l6-6 4 4 8-8m0 0h-6m6 0v6', 'Paid out so far'],
+  [/^Total Owed/, 'M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6', 'Owed to organizers'],
+  [/^Platform Fee/, 'M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6', 'Commission kept by the platform'],
+  [/^Total Settled/, 'M5 13l4 4L19 7', 'Settlements completed'],
+  [/^Settlement Success/, 'M9 12l2 2 4-4m6 2a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z', 'Share of settlements paid'],
+  [/^Avg Processing/, 'M12 8v4l3 3m6-3a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z', 'Average time to pay out'],
+  [/^Failed/, 'M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z', 'Needs attention'],
+];
+const cardMeta = (label) => {
+  const hit = CARD_META.find(([pattern]) => pattern.test(label));
+  return hit
+    ? { icon: hit[1], helper: hit[2] }
+    : { icon: 'M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6', helper: null };
+};
+// Two compact columns on phones: full-width p-5 cards stacked five
+// deep read as giant empty blocks, especially at zero. The fifth
+// organizer card spans both columns so the grid ends cleanly.
+const gridClass = (count) =>
+  `grid grid-cols-2 gap-3 sm:gap-4 ${count === 5 ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`;
+const cardClass = (index, count) =>
+  `min-w-0 rounded-3xl border border-slate-100 bg-white p-4 shadow-sm sm:p-5 ${count === 5 && index === 4 ? 'col-span-2 lg:col-span-1' : ''}`;
 /** PRD: cards=[{label,value,trend,trendPercentage}]. Legacy summary shapes still supported. */
 const SummaryCards = ({ cards, summary, variant, loading = false }) => {
   let list = cards;
@@ -23,12 +52,12 @@ const SummaryCards = ({ cards, summary, variant, loading = false }) => {
       if (!loading) return null;
       const labels = SKELETON_LABELS[variant === 'admin' ? 'admin' : 'organizer'];
       return (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+        <div className={gridClass(labels.length)}
           role="status" aria-busy="true" aria-label="Loading payout summary">
-          {labels.map((label) => (
-            <div key={label} className="min-w-0 rounded-lg border border-slate-200 bg-white p-5">
-              <div className="text-sm font-medium text-gray-500">{label}</div>
-              <div className="mt-2 h-8 w-28 animate-pulse rounded bg-slate-100" aria-hidden />
+          {labels.map((label, index) => (
+            <div key={label} className={cardClass(index, labels.length)}>
+              <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">{label}</div>
+              <div className="mt-2 h-7 w-24 max-w-full animate-pulse rounded bg-slate-100" aria-hidden />
             </div>))}
         </div>);
     }
@@ -76,18 +105,30 @@ const SummaryCards = ({ cards, summary, variant, loading = false }) => {
   }
   if (!list.length) return null;
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      {list.map((card) => {
+    <div className={gridClass(list.length)} aria-label="Payout summary">
+      {list.map((card, index) => {
         const t = card.trend ? TREND[card.trend] ?? TREND.neutral : null;
+        const { icon, helper } = cardMeta(card.label);
+        const empty = card.value === '—' || card.value == null || card.value === '';
         return (
-          <div key={card.label} className="min-w-0 rounded-lg border border-slate-200 bg-white p-5">
-            <div className="text-sm font-medium text-gray-500">{card.label}</div>
-            <div className="mt-1 flex flex-wrap items-baseline gap-2">
-              <span className="min-w-0 break-words text-2xl font-bold text-gray-900">{card.value}</span>
+          <div key={card.label} className={cardClass(index, list.length)} role="group" aria-label={card.label}>
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-sm" aria-hidden="true">
+                <svg className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d={icon} />
+                </svg>
+              </span>
+              <p className="min-w-0 text-xs font-semibold uppercase tracking-wider text-slate-500">{card.label}</p>
+            </div>
+            <div className="mt-3 flex flex-wrap items-baseline gap-2">
+              <span className={`min-w-0 break-words font-bold ${empty ? 'text-lg text-slate-500' : 'text-xl text-slate-800 sm:text-2xl'}`}>
+                {empty ? 'None yet' : card.value}
+              </span>
               {t && <span className={`text-xs font-medium ${t.cls}`} role="img"
                 aria-label={`${t.label}${card.trendPercentage != null ? ` ${card.trendPercentage}%` : ''}`}>
                 <span aria-hidden>{t.arrow}</span>{card.trendPercentage != null ? ` ${card.trendPercentage}%` : ''}</span>}
             </div>
+            {helper && <p className="mt-1 text-xs font-medium text-slate-400">{helper}</p>}
           </div>);
       })}
     </div>);

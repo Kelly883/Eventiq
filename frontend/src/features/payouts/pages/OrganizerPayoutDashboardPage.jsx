@@ -75,11 +75,6 @@ const OrganizerPayoutDashboardPage = () => {
     await attemptRetry(payout);
   };
 
-  const navClass = ({ isActive }) =>
-    `rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
-      isActive ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-    }`;
-
   const verification = summary?.verification ?? null;
   const payoutBlocked = verification && verification.payoutEligible === false;
   const fraudHold = verification?.reasons?.includes('fraud_hold');
@@ -102,60 +97,87 @@ const OrganizerPayoutDashboardPage = () => {
   };
 
   return (
-    <div className="mx-auto w-full max-w-7xl space-y-6 px-4 py-6 sm:px-6 md:py-10">
+    <div className="min-w-0 space-y-5 py-5 sm:space-y-6 md:py-8">
       <PayoutFailureDialog
         failure={failure}
         busy={Boolean(retryingId)}
         onRetry={() => failure && attemptRetry(failure.payout, failure.attempt + 1)}
         onClose={() => setFailure(null)}
       />
-      <nav aria-label="Organizer" className="flex flex-wrap items-center gap-1 border-b border-slate-200 pb-4">
-        <NavLink to="/dashboard" end className={navClass}>Dashboard</NavLink>
-        <NavLink to="/dashboard/organizer" className={navClass}>Organizer Dashboard</NavLink>
-        <NavLink to="/organizer/events" className={navClass}>My Events</NavLink>
-        <NavLink to="/organizer/payouts" className={navClass}>Payouts</NavLink>
-        <NavLink to="/organizer/settings" className={navClass}>Organizer Settings</NavLink>
-      </nav>
-      <div className="flex flex-wrap justify-between items-center gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">My Payouts</h1>
-          <p className="text-sm text-gray-500 mt-1">Payments for your events only. For platform-wide settlement data, ask an admin.</p>
-          {latestMethod && (
-            <p className="text-sm text-gray-600 mt-1">
-              Payout method: <PayoutMethodDisplay payoutMethod={latestMethod.payout_method}
-                bankLast4={latestMethod.bank_last4} bankName={latestMethod.bank_name} />
-            </p>
-          )}
+      {/* Dashboard-family hero (organizer dashboard / payment
+          settings): indigo-violet gradient, breadcrumb back into
+          the organizer area, real payout state only. The shell
+          header/sidebar/drawer come from DashboardLayout. */}
+      <header className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-indigo-500 p-5 text-white shadow-lg shadow-indigo-200 md:p-6">
+        <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/15" />
+        <div aria-hidden="true" className="pointer-events-none absolute -bottom-20 right-24 h-40 w-40 rounded-full bg-rose-300/25" />
+        <div className="relative">
+          <nav aria-label="Organizer" className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-indigo-100">
+            <NavLink to="/dashboard/organizer" className="rounded-full bg-white/10 px-2.5 py-1 ring-1 ring-inset ring-white/20 transition hover:bg-white/20">
+              Organizer Dashboard
+            </NavLink>
+            <span aria-hidden="true">/</span>
+            <NavLink to="/organizer/payouts" className="rounded-full bg-white px-2.5 py-1 text-indigo-700">
+              Payouts
+            </NavLink>
+          </nav>
+          <div className="mt-4 flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold uppercase tracking-widest text-indigo-200">Organizer payouts</p>
+              <h1 className="mt-1 break-words text-2xl font-extrabold leading-tight md:text-3xl">My Payouts</h1>
+              <p className="mt-1 max-w-xl text-sm leading-relaxed text-indigo-100">
+                Payments for your events only, net of commission. For platform-wide settlement data, ask an admin.
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${fraudHold
+                  ? 'bg-rose-400/20 text-rose-100 ring-rose-300/40'
+                  : payoutBlocked
+                    ? 'bg-amber-400/20 text-amber-100 ring-amber-300/40'
+                    : summary
+                      ? 'bg-emerald-400/20 text-emerald-100 ring-emerald-300/40'
+                      : 'bg-white/10 text-indigo-100 ring-white/20'}`}>
+                  {fraudHold ? 'Payouts paused' : payoutBlocked ? 'Action needed' : summary ? 'Ready to receive payouts' : 'Checking payout setup…'}
+                </span>
+                {latestMethod && (
+                  <span className="inline-flex min-w-0 items-center rounded-full bg-white/10 px-2.5 py-1 text-xs font-semibold text-indigo-50 ring-1 ring-inset ring-white/20">
+                    Payout method:&nbsp;
+                    <PayoutMethodDisplay payoutMethod={latestMethod.payout_method}
+                      bankLast4={latestMethod.bank_last4} bankName={latestMethod.bank_name} />
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="grid w-full grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:w-auto sm:flex sm:flex-wrap">
+              <Link to="/organizer/settings/payments"
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-indigo-700 shadow-sm transition hover:bg-indigo-50">
+                Payout bank account
+              </Link>
+              <button type="button" onClick={downloadStatement} disabled={downloading || !payouts.length}
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-white/50 bg-white/10 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-50">
+                {downloading ? 'Generating…' : 'Download Statement'}
+              </button>
+            </div>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Link to="/organizer/settings/payments"
-            className="rounded-lg border border-indigo-600 px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50">
-            Payout bank account
-          </Link>
-        <button type="button" onClick={downloadStatement} disabled={downloading || !payouts.length}
-          className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
-          {downloading ? 'Generating…' : 'Download Statement'}
-        </button>
-        </div>
-      </div>
+      </header>
 
       {error && (
-        <div className="p-4 text-red-700 bg-red-100 rounded-md" role="alert">
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800" role="alert">
           {error}{' '}
           <button type="button" onClick={refetch} className="font-semibold underline">Retry</button>
         </div>
       )}
 
       {summaryError && !error && (
-        <div className="p-4 text-amber-800 bg-amber-50 rounded-md" role="alert">
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="alert">
           {summaryError}{' '}
           <button type="button" onClick={refetch} className="font-semibold underline">Retry</button>
         </div>
       )}
 
       {payoutBlocked && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="alert">
-          <p className="font-semibold">
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 sm:p-5" role="alert">
+          <p className="font-bold">
             {fraudHold ? 'Payouts are paused' : 'Complete verification to receive payouts'}
           </p>
           <p className="mt-1">
@@ -176,7 +198,7 @@ const OrganizerPayoutDashboardPage = () => {
       <FilterBar filters={filters} onFiltersChange={handleFiltersChange} />
       <div className="flex flex-wrap items-center gap-3">
         <label htmlFor="payout-sort" className="text-sm font-medium text-slate-700">Sort payouts by</label>
-        <select id="payout-sort" className="min-h-[44px] max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+        <select id="payout-sort" className="min-h-[44px] w-full max-w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-base text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:w-auto sm:text-sm"
           value={filters.sort_by ? `${filters.sort_by}:${filters.sort_dir || 'desc'}` : ''}
           onChange={(e) => {
             const [sort_by, sort_dir] = e.target.value.split(':');
@@ -194,7 +216,7 @@ const OrganizerPayoutDashboardPage = () => {
       </div>
 
       {failed.length > 0 && (
-        <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert">
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800" role="alert">
           {failed.map((p) => (
             <p key={p.id}>Payout #{String(p.id).slice(0, 8)} failed{p.failure_reason ? `: ${p.failure_reason}` : ''}.
               Use the Retry action in the table below, or contact support if it keeps failing.</p>
@@ -203,7 +225,7 @@ const OrganizerPayoutDashboardPage = () => {
       )}
 
       {!loading && !error && displayPayouts.length === 0 && (
-        <div className="rounded-lg border border-slate-200 bg-white p-8 text-center">
+        <div className="rounded-3xl border border-dashed border-slate-200 bg-white p-6 text-center shadow-sm sm:p-8">
           {hasActiveFilters ? (
             <>
               <h2 className="font-bold text-slate-800">No payouts match these filters</h2>
@@ -211,7 +233,7 @@ const OrganizerPayoutDashboardPage = () => {
                 Try a different status or date range, or clear the filters to see all your payouts.
               </p>
               <button type="button" onClick={() => handleFiltersChange({})}
-                className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
+                className="mt-4 inline-flex min-h-[44px] items-center rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white shadow-sm hover:bg-indigo-700">
                 Clear filters
               </button>
             </>
@@ -226,7 +248,7 @@ const OrganizerPayoutDashboardPage = () => {
               </p>
               {payoutBlocked && !fraudHold && (
                 <Link to="/organizer/verification"
-                  className="mt-4 inline-block rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
+                  className="mt-4 inline-flex min-h-[44px] items-center rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white shadow-sm hover:bg-indigo-700">
                   Complete verification
                 </Link>
               )}
@@ -239,7 +261,7 @@ const OrganizerPayoutDashboardPage = () => {
         <p role="status" className="text-sm text-slate-500">Loading linked payout…</p>
       )}
       {deepLinkPayoutId && deepLinkError && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="alert">
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="alert">
           {deepLinkError === 'not-found'
             ? <>Payout {deepLinkPayoutId} was not found — it may not exist or may belong to another organizer.</>
             : <>Could not load payout {deepLinkPayoutId}. Please try again.</>}{' '}
@@ -247,7 +269,16 @@ const OrganizerPayoutDashboardPage = () => {
         </div>
       )}
 
-      <div className="bg-white shadow rounded-lg overflow-hidden">
+      <section aria-label="Payout history" className="min-w-0 overflow-hidden rounded-3xl border border-slate-100 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-4 sm:px-6">
+          <div>
+            <h2 className="text-lg font-bold text-slate-800">Payout history</h2>
+            <p className="text-xs text-slate-500">Each settlement for your events, with its breakdown.</p>
+          </div>
+          {pagination.total > 0 && (
+            <span className="text-xs font-medium text-slate-400">{pagination.total} payout{pagination.total === 1 ? '' : 's'}</span>
+          )}
+        </div>
         <PayoutTable payouts={displayPayouts} columns={COLUMNS} loading={loading} hideEmptyState initialExpandedId={deepLinkPayoutId ?? null}
           onAction={handleRetry} allowedActions={['retry']} actingId={retryingId} />
         <div className="px-4">
@@ -262,7 +293,7 @@ const OrganizerPayoutDashboardPage = () => {
             label="Payouts pagination"
           />
         </div>
-      </div>
+      </section>
     </div>
   );
 };

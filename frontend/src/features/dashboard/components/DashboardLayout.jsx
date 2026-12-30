@@ -296,7 +296,7 @@ const DashboardLayout = () => {
         {/* ── Main Content ── */}
         <div className="dashboard-main">
           <div className="dashboard-container">
-            {location.pathname !== '/dashboard/organizer' && location.pathname !== '/dashboard/organizer/notifications' && (
+            {location.pathname !== '/dashboard/organizer' && location.pathname !== '/dashboard/organizer/notifications' && !location.pathname.startsWith('/organizer/payouts') && (
             <div className="dashboard-header">
               <h1 className="dashboard-title">{getPageTitle()}</h1>
               <p className="dashboard-subtitle">

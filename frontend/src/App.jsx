@@ -628,8 +628,15 @@ function App() {
               <Route index element={<OrganizerDashboardPage />} />
               <Route path="notifications" element={<NotificationsInboxPage />} />
             </Route>
-            <Route path="/organizer/payouts" element={<ProtectedRoute requiredRole="organizer"><OrganizerPayoutDashboardPage /></ProtectedRoute>} />
-            <Route path="/organizer/payouts/:payoutId" element={<ProtectedRoute requiredRole="organizer"><OrganizerPayoutDashboardPage /></ProtectedRoute>} />
+            {/* Payouts live inside the dashboard shell (logo header,
+                sidebar/drawer, bottom nav) like the organizer
+                dashboard — bare rendering left a headerless page
+                with only plain tabs, since /organizer/* is excluded
+                from the global app header. */}
+            <Route path="/organizer/payouts" element={<ProtectedRoute requiredRole="organizer"><DashboardLayout /></ProtectedRoute>}>
+              <Route index element={<OrganizerPayoutDashboardPage />} />
+              <Route path=":payoutId" element={<OrganizerPayoutDashboardPage />} />
+            </Route>
             <Route
               path="/organizer/settings"
               element={

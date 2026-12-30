@@ -107,18 +107,18 @@ const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowE
     <button type="button" aria-expanded={expanded === payout.id}
       aria-label={`${expanded === payout.id ? 'Collapse' : 'Expand'} payout ${payout.id}`}
       onClick={(e) => { e.stopPropagation(); toggleExpand(payout); }}
-      className="min-h-[44px] min-w-[44px] rounded bg-slate-100 px-2 text-xs sm:min-h-0 sm:min-w-0">
+      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-200 bg-white px-2 text-xs font-bold text-slate-700 shadow-sm hover:text-indigo-700 sm:min-h-[36px] sm:min-w-[36px]">
       {expanded === payout.id ? '−' : '+'}</button>);
 
   if (isMobile) return (
-      <ul className="divide-y divide-gray-100" aria-label="Payouts">
+      <ul className="divide-y divide-slate-100" aria-label="Payouts">
         {rows.map((payout) => (
-          <li key={payout.id} className="space-y-2 p-4">
+          <li key={payout.id} className="min-w-0 space-y-2 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium min-w-0 break-words">#{payout.id} · {cell(payout, 'amount')}</span>
+              <span className="min-w-0 break-words font-bold text-slate-800">#{payout.id} · {cell(payout, 'amount')}</span>
               <StatusBadge status={payout.status} size="small" />
             </div>
-            <p className="text-sm text-gray-500 break-words">{cell(payout, 'organizer')} · {cell(payout, 'event')} · {cell(payout, 'date')}</p>
+            <p className="break-words text-sm text-slate-500">{cell(payout, 'organizer')} · {cell(payout, 'event')} · {cell(payout, 'date')}</p>
             {coolingOffMessage(payout) && <p className="text-xs text-amber-700">{coolingOffMessage(payout)}</p>}
             <div className="flex flex-wrap items-center gap-2">
               {onToggleSelect && (
@@ -134,7 +134,7 @@ const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowE
   return (
       <div className="max-w-full overflow-x-auto">
         <table className="min-w-full divide-y divide-gray-200">
-          <thead className="bg-gray-50"><tr>
+          <thead className="bg-slate-50"><tr>
             {onToggleSelect && <th className="px-4 py-3"><span className="sr-only">Select for bulk action</span></th>}
             <th className="px-4 py-3"><span className="sr-only">Expand</span></th>
             {cols.map((c) => (
@@ -149,7 +149,7 @@ const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowE
           <tbody className="divide-y divide-gray-200 bg-white">
             {rows.map((payout) => (
               <React.Fragment key={payout.id}>
-                <tr onClick={() => onRowClick?.(payout)} className="hover:bg-gray-50">
+                <tr onClick={() => onRowClick?.(payout)} className="transition hover:bg-indigo-50/40">
                   {onToggleSelect && (
                     <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                       <input type="checkbox" aria-label={`Select payout ${payout.id} for bulk action`}
@@ -168,7 +168,7 @@ const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowE
                   {onAction && <td className="px-4 py-3 text-sm">{actions(payout)}</td>}
                 </tr>
                 {expanded === payout.id && (
-                  <tr><td colSpan={cols.length + (onAction ? 3 : 2) + (onToggleSelect ? 1 : 0)} className="bg-gray-50 px-4 py-4">
+                  <tr><td colSpan={cols.length + (onAction ? 3 : 2) + (onToggleSelect ? 1 : 0)} className="bg-slate-50 px-4 py-4">
                     <PayoutBreakdown payout={payout} /></td></tr>)}
               </React.Fragment>))}
           </tbody>
