@@ -67,6 +67,7 @@ class OrganizerFormsAudit20261230Test extends TestCase
             'bank_name' => 'GTBank',
             'account_number' => '0123456789',
             'account_name' => 'Typed Name',
+            'gateway' => 'paystack',
             'is_default' => true,
             'verification_status' => 'pending',
         ]);
@@ -83,6 +84,7 @@ class OrganizerFormsAudit20261230Test extends TestCase
 
         $method->refresh();
         $this->assertSame('Bank Resolved Name', $method->account_name);
+        $this->assertSame('paystack', $method->gateway);
         $this->assertSame('verified', $method->verification_status);
         $this->assertNotNull($method->verified_at);
     }
