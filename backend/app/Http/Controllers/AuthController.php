@@ -12,7 +12,6 @@ use App\Notifications\ResetPassword as ResetPasswordNotification;
 use App\Services\CaptchaService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
@@ -304,21 +303,38 @@ class AuthController extends Controller
             $tokenHash = Hash::make($plainToken);
 
             // A new request supersedes every earlier link.
-            DB::transaction(function () use ($user, $plainToken, $tokenHash) {
-                $siblingIds = PasswordResetToken::where('userId', $user->id)
-                    ->whereNull('usedAt')
-                    ->lockForUpdate()
-                    ->pluck('id');
+            // Autocommit statements, no DB::transaction +
+            // lockForUpdate (that shape aborts SQLSTATE 25P02 on
+            // the Neon PgBouncer transaction-mode pooler). The
+            // sibling snapshot is restored if creating the new
+            // token fails, so a failed request does not strand
+            // the user with every earlier link dead.
+            \App\Support\AbortedConnectionGuard::clear('auth.forgot_password', (string) $user->id);
+            $siblingIds = PasswordResetToken::where('userId', $user->id)
+                ->whereNull('usedAt')
+                ->pluck('id');
+            if ($siblingIds->isNotEmpty()) {
                 PasswordResetToken::whereIn('id', $siblingIds)
                     ->update(['usedAt' => now()]);
-
+            }
+            try {
                 PasswordResetToken::create([
                     'userId' => $user->id,
                     'token' => $tokenHash,
                     'token_hash' => hash('sha256', $plainToken),
                     'expiresAt' => now()->addHour(),
                 ]);
-            });
+            } catch (\Throwable $e) {
+                if ($siblingIds->isNotEmpty()) {
+                    try {
+                        PasswordResetToken::whereIn('id', $siblingIds)
+                            ->update(['usedAt' => null]);
+                    } catch (\Throwable) {
+                        // Best-effort compensation; original error wins.
+                    }
+                }
+                throw $e;
+            }
 
             $user->notify(new ResetPasswordNotification($plainToken));
             self::auditAuth($request, 'auth.password_reset_requested', $user);
@@ -340,9 +356,11 @@ class AuthController extends Controller
      * Validates the token, checks expiry and prior use, hashes the new
      * password, marks the token used, and invalidates all existing sessions.
      *
-     * Uses a database transaction with row-level locking (lockForUpdate) to
-     * prevent race conditions where two concurrent requests could both
-     * consume the same valid token.
+     * Single-use is a conditional-claim UPDATE (usedAt still null
+     * and unexpired), so two concurrent requests cannot both
+     * consume the same token — without the DB::transaction +
+     * lockForUpdate shape that aborts SQLSTATE 25P02 on the Neon
+     * PgBouncer transaction-mode pooler.
      */
     /**
      * POST /api/auth/reset-password/validate (PRD step 190): lets the
@@ -376,68 +394,109 @@ class AuthController extends Controller
         $plainToken = $validated['token'];
         $tokenHash = hash('sha256', $plainToken);
 
-        // Atomic transaction: mark token used, rotate password, and revoke
-        // sessions together. If any step fails the token remains unused.
-        $result = DB::transaction(function () use ($plainToken, $tokenHash, $validated) {
-            $token = PasswordResetToken::where('token_hash', $tokenHash)
-                ->whereNull('usedAt')
-                ->where('expiresAt', '>', now())
-                ->lockForUpdate()
-                ->first();
+        \App\Support\AbortedConnectionGuard::clear('auth.reset_password');
+        $token = PasswordResetToken::where('token_hash', $tokenHash)
+            ->whereNull('usedAt')
+            ->where('expiresAt', '>', now())
+            ->first();
 
-            if (! $token || ! Hash::check($plainToken, $token->token)) {
-                return null;
-            }
+        if (! $token || ! Hash::check($plainToken, $token->token)) {
+            return response()->json(['message' => 'This link has expired or is invalid'], 400);
+        }
 
-            $user = $token->user;
-            // Defensive: token may point to a deleted user. Check
-            // BEFORE consuming the token — returning null from the
-            // transaction closure still commits its writes.
-            if (!$user) {
-                return null;
-            }
+        $user = $token->user;
+        // Defensive: token may point to a deleted user. Check
+        // BEFORE consuming the token.
+        if (! $user) {
+            return response()->json(['message' => 'This link has expired or is invalid'], 400);
+        }
 
-            $token->update(['usedAt' => now()]);
+        // Snapshot siblings for compensating restore if the
+        // password write fails after the claim lands.
+        $siblingIds = PasswordResetToken::where('userId', $token->userId)
+            ->where('id', '!=', $token->id)
+            ->whereNull('usedAt')
+            ->pluck('id');
 
+        // Conditional claim: exactly one concurrent request can
+        // flip usedAt from null while the token is unexpired.
+        $claimed = PasswordResetToken::whereKey($token->id)
+            ->whereNull('usedAt')
+            ->where('expiresAt', '>', now())
+            ->update(['usedAt' => now()]);
+        if ($claimed !== 1) {
+            return response()->json(['message' => 'This link has expired or is invalid'], 400);
+        }
+
+        try {
             // Invalidate every sibling link: only this reset stands.
-            $siblingIds = PasswordResetToken::where('userId', $token->userId)
-                ->whereNull('usedAt')
-                ->lockForUpdate()
-                ->pluck('id');
-            PasswordResetToken::whereIn('id', $siblingIds)
-                ->update(['usedAt' => now()]);
-
-            $fill = [
+            // (The User updating hook does the same on the password
+            // save below; explicit here so the ordering does not
+            // depend on model events.)
+            if ($siblingIds->isNotEmpty()) {
+                PasswordResetToken::whereIn('id', $siblingIds)
+                    ->update(['usedAt' => now()]);
+            }
+            // must_change_password is migration-guaranteed
+            // (2026_12_19_000001); no Schema probe in the path.
+            $user->forceFill([
                 'passwordHash' => Hash::make($validated['newPassword']),
                 'password_changed_at' => now(),
-            ];
-            if (\Illuminate\Support\Facades\Schema::hasColumn('users', 'must_change_password')) {
-                $fill['must_change_password'] = false;
+                'must_change_password' => false,
+            ])->save();
+        } catch (\Throwable $e) {
+            // Password did not land: restore the claimed token and
+            // its siblings so the emailed link still works.
+            try {
+                PasswordResetToken::whereKey($token->id)
+                    ->update(['usedAt' => null]);
+                if ($siblingIds->isNotEmpty()) {
+                    PasswordResetToken::whereIn('id', $siblingIds)
+                        ->update(['usedAt' => null]);
+                }
+            } catch (\Throwable) {
+                // Best-effort compensation; original error wins.
             }
-            $user->forceFill($fill)->save();
+            throw $e;
+        }
+
+        // Session revocation must still happen, but must not 500 a
+        // landed password change: BearerTokenAuth already rejects
+        // sessions created before password_changed_at, so retry
+        // once after clearing any aborted connection state, then
+        // log. PAT revocation is likewise best-effort with retry
+        // (autocommit: a caught 22P02 on a legacy bigint
+        // tokenable_id cannot poison a transaction — there is none).
+        try {
             $user->invalidateAllSessions();
-            // Also revoke Sanctum personal access tokens (if any).
-            // PG: tokenable_id is bigint vs uuid users.id, so none can
-            // exist and the delete raises 22P02 — tolerate that only.
-            if (method_exists($user, 'tokens')
-                && ! (DB::getDriverName() === 'pgsql'
-                    && \Illuminate\Support\Facades\Schema::hasTable('personal_access_tokens')
-                    && in_array(\Illuminate\Support\Facades\Schema::getColumnType('personal_access_tokens', 'tokenable_id'), ['bigint', 'integer', 'int8', 'int4'], true))) {
-                try {
-                    $user->tokens()->delete();
-                } catch (\Illuminate\Database\QueryException $e) {
-                    if ((string) $e->getCode() !== '22P02') {
-                        throw $e;
+        } catch (\Throwable $e) {
+            try {
+                \App\Support\AbortedConnectionGuard::clear('auth.reset_password.sessions', (string) $user->id);
+                $user->invalidateAllSessions();
+            } catch (\Throwable) {
+                \Illuminate\Support\Facades\Log::error('password reset: session revocation failed', [
+                    'user_id' => $user->id, 'error' => $e->getMessage(),
+                ]);
+            }
+        }
+        if (method_exists($user, 'tokens')) {
+            try {
+                $user->tokens()->delete();
+            } catch (\Illuminate\Database\QueryException $e) {
+                if ((string) $e->getCode() !== '22P02') {
+                    try {
+                        \App\Support\AbortedConnectionGuard::clear('auth.reset_password.tokens', (string) $user->id);
+                        $user->tokens()->delete();
+                    } catch (\Throwable) {
+                        \Illuminate\Support\Facades\Log::error('password reset: PAT revocation failed', [
+                            'user_id' => $user->id, 'error' => $e->getMessage(),
+                        ]);
                     }
                 }
             }
-
-            return $token;
-        });
-
-        if (! $result) {
-            return response()->json(['message' => 'This link has expired or is invalid'], 400);
         }
+
+        $result = $token;
 
         self::auditAuth($request, 'auth.password_reset_completed', $result->user);
 

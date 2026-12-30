@@ -351,7 +351,13 @@ class OrganizerOnboardingController extends Controller
             ]);
         }
 
-        $this->consumeCode($request->user(), $phone, $validated['code']);
+        // Ordering for partial-failure safety: verify the code
+        // WITHOUT consuming it, land the phone factor, complete
+        // Tier 1, and only then consume. A failure at any step
+        // leaves the code usable, so the same submission retries
+        // cleanly; the already-verified branch below makes that
+        // retry idempotent instead of resetting verified_at.
+        $codeRowId = $this->verifyCode($request->user(), $phone, $validated['code']);
 
         // Autocommit (same Neon-pooler 25P02 class as payout
         // methods, prod 2026-12-30): no explicit transaction or
@@ -359,14 +365,21 @@ class OrganizerOnboardingController extends Controller
         // exempts the OTP confirm path (phone + phone_verified_at
         // in one save).
         \App\Support\AbortedConnectionGuard::clear('organizer.verify_phone', (string) $request->user()?->id);
-        $organizer->forceFill([
-            'phone' => $phone,
-            'phone_verified_at' => now(),
-        ])->save();
+        $alreadyVerified = $this->verification->phoneVerified($organizer)
+            && $organizer->phone === $phone;
+        if (! $alreadyVerified) {
+            $organizer->forceFill([
+                'phone' => $phone,
+                'phone_verified_at' => now(),
+            ])->save();
+        }
+        // Self-heals a Tier 1 completion / tier cache left stale
+        // by an earlier attempt that died after the phone save.
         $this->verification->completeVerificationIfEligible($organizer, $request->user()->id);
+        $this->markCodeConsumed($codeRowId);
         $organizer->refresh();
 
-        $this->auditLogService->log('organizer.phone_verified', 'organizer', $organizer->id, [
+        $this->auditBestEffort('organizer.phone_verified', $organizer, [
             'phone_last4' => substr($phone, -4),
         ], $request->user()->id);
 
@@ -443,7 +456,7 @@ class OrganizerOnboardingController extends Controller
         $resolvedName = trim((string) ($resolved['account_name'] ?? ''));
         if ($resolvedName === ''
             || ! $this->verification->namesMatch($validated['accountName'], $resolvedName)) {
-            $this->auditLogService->log('organizer.bank_verification_failed', 'organizer', $organizer->id, [
+            $this->auditBestEffort('organizer.bank_verification_failed', $organizer, [
                 'gateway' => $validated['gateway'],
                 'bank_code' => $validated['bankCode'],
                 'bank_account_last4' => substr($validated['accountNumber'], -4),
@@ -483,9 +496,12 @@ class OrganizerOnboardingController extends Controller
             }
             throw $e;
         }
+        // Factor + payout method are already a consistent pair;
+        // if Tier 1 completion fails here, re-verifying the same
+        // account retries it idempotently (same-account path).
         $this->verification->completeVerificationIfEligible($organizer, $request->user()->id);
 
-        $this->auditLogService->log('organizer.bank_verified', 'organizer', $organizer->id, [
+        $this->auditBestEffort('organizer.bank_verified', $organizer, [
             'gateway' => $validated['gateway'],
             'bank_code' => $validated['bankCode'],
             'bank_account_last4' => substr($validated['accountNumber'], -4),
@@ -532,14 +548,26 @@ class OrganizerOnboardingController extends Controller
             && (string) $existingDefault->account_number === $validated['accountNumber'];
 
         if ($sameAccount) {
-            $existingDefault->update([
-                'account_name' => $resolvedName,
-                'gateway' => $validated['gateway'],
-                'verification_status' => 'verified',
-                'verified_at' => now(),
-                'is_default' => true,
+            $methodSnapshot = $existingDefault->only([
+                'account_name', 'gateway', 'verification_status',
+                'verified_at', 'is_default',
             ]);
-            $organizer->markPayoutMethodEverAdded();
+            try {
+                $existingDefault->update([
+                    'account_name' => $resolvedName,
+                    'gateway' => $validated['gateway'],
+                    'verification_status' => 'verified',
+                    'verified_at' => now(),
+                    'is_default' => true,
+                ]);
+                $organizer->markPayoutMethodEverAdded();
+            } catch (\Throwable $e) {
+                try {
+                    $existingDefault->forceFill($methodSnapshot)->save();
+                } catch (\Throwable) {
+                }
+                throw $e;
+            }
 
             return;
         }
@@ -555,6 +583,11 @@ class OrganizerOnboardingController extends Controller
                 ->whereIn('id', $previousDefaultIds)
                 ->update(['is_default' => false]);
         }
+        // Snapshot existing method ids: a failure inside create()
+        // itself (after the INSERT, e.g. a model event) never
+        // returns the new model, so compensation identifies the
+        // orphan by exclusion instead of by instance.
+        $existingMethodIds = $organizer->payoutMethods()->pluck('id')->all();
         try {
             $organizer->payoutMethods()->create([
                 'bank_code' => $validated['bankCode'],
@@ -568,7 +601,19 @@ class OrganizerOnboardingController extends Controller
                     ? now()->addHours((int) config('payouts.bank_change_cooling_off_hours', 48))
                     : null,
             ]);
+            // Inside the compensated section: if the tombstone
+            // write fails after the method was created, the new
+            // default is removed and the previous default
+            // restored — verifyBank's factor restore then leaves
+            // the whole previous destination intact.
+            $organizer->markPayoutMethodEverAdded();
         } catch (\Throwable $e) {
+            try {
+                $organizer->payoutMethods()
+                    ->whereNotIn('id', $existingMethodIds ?: [0])
+                    ->get()->each->delete();
+            } catch (\Throwable) {
+            }
             if ($previousDefaultIds !== []) {
                 try {
                     $organizer->payoutMethods()
@@ -579,7 +624,6 @@ class OrganizerOnboardingController extends Controller
             }
             throw $e;
         }
-        $organizer->markPayoutMethodEverAdded();
     }
 
     private function requireOrganizer(Request $request): Organizer
@@ -610,9 +654,8 @@ class OrganizerOnboardingController extends Controller
     /** Issue a fresh code, replacing any outstanding one. */
     private function issueCode(User $user, string $target): string
     {
-        if (! Schema::hasTable('delivery_contact_verifications')) {
-            abort(503, 'Verification is temporarily unavailable.');
-        }
+        // delivery_contact_verifications is migration-guaranteed
+        // (2026_12_21_040001): no Schema probe in submit paths.
         $latest = DB::table('delivery_contact_verifications')
             ->where('user_id', $user->id)->where('channel', self::OTP_CHANNEL)
             ->orderByDesc('id')->first();
@@ -640,12 +683,14 @@ class OrganizerOnboardingController extends Controller
         return $code;
     }
 
-    /** Verify + consume a code, or throw a 422. Never marks verified. */
-    private function consumeCode(User $user, string $target, string $code): void
+    /**
+     * Verify a code and claim one attempt, WITHOUT consuming it.
+     * Returns the code row id; the caller consumes it only after
+     * the verification state has landed, so a mid-sequence
+     * failure does not burn the user's code.
+     */
+    private function verifyCode(User $user, string $target, string $code): int
     {
-        if (! Schema::hasTable('delivery_contact_verifications')) {
-            throw ValidationException::withMessages(['code' => ['That code is invalid or has expired.']]);
-        }
         $row = DB::table('delivery_contact_verifications')
             ->where('user_id', $user->id)->where('channel', self::OTP_CHANNEL)
             ->whereNull('consumed_at')->orderByDesc('id')->first();
@@ -668,16 +713,33 @@ class OrganizerOnboardingController extends Controller
         if (! hash_equals((string) $row->code_hash, $this->codeHash($target, $code))) {
             throw ValidationException::withMessages(['code' => ['That code is incorrect.']]);
         }
-        DB::table('delivery_contact_verifications')->where('id', $row->id)
+
+        return (int) $row->id;
+    }
+
+    private function markCodeConsumed(int $codeRowId): void
+    {
+        DB::table('delivery_contact_verifications')->where('id', $codeRowId)
+            ->whereNull('consumed_at')
             ->update(['consumed_at' => now(), 'updated_at' => now()]);
     }
 
     private function invalidateCodes(User $user): void
     {
-        if (Schema::hasTable('delivery_contact_verifications')) {
-            DB::table('delivery_contact_verifications')
-                ->where('user_id', $user->id)->where('channel', self::OTP_CHANNEL)
-                ->whereNull('consumed_at')->delete();
+        DB::table('delivery_contact_verifications')
+            ->where('user_id', $user->id)->where('channel', self::OTP_CHANNEL)
+            ->whereNull('consumed_at')->delete();
+    }
+
+    /** Audit writes never fail a completed verification. */
+    private function auditBestEffort(string $action, Organizer $organizer, array $data, ?string $actorUserId): void
+    {
+        try {
+            $this->auditLogService->log($action, 'organizer', $organizer->id, $data, $actorUserId);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('organizer.onboarding.audit_failed', [
+                'action' => $action, 'organizer_id' => $organizer->id, 'error' => $e->getMessage(),
+            ]);
         }
     }
 }

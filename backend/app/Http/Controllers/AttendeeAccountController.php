@@ -17,7 +17,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -77,6 +76,9 @@ class AttendeeAccountController extends Controller
         ]);
 
         $user = $request->user();
+        // Autocommit single UPDATE; clear any inherited aborted
+        // connection state first (Neon pooler 25P02 shape).
+        \App\Support\AbortedConnectionGuard::clear('account.profile_update', (string) $user->id);
         $user->forceFill($validated)->save();
 
         return response()->json(['data' => $this->profilePayload($user->fresh())]);
@@ -201,6 +203,7 @@ class AttendeeAccountController extends Controller
         }
 
         $plainToken = Str::random(64);
+        \App\Support\AbortedConnectionGuard::clear('account.email_change', (string) $user->id);
         $user->forceFill([
             'pending_email' => $newEmail,
             'pending_email_token_hash' => hash('sha256', $plainToken),
@@ -224,48 +227,74 @@ class AttendeeAccountController extends Controller
 
         $user = $request->user();
 
-        $result = DB::transaction(function () use ($user, $validated) {
-            $locked = User::whereKey($user->id)->lockForUpdate()->firstOrFail();
+        // Autocommit conditional claim, no DB::transaction +
+        // lockForUpdate (aborts SQLSTATE 25P02 on the Neon
+        // PgBouncer transaction-mode pooler). The claim UPDATE
+        // only lands while the row still holds this exact pending
+        // token hash, unexpired — so the token is single-use even
+        // under concurrent submissions, and a newer change-email
+        // request superseding the pending address wins.
+        \App\Support\AbortedConnectionGuard::clear('account.email_verify', (string) $user->id);
+        $fresh = User::whereKey($user->id)->firstOrFail();
+        $tokenHash = hash('sha256', $validated['token']);
 
-            $valid = ! empty($locked->pending_email)
-                && ! empty($locked->pending_email_token_hash)
-                && hash_equals((string) $locked->pending_email_token_hash, hash('sha256', $validated['token']))
-                && $locked->pending_email_expires_at
-                && $locked->pending_email_expires_at->isFuture();
+        $valid = ! empty($fresh->pending_email)
+            && ! empty($fresh->pending_email_token_hash)
+            && hash_equals((string) $fresh->pending_email_token_hash, $tokenHash)
+            && $fresh->pending_email_expires_at
+            && $fresh->pending_email_expires_at->isFuture();
 
-            if (! $valid) {
-                return null;
-            }
-
-            // Re-check uniqueness at apply time (race: someone else
-            // registered/verified the address in the meantime).
-            $taken = User::whereRaw('LOWER(email) = ?', [strtolower($locked->pending_email)])
-                ->where('id', '!=', $locked->id)
-                ->exists();
-            if ($taken) {
-                return 'taken';
-            }
-
-            $locked->forceFill([
-                'email' => $locked->pending_email,
-                'emailVerified' => true,
-                'email_verified_at' => now(),
-                'pending_email' => null,
-                'pending_email_token_hash' => null,
-                'pending_email_expires_at' => null,
-            ])->save();
-
-            return $locked;
-        });
-
-        if ($result === 'taken') {
-            throw ValidationException::withMessages(['email' => 'That email address is already in use.']);
-        }
-        if ($result === null) {
+        if (! $valid) {
             throw ValidationException::withMessages(['token' => 'This verification link is invalid or has expired.']);
         }
 
-        return response()->json(['data' => $this->profilePayload($result->fresh())]);
+        // Re-check uniqueness at apply time (race: someone else
+        // registered/verified the address in the meantime). The
+        // unique index is the final arbiter at claim time below.
+        $taken = User::whereRaw('LOWER(email) = ?', [strtolower($fresh->pending_email)])
+            ->where('id', '!=', $fresh->id)
+            ->exists();
+        if ($taken) {
+            throw ValidationException::withMessages(['email' => 'That email address is already in use.']);
+        }
+
+        // Outstanding password-reset links were mailed to the old
+        // address; kill them before the address changes (the User
+        // updating hook cannot fire for a query-builder claim).
+        // If the claim then loses a race, the user simply
+        // re-requests a reset link — never the reverse ordering,
+        // which could leave a live link to the old mailbox.
+        \App\Models\PasswordResetToken::where('userId', $fresh->id)
+            ->whereNull('usedAt')
+            ->update(['usedAt' => now()]);
+
+        try {
+            $claimed = User::whereKey($fresh->id)
+                ->where('pending_email', $fresh->pending_email)
+                ->where('pending_email_token_hash', $tokenHash)
+                ->where('pending_email_expires_at', '>', now())
+                ->update([
+                    'email' => $fresh->pending_email,
+                    'emailVerified' => true,
+                    'email_verified_at' => now(),
+                    'pending_email' => null,
+                    'pending_email_token_hash' => null,
+                    'pending_email_expires_at' => null,
+                ]);
+        } catch (\Illuminate\Database\QueryException $e) {
+            // Unique-index race on the new address.
+            if (in_array((string) $e->getCode(), ['23505', '23000'], true)
+                || str_contains($e->getMessage(), 'users_email_unique')
+                || str_contains($e->getMessage(), 'users_email_lower_unique')) {
+                throw ValidationException::withMessages(['email' => 'That email address is already in use.']);
+            }
+            throw $e;
+        }
+        if ($claimed !== 1) {
+            throw ValidationException::withMessages(['token' => 'This verification link is invalid or has expired.']);
+        }
+
+        return response()->json(['data' => $this->profilePayload($fresh->fresh())]);
     }
 
     // ------------------------------------------------------------ password
@@ -284,14 +313,16 @@ class AttendeeAccountController extends Controller
 
         $currentSession = $this->currentSession($request);
 
-        $fill = [
+        \App\Support\AbortedConnectionGuard::clear('account.password_change', (string) $user->id);
+        // must_change_password is migration-guaranteed
+        // (2026_12_19_000001); no Schema probe in the submit path.
+        // Autocommit save; the User updating hook invalidates
+        // outstanding password-reset links in its own statement.
+        $user->forceFill([
             'passwordHash' => Hash::make($validated['password']),
             'password_changed_at' => now(),
-        ];
-        if (\Illuminate\Support\Facades\Schema::hasColumn('users', 'must_change_password')) {
-            $fill['must_change_password'] = false;
-        }
-        $user->forceFill($fill)->save();
+            'must_change_password' => false,
+        ])->save();
 
         // Revoke every OTHER session; the current one stays logged in.
         // Note: BearerTokenAuth also rejects sessions created before
@@ -349,42 +380,55 @@ class AttendeeAccountController extends Controller
         }
 
         // Deleting the current session is allowed and means logout.
-        if ($session->revokedAt === null) {
-            $session->revoke();
-        }
+        // Conditional claim: idempotent under concurrent revokes.
+        \App\Support\AbortedConnectionGuard::clear('account.session_revoke', (string) $request->user()->id);
+        $request->user()->sessions()->where('id', $id)
+            ->whereNull('revokedAt')
+            ->update(['revokedAt' => now()]);
 
         return response()->json(['message' => 'Session revoked.']);
     }
 
     /**
-     * Revoke Sanctum personal access tokens. On Postgres the
-     * personal_access_tokens.tokenable_id column is bigint while
-     * users.id is uuid, so no Sanctum token can exist for a user
-     * there and the delete itself raises 22P02 — tolerate exactly
-     * that (the custom sessions table is the real session store).
+     * Revoke Sanctum personal access tokens (best-effort with
+     * one retry; the custom sessions table is the real session
+     * store and is revoked fail-closed by callers first).
      */
     private function revokeSanctumTokens(User $user, $exceptId = null): void
     {
         if (! method_exists($user, 'tokens')) {
             return;
         }
-        // Check BEFORE issuing the delete: inside the deletion
-        // transaction a caught 22P02 would still abort the whole
-        // transaction (25P02) on Postgres.
-        if (DB::getDriverName() === 'pgsql'
-            && Schema::hasTable('personal_access_tokens')
-            && in_array(Schema::getColumnType('personal_access_tokens', 'tokenable_id'), ['bigint', 'integer', 'int8', 'int4'], true)) {
-            return;
-        }
-        try {
+        // No Schema introspection and no enclosing transaction:
+        // personal_access_tokens is migration-guaranteed and
+        // tokenable_id was converged to varchar on Postgres
+        // (2026_12_19_000001). Autocommit means a caught 22P02
+        // from a legacy bigint column cannot poison later
+        // statements (25P02). Callers invoke this only after the
+        // primary change (password/2FA/deletion) has landed and
+        // custom sessions are already revoked, so a PAT failure
+        // must not 500 the landed change: retry once after
+        // clearing aborted connection state, then log.
+        $delete = function () use ($user, $exceptId) {
             $tokens = $user->tokens();
             if ($exceptId) {
                 $tokens->where('id', '!=', $exceptId);
             }
             $tokens->delete();
+        };
+        try {
+            $delete();
         } catch (\Illuminate\Database\QueryException $e) {
-            if ((string) $e->getCode() !== '22P02') {
-                throw $e;
+            if ((string) $e->getCode() === '22P02') {
+                return; // legacy bigint tokenable_id: no PAT can exist
+            }
+            try {
+                \App\Support\AbortedConnectionGuard::clear('account.pat_revoke', (string) $user->id);
+                $delete();
+            } catch (\Throwable) {
+                \Illuminate\Support\Facades\Log::error('account: PAT revocation failed', [
+                    'user_id' => $user->id, 'error' => $e->getMessage(),
+                ]);
             }
         }
     }
@@ -527,15 +571,13 @@ class AttendeeAccountController extends Controller
         }
         $validated = $request->validate($rules);
 
+        \App\Support\AbortedConnectionGuard::clear('account.notification_preferences', (string) $request->user()->id);
         $prefs = DeliveryPreferences::firstOrCreateForUser($request->user()->id);
         $updates = [];
         foreach ($validated as $name => $value) {
-            $column = self::PREFERENCE_MAP[$name];
-            // Guarded: email_* columns arrive with the 2026_12_18_000005
-            // migration; never 500 if it has not run yet.
-            if (Schema::hasColumn('delivery_preferences', $column)) {
-                $updates[$column] = (bool) $value;
-            }
+            // All mapped columns are migration-guaranteed
+            // (email_* via 2026_12_18_000005); no Schema probe.
+            $updates[self::PREFERENCE_MAP[$name]] = (bool) $value;
         }
         // Master-switch trap fix: enabling any push category must
         // re-enable push_notifications_enabled, otherwise a stale
@@ -618,67 +660,71 @@ class AttendeeAccountController extends Controller
                 ], 422);
             }
 
-            if (Schema::hasTable('payouts')) {
-                $hasActivePayout = Payout::where('organizer_id', $organizer->id)
-                    ->whereIn('status', ['pending', 'calculated', 'approved', 'processing'])
-                    ->exists();
-                if ($hasActivePayout) {
-                    return response()->json([
-                        'message' => 'You have payouts still in progress. Wait for them to settle before deleting your account.',
-                    ], 422);
-                }
+            // payouts is migration-guaranteed; no Schema probe.
+            $hasActivePayout = Payout::where('organizer_id', $organizer->id)
+                ->whereIn('status', ['pending', 'calculated', 'approved', 'processing'])
+                ->exists();
+            if ($hasActivePayout) {
+                return response()->json([
+                    'message' => 'You have payouts still in progress. Wait for them to settle before deleting your account.',
+                ], 422);
             }
         }
 
-        DB::transaction(function () use ($user) {
-            $anonEmail = 'deleted+' . $user->id . '@deleted.invalid';
+        // Autocommit sequence, no DB::transaction + lockForUpdate
+        // (aborts SQLSTATE 25P02 on the Neon PgBouncer
+        // transaction-mode pooler) and no Schema introspection —
+        // every table/column below is migration-guaranteed.
+        // Blockers were checked above, before any write. Every
+        // statement is idempotent and the user row is anonymized
+        // LAST as the commit point: if any earlier step fails the
+        // password still works and the user can simply retry the
+        // deletion, whereas anonymizing first could strand PII
+        // behind a scrambled password with no way back in.
+        \App\Support\AbortedConnectionGuard::clear('account.destroy', (string) $user->id);
+        $anonEmail = 'deleted+' . $user->id . '@deleted.invalid';
 
-            Favorite::where('user_id', $user->id)->delete();
-            DeliveryPreferences::where('user_id', $user->id)->forceDelete();
-            if (Schema::hasTable('user_dashboard_preferences')) {
-                DB::table('user_dashboard_preferences')->where('user_id', $user->id)->delete();
-            }
-            if (Schema::hasTable('push_notification_devices')) {
-                DB::table('push_notification_devices')->where('user_id', $user->id)->delete();
-            }
-            if (Schema::hasTable('payment_methods')) {
-                DB::table('payment_methods')->where('user_id', $user->id)->delete();
-            }
+        Favorite::where('user_id', $user->id)->delete();
+        DeliveryPreferences::where('user_id', $user->id)->forceDelete();
+        DB::table('user_dashboard_preferences')->where('user_id', $user->id)->delete();
+        DB::table('push_notification_devices')->where('user_id', $user->id)->delete();
+        DB::table('payment_methods')->where('user_id', $user->id)->delete();
 
-            // Preserve financial records, anonymize their PII.
-            Order::where('user_id', $user->id)->update([
-                'billing_name' => 'Deleted user',
-                'billing_email' => $anonEmail,
-                'billing_phone' => null,
-            ]);
-            Ticket::where('user_id', $user->id)->update([
-                'attendee_name' => 'Deleted user',
-                'attendee_email' => $anonEmail,
-            ]);
-            if (Schema::hasTable('payments') && Schema::hasColumn('payments', 'customer_email')) {
-                DB::table('payments')->where('user_id', $user->id)
-                    ->update(['customer_email' => $anonEmail]);
-            }
+        // Preserve financial records, anonymize their PII.
+        Order::where('user_id', $user->id)->update([
+            'billing_name' => 'Deleted user',
+            'billing_email' => $anonEmail,
+            'billing_phone' => null,
+        ]);
+        Ticket::where('user_id', $user->id)->update([
+            'attendee_name' => 'Deleted user',
+            'attendee_email' => $anonEmail,
+        ]);
+        DB::table('payments')->where('user_id', $user->id)
+            ->update(['customer_email' => $anonEmail]);
 
-            $user->sessions()->whereNull('revokedAt')->update(['revokedAt' => now()]);
-            $this->revokeSanctumTokens($user);
+        // Session revocation must still happen before the commit
+        // point; PAT revocation is best-effort with retry (see
+        // revokeSanctumTokens) so it cannot strand a half-deleted
+        // account behind a 500.
+        $user->sessions()->whereNull('revokedAt')->update(['revokedAt' => now()]);
+        $this->revokeSanctumTokens($user);
 
-            $user->forceFill([
-                'name' => 'Deleted user',
-                'email' => $anonEmail,
-                'phone' => null,
-                'avatar_url' => null,
-                'passwordHash' => Hash::make(Str::random(64)),
-                'password_changed_at' => now(),
-                'emailVerified' => false,
-                'email_verified_at' => null,
-                'pending_email' => null,
-                'pending_email_token_hash' => null,
-                'pending_email_expires_at' => null,
-                'status' => 'deleted',
-                'anonymized_at' => now(),
-            ])->save();
-        });
+        $user->forceFill([
+            'name' => 'Deleted user',
+            'email' => $anonEmail,
+            'phone' => null,
+            'avatar_url' => null,
+            'passwordHash' => Hash::make(Str::random(64)),
+            'password_changed_at' => now(),
+            'emailVerified' => false,
+            'email_verified_at' => null,
+            'pending_email' => null,
+            'pending_email_token_hash' => null,
+            'pending_email_expires_at' => null,
+            'status' => 'deleted',
+            'anonymized_at' => now(),
+        ])->save();
 
         return response()->json(['message' => 'Your account has been deleted.']);
     }

@@ -10,7 +10,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -20,8 +19,11 @@ use Illuminate\Validation\ValidationException;
  * The delivery_preferences table already carries the four-card
  * settings (methods, timing, notifications, backup) from the
  * 2026_07_22 full-schema migration, but no endpoint exposed them.
- * Reads/writes are column-guarded so a partially migrated database
- * degrades to defaults instead of 500ing. Email/phone are stored
+ * All columns/tables are migration-guaranteed, so submit paths
+ * carry no Schema introspection and no explicit transaction
+ * (the shape that aborts SQLSTATE 25P02 on the Neon PgBouncer
+ * transaction-mode pooler); code consumption is a conditional
+ * claim. Email/phone are stored
  * encrypted (the singular DeliveryPreference model casts them
  * `encrypted`); reads fall back to plaintext for legacy rows.
  *
@@ -105,10 +107,11 @@ class DeliverySettingsController extends Controller
             ]);
         }
 
+        \App\Support\AbortedConnectionGuard::clear('account.delivery_settings', (string) $user->id);
         $prefs = DeliveryPreferences::firstOrCreateForUser($user->id);
         $updates = [];
         foreach (self::FIELDS as $field) {
-            if (array_key_exists($field, $validated) && Schema::hasColumn('delivery_preferences', $field)) {
+            if (array_key_exists($field, $validated)) {
                 $updates[$field] = $validated[$field];
             }
         }
@@ -119,40 +122,36 @@ class DeliverySettingsController extends Controller
             'promotional_offers' => 'email_marketing',
         ];
         foreach ($mirrors as $field => $column) {
-            if (array_key_exists($field, $validated) && Schema::hasColumn('delivery_preferences', $column)) {
+            if (array_key_exists($field, $validated)) {
                 $updates[$column] = (bool) $validated[$field];
             }
         }
-        if (array_key_exists('email_address', $validated) && Schema::hasColumn('delivery_preferences', 'email_address')) {
+        if (array_key_exists('email_address', $validated)) {
             $updates['email_address'] = $validated['email_address']
                 ? Crypt::encryptString($validated['email_address']) : null;
-            if (Schema::hasColumn('delivery_preferences', 'email_verified')) {
-                // Verified when it is the verified account email, or
-                // when re-saving the same address a code already
-                // verified (PRD 259). A different address starts
-                // unverified and any outstanding code for the old
-                // address is invalidated.
-                $sameAsCurrent = $validated['email_address'] !== null
-                    && strtolower($validated['email_address']) === strtolower((string) $current['email_address']);
-                $updates['email_verified'] = $validated['email_address'] !== null
-                    && ((strtolower($validated['email_address']) === strtolower((string) $user->email)
-                        && $user->email_verified_at !== null)
-                        || ($sameAsCurrent && ! empty($current['email_verified'])));
-                if (! $sameAsCurrent) {
-                    $this->invalidateCodes($user, 'email');
-                }
+            // Verified when it is the verified account email, or
+            // when re-saving the same address a code already
+            // verified (PRD 259). A different address starts
+            // unverified and any outstanding code for the old
+            // address is invalidated.
+            $sameAsCurrent = $validated['email_address'] !== null
+                && strtolower($validated['email_address']) === strtolower((string) $current['email_address']);
+            $updates['email_verified'] = $validated['email_address'] !== null
+                && ((strtolower($validated['email_address']) === strtolower((string) $user->email)
+                    && $user->email_verified_at !== null)
+                    || ($sameAsCurrent && ! empty($current['email_verified'])));
+            if (! $sameAsCurrent) {
+                $this->invalidateCodes($user, 'email');
             }
         }
-        if (array_key_exists('phone_number', $validated) && Schema::hasColumn('delivery_preferences', 'phone_number')) {
+        if (array_key_exists('phone_number', $validated)) {
             $updates['phone_number'] = $validated['phone_number']
                 ? Crypt::encryptString($validated['phone_number']) : null;
-            if (Schema::hasColumn('delivery_preferences', 'phone_verified')) {
-                $sameAsCurrent = $validated['phone_number'] !== null
-                    && $validated['phone_number'] === $current['phone_number'];
-                $updates['phone_verified'] = $sameAsCurrent && ! empty($current['phone_verified']);
-                if (! $sameAsCurrent) {
-                    $this->invalidateCodes($user, 'phone');
-                }
+            $sameAsCurrent = $validated['phone_number'] !== null
+                && $validated['phone_number'] === $current['phone_number'];
+            $updates['phone_verified'] = $sameAsCurrent && ! empty($current['phone_verified']);
+            if (! $sameAsCurrent) {
+                $this->invalidateCodes($user, 'phone');
             }
         }
         if ($updates !== []) {
@@ -302,9 +301,7 @@ class DeliverySettingsController extends Controller
     /** Issue a fresh code, replacing any outstanding one. */
     private function issueCode(User $user, string $channel, string $target): string
     {
-        if (! Schema::hasTable('delivery_contact_verifications')) {
-            abort(503, 'Verification is temporarily unavailable.');
-        }
+        \App\Support\AbortedConnectionGuard::clear('account.delivery_code_issue', (string) $user->id);
         $latest = DB::table('delivery_contact_verifications')
             ->where('user_id', $user->id)->where('channel', $channel)
             ->orderByDesc('id')->first();
@@ -335,7 +332,7 @@ class DeliverySettingsController extends Controller
     /** Verify + consume a code, or throw a 422. Never marks verified. */
     private function consumeCode(User $user, string $channel, string $target, string $code): void
     {
-        if (! Schema::hasTable('delivery_contact_verifications') || $target === '') {
+        if ($target === '') {
             throw ValidationException::withMessages(['code' => ['That code is invalid or has expired.']]);
         }
         $row = DB::table('delivery_contact_verifications')
@@ -360,26 +357,29 @@ class DeliverySettingsController extends Controller
         if (! hash_equals((string) $row->code_hash, $this->codeHash($channel, $target, $code))) {
             throw ValidationException::withMessages(['code' => ['That code is incorrect.']]);
         }
-        DB::table('delivery_contact_verifications')->where('id', $row->id)
+        // Conditional claim: the code is single-use even when two
+        // correct submissions race (the attempt claim above only
+        // bounds guesses; it does not consume).
+        $consumed = DB::table('delivery_contact_verifications')
+            ->where('id', $row->id)->whereNull('consumed_at')
             ->update(['consumed_at' => now(), 'updated_at' => now()]);
+        if ($consumed !== 1) {
+            throw ValidationException::withMessages(['code' => ['That code is invalid or has expired. Request a new one.']]);
+        }
     }
 
     private function invalidateCodes(User $user, string $channel): void
     {
-        if (Schema::hasTable('delivery_contact_verifications')) {
-            DB::table('delivery_contact_verifications')
-                ->where('user_id', $user->id)->where('channel', $channel)
-                ->whereNull('consumed_at')->delete();
-        }
+        DB::table('delivery_contact_verifications')
+            ->where('user_id', $user->id)->where('channel', $channel)
+            ->whereNull('consumed_at')->delete();
     }
 
     private function markVerified(User $user, string $column): void
     {
         $prefs = DeliveryPreferences::firstOrCreateForUser($user->id);
-        if (Schema::hasColumn('delivery_preferences', $column)) {
-            DB::table('delivery_preferences')->where('id', $prefs->id)
-                ->update([$column => true, 'updated_at' => now()]);
-        }
+        DB::table('delivery_preferences')->where('id', $prefs->id)
+            ->update([$column => true, 'updated_at' => now()]);
     }
 
     private function payload(User $user): array
@@ -393,12 +393,6 @@ class DeliverySettingsController extends Controller
             $out[$field] = $value === null
                 ? self::DEFAULTS[$field]
                 : (is_bool(self::DEFAULTS[$field]) ? (bool) $value : $value);
-        }
-        // email_enabled reflects the gate the delivery service reads.
-        if (Schema::hasColumn('delivery_preferences', 'email_ticket_updates')
-            && ($row->email_ticket_updates ?? null) !== null
-            && ! Schema::hasColumn('delivery_preferences', 'email_enabled')) {
-            $out['email_enabled'] = (bool) $row->email_ticket_updates;
         }
 
         $email = $this->decrypt($row->email_address ?? null) ?? $user->email;

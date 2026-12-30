@@ -250,13 +250,13 @@ class DeliveryPreferences extends Model
                 'push_checkin_alert' => true,
                 'push_promotional_offers' => false,
             ];
-            // Email toggles arrive with 2026_12_18_000005; only set
-            // them when the columns exist.
-            foreach (['email_ticket_updates' => true, 'email_event_reminders' => true, 'email_marketing' => false] as $col => $val) {
-                if (\Illuminate\Support\Facades\Schema::hasColumn('delivery_preferences', $col)) {
-                    $defaults[$col] = $val;
-                }
-            }
+            // Email toggles are migration-guaranteed
+            // (2026_12_18_000005); no Schema probe in submit paths.
+            $defaults += [
+                'email_ticket_updates' => true,
+                'email_event_reminders' => true,
+                'email_marketing' => false,
+            ];
 
             return static::create($defaults);
         } catch (UniqueConstraintViolationException) {

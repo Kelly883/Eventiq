@@ -4,7 +4,6 @@ namespace App\Features\CheckIn\Policies;
 
 use App\Models\Event;
 use App\Models\User;
-use Illuminate\Support\Facades\Schema;
 
 /**
  * Door-staff authorization. Access is a UNION, never either/or:
@@ -28,8 +27,11 @@ class CheckInPolicy
         // grants the role going forward). canAccessEvent() still
         // scopes to assigned/own events only. An organizer profile
         // alone is NOT door access — profiles exist for attendees.
-        return Schema::hasTable('event_venue_staff')
-            && $user->assignedCheckInEvents()->exists();
+        // event_venue_staff is migration-guaranteed
+        // (2026_08_10_000000 / 2026_12_18_000006): no Schema
+        // introspection probe in the door-access path (Neon
+        // pooler 25P02 class).
+        return $user->assignedCheckInEvents()->exists();
     }
 
     public function isAdmin(User $user): bool
@@ -48,8 +50,7 @@ class CheckInPolicy
 
     public function isAssigned(User $user, Event $event): bool
     {
-        return Schema::hasTable('event_venue_staff')
-            && $event->venueStaff()->whereKey($user->id)->exists();
+        return $event->venueStaff()->whereKey($user->id)->exists();
     }
 
     public function canAccessEvent(User $user, Event $event): bool

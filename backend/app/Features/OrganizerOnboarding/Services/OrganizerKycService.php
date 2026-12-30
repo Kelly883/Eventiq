@@ -8,8 +8,6 @@ use App\Features\OrganizerOnboarding\Providers\HttpIdentityProvider;
 use App\Features\OrganizerOnboarding\Providers\IdentityVerificationProvider;
 use App\Features\OrganizerOnboarding\Providers\SandboxIdentityProvider;
 use App\Models\Organizer;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -23,6 +21,21 @@ use Illuminate\Validation\ValidationException;
  */
 class OrganizerKycService
 {
+    /** Organizer columns an identity attempt may mutate. */
+    private const IDENTITY_FIELDS = [
+        'kyc_status', 'identity_type', 'identity_last4', 'identity_hash',
+        'identity_provider', 'identity_reference', 'identity_verified_at',
+        'identity_expires_at', 'verification_tier',
+    ];
+
+    /** Organizer columns a KYB attempt may mutate. */
+    private const KYB_FIELDS = [
+        'kyb_status', 'business_name', 'business_type', 'cac_last4',
+        'cac_hash', 'tin_last4', 'tin_hash', 'kyb_provider',
+        'kyb_reference', 'kyb_verified_at', 'kyb_expires_at',
+        'verification_tier',
+    ];
+
     public function __construct(
         private OrganizerVerificationService $verification,
         private AuditLogService $auditLogService,
@@ -65,14 +78,51 @@ class OrganizerKycService
     public function verifyIdentity(Organizer $organizer, string $type, string $number,
         string $legalName, string $dateOfBirth, ?string $actorUserId = null): array
     {
-        $this->assertProviderUsable();
+        // Decide on current DB state, not a possibly stale
+        // in-memory instance (replay/AML-staleness checks below).
+        if ($organizer->exists) {
+            $organizer->refresh();
+        }
         if ($this->verification->tier($organizer) < 1) {
             throw ValidationException::withMessages([
                 'identity' => ['Complete Tier 1 (phone + bank verification) before identity verification.'],
             ]);
         }
-        $this->assertAttemptBudget($organizer, 'identity_'.$type);
         $hash = self::subjectHash($type, $number);
+
+        // Idempotent replay / self-heal: this organizer already
+        // verified THIS identity (hash match proves the same
+        // number was supplied; consent is enforced by the
+        // controller). A previous attempt may have died after
+        // the identity save but before AML screening or tier
+        // sync — heal those instead of calling the provider
+        // again and stacking duplicate passed check rows.
+        if (($organizer->kyc_status ?? null) === 'verified'
+            && ($organizer->identity_type ?? null) === $type
+            && is_string($organizer->identity_hash)
+            && hash_equals($organizer->identity_hash, $hash)
+            && ($organizer->identity_expires_at === null || $organizer->identity_expires_at->isFuture())) {
+            $this->verification->syncTier($organizer);
+            if ($this->amlStaleSince($organizer, $organizer->identity_verified_at)) {
+                $this->screenAml($organizer->fresh() ?? $organizer, [$legalName], $actorUserId);
+            }
+            $check = OrganizerVerificationCheck::query()
+                ->where('organizer_id', $organizer->id)
+                ->where('type', 'identity_'.$type)
+                ->where('status', 'passed')
+                ->where('subject_hash', $hash)
+                ->latest('id')->first()
+                ?? $this->record($organizer, 'identity_'.$type, [
+                    'status' => 'passed', 'reference' => $organizer->identity_reference,
+                    'name_match' => true, 'dob_match' => true, 'risk_level' => null,
+                    'result_code' => 'reconciled_existing_verification',
+                ], $number, $hash, ['legal_name_supplied' => true, 'age_verified' => true]);
+
+            return ['check' => $check, 'status' => 'passed'];
+        }
+
+        $this->assertProviderUsable();
+        $this->assertAttemptBudget($organizer, 'identity_'.$type);
         $duplicate = Organizer::query()
             ->where('identity_hash', $hash)->whereKeyNot($organizer->id)
             ->where('kyc_status', 'verified')->exists();
@@ -100,22 +150,42 @@ class OrganizerKycService
             }
         }
 
-        $check = $this->record($organizer, 'identity_'.$type, $result, $number, $hash, [
-            'legal_name_supplied' => true,
-            'age_verified' => true, // controller enforces 18+
-        ]);
+        // Autocommit sequence with compensation (Neon pooler
+        // 25P02 class): check row + organizer fields are separate
+        // statements, so snapshot first; a failure before the
+        // identity state lands restores the snapshot and removes
+        // the check row, leaving a clean retry (no passed check
+        // with stale organizer fields, no duplicate rows).
+        $snapshot = $organizer->only(self::IDENTITY_FIELDS);
+        $check = null;
+        try {
+            $check = $this->record($organizer, 'identity_'.$type, $result, $number, $hash, [
+                'legal_name_supplied' => true,
+                'age_verified' => true, // controller enforces 18+
+            ]);
+
+            if ($result['status'] === 'passed') {
+                $this->applyIdentityPass($organizer, $type, $number, $hash, $result, $actorUserId);
+            } else {
+                $organizer->forceFill([
+                    'kyc_status' => $result['status'] === 'manual_review' ? 'manual_review' : 'failed',
+                ])->save();
+                $this->audit('organizer.kyc_'.$result['status'], $organizer, $actorUserId, [
+                    'type' => $type, 'result_code' => $result['result_code'],
+                    'identity_last4' => substr(preg_replace('/\D/', '', $number) ?? '', -4),
+                ]);
+            }
+        } catch (\Throwable $e) {
+            $this->compensate($organizer, $snapshot, $check);
+            throw $e;
+        }
 
         if ($result['status'] === 'passed') {
-            $this->applyIdentityPass($organizer, $type, $number, $hash, $result, $actorUserId);
+            // Identity state is landed and consistent on its own
+            // (Tier 2 payouts stay blocked until AML is clear).
+            // If screening fails, the replay path above heals it
+            // on retry without a duplicate identity check.
             $this->screenAml($organizer->fresh(), [$legalName], $actorUserId);
-        } else {
-            $organizer->forceFill([
-                'kyc_status' => $result['status'] === 'manual_review' ? 'manual_review' : 'failed',
-            ])->save();
-            $this->audit('organizer.kyc_'.$result['status'], $organizer, $actorUserId, [
-                'type' => $type, 'result_code' => $result['result_code'],
-                'identity_last4' => substr(preg_replace('/\D/', '', $number) ?? '', -4),
-            ]);
         }
 
         return ['check' => $check, 'status' => $result['status']];
@@ -127,14 +197,49 @@ class OrganizerKycService
      */
     public function verifyBusiness(Organizer $organizer, array $data, ?string $actorUserId = null): array
     {
-        $this->assertProviderUsable();
+        if ($organizer->exists) {
+            $organizer->refresh();
+        }
         if ($this->verification->tier($organizer) < 2) {
             throw ValidationException::withMessages([
                 'business' => ['Complete Tier 2 (BVN/NIN identity verification) before business verification.'],
             ]);
         }
-        $this->assertAttemptBudget($organizer, 'business_kyb');
         $cacHash = self::subjectHash('cac', $data['cacNumber']);
+
+        // Idempotent replay / self-heal, as in verifyIdentity:
+        // same CAC already verified for this organizer — heal
+        // tier/AML instead of a fresh provider call + duplicate
+        // passed check row.
+        if (($organizer->kyb_status ?? null) === 'verified'
+            && is_string($organizer->cac_hash)
+            && hash_equals($organizer->cac_hash, $cacHash)
+            && ($organizer->kyb_expires_at === null || $organizer->kyb_expires_at->isFuture())) {
+            $this->verification->syncTier($organizer);
+            if ($this->amlStaleSince($organizer, $organizer->kyb_verified_at)) {
+                $this->screenAml($organizer->fresh() ?? $organizer,
+                    array_merge([$data['businessName']], $data['directors'] ?? []), $actorUserId);
+            }
+            $check = OrganizerVerificationCheck::query()
+                ->where('organizer_id', $organizer->id)
+                ->where('type', 'business_kyb')
+                ->where('status', 'passed')
+                ->where('subject_hash', $cacHash)
+                ->latest('id')->first()
+                ?? $this->record($organizer, 'business_kyb', [
+                    'status' => 'passed', 'reference' => $organizer->kyb_reference,
+                    'name_match' => true, 'dob_match' => null, 'risk_level' => null,
+                    'result_code' => 'reconciled_existing_verification',
+                ], $data['cacNumber'], $cacHash, [
+                    'business_name' => $data['businessName'],
+                    'business_type' => $data['businessType'] ?? null,
+                ]);
+
+            return ['check' => $check, 'status' => 'passed'];
+        }
+
+        $this->assertProviderUsable();
+        $this->assertAttemptBudget($organizer, 'business_kyb');
         $duplicate = Organizer::query()
             ->where('cac_hash', $cacHash)->whereKeyNot($organizer->id)
             ->where('kyb_status', 'verified')->exists();
@@ -152,27 +257,39 @@ class OrganizerKycService
                 'result_code' => 'business_name_mismatch', 'risk_level' => 'medium']);
         }
 
-        $check = $this->record($organizer, 'business_kyb', $result, $data['cacNumber'], $cacHash, [
-            'business_name' => $data['businessName'],
-            'business_type' => $data['businessType'] ?? null,
-            'tin_last4' => substr(preg_replace('/\D/', '', $data['tin']) ?? '', -4),
-            'tin_hash' => self::subjectHash('tin', $data['tin']),
-            'directors' => array_values($data['directors'] ?? []),
-            'registered_address_supplied' => ! empty($data['registeredAddress'] ?? null),
-        ]);
+        $snapshot = $organizer->only(self::KYB_FIELDS);
+        $check = null;
+        try {
+            $check = $this->record($organizer, 'business_kyb', $result, $data['cacNumber'], $cacHash, [
+                'business_name' => $data['businessName'],
+                'business_type' => $data['businessType'] ?? null,
+                'tin_last4' => substr(preg_replace('/\D/', '', $data['tin']) ?? '', -4),
+                'tin_hash' => self::subjectHash('tin', $data['tin']),
+                'directors' => array_values($data['directors'] ?? []),
+                'registered_address_supplied' => ! empty($data['registeredAddress'] ?? null),
+            ]);
+
+            if ($result['status'] === 'passed') {
+                $this->applyKybPass($organizer, $data, $cacHash, $result, $actorUserId);
+            } else {
+                $organizer->forceFill([
+                    'kyb_status' => $result['status'] === 'manual_review' ? 'manual_review' : 'failed',
+                ])->save();
+                $this->audit('organizer.kyb_'.$result['status'], $organizer, $actorUserId, [
+                    'result_code' => $result['result_code'],
+                    'cac_last4' => substr(preg_replace('/\D/', '', $data['cacNumber']) ?? '', -4),
+                ]);
+            }
+        } catch (\Throwable $e) {
+            $this->compensate($organizer, $snapshot, $check);
+            throw $e;
+        }
 
         if ($result['status'] === 'passed') {
-            $this->applyKybPass($organizer, $data, $cacHash, $result, $actorUserId);
+            // As in verifyIdentity: KYB state is consistent alone;
+            // a screening failure heals via the replay path.
             $this->screenAml($organizer->fresh(),
                 array_merge([$data['businessName']], $data['directors'] ?? []), $actorUserId);
-        } else {
-            $organizer->forceFill([
-                'kyb_status' => $result['status'] === 'manual_review' ? 'manual_review' : 'failed',
-            ])->save();
-            $this->audit('organizer.kyb_'.$result['status'], $organizer, $actorUserId, [
-                'result_code' => $result['result_code'],
-                'cac_last4' => substr(preg_replace('/\D/', '', $data['cacNumber']) ?? '', -4),
-            ]);
         }
 
         return ['check' => $check, 'status' => $result['status']];
@@ -203,13 +320,21 @@ class OrganizerKycService
             'failed' => 'hit',
             default => 'review', // provider error: fail closed to review
         };
-        $organizer->forceFill([
-            'aml_status' => $status,
-            'aml_risk_level' => $result['risk_level'] ?? null,
-            'aml_screened_at' => now(),
-            'aml_expires_at' => $status === 'clear'
-                ? now()->addMonths((int) config('organizer.kyc.aml_valid_months', 6)) : null,
-        ])->save();
+        try {
+            $organizer->forceFill([
+                'aml_status' => $status,
+                'aml_risk_level' => $result['risk_level'] ?? null,
+                'aml_screened_at' => now(),
+                'aml_expires_at' => $status === 'clear'
+                    ? now()->addMonths((int) config('organizer.kyc.aml_valid_months', 6)) : null,
+            ])->save();
+        } catch (\Throwable $e) {
+            // No stranded screening row with stale AML fields:
+            // remove the check so a retry re-screens cleanly
+            // instead of stacking duplicate AML rows.
+            $this->compensate($organizer, null, $check);
+            throw $e;
+        }
         $this->audit('organizer.aml_'.$status, $organizer, $actorUserId, [
             'result_code' => $result['result_code'],
             'risk_level' => $result['risk_level'] ?? null,
@@ -230,12 +355,32 @@ class OrganizerKycService
         \App\Support\AbortedConnectionGuard::clear('admin.organizer_kyc_review', $adminUserId);
         return (function () use ($check, $decision, $reason, $adminUserId) {
             $locked = OrganizerVerificationCheck::whereKey($check->id)->firstOrFail();
-            if ($locked->status !== 'manual_review') {
-                throw ValidationException::withMessages([
-                    'check' => ['Only checks awaiting manual review can be decided.'],
-                ]);
-            }
             $organizer = Organizer::whereKey($locked->organizer_id)->firstOrFail();
+            if ($locked->status !== 'manual_review') {
+                // Idempotent retry / self-heal: an earlier attempt
+                // may have claimed the decision (conditional
+                // UPDATE below) and then died before the organizer
+                // effects landed. Repeating the SAME decision
+                // re-applies any missing effects; a conflicting
+                // decision is still refused.
+                $recorded = $locked->status === 'passed' ? 'approve'
+                    : ($locked->status === 'rejected' ? 'reject' : null);
+                if ($recorded === null || $recorded !== $decision) {
+                    throw ValidationException::withMessages([
+                        'check' => ['Only checks awaiting manual review can be decided.'],
+                    ]);
+                }
+                if (! $this->reviewEffectsApplied($locked, $organizer, $decision === 'approve')) {
+                    $this->applyReviewEffects($locked, $organizer, $decision === 'approve', $adminUserId);
+                    $this->verification->syncTier($organizer->fresh() ?? $organizer);
+                    $this->audit('organizer.verification_check_'.$decision, $organizer, $adminUserId, [
+                        'check_id' => $locked->id, 'type' => $locked->type,
+                        'reason' => $reason, 'healed_retry' => true,
+                    ]);
+                }
+
+                return $locked->fresh();
+            }
             $approved = $decision === 'approve';
             $claimed = OrganizerVerificationCheck::whereKey($locked->id)
                 ->where('status', 'manual_review')
@@ -251,35 +396,7 @@ class OrganizerKycService
                 ]);
             }
             $locked->refresh();
-
-            if ($approved && str_starts_with($locked->type, 'identity_')) {
-                $this->applyIdentityPass($organizer, substr($locked->type, 9), null,
-                    (string) $locked->subject_hash,
-                    ['reference' => $locked->reference], $adminUserId, $locked->subject_last4);
-            } elseif ($approved && $locked->type === 'business_kyb') {
-                $meta = (array) $locked->metadata;
-                $this->applyKybPass($organizer, [
-                    'businessName' => $meta['business_name'] ?? $organizer->displayName,
-                    'businessType' => $meta['business_type'] ?? null,
-                    'cacNumber' => null, 'tin' => null,
-                ], (string) $locked->subject_hash,
-                    ['reference' => $locked->reference], $adminUserId,
-                    $locked->subject_last4, $meta);
-            } elseif ($approved && $locked->type === 'aml_screening') {
-                $organizer->forceFill([
-                    'aml_status' => 'clear', 'aml_screened_at' => now(),
-                    'aml_expires_at' => now()->addMonths((int) config('organizer.kyc.aml_valid_months', 6)),
-                ])->save();
-            } elseif (! $approved) {
-                if (str_starts_with($locked->type, 'identity_')) {
-                    $organizer->forceFill(['kyc_status' => 'rejected'])->save();
-                } elseif ($locked->type === 'business_kyb') {
-                    $organizer->forceFill(['kyb_status' => 'rejected'])->save();
-                } elseif ($locked->type === 'aml_screening') {
-                    // Rejected AML review = confirmed concern: stays hit.
-                    $organizer->forceFill(['aml_status' => 'hit'])->save();
-                }
-            }
+            $this->applyReviewEffects($locked, $organizer, $approved, $adminUserId);
             $this->verification->syncTier($organizer->fresh());
             $this->audit('organizer.verification_check_'.$decision, $organizer, $adminUserId, [
                 'check_id' => $locked->id, 'type' => $locked->type, 'reason' => $reason,
@@ -287,6 +404,67 @@ class OrganizerKycService
 
             return $locked->fresh();
         })();
+    }
+
+    /** Organizer-side effects of an admin review decision. */
+    private function applyReviewEffects(OrganizerVerificationCheck $locked, Organizer $organizer,
+        bool $approved, string $adminUserId): void
+    {
+        if ($approved && str_starts_with($locked->type, 'identity_')) {
+            $this->applyIdentityPass($organizer, substr($locked->type, 9), null,
+                (string) $locked->subject_hash,
+                ['reference' => $locked->reference], $adminUserId, $locked->subject_last4);
+        } elseif ($approved && $locked->type === 'business_kyb') {
+            $meta = (array) $locked->metadata;
+            $this->applyKybPass($organizer, [
+                'businessName' => $meta['business_name'] ?? $organizer->displayName,
+                'businessType' => $meta['business_type'] ?? null,
+                'cacNumber' => null, 'tin' => null,
+            ], (string) $locked->subject_hash,
+                ['reference' => $locked->reference], $adminUserId,
+                $locked->subject_last4, $meta);
+        } elseif ($approved && $locked->type === 'aml_screening') {
+            $organizer->forceFill([
+                'aml_status' => 'clear', 'aml_screened_at' => now(),
+                'aml_expires_at' => now()->addMonths((int) config('organizer.kyc.aml_valid_months', 6)),
+            ])->save();
+        } elseif (! $approved) {
+            if (str_starts_with($locked->type, 'identity_')) {
+                $organizer->forceFill(['kyc_status' => 'rejected'])->save();
+            } elseif ($locked->type === 'business_kyb') {
+                $organizer->forceFill(['kyb_status' => 'rejected'])->save();
+            } elseif ($locked->type === 'aml_screening') {
+                // Rejected AML review = confirmed concern: stays hit.
+                $organizer->forceFill(['aml_status' => 'hit'])->save();
+            }
+        }
+    }
+
+    /** Whether a recorded decision's organizer effects already landed. */
+    private function reviewEffectsApplied(OrganizerVerificationCheck $check, Organizer $organizer, bool $approved): bool
+    {
+        if ($approved && str_starts_with($check->type, 'identity_')) {
+            return ($organizer->kyc_status ?? null) === 'verified'
+                && ($organizer->identity_hash ?? null) === $check->subject_hash;
+        }
+        if ($approved && $check->type === 'business_kyb') {
+            return ($organizer->kyb_status ?? null) === 'verified'
+                && ($organizer->cac_hash ?? null) === $check->subject_hash;
+        }
+        if ($approved && $check->type === 'aml_screening') {
+            return ($organizer->aml_status ?? null) === 'clear';
+        }
+        if (! $approved && str_starts_with($check->type, 'identity_')) {
+            return ($organizer->kyc_status ?? null) === 'rejected';
+        }
+        if (! $approved && $check->type === 'business_kyb') {
+            return ($organizer->kyb_status ?? null) === 'rejected';
+        }
+        if (! $approved && $check->type === 'aml_screening') {
+            return ($organizer->aml_status ?? null) === 'hit';
+        }
+
+        return true;
     }
 
     private function applyIdentityPass(Organizer $organizer, string $type, ?string $number,
@@ -301,8 +479,10 @@ class OrganizerKycService
             'identity_reference' => $result['reference'] ?? null,
             'identity_verified_at' => now(),
             'identity_expires_at' => now()->addMonths((int) config('organizer.kyc.identity_valid_months', 12)),
-        ])->save();
-        $this->verification->syncTier($organizer->fresh());
+        ]);
+        // verification_tier in the same single UPDATE: no window
+        // where identity is verified but the tier cache is stale.
+        $organizer->forceFill(['verification_tier' => $this->verification->tier($organizer)])->save();
         $this->audit('organizer.kyc_verified', $organizer, $actorUserId, [
             'type' => $type, 'identity_last4' => $organizer->identity_last4,
             'provider' => $this->provider()->name(),
@@ -327,8 +507,8 @@ class OrganizerKycService
             'kyb_reference' => $result['reference'] ?? null,
             'kyb_verified_at' => now(),
             'kyb_expires_at' => now()->addMonths((int) config('organizer.kyc.kyb_valid_months', 12)),
-        ])->save();
-        $this->verification->syncTier($organizer->fresh());
+        ]);
+        $organizer->forceFill(['verification_tier' => $this->verification->tier($organizer)])->save();
         $this->audit('organizer.kyb_verified', $organizer, $actorUserId, [
             'business_name' => $data['businessName'],
             'cac_last4' => $organizer->cac_last4,
@@ -339,10 +519,8 @@ class OrganizerKycService
     private function record(Organizer $organizer, string $type, array $result,
         ?string $number, ?string $hash, array $metadata): OrganizerVerificationCheck
     {
-        if (! Schema::hasTable('organizer_verification_checks')) {
-            abort(503, 'Verification is temporarily unavailable.');
-        }
-
+        // organizer_verification_checks is migration-guaranteed
+        // (2026_12_28_000005): no Schema probe in the submit path.
         return OrganizerVerificationCheck::create([
             'organizer_id' => $organizer->id,
             'type' => $type,
@@ -364,9 +542,6 @@ class OrganizerKycService
 
     private function assertAttemptBudget(Organizer $organizer, string $type): void
     {
-        if (! Schema::hasTable('organizer_verification_checks')) {
-            return;
-        }
         $max = (int) config('organizer.kyc.max_attempts_per_day', 5);
         $recent = OrganizerVerificationCheck::query()
             ->where('organizer_id', $organizer->id)
@@ -380,6 +555,47 @@ class OrganizerKycService
                 'message' => 'Too many verification attempts. Please try again tomorrow or contact support.',
             ], 429));
         }
+    }
+
+    /**
+     * Best-effort compensation for a failed autocommit sequence:
+     * restore the organizer snapshot (when given) and remove the
+     * check row this attempt created, so a retry starts clean.
+     * Failures here are logged, never masking the original error;
+     * the replay paths additionally self-heal any residue.
+     */
+    private function compensate(Organizer $organizer, ?array $snapshot, ?OrganizerVerificationCheck $check): void
+    {
+        if ($check !== null) {
+            try {
+                $check->delete();
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('kyc.compensate_check_delete_failed', [
+                    'check_id' => $check->id, 'error' => $e->getMessage(),
+                ]);
+            }
+        }
+        if ($snapshot !== null) {
+            try {
+                $organizer->forceFill($snapshot)->save();
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('kyc.compensate_restore_failed', [
+                    'organizer_id' => $organizer->id, 'error' => $e->getMessage(),
+                ]);
+            }
+        }
+    }
+
+    /** AML screening missing or older than the verification it gates. */
+    private function amlStaleSince(Organizer $organizer, $verifiedAt): bool
+    {
+        if (in_array($organizer->aml_status ?? null, [null, '', 'not_screened'], true)
+            || $organizer->aml_screened_at === null) {
+            return true;
+        }
+
+        return $verifiedAt !== null
+            && $organizer->aml_screened_at->lt(\Illuminate\Support\Carbon::parse($verifiedAt));
     }
 
     private function audit(string $action, Organizer $organizer, ?string $actorUserId, array $data): void

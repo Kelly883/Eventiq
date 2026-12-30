@@ -637,6 +637,12 @@ function App() {
               <Route index element={<OrganizerPayoutDashboardPage />} />
               <Route path=":payoutId" element={<OrganizerPayoutDashboardPage />} />
             </Route>
+            {/* Organizer settings live inside the dashboard shell
+                (logo header, sidebar/drawer, bottom nav) like payouts
+                — the settings layout alone left a headerless page,
+                since /organizer/* is excluded from the global app
+                header. OrganizerSettingsLayout stays as the inner
+                title + section tabs. */}
             <Route
               path="/organizer/settings"
               element={
@@ -644,13 +650,15 @@ function App() {
                   requiredRole="organizer"
                   deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access organizer settings." />}
                 >
-                  <OrganizerSettingsLayout />
+                  <DashboardLayout />
                 </ProtectedRoute>
               }
             >
-              <Route index element={<OrganizerSettingsPage />} />
-              <Route path="payments" element={<OrganizerPaymentSettingsPage />} />
-              <Route path="*" element={<Navigate to="/organizer/settings" replace />} />
+              <Route element={<OrganizerSettingsLayout />}>
+                <Route index element={<OrganizerSettingsPage />} />
+                <Route path="payments" element={<OrganizerPaymentSettingsPage />} />
+                <Route path="*" element={<Navigate to="/organizer/settings" replace />} />
+              </Route>
             </Route>
             <Route path="/offline-tickets" element={<ProtectedRoute><OfflineTicketsPage /></ProtectedRoute>} />
             {/* PRD 268 alias: canonical page lives under settings */}
@@ -680,7 +688,11 @@ function App() {
             <Route path="/my/profile" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access their organizer profile." />}><MyOrganizerProfilePage /></ProtectedRoute>} />
             <Route path="/organizer/profile" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access their organizer profile." />}><OrganizerProfileNotSetUpPage /></ProtectedRoute>} />
             <Route path="/organizer/profile/edit" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can edit an organizer profile." />}><OrganizerProfileEditPage /></ProtectedRoute>} />
-            <Route path="/organizer/profile/settings" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access organizer profile settings." />}><OrganizerProfileSettingsPage /></ProtectedRoute>} />
+            {/* Profile settings get the same dashboard shell as
+                organizer settings (own h1, no generic title). */}
+            <Route path="/organizer/profile/settings" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access organizer profile settings." />}><DashboardLayout /></ProtectedRoute>}>
+              <Route index element={<OrganizerProfileSettingsPage />} />
+            </Route>
             <Route path="/notifications" element={<ProtectedRoute><AttendeeLayout><NotificationsInboxPage /></AttendeeLayout></ProtectedRoute>} />
             <Route path="/favorites" element={<ProtectedRoute><AttendeeLayout><FavoritesPage /></AttendeeLayout></ProtectedRoute>} />
             <Route path="/venue/events" element={<ProtectedRoute requiredRoles={['venue_staff', 'organizer', 'admin']}><VenueStaffEventsPage /></ProtectedRoute>} />

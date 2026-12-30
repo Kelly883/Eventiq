@@ -90,16 +90,42 @@ class OrganizerVerificationService
         return $this->kybVerified($organizer) ? 3 : 2;
     }
 
-    /** Persist the derived tier cache when the column exists. */
+    /**
+     * Persist the derived tier cache. verification_tier is
+     * migration-guaranteed (2026_12_28_000005): no Schema probe
+     * in submit paths (Neon pooler 25P02 class). Self-healing:
+     * callers may invoke this on an already-consistent organizer
+     * to repair a cache left stale by a mid-sequence failure.
+     */
     public function syncTier(Organizer $organizer): int
     {
         $tier = $this->tier($organizer);
-        if (Schema::hasColumn('organizers', 'verification_tier')
-            && (int) ($organizer->verification_tier ?? 0) !== $tier) {
-            $organizer->forceFill(['verification_tier' => $tier])->save();
+        // Compare against the DB value, not the in-memory
+        // attribute: a stale instance must not skip repairing a
+        // cache another write left behind.
+        $current = $organizer->exists
+            ? Organizer::query()->whereKey($organizer->id)->value('verification_tier')
+            : $organizer->verification_tier;
+        if ((int) ($current ?? 0) !== $tier) {
+            Organizer::query()->whereKey($organizer->id)
+                ->update(['verification_tier' => $tier]);
+            $organizer->forceFill(['verification_tier' => $tier]);
+            $organizer->syncOriginalAttribute('verification_tier');
         }
 
         return $tier;
+    }
+
+    /** Audit writes never fail a completed verification. */
+    private function auditBestEffort(string $action, Organizer $organizer, array $data, ?string $actorUserId): void
+    {
+        try {
+            $this->auditLogService->log($action, 'organizer', $organizer->id, $data, $actorUserId);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('organizer.verification.audit_failed', [
+                'action' => $action, 'organizer_id' => $organizer->id, 'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     /** Single-payout ceiling for a tier in minor units; null = unlimited. */
@@ -248,20 +274,27 @@ class OrganizerVerificationService
      */
     public function completeVerificationIfEligible(Organizer $organizer, ?string $actorUserId = null): bool
     {
-        if ($this->isVerified($organizer)
-            || ! $this->phoneVerified($organizer)
-            || ! $this->bankVerified($organizer)) {
+        if ($this->isVerified($organizer)) {
+            // Self-heal a tier cache left stale when an earlier
+            // attempt died after the verified save.
+            $this->syncTier($organizer);
+
+            return false;
+        }
+        if (! $this->phoneVerified($organizer) || ! $this->bankVerified($organizer)) {
             return false;
         }
 
+        // verification_tier rides the same single UPDATE, so a
+        // failure cannot leave verified status with a stale tier.
         $organizer->forceFill([
             'verificationStatus' => 'verified',
             'verified_at' => now(),
             'verification_method' => self::METHOD,
-        ])->save();
+        ]);
+        $organizer->forceFill(['verification_tier' => $this->tier($organizer)])->save();
 
-        $this->syncTier($organizer->fresh() ?? $organizer);
-        $this->auditLogService->log('organizer.verified', 'organizer', $organizer->id, [
+        $this->auditBestEffort('organizer.verified', $organizer, [
             'verification_method' => self::METHOD,
             'bank_verification_gateway' => $organizer->bank_verification_gateway,
             'bank_account_last4' => $organizer->bank_account_last4,
@@ -464,10 +497,11 @@ class OrganizerVerificationService
             'verificationStatus' => 'unverified',
             'verified_at' => null,
             'verification_method' => null,
-        ] : []))->save();
+        ] : []));
+        // Tier cache in the same UPDATE (see completeVerification).
+        $organizer->forceFill(['verification_tier' => $this->tier($organizer)])->save();
 
-        $this->syncTier($organizer->fresh() ?? $organizer);
-        $this->auditLogService->log('organizer.bank_factor_revoked', 'organizer', $organizer->id, [
+        $this->auditBestEffort('organizer.bank_factor_revoked', $organizer, [
             'reason' => 'no_verified_payout_method_remaining',
             'tier_downgraded' => $wasVerified,
         ], $actorUserId);

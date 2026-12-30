@@ -7,10 +7,8 @@ use App\Models\User;
 use App\Support\Totp;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Schema;
 
 /**
  * Admin TOTP two-factor enrolment. Contract (frontend
@@ -92,7 +90,12 @@ class TwoFactorController extends Controller
 
         $secret = Totp::generateSecret();
         // Pending only: login is not gated until confirm() succeeds.
-        $user->beginTwoFactorSetup($secret);
+        // Conditional claim (not-enabled) so a setup racing a
+        // confirm cannot downgrade an enabled factor.
+        \App\Support\AbortedConnectionGuard::clear('auth.2fa_setup', (string) $user->id);
+        if (! $user->beginTwoFactorSetup($secret)) {
+            return response()->json(['message' => 'Two-factor is already enabled.'], 422);
+        }
 
         return response()->json([
             'secret' => $secret,
@@ -128,9 +131,11 @@ class TwoFactorController extends Controller
         }
 
         $recoveryCodes = self::generateRecoveryCodes();
-        // Atomic: replay-checked TOTP claim + enable in one
-        // row-locked transaction (the confirming code cannot be
-        // replayed at login, nor confirmed twice concurrently).
+        // Atomic conditional claim in the model: replay-checked
+        // TOTP + enable in one autocommit UPDATE (the confirming
+        // code cannot be replayed at login, nor confirmed twice
+        // concurrently) — no transaction/lock shape (25P02).
+        \App\Support\AbortedConnectionGuard::clear('auth.2fa_confirm', (string) $user->id);
         if (! $user->confirmTwoFactorSetup($validated['code'], $recoveryCodes)) {
             return response()->json([
                 'message' => 'That code was not accepted.',
@@ -165,6 +170,7 @@ class TwoFactorController extends Controller
         if ($error = $this->passwordOr422($request)) {
             return $error;
         }
+        \App\Support\AbortedConnectionGuard::clear('auth.2fa_disable', (string) $user->id);
         if (! $user->verifyTwoFactorCode($validated['code'])) {
             return response()->json([
                 'message' => 'That code was not accepted.',
@@ -172,6 +178,8 @@ class TwoFactorController extends Controller
             ], 422);
         }
 
+        // Conditional on the verified secret snapshot; a concurrent
+        // disable reaching the same end state is still success.
         $user->disableTwoFactor();
         $this->revokeOtherCredentials($request, $user);
         Log::info('admin two-factor disabled', ['user_id' => $user->id]);
@@ -208,25 +216,35 @@ class TwoFactorController extends Controller
         if (! method_exists($user, 'tokens')) {
             return;
         }
-        // Postgres: personal_access_tokens.tokenable_id is bigint vs
-        // uuid users.id, so no PAT can exist there and the delete
-        // itself raises 22P02 — check before issuing it (a caught
-        // error inside a transaction still aborts it, 25P02).
-        if (DB::getDriverName() === 'pgsql'
-            && Schema::hasTable('personal_access_tokens')
-            && in_array(Schema::getColumnType('personal_access_tokens', 'tokenable_id'), ['bigint', 'integer', 'int8', 'int4'], true)) {
-            return;
-        }
-        try {
+        // No Schema introspection, no enclosing transaction:
+        // personal_access_tokens is migration-guaranteed and
+        // tokenable_id was converged to varchar on Postgres
+        // (2026_12_19_000001); autocommit means a caught 22P02
+        // from a legacy bigint column cannot poison later
+        // statements. The 2FA change has already landed and
+        // custom sessions are revoked above, so a PAT failure
+        // must not 500 it: retry once, then log.
+        $delete = function () use ($user) {
             $tokens = $user->tokens();
             $currentTokenId = $user->currentAccessToken()?->id ?? null;
             if ($currentTokenId) {
                 $tokens->where('id', '!=', $currentTokenId);
             }
             $tokens->delete();
+        };
+        try {
+            $delete();
         } catch (\Illuminate\Database\QueryException $e) {
-            if ((string) $e->getCode() !== '22P02') {
-                throw $e;
+            if ((string) $e->getCode() === '22P02') {
+                return; // legacy bigint tokenable_id: no PAT can exist
+            }
+            try {
+                \App\Support\AbortedConnectionGuard::clear('auth.2fa_pat_revoke', (string) $user->id);
+                $delete();
+            } catch (\Throwable) {
+                Log::error('two-factor: PAT revocation failed', [
+                    'user_id' => $user->id, 'error' => $e->getMessage(),
+                ]);
             }
         }
     }

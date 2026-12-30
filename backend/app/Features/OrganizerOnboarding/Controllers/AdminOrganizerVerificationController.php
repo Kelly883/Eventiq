@@ -178,7 +178,12 @@ class AdminOrganizerVerificationController extends Controller
                 ])->save(),
             };
 
-            $this->auditLogService->log(
+            // Tier sync before audit, audit best-effort: an audit
+            // failure must not 500 a landed action or strand a
+            // stale tier cache.
+            $this->verification->syncTier($organizer->fresh() ?? $organizer);
+            try {
+                $this->auditLogService->log(
                 'organizer.verification_'.$validated['action'],
                 'organizer',
                 $organizer->id,
@@ -191,9 +196,13 @@ class AdminOrganizerVerificationController extends Controller
                     ],
                 ],
                 $admin->id,
-            );
-
-            $this->verification->syncTier($organizer->fresh());
+                );
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('admin.organizer_verification.audit_failed', [
+                    'action' => $validated['action'], 'organizer_id' => $organizer->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
 
             return $organizer->fresh();
         })();

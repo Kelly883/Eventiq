@@ -6,7 +6,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 class Role extends Model
 {
@@ -91,17 +90,17 @@ class Role extends Model
             return $role;
         }
 
-        $row = ['name' => $name];
-        foreach (['description' => $description ?? $name, 'isSystemRole' => true] as $col => $value) {
-            if (Schema::hasColumn('roles', $col)) {
-                $row[$col] = $value;
-            }
-        }
-        foreach (['created_at', 'updated_at'] as $col) {
-            if (Schema::hasColumn('roles', $col)) {
-                $row[$col] = now();
-            }
-        }
+        // roles.description/timestamps (2026_07_04_000200) and
+        // isSystemRole (2026_07_20_010000) are migration-
+        // guaranteed: no Schema::hasColumn probes in submit
+        // paths that ensure a role (Neon pooler 25P02 class).
+        $row = [
+            'name' => $name,
+            'description' => $description ?? $name,
+            'isSystemRole' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ];
 
         DB::table('roles')->insertOrIgnore($row);
         $role = static::where('name', $name)->first();

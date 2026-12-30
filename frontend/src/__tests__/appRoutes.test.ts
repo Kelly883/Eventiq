@@ -231,3 +231,23 @@ describe('PRD steps 131-135 routing & navigation', () => {
     expect(organizerPaymentSource).toContain("{ label: 'Organizer Settings', to: '/organizer/settings' }");
   });
 });
+
+describe('organizer settings dashboard shell', () => {
+  it('settings and profile-settings routes nest inside DashboardLayout', () => {
+    const src = appSource as string;
+    const settingsStart = src.indexOf('path="/organizer/settings"');
+    const settingsBlock = src.slice(settingsStart, src.indexOf('path="/offline-tickets"', settingsStart));
+    expect(settingsBlock).toContain('<DashboardLayout />');
+    expect(settingsBlock).toContain('<Route element={<OrganizerSettingsLayout />}>');
+    expect(settingsBlock).toContain('path="payments" element={<OrganizerPaymentSettingsPage />}');
+
+    const profileStart = src.indexOf('path="/organizer/profile/settings"');
+    const profileBlock = src.slice(profileStart, src.indexOf('path="/notifications"', profileStart));
+    expect(profileBlock).toContain('<DashboardLayout />');
+    expect(profileBlock).toContain('<Route index element={<OrganizerProfileSettingsPage />} />');
+
+    // Generic 'Dashboard' title suppressed where pages carry their own.
+    expect(dashboardLayoutSource).toContain("!location.pathname.startsWith('/organizer/settings')");
+    expect(dashboardLayoutSource).toContain("location.pathname !== '/organizer/profile/settings'");
+  });
+});

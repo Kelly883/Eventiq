@@ -241,7 +241,8 @@ const DashboardLayout = () => {
             {sidebarNavItems.map((item) => {
               const isActive = item.exact || item.to === '/dashboard/organizer' || item.to === '/dashboard'
                 ? location.pathname === item.to
-                : location.pathname.startsWith(item.to + '/') || location.pathname === item.to;
+                : location.pathname.startsWith(item.to + '/') || location.pathname === item.to
+                  || (item.to === '/my/profile' && location.pathname === '/organizer/profile/settings');
               return (
                 <NavLink
                   key={item.to}
@@ -296,7 +297,7 @@ const DashboardLayout = () => {
         {/* ── Main Content ── */}
         <div className="dashboard-main">
           <div className="dashboard-container">
-            {location.pathname !== '/dashboard/organizer' && location.pathname !== '/dashboard/organizer/notifications' && !location.pathname.startsWith('/organizer/payouts') && (
+            {location.pathname !== '/dashboard/organizer' && location.pathname !== '/dashboard/organizer/notifications' && !location.pathname.startsWith('/organizer/payouts') && !location.pathname.startsWith('/organizer/settings') && location.pathname !== '/organizer/profile/settings' && (
             <div className="dashboard-header">
               <h1 className="dashboard-title">{getPageTitle()}</h1>
               <p className="dashboard-subtitle">

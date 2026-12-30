@@ -10,7 +10,6 @@ use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 /**
  * Venue = door staff only (no marketplace). Organizers assign
@@ -149,13 +148,35 @@ class VenueStaffController extends Controller
             && ! $staff->isAdmin();
 
         if ($eligible) {
-            DB::table('event_venue_staff')->insertOrIgnore([
+            // Autocommit statements (Neon pooler 25P02 class).
+            // Compensation: if the role grant fails after THIS
+            // request inserted the assignment, remove the
+            // assignment again so a failed assign leaves no
+            // half-applied state. A pre-existing assignment is
+            // kept — retrying assign re-runs the idempotent
+            // grant and self-heals the role.
+            $inserted = DB::table('event_venue_staff')->insertOrIgnore([
                 'event_id' => $event->id,
                 'user_id' => $staff->id,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
-            $this->grantVenueStaffRole($staff);
+            try {
+                $this->grantVenueStaffRole($staff);
+            } catch (\Throwable $e) {
+                if ($inserted > 0) {
+                    try {
+                        DB::table('event_venue_staff')
+                            ->where('event_id', $event->id)
+                            ->where('user_id', $staff->id)->delete();
+                    } catch (\Throwable) {
+                        // Original error surfaces; assignment row
+                        // alone still scopes door access correctly
+                        // and a retry heals the role.
+                    }
+                }
+                throw $e;
+            }
         }
 
         return response()->json([
@@ -170,12 +191,41 @@ class VenueStaffController extends Controller
             return $event;
         }
 
+        // Snapshot the assignment so a failure in the role-drop
+        // sequence below can restore it: without compensation a
+        // retry would 404 (assignment gone) while the
+        // venue_staff role silently remained.
+        $assignment = DB::table('event_venue_staff')
+            ->where('event_id', $event->id)->where('user_id', $userId)->first();
+        if (! $assignment) {
+            return response()->json(['message' => 'Staff assignment not found.'], 404);
+        }
         $deleted = DB::table('event_venue_staff')
             ->where('event_id', $event->id)->where('user_id', $userId)->delete();
         if (! $deleted) {
             return response()->json(['message' => 'Staff assignment not found.'], 404);
         }
 
+        try {
+            $this->dropVenueStaffRoleIfOrphaned($userId);
+        } catch (\Throwable $e) {
+            try {
+                DB::table('event_venue_staff')->insertOrIgnore([
+                    'event_id' => $event->id,
+                    'user_id' => $userId,
+                    'created_at' => $assignment->created_at ?? now(),
+                    'updated_at' => $assignment->updated_at ?? now(),
+                ]);
+            } catch (\Throwable) {
+            }
+            throw $e;
+        }
+
+        return response()->json(['message' => 'Staff member removed from this event.']);
+    }
+
+    private function dropVenueStaffRoleIfOrphaned(string $userId): void
+    {
         // Drop the venue_staff role once no assignments remain —
         // unless the user is an organizer/admin (their door access
         // comes from that role, and removing venue_staff must not
@@ -199,8 +249,6 @@ class VenueStaffController extends Controller
                 }
             }
         }
-
-        return response()->json(['message' => 'Staff member removed from this event.']);
     }
 
     // ----------------------------------------------------------- helpers
@@ -230,20 +278,35 @@ class VenueStaffController extends Controller
 
     private function grantVenueStaffRole(User $staff): void
     {
-        if (! Schema::hasTable('roles')) {
-            return;
-        }
+        // roles is migration-guaranteed: no Schema::hasTable
+        // probe in the assign submit path.
         $role = Role::ensureByName('venue_staff', 'Venue door staff (check-in for assigned events)');
-        if (! $staff->roles()->whereKey($role->id)->exists()) {
-            $staff->roles()->attach($role->id);
-        }
-        // Only promote the primary role when there is none worth
-        // keeping: an organizer/admin legacy role (role_id may be
-        // empty on legacy rows) must never be overwritten with
-        // venue_staff — that was a silent demotion.
-        if (empty($staff->role_id)
-            && in_array($staff->role, [null, '', 'attendee', 'venue_staff'], true)) {
-            $staff->forceFill(['role_id' => $role->id, 'role' => 'venue_staff'])->save();
+        $hadPivot = $staff->roles()->whereKey($role->id)->exists();
+        $previousPrimary = ['role_id' => $staff->role_id, 'role' => $staff->role];
+        try {
+            if (! $hadPivot) {
+                $staff->roles()->attach($role->id);
+            }
+            // Only promote the primary role when there is none worth
+            // keeping: an organizer/admin legacy role (role_id may be
+            // empty on legacy rows) must never be overwritten with
+            // venue_staff — that was a silent demotion.
+            if (empty($staff->role_id)
+                && in_array($staff->role, [null, '', 'attendee', 'venue_staff'], true)) {
+                $staff->forceFill(['role_id' => $role->id, 'role' => 'venue_staff'])->save();
+            }
+        } catch (\Throwable $e) {
+            // Compensate only what this call added, so a failed
+            // grant does not leave a venue_staff role behind
+            // with no assignment (assign() removes its row too).
+            try {
+                if (! $hadPivot) {
+                    $staff->roles()->detach($role->id);
+                }
+                $staff->forceFill($previousPrimary)->save();
+            } catch (\Throwable) {
+            }
+            throw $e;
         }
     }
 

@@ -77,11 +77,12 @@ class User extends Authenticatable
             if (! $user->isDirty('passwordHash') && ! $user->isDirty('email')) {
                 return;
             }
-            if (\Illuminate\Support\Facades\Schema::hasTable('password_reset_tokens')) {
-                PasswordResetToken::where('userId', $user->getKey())
-                    ->whereNull('usedAt')
-                    ->update(['usedAt' => now()]);
-            }
+            // password_reset_tokens is migration-guaranteed; no
+            // Schema introspection in the submit path (Neon
+            // pooler 25P02 shape). Single autocommit UPDATE.
+            PasswordResetToken::where('userId', $user->getKey())
+                ->whereNull('usedAt')
+                ->update(['usedAt' => now()]);
         });
     }
 
@@ -685,55 +686,52 @@ class User extends Authenticatable
         }
     }
 
-    private static ?bool $twoFactorConfirmedColumn = null;
-
-    private static function hasTwoFactorConfirmedColumn(): bool
-    {
-        return self::$twoFactorConfirmedColumn ??= \Illuminate\Support\Facades\Schema::hasColumn('users', 'two_factor_confirmed_at');
-    }
+    // two_factor_confirmed_at / two_factor_last_counter are
+    // migration-guaranteed (2026_12_29_000002/3): no Schema
+    // introspection in these submit paths, and no explicit
+    // DB::transaction + lockForUpdate — that multi-statement shape
+    // aborts SQLSTATE 25P02 on the Neon PgBouncer transaction-mode
+    // pooler. Single-use is enforced by conditional-claim UPDATEs
+    // (one autocommit statement whose WHERE re-checks the exact
+    // state being consumed), so concurrent submissions of the same
+    // code serialize on the row and only the first affects a row.
 
     /** Enabled = secret stored AND confirmed with a valid code. */
     public function hasTwoFactorEnabled(): bool
     {
-        if (empty($this->two_factor_secret)) {
-            return false;
-        }
-        // Pre-migration schemas have no confirmed flag; a secret
-        // there could only have been set deliberately, keep gating.
-        return ! self::hasTwoFactorConfirmedColumn()
-            || ! empty($this->two_factor_confirmed_at);
+        return ! empty($this->two_factor_secret)
+            && ! empty($this->two_factor_confirmed_at);
     }
 
     /** Setup started but not yet confirmed — must not gate login. */
     public function hasPendingTwoFactor(): bool
     {
         return ! empty($this->two_factor_secret)
-            && self::hasTwoFactorConfirmedColumn()
             && empty($this->two_factor_confirmed_at);
     }
 
-    private static ?bool $twoFactorLastCounterColumn = null;
-
-    private static function hasTwoFactorLastCounterColumn(): bool
+    /**
+     * Store a pending (unconfirmed) secret, encrypted at rest.
+     * Conditional on not already enabled, so a setup racing a
+     * confirm cannot downgrade an enabled factor back to pending.
+     * Returns false when 2FA is already enabled.
+     */
+    public function beginTwoFactorSetup(string $secret): bool
     {
-        return self::$twoFactorLastCounterColumn ??= \Illuminate\Support\Facades\Schema::hasColumn('users', 'two_factor_last_counter');
-    }
+        $claimed = static::query()->whereKey($this->getKey())
+            ->whereNull('two_factor_confirmed_at')
+            ->update([
+                'two_factor_secret' => \Illuminate\Support\Facades\Crypt::encryptString($secret),
+                'two_factor_recovery_codes' => null,
+                'two_factor_confirmed_at' => null,
+                // Fresh secret: its counters start clean.
+                'two_factor_last_counter' => null,
+            ]);
+        if ($claimed === 1) {
+            $this->refresh();
+        }
 
-    /** Store a pending (unconfirmed) secret, encrypted at rest. */
-    public function beginTwoFactorSetup(string $secret): void
-    {
-        $fill = [
-            'two_factor_secret' => \Illuminate\Support\Facades\Crypt::encryptString($secret),
-            'two_factor_recovery_codes' => null,
-        ];
-        if (self::hasTwoFactorConfirmedColumn()) {
-            $fill['two_factor_confirmed_at'] = null;
-        }
-        if (self::hasTwoFactorLastCounterColumn()) {
-            // Fresh secret: its counters start clean.
-            $fill['two_factor_last_counter'] = null;
-        }
-        $this->forceFill($fill)->save();
+        return $claimed === 1;
     }
 
     /**
@@ -751,56 +749,85 @@ class User extends Authenticatable
                 fn ($c) => hash('sha256', self::normalizeRecoveryCode((string) $c)),
                 $recoveryCodes
             )),
+            'two_factor_confirmed_at' => now(),
         ];
-        if (self::hasTwoFactorConfirmedColumn()) {
-            $fill['two_factor_confirmed_at'] = now();
-        }
-        if (self::hasTwoFactorLastCounterColumn() && $acceptedCounter !== null) {
+        if ($acceptedCounter !== null) {
             $fill['two_factor_last_counter'] = $acceptedCounter;
         }
         $this->forceFill($fill)->save();
     }
 
     /**
-     * Atomically confirm a pending setup: row-locked re-read,
-     * replay-checked TOTP verification, enable + record the
-     * consumed counter in the same transaction. Two concurrent
-     * confirms with the same code cannot both succeed.
+     * Atomically confirm a pending setup: replay-checked TOTP
+     * verification, then ONE conditional UPDATE that enables,
+     * stores recovery hashes and records the consumed counter —
+     * but only while the row still holds the exact pending secret
+     * that was verified and is still unconfirmed with an older
+     * counter. Two concurrent confirms (or a confirm racing a
+     * fresh setup) cannot both succeed; the loser affects 0 rows.
      */
     public function confirmTwoFactorSetup(string $code, array $recoveryCodes): bool
     {
-        return \Illuminate\Support\Facades\DB::transaction(function () use ($code, $recoveryCodes) {
-            $locked = static::query()->whereKey($this->getKey())->lockForUpdate()->first();
-            if (! $locked || $locked->hasTwoFactorEnabled() || ! $locked->hasPendingTwoFactor()) {
-                return false;
-            }
-            $secret = $locked->twoFactorSecret();
-            $counter = $secret !== null
-                ? \App\Support\Totp::verifyCounter($secret, $code)
-                : null;
-            if ($counter === null || ! $locked->claimTotpCounter($counter, persist: false)) {
-                return false;
-            }
-            $locked->enableTwoFactor($secret, $recoveryCodes, $counter);
-            $this->forceFill($locked->getAttributes())->syncOriginal();
+        $fresh = static::query()->whereKey($this->getKey())->first();
+        if (! $fresh || $fresh->hasTwoFactorEnabled() || ! $fresh->hasPendingTwoFactor()) {
+            return false;
+        }
+        $secret = $fresh->twoFactorSecret();
+        $counter = $secret !== null
+            ? \App\Support\Totp::verifyCounter($secret, $code)
+            : null;
+        if ($counter === null) {
+            return false;
+        }
 
-            return true;
-        });
+        $claimed = static::query()->whereKey($this->getKey())
+            ->where('two_factor_secret', $fresh->two_factor_secret)
+            ->whereNull('two_factor_confirmed_at')
+            ->where(function ($q) use ($counter) {
+                $q->whereNull('two_factor_last_counter')
+                    ->orWhere('two_factor_last_counter', '<', $counter);
+            })
+            ->update([
+                'two_factor_secret' => \Illuminate\Support\Facades\Crypt::encryptString($secret),
+                'two_factor_recovery_codes' => json_encode(array_map(
+                    fn ($c) => hash('sha256', self::normalizeRecoveryCode((string) $c)),
+                    $recoveryCodes
+                )),
+                'two_factor_confirmed_at' => now(),
+                'two_factor_last_counter' => $counter,
+            ]);
+        if ($claimed !== 1) {
+            return false;
+        }
+        $this->refresh();
+
+        return true;
     }
 
-    public function disableTwoFactor(): void
+    /**
+     * Disable, conditional on the exact secret snapshot so a stale
+     * disable cannot strip a factor re-enrolled in the meantime.
+     * Returns false when nothing (or a different secret) was set.
+     */
+    public function disableTwoFactor(): bool
     {
-        $fill = [
+        $query = static::query()->whereKey($this->getKey());
+        if ($this->two_factor_secret === null) {
+            $query->whereNull('two_factor_secret');
+        } else {
+            $query->where('two_factor_secret', $this->two_factor_secret);
+        }
+        $claimed = $query->update([
             'two_factor_secret' => null,
             'two_factor_recovery_codes' => null,
-        ];
-        if (self::hasTwoFactorConfirmedColumn()) {
-            $fill['two_factor_confirmed_at'] = null;
+            'two_factor_confirmed_at' => null,
+            'two_factor_last_counter' => null,
+        ]);
+        if ($claimed === 1) {
+            $this->refresh();
         }
-        if (self::hasTwoFactorLastCounterColumn()) {
-            $fill['two_factor_last_counter'] = null;
-        }
-        $this->forceFill($fill)->save();
+
+        return $claimed === 1;
     }
 
     /** Plaintext TOTP secret, or null. Legacy plaintext rows still read. */
@@ -822,96 +849,84 @@ class User extends Authenticatable
     }
 
     /**
-     * Claim a TOTP time-step counter as consumed. False = replay
-     * (counter at/below the last accepted one). Caller must hold
-     * the user row lock (verify/confirm do) so concurrent requests
-     * with the same code serialize and only the first claims it.
-     * Pre-migration schemas fall back to an atomic cache claim.
+     * Verify a TOTP code or a single-use recovery code, atomically
+     * via conditional-claim UPDATEs (no transaction/lock):
+     *  - TOTP: the claim only lands while two_factor_last_counter
+     *    is still below the presented step (and the secret is the
+     *    one verified), so a replay inside the validity window —
+     *    sequential or concurrent — affects 0 rows and fails.
+     *  - Recovery: the claim only lands while the stored code list
+     *    is still byte-identical to the snapshot containing the
+     *    matched code, removing exactly that code; a concurrent
+     *    reuse affects 0 rows and fails.
      */
-    private function claimTotpCounter(int $counter, bool $persist = true): bool
+    public function verifyTwoFactorCode(string $code): bool
     {
-        if (self::hasTwoFactorLastCounterColumn()) {
-            $last = $this->two_factor_last_counter;
-            if ($last !== null && $counter <= (int) $last) {
-                return false;
+        $fresh = static::query()->whereKey($this->getKey())->first();
+        if (! $fresh
+            || (! $fresh->hasTwoFactorEnabled() && ! $fresh->hasPendingTwoFactor())) {
+            return false;
+        }
+
+        $secret = $fresh->twoFactorSecret();
+        $counter = $secret !== null
+            ? \App\Support\Totp::verifyCounter($secret, $code)
+            : null;
+        if ($counter !== null) {
+            $fill = ['two_factor_last_counter' => $counter];
+            // Opportunistically encrypt a legacy plaintext secret
+            // in the same claim statement.
+            try {
+                \Illuminate\Support\Facades\Crypt::decryptString((string) $fresh->two_factor_secret);
+            } catch (\Throwable) {
+                $fill['two_factor_secret'] = \Illuminate\Support\Facades\Crypt::encryptString($secret);
             }
-            if ($persist) {
-                $this->forceFill(['two_factor_last_counter' => $counter])->save();
+            $claimed = static::query()->whereKey($this->getKey())
+                ->where('two_factor_secret', $fresh->two_factor_secret)
+                ->where(function ($q) use ($counter) {
+                    $q->whereNull('two_factor_last_counter')
+                        ->orWhere('two_factor_last_counter', '<', $counter);
+                })
+                ->update($fill);
+            if ($claimed !== 1) {
+                return false; // replay of an already-consumed step
             }
+            $this->refresh();
 
             return true;
         }
 
-        return \Illuminate\Support\Facades\Cache::add(
-            '2fa-totp-used:'.$this->getKey().':'.$counter,
-            1,
-            180
-        );
-    }
-
-    /**
-     * Verify a TOTP code or a single-use recovery code, atomically:
-     * the user row is locked and re-read, a TOTP counter is claimed
-     * exactly once (replays inside the validity window fail), and a
-     * matched recovery code is removed in the same transaction —
-     * concurrent submissions of the same code cannot both pass.
-     */
-    public function verifyTwoFactorCode(string $code): bool
-    {
-        return \Illuminate\Support\Facades\DB::transaction(function () use ($code) {
-            $locked = static::query()->whereKey($this->getKey())->lockForUpdate()->first();
-            if (! $locked
-                || (! $locked->hasTwoFactorEnabled() && ! $locked->hasPendingTwoFactor())) {
-                return false;
-            }
-
-            $secret = $locked->twoFactorSecret();
-            $counter = $secret !== null
-                ? \App\Support\Totp::verifyCounter($secret, $code)
-                : null;
-            if ($counter !== null) {
-                if (! $locked->claimTotpCounter($counter)) {
-                    return false; // replay of an already-consumed step
+        if (! $fresh->hasTwoFactorEnabled()) {
+            return false; // recovery codes exist only once enabled
+        }
+        $normalized = self::normalizeRecoveryCode($code);
+        if ($normalized === '') {
+            return false;
+        }
+        $hash = hash('sha256', $normalized);
+        $stored = $fresh->getTwoFactorRecoveryCodes();
+        foreach ($stored as $i => $entry) {
+            $entry = (string) $entry;
+            // Hashed entries, plus legacy plaintext entries.
+            if (hash_equals($entry, $hash)
+                || hash_equals(self::normalizeRecoveryCode($entry), $normalized)) {
+                unset($stored[$i]);
+                $claimed = static::query()->whereKey($this->getKey())
+                    ->whereNotNull('two_factor_confirmed_at')
+                    ->where('two_factor_recovery_codes', $fresh->two_factor_recovery_codes)
+                    ->update([
+                        'two_factor_recovery_codes' => json_encode(array_values($stored)),
+                    ]);
+                if ($claimed !== 1) {
+                    return false; // concurrent reuse won the claim
                 }
-                // Opportunistically encrypt a legacy plaintext secret.
-                try {
-                    \Illuminate\Support\Facades\Crypt::decryptString((string) $locked->two_factor_secret);
-                } catch (\Throwable) {
-                    $locked->forceFill([
-                        'two_factor_secret' => \Illuminate\Support\Facades\Crypt::encryptString($secret),
-                    ])->save();
-                }
-                $this->forceFill($locked->getAttributes())->syncOriginal();
+                $this->refresh();
 
                 return true;
             }
+        }
 
-            if (! $locked->hasTwoFactorEnabled()) {
-                return false; // recovery codes exist only once enabled
-            }
-            $normalized = self::normalizeRecoveryCode($code);
-            if ($normalized === '') {
-                return false;
-            }
-            $hash = hash('sha256', $normalized);
-            $stored = $locked->getTwoFactorRecoveryCodes();
-            foreach ($stored as $i => $entry) {
-                $entry = (string) $entry;
-                // Hashed entries, plus legacy plaintext entries.
-                if (hash_equals($entry, $hash)
-                    || hash_equals(self::normalizeRecoveryCode($entry), $normalized)) {
-                    unset($stored[$i]);
-                    $locked->forceFill([
-                        'two_factor_recovery_codes' => json_encode(array_values($stored)),
-                    ])->save();
-                    $this->forceFill($locked->getAttributes())->syncOriginal();
-
-                    return true;
-                }
-            }
-
-            return false;
-        });
+        return false;
     }
 
     private static function normalizeRecoveryCode(string $code): string
