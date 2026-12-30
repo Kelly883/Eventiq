@@ -126,8 +126,11 @@ class AdminOrganizerVerificationController extends Controller
             ]);
         }
 
-        $organizer = DB::transaction(function () use ($id, $validated, $admin) {
-            $organizer = Organizer::whereKey($id)->lockForUpdate()->firstOrFail();
+        // Autocommit (Neon pooler 25P02 shape): one organizer
+        // UPDATE, then audit + tier sync as own statements.
+        \App\Support\AbortedConnectionGuard::clear('admin.organizer_verification_action', (string) $admin->id);
+        $organizer = (function () use ($id, $validated, $admin) {
+            $organizer = Organizer::whereKey($id)->firstOrFail();
             $before = [
                 'verificationStatus' => $organizer->verificationStatus,
                 'fraud_hold' => (bool) $organizer->fraud_hold,
@@ -193,7 +196,7 @@ class AdminOrganizerVerificationController extends Controller
             $this->verification->syncTier($organizer->fresh());
 
             return $organizer->fresh();
-        });
+        })();
 
         return response()->json([
             'message' => match ($validated['action']) {

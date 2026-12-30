@@ -284,34 +284,37 @@ class OrganizerProfileController extends Controller
         }
 
         try {
-            return \Illuminate\Support\Facades\DB::transaction(function () use ($request, $user) {
-                $organizer = Organizer::where('user_id', $user->id)->orWhere('userId', $user->id)->lockForUpdate()->first();
-                if (!$organizer) {
-                    return response()->json(['message' => 'Organizer profile not found'], 404);
-                }
+            // Autocommit single-statement update: explicit
+            // transaction + lockForUpdate is the shape that 500s
+            // SQLSTATE 25P02 on the Neon pooler (payout-method
+            // save, 2026-12-30). One UPDATE needs no transaction.
+            \App\Support\AbortedConnectionGuard::clear('organizer_profile.update', (string) $user->id);
+            $organizer = Organizer::where('user_id', $user->id)->orWhere('userId', $user->id)->first();
+            if (!$organizer) {
+                return response()->json(['message' => 'Organizer profile not found'], 404);
+            }
 
-                $validated = $request->validated();
-                $oldValues = $organizer->getPrivateProfile();
+            $validated = $request->validated();
+            $oldValues = $organizer->getPrivateProfile();
 
-                $organizer->update($validated);
-                $organizer->refresh();
+            $organizer->update($validated);
+            $organizer->refresh();
 
-                $newValues = $organizer->getPrivateProfile();
+            $newValues = $organizer->getPrivateProfile();
 
-                try {
-                    $this->auditLogService->log('profile_updated', 'organizer', $organizer->id, [
-                        'oldValue' => $oldValues,
-                        'newValue' => $newValues,
-                        'updated_fields' => array_keys($validated),
-                    ], $user->id);
-                } catch (\Throwable $e) {
-                }
+            try {
+                $this->auditLogService->log('profile_updated', 'organizer', $organizer->id, [
+                    'oldValue' => $oldValues,
+                    'newValue' => $newValues,
+                    'updated_fields' => array_keys($validated),
+                ], $user->id);
+            } catch (\Throwable $e) {
+            }
 
-                return response()->json([
-                    'data' => $newValues,
-                    'message' => 'Profile updated successfully.',
-                ]);
-            });
+            return response()->json([
+                'data' => $newValues,
+                'message' => 'Profile updated successfully.',
+            ]);
         } catch (\Throwable $e) {
             // PRD 279: never leak exception detail to clients.
             \Illuminate\Support\Facades\Log::error('organizer profile update failed', ['error' => $e->getMessage()]);
@@ -363,22 +366,21 @@ class OrganizerProfileController extends Controller
 
         $oldValues = $this->profileSettingsPayload($organizer);
 
-        \Illuminate\Support\Facades\DB::transaction(function () use ($organizer, $validated) {
-            $locked = Organizer::where('id', $organizer->id)->lockForUpdate()->first() ?? $organizer;
-
-            $updates = collect($validated)->except('notificationPreferences')->all();
-            if (array_key_exists('notificationPreferences', $validated)) {
-                // Merge so unrelated stored preference keys survive.
-                $updates['notificationPreferences'] = array_merge(
-                    is_array($locked->notificationPreferences) ? $locked->notificationPreferences : [],
-                    $validated['notificationPreferences'],
-                );
-            }
-            if ($updates !== []) {
-                $locked->update($updates);
-            }
-            $organizer->refresh();
-        });
+        // Autocommit (Neon pooler 25P02 shape — see update()).
+        \App\Support\AbortedConnectionGuard::clear('organizer_profile.settings', (string) $user->id);
+        $fresh = Organizer::where('id', $organizer->id)->first() ?? $organizer;
+        $updates = collect($validated)->except('notificationPreferences')->all();
+        if (array_key_exists('notificationPreferences', $validated)) {
+            // Merge so unrelated stored preference keys survive.
+            $updates['notificationPreferences'] = array_merge(
+                is_array($fresh->notificationPreferences) ? $fresh->notificationPreferences : [],
+                $validated['notificationPreferences'],
+            );
+        }
+        if ($updates !== []) {
+            $fresh->update($updates);
+        }
+        $organizer->refresh();
 
         try {
             $this->auditLogService->log('profile_settings_updated', 'organizer', $organizer->id, [
@@ -422,98 +424,94 @@ class OrganizerProfileController extends Controller
             'confirmation.in' => 'Type DELETE to confirm profile deletion.',
         ]);
 
-        return \Illuminate\Support\Facades\DB::transaction(function () use ($organizer, $user) {
-            $locked = Organizer::where('id', $organizer->id)->lockForUpdate()->first() ?? $organizer;
+        // Autocommit sequence (Neon pooler 25P02 shape — see
+        // update()): blocker reads first, then each write is its
+        // own statement. Tables below are migration-guaranteed,
+        // so no Schema::hasTable introspection in the path.
+        \App\Support\AbortedConnectionGuard::clear('organizer_profile.destroy', (string) $user->id);
+        $locked = Organizer::where('id', $organizer->id)->first() ?? $organizer;
 
-            $activeEvents = Event::where('organizer_id', $locked->id)
-                ->where('status', 'published')
-                ->where(function ($q) {
-                    $q->where('end_datetime', '>=', now())
-                        ->orWhere(function ($q2) {
-                            $q2->whereNull('end_datetime')->where('start_datetime', '>=', now());
-                        });
-                })
-                ->count();
+        $activeEvents = Event::where('organizer_id', $locked->id)
+            ->where('status', 'published')
+            ->where(function ($q) {
+                $q->where('end_datetime', '>=', now())
+                    ->orWhere(function ($q2) {
+                        $q2->whereNull('end_datetime')->where('start_datetime', '>=', now());
+                    });
+            })
+            ->count();
 
-            $pendingPayouts = 0;
-            if (\Illuminate\Support\Facades\Schema::hasTable('payouts')) {
-                $pendingPayouts += \Illuminate\Support\Facades\DB::table('payouts')
-                    ->where('organizer_id', $locked->id)
-                    ->whereIn('status', ['pending', 'calculated', 'approved', 'processing'])
-                    ->count();
+        $pendingPayouts = \Illuminate\Support\Facades\DB::table('payouts')
+            ->where('organizer_id', $locked->id)
+            ->whereIn('status', ['pending', 'calculated', 'approved', 'processing'])
+            ->count()
+            + \Illuminate\Support\Facades\DB::table('organizer_payouts')
+            ->where('organizer_id', $locked->id)
+            ->whereIn('status', ['initiated', 'pending', 'processing', 'refund_pending'])
+            ->count();
+
+        if ($activeEvents > 0 || $pendingPayouts > 0) {
+            $blockers = [];
+            if ($activeEvents > 0) {
+                $blockers[] = "{$activeEvents} published upcoming event(s) must finish or be cancelled first";
             }
-            if (\Illuminate\Support\Facades\Schema::hasTable('organizer_payouts')) {
-                $pendingPayouts += \Illuminate\Support\Facades\DB::table('organizer_payouts')
-                    ->where('organizer_id', $locked->id)
-                    ->whereIn('status', ['initiated', 'pending', 'processing', 'refund_pending'])
-                    ->count();
-            }
-
-            if ($activeEvents > 0 || $pendingPayouts > 0) {
-                $blockers = [];
-                if ($activeEvents > 0) {
-                    $blockers[] = "{$activeEvents} published upcoming event(s) must finish or be cancelled first";
-                }
-                if ($pendingPayouts > 0) {
-                    $blockers[] = "{$pendingPayouts} payout(s) are still pending settlement";
-                }
-
-                return response()->json([
-                    'message' => 'Your organizer profile cannot be deleted yet: '.implode('; ', $blockers).'.',
-                    'blockers' => [
-                        'active_events' => $activeEvents,
-                        'pending_payouts' => $pendingPayouts,
-                    ],
-                ], 409);
-            }
-
-            // Anonymize public identity; keep the row (soft-deleted) so
-            // historical events/orders/payouts keep their foreign keys.
-            $locked->forceFill([
-                'displayName' => 'Deleted organizer',
-                'bio' => null,
-                'avatarUrl' => null,
-                'email' => null,
-                'phone' => null,
-                'website' => null,
-                'socialLinks' => null,
-                'isPublic' => false,
-                'emailPublic' => false,
-                'phonePublic' => false,
-            ])->save();
-            $locked->delete(); // SoftDeletes (deletedAt)
-
-            OrganizerFollow::where('organizer_id', $locked->id)->delete();
-
-            // Drop the organizer role; the account itself stays usable
-            // as an attendee (account deletion is a separate flow).
-            $organizerRoleIds = \App\Models\Role::whereIn('name', ['organizer', 'Organizer'])->pluck('id');
-            if ($organizerRoleIds->isNotEmpty()) {
-                $user->roles()->detach($organizerRoleIds);
-            }
-            $attrs = [];
-            if (strtolower((string) $user->role) === 'organizer') $attrs['role'] = 'attendee';
-            if ($organizerRoleIds->contains($user->role_id)) $attrs['role_id'] = null;
-            if ($attrs) $user->forceFill($attrs)->save();
-            // Revoke organizer credentials with the profile.
-            \App\Models\ApiKey::where('organizer_id', $locked->id)->update(['revoked_at' => now()]);
-            if (\Illuminate\Support\Facades\Schema::hasTable('webhooks')) {
-                \Illuminate\Support\Facades\DB::table('webhooks')->where('organizer_id', $locked->id)->update(['status' => 'inactive']);
-            }
-
-            try {
-                $this->auditLogService->log('organizer_profile_deleted', 'organizer', $locked->id, [
-                    'active_events' => 0,
-                    'pending_payouts' => 0,
-                ], $user->id);
-            } catch (\Throwable $e) {
+            if ($pendingPayouts > 0) {
+                $blockers[] = "{$pendingPayouts} payout(s) are still pending settlement";
             }
 
             return response()->json([
-                'message' => 'Your organizer profile has been deleted. Your account remains active as an attendee, and records the platform must retain (such as completed transactions) are kept.',
-                'data' => ['deleted' => true, 'organizerId' => $locked->id],
-            ]);
-        });
+                'message' => 'Your organizer profile cannot be deleted yet: '.implode('; ', $blockers).'.',
+                'blockers' => [
+                    'active_events' => $activeEvents,
+                    'pending_payouts' => $pendingPayouts,
+                ],
+            ], 409);
+        }
+
+        // Anonymize public identity; keep the row (soft-deleted) so
+        // historical events/orders/payouts keep their foreign keys.
+        $locked->forceFill([
+            'displayName' => 'Deleted organizer',
+            'bio' => null,
+            'avatarUrl' => null,
+            'email' => null,
+            'phone' => null,
+            'website' => null,
+            'socialLinks' => null,
+            'isPublic' => false,
+            'emailPublic' => false,
+            'phonePublic' => false,
+        ])->save();
+        $locked->delete(); // SoftDeletes (deletedAt)
+
+        OrganizerFollow::where('organizer_id', $locked->id)->delete();
+
+        // Drop the organizer role; the account itself stays usable
+        // as an attendee (account deletion is a separate flow).
+        $organizerRoleIds = \App\Models\Role::whereIn('name', ['organizer', 'Organizer'])->pluck('id');
+        if ($organizerRoleIds->isNotEmpty()) {
+            $user->roles()->detach($organizerRoleIds);
+        }
+        $attrs = [];
+        if (strtolower((string) $user->role) === 'organizer') $attrs['role'] = 'attendee';
+        if ($organizerRoleIds->contains($user->role_id)) $attrs['role_id'] = null;
+        if ($attrs) $user->forceFill($attrs)->save();
+        // Revoke organizer credentials with the profile.
+        \App\Models\ApiKey::where('organizer_id', $locked->id)->update(['revoked_at' => now()]);
+        \Illuminate\Support\Facades\DB::table('webhooks')->where('organizer_id', $locked->id)->update(['status' => 'inactive']);
+
+        try {
+            $this->auditLogService->log('organizer_profile_deleted', 'organizer', $locked->id, [
+                'active_events' => 0,
+                'pending_payouts' => 0,
+            ], $user->id);
+        } catch (\Throwable $e) {
+        }
+
+        return response()->json([
+            'message' => 'Your organizer profile has been deleted. Your account remains active as an attendee, and records the platform must retain (such as completed transactions) are kept.',
+            'data' => ['deleted' => true, 'organizerId' => $locked->id],
+        ]);
     }
 
     private function profileSettingsPayload(Organizer $organizer): array
@@ -710,14 +708,10 @@ class OrganizerProfileController extends Controller
                 $avatarUrl = $path;
             }
 
-            // Update DB with row lock to prevent concurrent overwrites
-            $oldAvatarUrl = \Illuminate\Support\Facades\DB::transaction(function () use ($organizer, $avatarUrl) {
-                $locked = Organizer::where('id', $organizer->id)->lockForUpdate()->first();
-                $previous = $locked?->avatarUrl;
-                $locked?->update(['avatarUrl' => $avatarUrl]);
-
-                return $previous;
-            });
+            // Autocommit single UPDATE (Neon pooler 25P02 shape).
+            \App\Support\AbortedConnectionGuard::clear('organizer_profile.avatar', (string) $user->id);
+            $oldAvatarUrl = Organizer::where('id', $organizer->id)->value('avatarUrl');
+            Organizer::where('id', $organizer->id)->update(['avatarUrl' => $avatarUrl]);
 
             // Delete old avatar if exists
             if ($oldAvatarUrl) {

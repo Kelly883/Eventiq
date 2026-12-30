@@ -153,8 +153,14 @@ class CheckInService
         $scannedAt = isset($options['scanned_at']) ? Carbon::parse($options['scanned_at']) : now();
         $checkedInAt = isset($options['checked_in_at']) ? Carbon::parse($options['checked_in_at']) : $scannedAt;
 
-        return DB::transaction(function () use ($ticketId, $actor, $options, $method, $scannedAt, $checkedInAt) {
-            $locked = Ticket::whereKey($ticketId)->lockForUpdate()->first();
+        // Autocommit (Neon pooler 25P02 shape): the conditional
+        // UPDATE below is the duplicate race guard; an explicit
+        // transaction + row lock around ~10 statements (policy
+        // Schema probes, audit, inbox notification) is what
+        // poisons on the pooler.
+        \App\Support\AbortedConnectionGuard::clear('check_in', (string) $actor->id);
+        return (function () use ($ticketId, $actor, $options, $method, $scannedAt, $checkedInAt) {
+            $locked = Ticket::whereKey($ticketId)->first();
             if (! $locked) {
                 return $this->result('not_found');
             }
@@ -268,7 +274,7 @@ class CheckInService
             $locked->refresh();
 
             $checkIn = null;
-            if (Schema::hasTable('check_ins')) {
+            if (true) { // check_ins is migration-guaranteed; no Schema probe in path
                 $mutationId = $options['client_mutation_id'] ?? $options['device_scan_id'] ?? null;
                 $attrs = [
                     'ticket_id' => $locked->id,
@@ -283,10 +289,7 @@ class CheckInService
                 // ticket, mutation) matching the composite unique
                 // index; a bare mutation lookup could return
                 // another actor's/ticket's check-in row.
-                $identity = ['client_mutation_id' => $mutationId, 'scanned_by' => $actor->id, 'ticket_id' => $locked->id];
-                if (Schema::hasColumn('check_ins', 'event_id')) {
-                    $identity['event_id'] = $locked->event_id;
-                }
+                $identity = ['client_mutation_id' => $mutationId, 'scanned_by' => $actor->id, 'ticket_id' => $locked->id, 'event_id' => $locked->event_id];
                 $checkIn = $mutationId
                     ? CheckIn::firstOrCreate($identity, $attrs)
                     : CheckIn::create($attrs);
@@ -304,7 +307,7 @@ class CheckInService
                 'check_in' => $checkIn,
                 'reason' => null,
             ];
-        });
+        })();
     }
 
     private function result(string $outcome, ?Ticket $ticket = null, ?string $reason = null): array
@@ -356,6 +359,9 @@ class CheckInService
 
     private function audit(Ticket $ticket, User $actor, string $action, string $method, array $extra = []): void
     {
+        // Best-effort: a poisoned audit insert must not 500 a
+        // check-in that already landed (or a rejection verdict).
+        try {
         AuditLog::create([
             'user_id' => $actor->id,
             'action' => $action,
@@ -369,5 +375,8 @@ class CheckInService
             ], $extra),
             'ip_address' => request()?->ip(),
         ]);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('check_in audit failed', ['error' => $e->getMessage()]);
+        }
     }
 }

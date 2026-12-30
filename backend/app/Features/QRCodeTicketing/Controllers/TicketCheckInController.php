@@ -75,19 +75,25 @@ class TicketCheckInController extends Controller
 
         $ticket = $result['ticket'] ?? $resolved;
         if ($result['outcome'] === 'duplicate') {
-            \App\Models\AuditLog::create([
-                'action' => 'check_in_duplicate',
-                'target_type' => 'ticket',
-                'target_id' => $ticket->id,
-                'user_id' => $user->id,
-                'metadata' => [
-                    'ticket_id' => $ticket->ticket_id,
-                    'event_id' => $ticket->event_id,
-                    'method' => 'api',
-                    'previous_checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
-                ],
-                'ip_address' => request()->ip(),
-            ]);
+            // Best-effort audit: never 500 after the write landed
+            // (a lost one-time secret cannot be re-shown).
+            try {
+                \App\Models\AuditLog::create([
+                    'action' => 'check_in_duplicate',
+                    'target_type' => 'ticket',
+                    'target_id' => $ticket->id,
+                    'user_id' => $user->id,
+                    'metadata' => [
+                        'ticket_id' => $ticket->ticket_id,
+                        'event_id' => $ticket->event_id,
+                        'method' => 'api',
+                        'previous_checked_in_at' => $ticket->checked_in_at?->toDateTimeString(),
+                    ],
+                    'ip_address' => request()->ip(),
+                ]);
+            } catch (\Throwable $auditError) {
+                \Illuminate\Support\Facades\Log::warning('audit log failed', ['error' => $auditError->getMessage()]);
+            }
         }
 
         $outcome = match ($result['outcome']) {
@@ -193,10 +199,13 @@ class TicketCheckInController extends Controller
         $outcome = null;
 
         try {
-            DB::transaction(function () use ($ticketId, $user, $validated, &$outcome) {
+            // Autocommit (Neon pooler 25P02 shape): conditional
+            // claim on the read status replaces transaction+lock.
+            \App\Support\AbortedConnectionGuard::clear('ticket.void', (string) $user->id);
+            (function () use ($ticketId, $user, $validated, &$outcome) {
                 $resolvedVoid = Ticket::resolveByCode($ticketId);
                 $ticket = $resolvedVoid
-                    ? Ticket::with(['event', 'order'])->lockForUpdate()->find($resolvedVoid->id)
+                    ? Ticket::with(['event', 'order'])->find($resolvedVoid->id)
                     : null;
 
                 if (!$ticket) {
@@ -231,17 +240,23 @@ class TicketCheckInController extends Controller
 
                 $oldStatus = $ticket->status;
 
-                $ticket->update([
-                    'status' => 'void',
-                    'refund_status' => 'voided',
-                    'qr_nonce' => null,
-                ]);
+                $claimed = Ticket::whereKey($ticket->id)
+                    ->where('status', $oldStatus)
+                    ->update([
+                        'status' => 'void',
+                        'refund_status' => 'voided',
+                        'qr_nonce' => null,
+                    ]);
+                if ($claimed !== 1) {
+                    $outcome = ['status' => 200, 'body' => ['message' => 'Ticket is already void.']];
+                    return;
+                }
+                $ticket->forceFill(['status' => 'void', 'refund_status' => 'voided', 'qr_nonce' => null]);
 
                 if ($ticket->ticket_tier_id) {
-                    $tier = TicketTier::whereKey($ticket->ticket_tier_id)->lockForUpdate()->first();
-                    if ($tier && $tier->sold_count > 0) {
-                        $tier->decrement('sold_count');
-                    }
+                    TicketTier::whereKey($ticket->ticket_tier_id)
+                        ->where('sold_count', '>', 0)
+                        ->decrement('sold_count');
                 }
 
                 if (!empty($validated['fraud_event_id']) && Str::isUuid($validated['fraud_event_id'])) {
@@ -261,18 +276,24 @@ class TicketCheckInController extends Controller
                     'error_message' => 'Ticket voided: ' . $validated['reason'],
                 ]);
 
-                \App\Models\AuditLog::create([
-                    'action' => 'ticket_voided',
-                    'target_type' => 'ticket',
-                    'target_id' => $ticket->id,
-                    'user_id' => $user->id,
-                    'metadata' => [
-                        'reason' => $validated['reason'],
-                        'old_status' => $oldStatus,
-                        'fraud_event_id' => $validated['fraud_event_id'] ?? null,
-                    ],
-                    'ip_address' => request()->ip(),
-                ]);
+                // Best-effort audit: never 500 after the write landed
+                // (a lost one-time secret cannot be re-shown).
+                try {
+                    \App\Models\AuditLog::create([
+                        'action' => 'ticket_voided',
+                        'target_type' => 'ticket',
+                        'target_id' => $ticket->id,
+                        'user_id' => $user->id,
+                        'metadata' => [
+                            'reason' => $validated['reason'],
+                            'old_status' => $oldStatus,
+                            'fraud_event_id' => $validated['fraud_event_id'] ?? null,
+                        ],
+                        'ip_address' => request()->ip(),
+                    ]);
+                } catch (\Throwable $auditError) {
+                    \Illuminate\Support\Facades\Log::warning('audit log failed', ['error' => $auditError->getMessage()]);
+                }
 
                 $outcome = ['status' => 200, 'body' => [
                     'success' => true,
@@ -283,7 +304,7 @@ class TicketCheckInController extends Controller
                         'reason' => $validated['reason'],
                     ],
                 ]];
-            });
+            })();
         } catch (\Throwable $e) {
             Log::error('Void ticket failed: ' . $e->getMessage());
             return response()->json(['message' => 'Failed to void ticket.'], 500);

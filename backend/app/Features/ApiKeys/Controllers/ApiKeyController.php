@@ -75,19 +75,25 @@ class ApiKeyController extends Controller
 
         $apiKey = $result['model'];
 
-        AuditLog::create([
-            'user_id' => $request->user()->id,
-            'action' => 'api_key_created',
-            'target_type' => ApiKey::class,
-            'target_id' => $apiKey->id,
-            'status' => 'success',
-            'source' => 'developer_portal',
-            'ip_address' => $request->ip(),
-            'target_name' => $apiKey->name,
-            'compliance_classification' => 'internal',
-            'retention_date' => now()->addYears(7),
-            'metadata' => ['name' => $apiKey->name, 'scopes' => $apiKey->scopes],
-        ]);
+        // Best-effort audit: never 500 after the write landed
+        // (a lost one-time secret cannot be re-shown).
+        try {
+            AuditLog::create([
+                'user_id' => $request->user()->id,
+                'action' => 'api_key_created',
+                'target_type' => ApiKey::class,
+                'target_id' => $apiKey->id,
+                'status' => 'success',
+                'source' => 'developer_portal',
+                'ip_address' => $request->ip(),
+                'target_name' => $apiKey->name,
+                'compliance_classification' => 'internal',
+                'retention_date' => now()->addYears(7),
+                'metadata' => ['name' => $apiKey->name, 'scopes' => $apiKey->scopes],
+            ]);
+        } catch (\Throwable $auditError) {
+            \Illuminate\Support\Facades\Log::warning('audit log failed', ['error' => $auditError->getMessage()]);
+        }
 
         return response()->json([
             'api_key' => new ApiKeyResource($apiKey),
@@ -113,19 +119,25 @@ class ApiKeyController extends Controller
 
         $this->apiKeyService->revoke($apiKey);
 
-        AuditLog::create([
-            'user_id' => $request->user()->id,
-            'action' => 'api_key_revoked',
-            'target_type' => ApiKey::class,
-            'target_id' => $apiKey->id,
-            'status' => 'success',
-            'source' => 'developer_portal',
-            'ip_address' => $request->ip(),
-            'target_name' => $apiKey->name,
-            'compliance_classification' => 'internal',
-            'retention_date' => now()->addYears(7),
-            'metadata' => ['name' => $apiKey->name],
-        ]);
+        // Best-effort audit: never 500 after the write landed
+        // (a lost one-time secret cannot be re-shown).
+        try {
+            AuditLog::create([
+                'user_id' => $request->user()->id,
+                'action' => 'api_key_revoked',
+                'target_type' => ApiKey::class,
+                'target_id' => $apiKey->id,
+                'status' => 'success',
+                'source' => 'developer_portal',
+                'ip_address' => $request->ip(),
+                'target_name' => $apiKey->name,
+                'compliance_classification' => 'internal',
+                'retention_date' => now()->addYears(7),
+                'metadata' => ['name' => $apiKey->name],
+            ]);
+        } catch (\Throwable $auditError) {
+            \Illuminate\Support\Facades\Log::warning('audit log failed', ['error' => $auditError->getMessage()]);
+        }
 
         return response()->json(null, 204);
     }
@@ -149,19 +161,25 @@ class ApiKeyController extends Controller
         }
         $result = $this->apiKeyService->rotate($apiKey);
 
-        AuditLog::create([
-            'user_id' => $request->user()->id,
-            'action' => 'api_key_rotated',
-            'target_type' => ApiKey::class,
-            'target_id' => $result['model']->id,
-            'target_name' => $result['model']->name,
-            'status' => 'success',
-            'source' => 'developer_portal',
-            'ip_address' => $request->ip(),
-            'compliance_classification' => 'internal',
-            'retention_date' => now()->addYears(7),
-            'metadata' => ['name' => $result['model']->name, 'rotated_from' => $apiKey->id],
-        ]);
+        // Best-effort audit: never 500 after the write landed
+        // (a lost one-time secret cannot be re-shown).
+        try {
+            AuditLog::create([
+                'user_id' => $request->user()->id,
+                'action' => 'api_key_rotated',
+                'target_type' => ApiKey::class,
+                'target_id' => $result['model']->id,
+                'target_name' => $result['model']->name,
+                'status' => 'success',
+                'source' => 'developer_portal',
+                'ip_address' => $request->ip(),
+                'compliance_classification' => 'internal',
+                'retention_date' => now()->addYears(7),
+                'metadata' => ['name' => $result['model']->name, 'rotated_from' => $apiKey->id],
+            ]);
+        } catch (\Throwable $auditError) {
+            \Illuminate\Support\Facades\Log::warning('audit log failed', ['error' => $auditError->getMessage()]);
+        }
 
         return response()->json([
             'api_key' => new ApiKeyResource($result['model']),

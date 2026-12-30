@@ -121,18 +121,24 @@ class WebhookController extends Controller
 
     private function audit(Request $request, string $action, Webhook $webhook, array $metadata): void
     {
-        AuditLog::create([
-            'user_id' => $request->user()->id,
-            'action' => $action,
-            'target_type' => Webhook::class,
-            'target_id' => $webhook->id,
-            'target_name' => $webhook->url,
-            'status' => 'success',
-            'source' => 'developer_portal',
-            'ip_address' => $request->ip(),
-            'compliance_classification' => 'internal',
-            'retention_date' => now()->addYears(7),
-            'metadata' => $metadata,
-        ]);
+        // Best-effort audit: never 500 after the write landed
+        // (a lost one-time secret cannot be re-shown).
+        try {
+            AuditLog::create([
+                'user_id' => $request->user()->id,
+                'action' => $action,
+                'target_type' => Webhook::class,
+                'target_id' => $webhook->id,
+                'target_name' => $webhook->url,
+                'status' => 'success',
+                'source' => 'developer_portal',
+                'ip_address' => $request->ip(),
+                'compliance_classification' => 'internal',
+                'retention_date' => now()->addYears(7),
+                'metadata' => $metadata,
+            ]);
+        } catch (\Throwable $auditError) {
+            \Illuminate\Support\Facades\Log::warning('audit log failed', ['error' => $auditError->getMessage()]);
+        }
     }
 }

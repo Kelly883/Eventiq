@@ -223,21 +223,34 @@ class OrganizerKycService
     public function reviewCheck(OrganizerVerificationCheck $check, string $decision,
         string $reason, string $adminUserId): OrganizerVerificationCheck
     {
-        return DB::transaction(function () use ($check, $decision, $reason, $adminUserId) {
-            $locked = OrganizerVerificationCheck::whereKey($check->id)->lockForUpdate()->firstOrFail();
+        // Autocommit with conditional claim (Neon pooler 25P02
+        // shape): the status transition is one UPDATE keyed on
+        // manual_review, so a concurrent decision cannot both
+        // land; organizer effects follow as own statements.
+        \App\Support\AbortedConnectionGuard::clear('admin.organizer_kyc_review', $adminUserId);
+        return (function () use ($check, $decision, $reason, $adminUserId) {
+            $locked = OrganizerVerificationCheck::whereKey($check->id)->firstOrFail();
             if ($locked->status !== 'manual_review') {
                 throw ValidationException::withMessages([
                     'check' => ['Only checks awaiting manual review can be decided.'],
                 ]);
             }
-            $organizer = Organizer::whereKey($locked->organizer_id)->lockForUpdate()->firstOrFail();
+            $organizer = Organizer::whereKey($locked->organizer_id)->firstOrFail();
             $approved = $decision === 'approve';
-            $locked->forceFill([
-                'status' => $approved ? 'passed' : 'rejected',
-                'reviewed_by' => $adminUserId,
-                'reviewed_at' => now(),
-                'review_note' => $reason,
-            ])->save();
+            $claimed = OrganizerVerificationCheck::whereKey($locked->id)
+                ->where('status', 'manual_review')
+                ->update([
+                    'status' => $approved ? 'passed' : 'rejected',
+                    'reviewed_by' => $adminUserId,
+                    'reviewed_at' => now(),
+                    'review_note' => $reason,
+                ]);
+            if ($claimed !== 1) {
+                throw ValidationException::withMessages([
+                    'check' => ['Only checks awaiting manual review can be decided.'],
+                ]);
+            }
+            $locked->refresh();
 
             if ($approved && str_starts_with($locked->type, 'identity_')) {
                 $this->applyIdentityPass($organizer, substr($locked->type, 9), null,
@@ -273,7 +286,7 @@ class OrganizerKycService
             ]);
 
             return $locked->fresh();
-        });
+        })();
     }
 
     private function applyIdentityPass(Organizer $organizer, string $type, ?string $number,
