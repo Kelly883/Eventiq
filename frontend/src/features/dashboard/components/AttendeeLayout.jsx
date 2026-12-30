@@ -88,7 +88,7 @@ const AttendeeLayout = ({ children }) => {
                 onMouseEnter={() => prefetchRoute(link.to)}
                 onFocus={() => prefetchRoute(link.to)}
                 className={({ isActive }) =>
-                  `shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                  `inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                     isActive ? 'bg-indigo-50 text-indigo-700' : 'text-slate-700 hover:bg-slate-100'
                   }`
                 }
@@ -100,7 +100,7 @@ const AttendeeLayout = ({ children }) => {
           <CartNavLink
             showLabel
             className={({ isActive }) =>
-              `ml-auto shrink-0 whitespace-nowrap rounded-lg px-2 py-2 text-sm font-medium transition-colors sm:px-3 ${
+              `ml-auto inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-lg px-2 py-2 text-sm font-medium transition-colors sm:px-3 ${
                 isActive ? 'bg-indigo-50 text-indigo-700' : 'text-slate-700 hover:bg-slate-100'
               }`
             }
@@ -117,7 +117,7 @@ const AttendeeLayout = ({ children }) => {
           ) : (
             <Link
               to="/login"
-              className="shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold text-indigo-600 hover:bg-indigo-50"
+              className="inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold text-indigo-600 hover:bg-indigo-50"
             >
               {t('common.login', { defaultValue: 'Sign in' })}
             </Link>

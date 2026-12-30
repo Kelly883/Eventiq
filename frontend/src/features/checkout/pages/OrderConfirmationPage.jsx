@@ -54,7 +54,7 @@ const OrderConfirmationPage = () => {
     } catch (err) {
       const status = err?.response?.status;
       if (status === 401) {
-        navigate('/login');
+        navigate('/login', { state: { from: { pathname: `/order/${encodeURIComponent(orderId)}/confirmation` } } });
         return null;
       }
       // PRD 312: a network failure auto-retries once after a delay.

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, showToast } from '../../lib/api';
 import { favoriteEventIdOf, favoriteEventOf, fetchFavorites } from './favoritesApi';
@@ -30,9 +30,10 @@ const parseDate = (value) => {
 };
 
 const formatWhen = (event) => {
-  const value = event?.start_datetime || event?.starts_at || event?.start_date;
+  const value = event?.start_datetime || event?.startDatetime || event?.starts_at || event?.startsAt || event?.start_date;
   if (!value) return 'Date TBA';
   const date = parseDate(value);
+  // Never echo a raw/unparseable backend string as the event date.
   return date
     ? date.toLocaleString(undefined, {
         weekday: 'short',
@@ -42,7 +43,7 @@ const formatWhen = (event) => {
         hour: 'numeric',
         minute: '2-digit',
       })
-    : String(value);
+    : 'Date TBA';
 };
 
 /** Ended only from real payload dates: end when present, else start. */
@@ -211,19 +212,22 @@ const FavoritesPage = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [removingIds, setRemovingIds] = useState(() => new Set());
+  const loadSeqRef = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const result = await fetchFavorites({ page, perPage: PER_PAGE });
+      if (seq !== loadSeqRef.current) return;
       setItems(result.items);
       setTotal(result.total);
       setLastPage(Math.max(1, result.lastPage));
     } catch {
-      setError('Could not load your favorites. Please try again.');
+      if (seq === loadSeqRef.current) setError('Could not load your favorites. Please try again.');
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [page]);
 

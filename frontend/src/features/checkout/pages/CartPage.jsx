@@ -26,6 +26,7 @@ const CartPage = () => {
   const [verify, setVerify] = useState(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [updatingTierId, setUpdatingTierId] = useState(null);
+  const [confirmingClear, setConfirmingClear] = useState(false);
 
   const groups = groupCartByEvent(cart);
   const mixedEvents = groups.length > 1;
@@ -252,8 +253,8 @@ const CartPage = () => {
                   estimated until verified. */}
               <div aria-label="Order summary" className="cart-summary" style={{ fontSize: 14, color: '#444', marginBottom: 16, maxWidth: 360 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', fontWeight: 700 }}>
-                  <span>{verify ? 'Total' : 'Estimated total'} ({itemCount} ticket{itemCount === 1 ? '' : 's'})</span>
-                  <span>{displayTotalLabel}</span>
+                  <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{verify ? 'Total' : 'Estimated total'} ({itemCount} ticket{itemCount === 1 ? '' : 's'})</span>
+                  <span style={{ minWidth: 0, overflowWrap: 'anywhere', textAlign: 'right' }}>{displayTotalLabel}</span>
                 </div>
                 {!verify && (
                   <p style={{ fontSize: 13, color: '#666', margin: '4px 0 0' }}>
@@ -269,14 +270,36 @@ const CartPage = () => {
                 >
                   Proceed to Checkout →
                 </button>
-                {clearCart && (
+                {clearCart && !confirmingClear && (
                   <button
                     type="button"
-                    onClick={async () => { try { await clearCart(); } catch { setUpdateError(true); } }}
+                    onClick={() => setConfirmingClear(true)}
                     className="spa-btn spa-btn--secondary"
                   >
                     Clear cart
                   </button>
+                )}
+                {clearCart && confirmingClear && (
+                  <span role="alertdialog" aria-label="Clear your cart?" style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                    <span style={{ fontSize: 14 }}>Remove all tickets?</span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setConfirmingClear(false);
+                        try { await clearCart(); } catch { setUpdateError(true); }
+                      }}
+                      className="spa-btn spa-btn--secondary"
+                    >
+                      Yes, clear cart
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingClear(false)}
+                      className="spa-btn spa-btn--secondary"
+                    >
+                      Keep tickets
+                    </button>
+                  </span>
                 )}
               </div>
               {mixedEvents && (

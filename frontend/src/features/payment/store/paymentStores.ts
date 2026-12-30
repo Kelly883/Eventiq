@@ -161,7 +161,11 @@ export const usePaymentMethodsStore = create<PaymentMethodsStore>()((set, get) =
     set({ busyId: id });
     try {
       await api.delete(`/user/payment-methods/${id}`);
-      await get().fetchList();
+      // The delete succeeded: reflect it locally even if the refetch
+      // fails, so success is never reported as a retryable failure
+      // (retrying would re-delete an already-removed method).
+      set((state) => ({ methods: state.methods.filter((m) => String(m.id) !== String(id)) }));
+      await get().fetchList().catch(() => set({ error: null, isLoading: false }));
     } finally {
       set({ busyId: null });
     }
@@ -171,7 +175,11 @@ export const usePaymentMethodsStore = create<PaymentMethodsStore>()((set, get) =
     set({ busyId: id });
     try {
       await api.post(`/user/payment-methods/${id}/set-default`);
-      await get().fetchList();
+      set((state) => ({
+        defaultMethodId: id,
+        methods: state.methods.map((m) => ({ ...m, isDefault: String(m.id) === String(id) })),
+      }));
+      await get().fetchList().catch(() => set({ error: null, isLoading: false }));
     } finally {
       set({ busyId: null });
     }

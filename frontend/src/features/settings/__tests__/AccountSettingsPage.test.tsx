@@ -224,8 +224,8 @@ describe('AccountSettingsPage', () => {
     apiDelete.mockResolvedValue({ data: {} });
     renderPage();
     await screen.findByLabelText('Name');
-    fireEvent.click(screen.getByRole('button', { name: 'Delete my account' }));
-    expect(await screen.findByText('Type DELETE to confirm.')).toBeInTheDocument();
+    // Disabled until password + typed DELETE + acknowledgement.
+    expect(screen.getByRole('button', { name: 'Delete my account' })).toBeDisabled();
     expect(apiDelete).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('Current password (to delete account)'), {
@@ -271,5 +271,38 @@ describe('AccountSettingsPage', () => {
     fireEvent.change(nameInput, { target: { value: 'Ada Attendee' } });
     expect(save).toBeDisabled();
     expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument();
+  });
+});
+
+describe('AccountSettingsPage slice B regressions', () => {
+  beforeEach(() => {
+    [apiGet, apiPatch, apiPost, apiDelete, showToast, logout, refreshAuth].forEach((fn) =>
+      fn.mockReset(),
+    );
+    logout.mockResolvedValue(undefined);
+    refreshAuth.mockResolvedValue(undefined);
+  });
+
+  it('legacy email_verified boolean counts as verified (no contradiction)', async () => {
+    apiGet.mockImplementation((url: string) => {
+      if (url === '/users/me/profile')
+        return Promise.resolve({
+          data: { data: { ...PROFILE, email_verified_at: null, email_verified: true } },
+        });
+      return Promise.resolve({ data: { data: [] } });
+    });
+    renderPage();
+    expect(await screen.findByText('Verified')).toBeInTheDocument();
+    expect(screen.queryByText('Not verified yet')).not.toBeInTheDocument();
+  });
+
+  it('avatar input only accepts backend-supported image types', async () => {
+    mockHappyApi();
+    renderPage();
+    await screen.findByDisplayValue('Ada Attendee');
+    expect(screen.getByLabelText('Upload avatar image')).toHaveAttribute(
+      'accept',
+      'image/jpeg,image/png,image/webp',
+    );
   });
 });

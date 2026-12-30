@@ -286,33 +286,50 @@ class SavedPaymentMethodChargeService
         }
 
         try {
-            // Payment + order + fulfilment move atomically under the
-            // order lock; a fulfilment failure rolls the success
-            // marker back with it (reconciliation then resolves).
-            \Illuminate\Support\Facades\DB::transaction(function () use ($user, $method, $payment, $response, $status, $action, $message) {
-                $lockedPayment = Payment::whereKey($payment->id)->lockForUpdate()->first() ?? $payment;
-                $lockedStatus = $lockedPayment->status?->value ?? (string) $lockedPayment->status;
-                if (in_array($lockedStatus, ['success', 'refund_pending', 'refunded', 'partially_refunded', 'charged_back'], true)) {
-                    throw new \RuntimeException('payment_state_changed');
+            // Autocommit conditional claim, no DB::transaction +
+            // lockForUpdate (aborts SQLSTATE 25P02 on the Neon
+            // pooler). Exactly-once comes from the claim UPDATE:
+            // it only lands while the payment is not already
+            // success/refund-held, so a concurrent duplicate
+            // finalize loses and replays idempotently. Order
+            // completion is its own conditional UPDATE and
+            // fulfilment is shortfall-only/healing, so a crash
+            // between steps converges on replay/reconciliation
+            // instead of rolling a paid charge back to pending.
+            \App\Support\AbortedConnectionGuard::clear('saved_method_charge.finalize', (string) $user->id);
+            $lockedPayment = Payment::whereKey($payment->id)->first() ?? $payment;
+            $lockedStatus = $lockedPayment->status?->value ?? (string) $lockedPayment->status;
+            if (in_array($lockedStatus, ['success', 'refund_pending', 'refunded', 'partially_refunded', 'charged_back'], true)) {
+                throw new \RuntimeException('payment_state_changed');
+            }
+
+            $order = $lockedPayment->order_id
+                ? Order::whereKey($lockedPayment->order_id)->first()
+                : null;
+
+            $reReserved = false;
+            if ($order && $status === 'success'
+                && in_array($order->status, ['expired', 'failed', 'abandoned', 'cancelled'], true)) {
+                // Late success: re-reserve or refund. Both services
+                // are autocommit conditional UPDATEs with their own
+                // compensation; if pricing fails after inventory
+                // succeeded, release inventory before the catch
+                // below issues the exactly-once refund.
+                $inventory = app(\App\Features\Checkout\Services\TierInventoryReservationService::class);
+                $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
+                if (! $inventory->reReserveOrder($order)) {
+                    throw new \RuntimeException('inventory_no_longer_available');
                 }
-
-                $order = $lockedPayment->order_id
-                    ? Order::whereKey($lockedPayment->order_id)->lockForUpdate()->first()
-                    : null;
-
-                if ($order && $status === 'success'
-                    && in_array($order->status, ['expired', 'failed', 'abandoned', 'cancelled'], true)) {
-                    // Late success: re-reserve or refund. Throwing
-                    // rolls back any partial re-reservation; the
-                    // catch below issues the exactly-once refund.
-                    $inventory = app(\App\Features\Checkout\Services\TierInventoryReservationService::class);
-                    $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
-                    if (! $inventory->reReserveOrder($order) || ! $pricing->reReserveOrder($order)) {
-                        throw new \RuntimeException('inventory_no_longer_available');
-                    }
+                $reReserved = true;
+                if (! $pricing->reReserveOrder($order)) {
+                    $inventory->releaseOrder($order);
+                    throw new \RuntimeException('inventory_no_longer_available');
                 }
+            }
 
-                $lockedPayment->update([
+            $claimed = Payment::whereKey($lockedPayment->id)
+                ->whereNotIn('status', ['success', 'refund_pending', 'refunded', 'partially_refunded', 'charged_back'])
+                ->update([
                     'status' => match ($status) {
                         'success' => 'success',
                         'failed' => 'failed',
@@ -320,31 +337,69 @@ class SavedPaymentMethodChargeService
                     },
                     'action_type' => $status === 'requires_action' ? ($action['type'] ?? 'pending') : null,
                     'gateway_transaction_id' => (string) (data_get($response, 'data.id') ?? data_get($response, 'data.transaction_id') ?? $lockedPayment->gateway_transaction_id ?? '') ?: null,
-                    'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($response),
+                    'gateway_response' => json_encode(\App\Features\Payment\Support\GatewayResponseRedactor::redact($response)),
                     'paid_at' => $status === 'success' ? now() : $lockedPayment->paid_at,
                     'last_error' => $status === 'failed' ? $message : null,
                     'attempts' => max(1, (int) $lockedPayment->attempts),
+                    'updated_at' => now(),
                 ]);
+            if ($claimed !== 1) {
+                // Lost to a concurrent finalize or a refund claim.
+                // Only compensate the re-reservation when a refund
+                // won (a success winner needs the reservation).
+                $freshStatus = Payment::whereKey($lockedPayment->id)->value('status');
+                $freshStatus = $freshStatus instanceof \BackedEnum ? $freshStatus->value : (string) $freshStatus;
+                if ($reReserved && $order
+                    && in_array($freshStatus, ['refund_pending', 'refunded', 'partially_refunded', 'charged_back'], true)) {
+                    app(\App\Features\Checkout\Services\TierInventoryReservationService::class)->releaseOrder($order);
+                    app(\App\Features\Pricing\Services\EffectivePricingService::class)->releaseOrder($order);
+                }
+                throw new \RuntimeException('payment_state_changed');
+            }
+            $lockedPayment = $lockedPayment->fresh() ?? $lockedPayment;
 
-                if ($method) {
+            if ($order && $status === 'success') {
+                $completed = Order::whereKey($order->id)
+                    ->whereNotIn('status', ['completed', 'refunded', 'chargeback', 'partially_refunded'])
+                    ->update(['status' => 'completed', 'updated_at' => now()]);
+                try {
+                    if ($completed === 1) {
+                        app(OrderFulfilmentService::class)->fulfil($order->fresh());
+                    } else {
+                        app(OrderFulfilmentService::class)->healIfNeeded($order->fresh() ?? $order);
+                    }
+                } catch (\Throwable $e) {
+                    // Money is taken and the order is completed;
+                    // fulfilment is shortfall-only and heals on
+                    // webhook/reconciliation. Never 500 a paid
+                    // charge back into a retry that could re-charge.
+                    Log::error('Saved method charge fulfilment failed; will heal', [
+                        'order_id' => $order->id, 'payment_id' => $lockedPayment->id,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
+            } elseif ($order && $status === 'failed') {
+                Order::whereKey($order->id)
+                    ->where('status', 'pending')
+                    ->whereDoesntHave('payments', fn ($q) => $q->where('status', 'success'))
+                    ->update(['status' => 'failed', 'updated_at' => now()]);
+            }
+
+            // Method bookkeeping last and best-effort: it must
+            // never strand a claimed payment/order behind a 500.
+            if ($method) {
+                try {
                     $method->forceFill(['last_used_at' => now()])->saveQuietly();
                     if ($status === 'failed') {
                         $this->applyFailureTransition($method, $message);
                     }
-                    $this->audit($user, $method, $lockedPayment, $status);
+                } catch (\Throwable $e) {
+                    Log::warning('Saved method charge bookkeeping failed', [
+                        'payment_id' => $lockedPayment->id, 'error' => $e->getMessage(),
+                    ]);
                 }
-
-                if ($order && $status === 'success'
-                    && ! in_array($order->status, ['completed', 'refunded', 'chargeback', 'partially_refunded'], true)) {
-                    $order->update(['status' => 'completed']);
-                    app(OrderFulfilmentService::class)->fulfil($order->fresh());
-                } elseif ($order && $status === 'success' && $order->status === 'completed') {
-                    app(OrderFulfilmentService::class)->healIfNeeded($order);
-                } elseif ($order && $status === 'failed' && $order->status === 'pending'
-                    && ! Payment::where('order_id', $order->id)->where('status', 'success')->exists()) {
-                    $order->update(['status' => 'failed']);
-                }
-            });
+                $this->audit($user, $method, $lockedPayment, $status);
+            }
         } catch (\RuntimeException $e) {
             if ($e->getMessage() === 'payment_state_changed') {
                 return $this->result($payment->fresh(), idempotent: true,

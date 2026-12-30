@@ -26,6 +26,20 @@ class OfflineSyncEngine
     public function enqueue(string $clientId, string $opType, string $entityId, string $clientMutationId, array $payload, ?array $clientContext = null): OfflineSyncInboxItem
     {
         // Upsert by unique idempotency key. If already exists, do nothing.
+        try {
+            return $this->firstOrCreateItem($clientId, $opType, $entityId, $clientMutationId, $payload, $clientContext);
+        } catch (\Illuminate\Database\UniqueConstraintViolationException) {
+            // Concurrent enqueue of the same mutation won the
+            // idempotency unique race; return its row.
+            return OfflineSyncInboxItem::query()
+                ->where('client_id', $clientId)->where('op_type', $opType)
+                ->where('entity_id', $entityId)->where('client_mutation_id', $clientMutationId)
+                ->firstOrFail();
+        }
+    }
+
+    private function firstOrCreateItem(string $clientId, string $opType, string $entityId, string $clientMutationId, array $payload, ?array $clientContext): OfflineSyncInboxItem
+    {
         return OfflineSyncInboxItem::query()->firstOrCreate(
             [
                 'client_id' => $clientId,
@@ -104,43 +118,76 @@ class OfflineSyncEngine
 
     public function applySingle(OfflineSyncInboxItem $item, ?User $actor = null): array
     {
-        return DB::transaction(function () use ($item, $actor) {
-            $locked = OfflineSyncInboxItem::query()->where('id', $item->id)->lockForUpdate()->first();
-            if (!$locked) {
-                return ['status' => 'missing'];
+        // Autocommit conditional claim, no DB::transaction +
+        // lockForUpdate (aborts SQLSTATE 25P02 on the Neon pooler,
+        // and the operation itself - check-in - is autocommit by
+        // design). The claim UPDATE only lands from the observed
+        // status/attempts, so concurrent appliers cannot both run
+        // the operation; only the claimer finalizes the row
+        // (conditional on its claimed attempts value). A crash
+        // mid-apply leaves 'processing' with the attempt counted;
+        // the operation is idempotent per client_mutation_id, so a
+        // later apply re-runs it safely.
+        \App\Support\AbortedConnectionGuard::clear('offline_sync.apply', $actor?->id !== null ? (string) $actor->id : null);
+        $locked = OfflineSyncInboxItem::query()->where('id', $item->id)->first();
+        if (! $locked) {
+            return ['status' => 'missing'];
+        }
+        if ($locked->status === 'applied') {
+            return ['status' => 'applied_noop', 'id' => $locked->id, 'idempotency' => $this->idempotency($locked)];
+        }
+
+        $claimedAttempts = (int) $locked->attempts + 1;
+        $claimed = OfflineSyncInboxItem::query()->where('id', $locked->id)
+            ->where('status', $locked->status)
+            ->where('attempts', $locked->attempts)
+            ->update([
+                'status' => 'processing',
+                'attempts' => $claimedAttempts,
+                'updated_at' => now(),
+            ]);
+        if ($claimed !== 1) {
+            $fresh = OfflineSyncInboxItem::query()->where('id', $item->id)->first();
+            if ($fresh && $fresh->status === 'applied') {
+                return ['status' => 'applied_noop', 'id' => $fresh->id, 'idempotency' => $this->idempotency($fresh)];
             }
 
-            if ($locked->status === 'applied') {
-                return ['status' => 'applied_noop', 'id' => $locked->id, 'idempotency' => $this->idempotency($locked)];
-            }
+            return ['status' => 'conflict', 'id' => $item->id, 'idempotency' => $this->idempotency($fresh ?? $locked),
+                'error' => 'Operation is already being applied.'];
+        }
+        $locked->status = 'processing';
+        $locked->attempts = $claimedAttempts;
 
-            $locked->status = 'processing';
-            $locked->attempts = (int) $locked->attempts + 1;
-            $locked->save();
+        try {
+            $result = $this->applyOperation($locked, $actor);
 
-            try {
-                $result = $this->applyOperation($locked, $actor);
+            OfflineSyncInboxItem::query()->where('id', $locked->id)
+                ->where('status', 'processing')->where('attempts', $claimedAttempts)
+                ->update([
+                    'status' => $result['status'] === 'conflict' ? 'conflict' : 'applied',
+                    'applied_at' => $result['status'] === 'conflict' ? null : now(),
+                    'server_state' => isset($result['server_state']) ? json_encode($result['server_state']) : null,
+                    'error_message' => $result['error'] ?? null,
+                    // Conflict is terminal for this mutation (server
+                    // wins); do not retry it on every apply-due.
+                    'next_retry_at' => $result['status'] === 'conflict'
+                        ? now()->addYears(10)
+                        : null,
+                    'updated_at' => now(),
+                ]);
 
-                $locked->status = $result['status'] === 'conflict' ? 'conflict' : 'applied';
-                $locked->applied_at = $result['status'] === 'conflict' ? null : now();
-                $locked->server_state = $result['server_state'] ?? null;
-                $locked->error_message = $result['error'] ?? null;
-                // Conflict is terminal for this mutation (server wins);
-                // do not retry it on every apply-due.
-                $locked->next_retry_at = $result['status'] === 'conflict'
-                    ? now()->addYears(10)
-                    : null;
-                $locked->save();
+            return array_merge(['id' => $locked->id, 'idempotency' => $this->idempotency($locked)], $result);
+        } catch (\Throwable $e) {
+            OfflineSyncInboxItem::query()->where('id', $locked->id)
+                ->where('status', 'processing')->where('attempts', $claimedAttempts)
+                ->update([
+                    'status' => 'failed',
+                    'error_message' => $e->getMessage(),
+                    'updated_at' => now(),
+                ]);
 
-                return array_merge(['id' => $locked->id, 'idempotency' => $this->idempotency($locked)], $result);
-            } catch (\Throwable $e) {
-                $locked->status = 'failed';
-                $locked->error_message = $e->getMessage();
-                $locked->save();
-
-                return ['status' => 'failed', 'id' => $locked->id, 'idempotency' => $this->idempotency($locked), 'error' => $e->getMessage()];
-            }
-        });
+            return ['status' => 'failed', 'id' => $locked->id, 'idempotency' => $this->idempotency($locked), 'error' => $e->getMessage()];
+        }
     }
 
     private function idempotency(OfflineSyncInboxItem $item): array

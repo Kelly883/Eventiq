@@ -15,6 +15,7 @@ const TicketDetailPage = () => {
   const [shareNotice, setShareNotice] = useState('');
   const [resendBusy, setResendBusy] = useState(false);
   const [resendNotice, setResendNotice] = useState('');
+  const shareBusyRef = useRef(false);
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ticketKeys.detail(ticketId || ''),
@@ -123,6 +124,8 @@ const TicketDetailPage = () => {
   const deliveryFailed = String(delivery?.delivery_status || '').toLowerCase() === 'failed';
 
   const handleShare = async () => {
+    if (shareBusyRef.current) return;
+    shareBusyRef.current = true;
     const url = window.location.href;
     try {
       if (navigator.share) {
@@ -134,6 +137,8 @@ const TicketDetailPage = () => {
       }
     } catch {
       setShareNotice('Sharing was cancelled or is not available in this browser.');
+    } finally {
+      shareBusyRef.current = false;
     }
   };
 

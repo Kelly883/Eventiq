@@ -118,56 +118,71 @@ class PaymentMethodCaptureService
 
     private function upsert(User $user, PaymentGateway $gateway, string $identifier, array $attributes, ?string $orderId = null): ?PaymentMethod
     {
+        // Autocommit, no DB::transaction + lockForUpdate (aborts
+        // SQLSTATE 25P02 on the Neon pooler). The partial unique
+        // index on (user, gateway, token) is the race arbiter:
+        // a concurrent capture's row is adopted below. Capture is
+        // best-effort by design and idempotent on replay.
+        \App\Support\AbortedConnectionGuard::clear('payment_method.capture', (string) $user->id);
         try {
-            return \Illuminate\Support\Facades\DB::transaction(function () use ($user, $gateway, $identifier, $attributes, $orderId) {
-                $method = PaymentMethod::withTrashed()
-                    ->where('user_id', $user->id)
-                    ->where('gateway', $gateway->value)
-                    ->where('gateway_payment_method_id', $identifier)
-                    ->lockForUpdate()
-                    ->first();
+            $method = PaymentMethod::withTrashed()
+                ->where('user_id', $user->id)
+                ->where('gateway', $gateway->value)
+                ->where('gateway_payment_method_id', $identifier)
+                ->first();
 
-                if ($method) {
-                    if ($method->trashed()) {
-                        // Deleted means deleted for replays: webhook
-                        // redelivery / reconciliation capture for an
-                        // order created BEFORE the deletion must not
-                        // resurrect the card. A NEW order (created
-                        // after deletion) with save consent is fresh
-                        // consent and may restore it.
-                        $orderCreatedAt = $orderId
-                            ? DB::table('orders')->where('id', $orderId)->value('created_at')
-                            : null;
-                        if (! $orderCreatedAt || ! $method->deleted_at
-                            || \Illuminate\Support\Carbon::parse($orderCreatedAt)->lte($method->deleted_at)) {
-                            return null;
-                        }
-                        $method->restore();
+            if ($method) {
+                if ($method->trashed()) {
+                    // Deleted means deleted for replays: webhook
+                    // redelivery / reconciliation capture for an
+                    // order created BEFORE the deletion must not
+                    // resurrect the card. A NEW order (created
+                    // after deletion) with save consent is fresh
+                    // consent and may restore it.
+                    $orderCreatedAt = $orderId
+                        ? DB::table('orders')->where('id', $orderId)->value('created_at')
+                        : null;
+                    if (! $orderCreatedAt || ! $method->deleted_at
+                        || \Illuminate\Support\Carbon::parse($orderCreatedAt)->lte($method->deleted_at)) {
+                        return null;
                     }
-                    $method->fill(array_filter($attributes, fn ($v) => $v !== null));
-                    // A restored former default must not collide with the
-                    // partial one-default-per-gateway unique index.
+                    // A restored former default must not collide
+                    // with the partial one-default unique index:
+                    // clear the flag BEFORE restore, not after.
                     if ($method->is_default && PaymentMethod::where('user_id', $user->id)
                         ->where('gateway', $gateway->value)->where('is_default', true)
                         ->whereKeyNot($method->id)->exists()) {
+                        PaymentMethod::withTrashed()->whereKey($method->id)
+                            ->update(['is_default' => false]);
                         $method->is_default = false;
                     }
-                    $method->save();
-
-                    return $method;
+                    $method->restore();
                 }
-
-                $method = new PaymentMethod($attributes);
-                $method->user_id = $user->id;
-                $method->gateway = $gateway;
-                $method->gateway_payment_method_id = $identifier;
-                // First saved method on a gateway becomes its default.
-                $method->is_default = ! PaymentMethod::where('user_id', $user->id)
-                    ->where('gateway', $gateway->value)->exists();
+                $method->fill(array_filter($attributes, fn ($v) => $v !== null));
+                if ($method->is_default && PaymentMethod::where('user_id', $user->id)
+                    ->where('gateway', $gateway->value)->where('is_default', true)
+                    ->whereKeyNot($method->id)->exists()) {
+                    $method->is_default = false;
+                }
                 $method->save();
 
                 return $method;
-            });
+            }
+
+            $method = new PaymentMethod($attributes);
+            $method->user_id = $user->id;
+            $method->gateway = $gateway;
+            $method->gateway_payment_method_id = $identifier;
+            // First saved method on a gateway becomes its default.
+            // A concurrent first capture may claim default first;
+            // the partial unique index then rejects this insert and
+            // the catch below adopts the winner (retry heals ours
+            // as a non-default fill on the next capture).
+            $method->is_default = ! PaymentMethod::where('user_id', $user->id)
+                ->where('gateway', $gateway->value)->exists();
+            $method->save();
+
+            return $method;
         } catch (\Illuminate\Database\QueryException) {
             // Concurrent capture of the same authorization (webhook +
             // reconciliation) won the partial-unique race; return theirs.

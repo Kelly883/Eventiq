@@ -45,6 +45,11 @@ const OfflineTicketsPage = () => {
             you lose connection{synced ? ` (last synced ${synced})` : ''} — use your
             live tickets while online so you always see current status.
           </p>
+          <p className="mt-2 text-sm font-medium text-slate-700" role="status">
+            {tickets.length === 0
+              ? '0 tickets cached on this device yet — sync while online before you travel.'
+              : `${tickets.length} ticket${tickets.length === 1 ? '' : 's'} cached on this device for offline use.`}
+          </p>
         </header>
         <div className="flex flex-wrap gap-3">
           <Link to="/my-tickets" className="inline-flex min-h-[44px] items-center rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700">
@@ -94,7 +99,7 @@ const OfflineTicketsPage = () => {
         <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
           No offline tickets available. Please sync first. No tickets are cached
           on this device yet. While online, turn on offline
-          sync in <Link className="underline" to="/settings/offline-sync">offline sync settings</Link> and sync.
+          sync in <Link className="inline-flex min-h-[44px] items-center underline" to="/settings/offline-sync">offline sync settings</Link> and sync.
         </p>
       ) : groups.map(({ event, tickets: groupTickets }) => (
         <section key={String(event?.id ?? groupTickets[0]?.eventId)} aria-label={event?.name ?? 'Event'} className="space-y-3">

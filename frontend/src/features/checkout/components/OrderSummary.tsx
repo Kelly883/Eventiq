@@ -125,22 +125,22 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
               {items[0]?.eventTitle ? ` · ${items[0].eventTitle}` : ''} — tap to view
             </span>
           </span>
-          <span className="shrink-0 text-lg font-bold tabular-nums text-indigo-700">{formattedTotal}</span>
+          <span className="min-w-0 break-words text-right text-lg font-bold tabular-nums text-indigo-700">{formattedTotal}</span>
         </summary>
         <div className="mt-3 space-y-2 border-t border-indigo-100 pt-3 text-sm">
           {items.map((item) => (
             <div key={item.id} className="flex justify-between gap-3">
-              <span className="min-w-0 text-slate-700">{item.quantity}x {item.tierName || item.ticketTierId}</span>
-              <span className="shrink-0 tabular-nums text-slate-900">{money(item.quantity * item.unitPrice)}</span>
+              <span className="min-w-0 break-words text-slate-700">{item.quantity}x {item.tierName || item.ticketTierId}</span>
+              <span className="min-w-0 break-words text-right tabular-nums text-slate-900">{money(item.quantity * item.unitPrice)}</span>
             </div>
           ))}
           {breakdown.map((fee) => (
             <div key={fee.label} className="flex justify-between gap-3 text-slate-600">
-              <span>{fee.label}</span><span className="shrink-0 tabular-nums">{money(fee.amount)}</span>
+              <span className="min-w-0 break-words">{fee.label}</span><span className="min-w-0 break-words text-right tabular-nums">{money(fee.amount)}</span>
             </div>
           ))}
           <div className="flex justify-between gap-3 border-t border-indigo-100 pt-2 font-semibold text-slate-900">
-            <span>Total</span><span className="tabular-nums">{formattedTotal}</span>
+            <span>Total</span><span className="min-w-0 break-words text-right tabular-nums">{formattedTotal}</span>
           </div>
           {footer}
         </div>
@@ -162,7 +162,7 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
               className="flex justify-between gap-3 items-baseline group"
             >
               <div className="flex-1 min-w-0">
-                <span className="block text-slate-700">
+                <span className="block break-words text-slate-700">
                   {item.quantity}x {item.tierName || item.ticketTierId}{item.eventTitle && item.eventTitle !== item.tierName ? ` — ${item.eventTitle}` : ''}
                 </span>
                 <span className="block text-xs text-slate-500 truncate">
@@ -172,7 +172,7 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
                   {item.note ? <span className="block text-red-600">{item.note}</span> : null}
                 </span>
               </div>
-              <span className="shrink-0 text-slate-900 font-medium tabular-nums">
+              <span className="min-w-0 break-words text-right text-slate-900 font-medium tabular-nums">
                 {money(item.quantity * item.unitPrice)}
               </span>
             </div>
@@ -185,7 +185,7 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
       <div className="space-y-2 mb-6">
         <div className="flex justify-between gap-3 text-sm">
           <span className="text-slate-600">Subtotal</span>
-          <span className="shrink-0 text-slate-900 font-medium tabular-nums">
+          <span className="min-w-0 break-words text-right text-slate-900 font-medium tabular-nums">
             {formattedSubtotal}
           </span>
         </div>
@@ -194,16 +194,16 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
             key={fee.label}
             className="flex justify-between gap-3 text-sm text-slate-600"
           >
-            <span>{fee.label}</span>
-            <span className="shrink-0 tabular-nums">{money(fee.amount)}</span>
+            <span className="min-w-0 break-words">{fee.label}</span>
+            <span className="min-w-0 break-words text-right tabular-nums">{money(fee.amount)}</span>
           </div>
         ))}
       </div>
 
       <div className="mt-6 pt-6 border-t border-slate-200">
-        <div className="flex justify-between">
+        <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
           <span className="text-slate-600 text-sm">Total</span>
-          <span className="text-2xl font-bold text-slate-900 tabular-nums">
+          <span className="min-w-0 break-words text-right text-2xl font-bold text-slate-900 tabular-nums">
             {formattedTotal}
           </span>
         </div>

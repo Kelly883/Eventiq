@@ -14,6 +14,8 @@ export interface UserProfile {
   phone: string | null;
   avatar_url: string | null;
   email_verified_at: string | null;
+  /** Backend may also send the legacy boolean; either signal means verified. */
+  email_verified?: boolean | null;
   created_at: string | null;
   roles: string[];
 }
@@ -62,6 +64,11 @@ export const NOTIFICATION_PREFERENCE_KEYS = [
   'push_checkin_alerts',
   'push_marketing',
 ] as const satisfies readonly (keyof NotificationPreferences)[];
+
+/** Single verified derivation so Account and Notifications never disagree. */
+export function isEmailVerified(profile: Pick<UserProfile, 'email_verified_at' | 'email_verified'> | null | undefined): boolean {
+  return Boolean(profile?.email_verified_at || profile?.email_verified);
+}
 
 const unwrap = <T,>(data: unknown): T => {
   if (data && typeof data === 'object' && 'data' in (data as Record<string, unknown>)) {

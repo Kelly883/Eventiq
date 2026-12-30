@@ -79,7 +79,7 @@ export const DeliveryTimeline: React.FC<DeliveryTimelineProps> = ({
               {error && (
                 <button type="button" aria-expanded={isOpen} onClick={() => toggle(attempt.id)}
                   aria-label={`${isOpen ? 'Hide' : 'Show'} error details for attempt ${index + 1}`}
-                  className="rounded border border-slate-300 px-2 py-1 text-xs font-medium hover:bg-slate-50">
+                  className="inline-flex min-h-[44px] items-center rounded border border-slate-300 px-3 py-1 text-xs font-medium hover:bg-slate-50">
                   {isOpen ? 'Hide error' : 'Error details'}
                 </button>
               )}

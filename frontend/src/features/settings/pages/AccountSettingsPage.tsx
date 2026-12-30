@@ -14,6 +14,7 @@ import {
   fetchOrders,
   fetchProfile,
   fetchSessions,
+  isEmailVerified,
   requestEmailChange,
   revokeSession,
   updateProfile,
@@ -238,8 +239,8 @@ const AccountSettingsPage: React.FC = () => {
     event.target.value = '';
     if (!file) return;
     setAvatarError(undefined);
-    if (!file.type.startsWith('image/')) {
-      setAvatarError('Choose an image file (PNG, JPEG, or similar).');
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setAvatarError('Choose a JPEG, PNG, or WebP image.');
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
@@ -463,7 +464,7 @@ const AccountSettingsPage: React.FC = () => {
             <input
               ref={avatarInputRef}
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp"
               className="hidden"
               aria-label="Upload avatar image"
               onChange={handleAvatarChange}
@@ -476,7 +477,7 @@ const AccountSettingsPage: React.FC = () => {
             >
               {uploadingAvatar ? 'Uploading…' : profile.avatar_url ? 'Change photo' : 'Upload photo'}
             </button>
-            <p className="mt-1 text-xs text-slate-500">Image up to 5 MB. Preview shows before upload finishes.</p>
+            <p className="mt-1 text-xs text-slate-500">JPEG, PNG, or WebP up to 5 MB. Preview shows before upload finishes.</p>
             <FieldError message={avatarError} />
           </div>
         </div>
@@ -535,7 +536,7 @@ const AccountSettingsPage: React.FC = () => {
           <span>
             Current: <span className="break-all font-medium text-slate-900">{profile.email}</span>
           </span>
-          {profile.email_verified_at ? (
+          {isEmailVerified(profile) ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
               <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="m5 13 4 4L19 7" />
@@ -855,10 +856,15 @@ const AccountSettingsPage: React.FC = () => {
           <button
             type="submit"
             className="inline-flex min-h-[44px] items-center justify-center px-4 py-2 rounded-lg bg-red-600 text-white text-sm font-semibold shadow-sm hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
-            disabled={deleting}
+            disabled={deleting || !deletePassword || deleteConfirmText !== 'DELETE' || !deleteAcknowledged}
           >
             {deleting ? 'Deleting…' : 'Delete my account'}
           </button>
+          {!deleting && (!deletePassword || deleteConfirmText !== 'DELETE' || !deleteAcknowledged) && (
+            <p className="text-xs text-slate-500">
+              Enter your password, type DELETE, and tick the acknowledgement to enable this button.
+            </p>
+          )}
         </form>
       </Section>
     </div>

@@ -19,10 +19,12 @@ const CheckoutCallbackPage = () => {
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
   const [pollTimedOut, setPollTimedOut] = useState(false);
+  const [errorStatus, setErrorStatus] = useState(null);
   const pollStartedRef = useRef(Date.now());
 
   const fetchOrderStatus = useCallback(async () => {
     if (!orderId) {
+      setErrorStatus(null);
       setError('We could not identify the order that was paid for.');
       return;
     }
@@ -35,8 +37,10 @@ const CheckoutCallbackPage = () => {
       }
       setOrder(normalized);
       setError('');
+      setErrorStatus(null);
     } catch (requestError) {
       const status = requestError.response?.status;
+      setErrorStatus(status ?? null);
       setError(
         status === 404
           ? 'This order was not found or is not available to your account.'
@@ -94,14 +98,21 @@ const CheckoutCallbackPage = () => {
           <h1 className="text-2xl font-bold text-slate-900 mb-2">Unable to Confirm Payment</h1>
           <p className="text-slate-500 mb-4">{error} Please do not pay again until this order's status is known.</p>
           <div className="flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={() => void handleManualCheck()}
-              disabled={checking}
-              className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium disabled:opacity-60"
-            >
-              {checking ? 'Checking…' : 'Check payment status'}
-            </button>
+            {orderId && (
+              <button
+                type="button"
+                onClick={() => void handleManualCheck()}
+                disabled={checking}
+                className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium disabled:opacity-60"
+              >
+                {checking ? 'Checking…' : 'Check payment status'}
+              </button>
+            )}
+            {errorStatus === 401 && (
+              <Link to="/login" state={{ from: { pathname: '/checkout/callback', search: orderId ? `?orderId=${encodeURIComponent(orderId)}` : '' } }} className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium">
+                Sign in to check this payment
+              </Link>
+            )}
             <Link to="/my-tickets" className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700">
               View my tickets
             </Link>

@@ -329,13 +329,19 @@ class PermissionController extends Controller
             'reason' => ['required', 'string', 'min:10', 'max:1000'],
         ]);
 
-        $permission = Permission::firstOrCreate(
-            ['name' => $validated['requestedPermission']],
-            [
-                'description' => self::REQUESTABLE_ACCESS[$validated['requestedPermission']],
-                'group' => 'access',
-            ]
-        );
+        try {
+            $permission = Permission::firstOrCreate(
+                ['name' => $validated['requestedPermission']],
+                [
+                    'description' => self::REQUESTABLE_ACCESS[$validated['requestedPermission']],
+                    'group' => 'access',
+                ]
+            );
+        } catch (\Illuminate\Database\UniqueConstraintViolationException) {
+            // Concurrent first request for this access level won the
+            // permissions.name unique race; use its row.
+            $permission = Permission::where('name', $validated['requestedPermission'])->firstOrFail();
+        }
 
         $duplicate = PermissionRequest::where('userId', $request->user()->id)
             ->where('permissionId', $permission->id)

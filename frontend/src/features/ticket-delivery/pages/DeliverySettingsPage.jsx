@@ -200,8 +200,9 @@ const DeliverySettingsPage = () => {
                   This address is not verified. We can email a 6-digit code to it to
                   verify it for ticket delivery.
                   {settings.email_address === settings.account_email && (
-                    <> It matches your account email — you can also{' '}
-                      <Link to="/verify-email" className="font-medium text-indigo-600 underline">verify your account email</Link>.</>
+                    <> It matches your account email. Verifying it here confirms this
+                      address for ticket delivery; your account email itself is managed in{' '}
+                      <Link to="/settings/account" className="font-medium text-indigo-600 underline">Account settings</Link>.</>
                   )}
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -309,7 +310,13 @@ const DeliverySettingsPage = () => {
           <div>
             <label htmlFor="delivery-primary" className="text-sm font-semibold text-slate-800">Primary method</label>
             <select id="delivery-primary" value={settings.primary_method ?? 'email'}
-              onChange={(e) => update({ primary_method: e.target.value })}
+              onChange={(e) => update({
+                primary_method: e.target.value,
+                // Backup must differ from primary (backend 422 otherwise):
+                // clear a colliding backup instead of hiding its option
+                // while still submitting the stale value.
+                ...(settings.backup_method === e.target.value ? { backup_method: null } : {}),
+              })}
               className={`${selectClass} mt-1`}>
               {METHOD_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>

@@ -121,3 +121,39 @@ describe('PaymentMethodsPage step216 actions', () => {
     resolvePost({ data: {} });
   });
 });
+
+describe('PaymentMethodsPage slice B regressions', () => {
+  beforeEach(() => {
+    apiGet.mockReset();
+    apiPost.mockReset();
+    apiDelete.mockReset();
+  });
+
+  it('add-card modal closes on Escape and uses checkout save wording', async () => {
+    apiGet.mockResolvedValue({ data: { data: [] } });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add New Card' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(screen.getAllByText(/Save this method for next time/).length).toBeGreaterThan(1);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('successful remove stays removed even if the refetch fails', async () => {
+    apiGet
+      .mockResolvedValueOnce({ data: { data: METHODS } })
+      .mockRejectedValueOnce(new Error('refetch down'));
+    apiDelete.mockResolvedValue({ data: {} });
+    renderPage();
+    const removeButtons = await screen.findAllByRole('button', { name: /Remove/ });
+    fireEvent.click(removeButtons[1]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Yes, remove' }));
+    await waitFor(() =>
+      expect(apiDelete).toHaveBeenCalledWith('/user/payment-methods/2'),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(/Mastercard •••• 5555/)).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText(/Visa •••• 4242/)).toBeInTheDocument();
+  });
+});

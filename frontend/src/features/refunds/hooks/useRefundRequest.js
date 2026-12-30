@@ -108,10 +108,15 @@ export function useRefundRequest(ticketId) {
     return Math.round(original * pct) / 100;
   }, [eligibility]);
 
+  const submittingRef = useRef(false);
   const submit = useCallback(async () => {
+    // State-based disabling lags a render; a double Enter/click must
+    // not fire two POSTs (idempotency key is the server backstop).
+    if (submittingRef.current) return null;
     const newErrors = validateRefundRequestForm(form, eligibility);
     setErrors(newErrors);
     if (Object.keys(newErrors).length) return null;
+    submittingRef.current = true;
     setIsSubmitting(true);
     setError(null);
     setDuplicateExisting(false);
@@ -138,6 +143,7 @@ export function useRefundRequest(ticketId) {
       if (err?.response?.status === 409) setDuplicateExisting(true);
       return null;
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   }, [form, eligibility, ticketId, refundAmount]);

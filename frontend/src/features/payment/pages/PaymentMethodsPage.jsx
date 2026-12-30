@@ -67,6 +67,13 @@ export default function PaymentMethodsPage() {
   }, [highlightId, methods, navigate]);
 
   useEffect(() => {
+    if (!addCardOpen) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setAddCardOpen(false); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [addCardOpen]);
+
+  useEffect(() => {
     fetchMethods();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -122,7 +129,7 @@ export default function PaymentMethodsPage() {
         <h3 className="text-sm font-semibold text-slate-900">Supported gateways</h3>
         <p className="mt-1 text-xs text-slate-500">
           Eventiq accepts payments through Paystack and Flutterwave. A method is only saved when you
-          tick “Save this payment method” at checkout. Methods marked “Ready to pay” can be charged
+          tick “Save this method for next time” at checkout. Methods marked “Ready to pay” can be charged
           in one click; “Display only” methods cannot be charged and must be re-saved at checkout.
         </p>
         <button
@@ -159,7 +166,7 @@ export default function PaymentMethodsPage() {
         </div>
       ) : methods.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
-          No saved payment methods yet. Tick “Save this payment method” at checkout and it will appear here.
+          No saved payment methods yet. Tick “Save this method for next time” at checkout and it will appear here.
         </div>
       ) : (
         <ul className="space-y-3" aria-label="Saved payment methods">
@@ -178,15 +185,17 @@ export default function PaymentMethodsPage() {
         </ul>
       )}
       {addCardOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          role="dialog" aria-modal="true" aria-labelledby="add-card-title">
-          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/40 p-4"
+          role="dialog" aria-modal="true" aria-labelledby="add-card-title"
+          onClick={() => setAddCardOpen(false)}>
+          <div className="max-h-full w-full max-w-md overflow-y-auto rounded-xl bg-white p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}>
             <h3 id="add-card-title" className="text-lg font-bold text-slate-900">Add a new card</h3>
             <p className="mt-2 text-sm text-slate-600">
               For your security, Eventiq never collects card numbers directly.
               Paystack and Flutterwave only issue a reusable saved-card token
               after a verified payment, so a new card is saved when you pay:
-              tick “Save this payment method” at checkout and the card will
+              tick “Save this method for next time” at checkout and the card will
               appear here, ready for one-click payment.
             </p>
             <div className="mt-5 flex flex-wrap justify-end gap-2">

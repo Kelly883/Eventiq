@@ -157,10 +157,15 @@ class OrganizerProfileController extends Controller
         if ($organizer instanceof \Illuminate\Http\JsonResponse) {
             return $organizer;
         }
-        OrganizerFollow::firstOrCreate([
-            'user_id' => $request->user()->id,
-            'organizer_id' => $organizer->id,
-        ]);
+        try {
+            OrganizerFollow::firstOrCreate([
+                'user_id' => $request->user()->id,
+                'organizer_id' => $organizer->id,
+            ]);
+        } catch (\Illuminate\Database\UniqueConstraintViolationException) {
+            // Concurrent double-submit won the unique race: already
+            // following is the idempotent success state.
+        }
 
         return response()->json(['data' => [
             'isFollowing' => true,

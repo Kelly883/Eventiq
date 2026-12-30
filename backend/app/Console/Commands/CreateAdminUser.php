@@ -35,6 +35,7 @@ class CreateAdminUser extends Command
                 'role' => 'admin',
                 'role_id' => $adminRole->id,
                 'emailVerified' => true,
+                'email_verified_at' => now(),
                 'status' => 'active',
             ]
         ));

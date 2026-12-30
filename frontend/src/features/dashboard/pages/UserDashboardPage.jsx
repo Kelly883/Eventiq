@@ -15,6 +15,7 @@ import ActivityFeed from '../components/ActivityFeed';
 import RecommendationsCarousel from '../components/RecommendationsCarousel';
 import GettingStarted from '../components/dashboard/GettingStarted';
 import Icon from '../components/dashboard/Icon';
+import { formatUserDate } from '../../../lib/userPreferences';
 import '../dashboard.css';
 import '../user-dashboard.css';
 
@@ -89,8 +90,10 @@ export function normalizeOverview(raw) {
       : null,
     recommendations: (Array.isArray(data.recommendations) ? data.recommendations : []).map((e) => ({
       id: e.id, title: e.title ?? e.name ?? 'Event',
-      startDatetime: e.start_datetime ?? e.starts_at ?? null,
-      endDatetime: e.end_datetime ?? e.ends_at ?? null,
+      // Backend emits start_datetime (ISO); accept every alias the
+      // other event payloads use so a real date never reads 'Date TBA'.
+      startDatetime: e.start_datetime ?? e.startDatetime ?? e.starts_at ?? e.startsAt ?? e.event_start ?? e.start_date ?? null,
+      endDatetime: e.end_datetime ?? e.endDatetime ?? e.ends_at ?? e.endsAt ?? e.event_end ?? e.end_date ?? null,
       isHappeningNow: Boolean(e.is_happening_now),
       venue: e.venue_name ?? e.venue ?? null, image: e.image ?? e.banner_image_url ?? null,
     })),
@@ -111,8 +114,26 @@ export function normalizeOverview(raw) {
 const UserDashboardPage = () => {
   const { t } = useTranslation();
   const { user } = useAuthContext();
-  const [showWelcome, setShowWelcome] = useState(true);
-  const [showGettingStarted, setShowGettingStarted] = useState(true);
+  // Dismissals persist per user: a banner dismissed once must not
+  // reappear on the next visit/reload (it was plain useState).
+  const dismissKey = (name) => `eventiq:dashboard:${name}-dismissed:${user?.id ?? 'anon'}`;
+  const wasDismissed = (name) => {
+    try { return localStorage.getItem(dismissKey(name)) === '1'; } catch { return false; }
+  };
+  const [welcomeDismissed, setWelcomeDismissed] = useState(() => wasDismissed('welcome'));
+  const [gettingStartedDismissed, setGettingStartedDismissed] = useState(() => wasDismissed('getting-started'));
+  const showWelcome = !welcomeDismissed;
+  const showGettingStarted = !gettingStartedDismissed;
+  // Auth may resolve after first render: re-check under the real id.
+  useEffect(() => {
+    if (wasDismissed('welcome')) setWelcomeDismissed(true);
+    if (wasDismissed('getting-started')) setGettingStartedDismissed(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+  const dismiss = (name, setter) => () => {
+    setter(true);
+    try { localStorage.setItem(dismissKey(name), '1'); } catch { /* private mode: session-only */ }
+  };
   const isOrganizer = getUserRoles(user).includes('organizer');
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -359,7 +380,7 @@ const UserDashboardPage = () => {
                   <button
                     type="button"
                     className="welcome-dismiss"
-                    onClick={() => setShowWelcome(false)}
+                    onClick={dismiss('welcome', setWelcomeDismissed)}
                     aria-label="Dismiss welcome banner"
                   >
                     <Icon name="close" size={20} />
@@ -379,7 +400,7 @@ const UserDashboardPage = () => {
                     <p className="mt-3 text-sm text-indigo-200">{nextEvent.isHappeningNow ? 'Happening now' : 'Next upcoming event'}</p>
                     <h3 className="mt-1 break-words text-2xl font-extrabold text-white">{nextEvent.title}</h3>
                     <p className="mt-1 break-words text-sm text-indigo-100">
-                      {nextEvent.start_datetime ? new Date(nextEvent.start_datetime).toLocaleString() : ''}
+                      {nextEvent.start_datetime ? formatUserDate(nextEvent.start_datetime, { withTime: true }) : ''}
                       {nextEvent.location ? ` · ${nextEvent.location}` : ''}
                       {nextEvent.ticketCount != null
                         ? ` · ${nextEvent.ticketCount} ticket${nextEvent.ticketCount === 1 ? '' : 's'}`
@@ -398,8 +419,9 @@ const UserDashboardPage = () => {
             <button type="button" className="btn-ghost" onClick={handleRefresh} disabled={overviewQuery.isFetching}>
               {overviewQuery.isFetching && !overviewQuery.isLoading ? 'Refreshing…' : 'Refresh'}
             </button>
-            <label className="flex items-center gap-2">
+            <label className="flex min-h-[44px] items-center gap-2">
               <input
+                className="h-5 w-5 shrink-0"
                 type="checkbox"
                 checked={Boolean(preferences.autoRefreshEnabled)}
                 disabled={prefsMutation.isPending}
@@ -433,12 +455,13 @@ const UserDashboardPage = () => {
             <div className="min-w-0">
               <UpcomingEvents
                 events={overview?.upcomingEvents ?? []}
+                totalCount={overview?.upcomingEventsCount}
                 loading={overviewQuery.isLoading}
               />
             </div>
             {preferences.showActivityFeed && (
               <div className="min-w-0">
-                <ActivityFeed items={overview?.recentTickets ?? []} loading={overviewQuery.isLoading} />
+                <ActivityFeed items={overview?.recentTickets ?? []} totalCount={overview?.totalTickets} loading={overviewQuery.isLoading} />
               </div>
             )}
           </div>
@@ -449,7 +472,7 @@ const UserDashboardPage = () => {
           {showGettingStarted && !hasTickets && !overviewQuery.isLoading && (
             <GettingStarted
               steps={gettingStartedSteps}
-              onDismiss={() => setShowGettingStarted(false)}
+              onDismiss={dismiss('getting-started', setGettingStartedDismissed)}
             />
           )}
         </>

@@ -100,10 +100,18 @@ class FavoriteController extends Controller
             return response()->json(['message' => 'Event not found.'], 404);
         }
 
-        $favorite = Favorite::firstOrCreate([
-            'user_id' => $request->user()->id,
-            'event_id' => $event->id,
-        ]);
+        try {
+            $favorite = Favorite::firstOrCreate([
+                'user_id' => $request->user()->id,
+                'event_id' => $event->id,
+            ]);
+        } catch (\Illuminate\Database\UniqueConstraintViolationException) {
+            // Concurrent double-submit won the (user_id, event_id)
+            // unique race: idempotent success with the winner's row,
+            // never a 500 after the favorite was created.
+            $favorite = Favorite::where('user_id', $request->user()->id)
+                ->where('event_id', $event->id)->firstOrFail();
+        }
 
         return response()->json([
             'data' => [

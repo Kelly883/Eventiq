@@ -57,11 +57,9 @@ class DeviceTokenController extends Controller
         $device = PushNotificationDevice::query()
             ->where('user_id', $request->user()->id)
             ->findOrFail($id);
-        $updates = array_filter(
-            $validated,
-            fn ($k) => \Illuminate\Support\Facades\Schema::hasColumn('push_notification_devices', $k),
-            ARRAY_FILTER_USE_KEY,
-        );
+        // Validated allowlist only; every column is
+        // migration-guaranteed, so no Schema probe in the submit path.
+        $updates = $validated;
         if ($updates !== []) {
             $device->forceFill($updates)->save();
         }

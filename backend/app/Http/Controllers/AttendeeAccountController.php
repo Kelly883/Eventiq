@@ -170,6 +170,7 @@ class AttendeeAccountController extends Controller
             'email' => $user->email,
             'phone' => $user->phone ?? null,
             'avatar_url' => $user->avatar_url ?? null,
+            'email_verified' => (bool) ($user->emailVerified || $user->email_verified_at),
             'email_verified_at' => $user->email_verified_at?->toIso8601String(),
             'created_at' => $user->created_at?->toIso8601String(),
             'roles' => array_values($roles),

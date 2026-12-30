@@ -205,8 +205,14 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
           placeholder="you@example.com"
           aria-invalid={errors.email ? 'true' : 'false'}
           aria-describedby={errors.email ? 'email-error' : undefined}
+          readOnly={Boolean(onSubmitProp)}
           disabled={isLoading}
         />
+        {onSubmitProp && !errors.email && (
+          <p className="text-xs text-slate-500">
+            Your account email — receipts are sent here. Change it in Account settings.
+          </p>
+        )}
         {errors.email && (
           <p id="email-error" className="text-sm text-red-600" role="alert">
             {errors.email.message}

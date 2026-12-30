@@ -69,13 +69,13 @@ export const DeliveryMethodCard: React.FC<DeliveryMethodCardProps> = ({
             onChange={onToggle} onVerify={onVerify} />
         )}
         {!onToggle && isVerified === false && isEnabled && onVerify && (
-          <button type="button" onClick={onVerify} className="text-xs font-medium text-indigo-600 hover:text-indigo-800">
+          <button type="button" onClick={onVerify} className="inline-flex min-h-[44px] items-center px-2 text-sm font-medium text-indigo-600 hover:text-indigo-800">
             Verify Now
           </button>
         )}
         {actionLabel && onAction && (
           <button type="button" onClick={onAction} disabled={actionDisabled}
-            className="text-xs font-bold text-indigo-600 hover:text-indigo-800 disabled:opacity-50">
+            className="inline-flex min-h-[44px] items-center px-2 text-sm font-bold text-indigo-600 hover:text-indigo-800 disabled:opacity-50">
             {actionLabel}
           </button>
         )}

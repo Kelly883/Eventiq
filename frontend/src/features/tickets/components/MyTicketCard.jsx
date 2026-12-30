@@ -8,6 +8,7 @@ import {
   downloadTicketIcs,
 } from '../../checkout/services/ticketDeliveryService';
 import { formatMoney } from '../../checkout/utils/checkoutFlow';
+import { formatUserDate } from '../../../lib/userPreferences';
 
 /**
  * Upgraded My Tickets card. Every action maps to an existing
@@ -25,11 +26,10 @@ const MyTicketCard = ({ ticket, featured = false, onResend, onViewDetails }) => 
   const dateBadge = validStart
     ? validStart.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
     : null;
+  // Same formatter as the dashboard lists so one event never shows
+  // two different date/time strings across attendee pages.
   const dateLabel = validStart
-    ? validStart.toLocaleString(undefined, {
-        weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
-        hour: 'numeric', minute: '2-digit',
-      })
+    ? formatUserDate(validStart, { withTime: true })
     : 'Date not available';
   const statusLabel = ticket.fraudHeld
     ? 'Held for review'
@@ -59,6 +59,7 @@ const MyTicketCard = ({ ticket, featured = false, onResend, onViewDetails }) => 
   };
 
   const run = async (key, fn, success) => {
+    if (busy) return;
     setBusy(key); setError(''); setNotice('');
     try {
       const msg = await fn();
@@ -109,7 +110,7 @@ const MyTicketCard = ({ ticket, featured = false, onResend, onViewDetails }) => 
         {ticket.code && <p className="mt-1 break-all text-sm text-slate-500">Code: {ticket.code}</p>}
         <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-500">
           <span className="capitalize">Status: {ticket.fraudHeld ? 'Held for review' : ticket.status || 'unknown'}</span>
-          {ticket.deliveryStatus && <DeliveryStatusBadge status={ticket.deliveryStatus} size="sm" />}
+          {ticket.deliveryStatus && <DeliveryStatusBadge status={ticket.deliveryStatus} size="sm" label={`Delivery: ${String(ticket.deliveryStatus).replace(/_/g, ' ')}`} />}
           {tier.price > 0 && <span>{formatMoney(tier.price, tier.currency)}</span>}
         </p>
         {[ticket.attendeeName,
@@ -162,7 +163,7 @@ const MyTicketCard = ({ ticket, featured = false, onResend, onViewDetails }) => 
             </Link>
             <button
               type="button"
-              disabled={busy === 'pdf' || ticket.fraudHeld}
+              disabled={Boolean(busy) || ticket.fraudHeld}
               aria-busy={busy === 'pdf'}
               onClick={() => run('pdf', () => downloadTicketPdf({ ticket: cardTicket, ticketTier: tier, qrDataUrl: undefined }))}
               className={secondary}
@@ -171,7 +172,7 @@ const MyTicketCard = ({ ticket, featured = false, onResend, onViewDetails }) => 
             </button>
             <button
               type="button"
-              disabled={busy === 'resend' || ticket.fraudHeld}
+              disabled={Boolean(busy) || ticket.fraudHeld}
               aria-busy={busy === 'resend'}
               onClick={() => run('resend', onResend)}
               className={secondary}
@@ -180,7 +181,7 @@ const MyTicketCard = ({ ticket, featured = false, onResend, onViewDetails }) => 
             </button>
             <button
               type="button"
-              disabled={busy === 'wallet' || ticket.fraudHeld}
+              disabled={Boolean(busy) || ticket.fraudHeld}
               aria-busy={busy === 'wallet'}
               onClick={() => run('wallet', () => addToWallet({ ticketId: cardTicket.id }))}
               className={secondary}
@@ -189,7 +190,7 @@ const MyTicketCard = ({ ticket, featured = false, onResend, onViewDetails }) => 
             </button>
             <button
               type="button"
-              disabled={ticket.fraudHeld}
+              disabled={Boolean(busy) || ticket.fraudHeld}
               onClick={() => downloadTicketIcs({ ticket: cardTicket, ticketTier: tier })}
               className={secondary}
             >
@@ -197,9 +198,6 @@ const MyTicketCard = ({ ticket, featured = false, onResend, onViewDetails }) => 
             </button>
           </div>
         </div>
-        {ticket.deliveryStatus && (
-          <p className="mt-2 text-xs text-slate-500">Delivery: {String(ticket.deliveryStatus)}</p>
-        )}
       </div>
     </article>
   );

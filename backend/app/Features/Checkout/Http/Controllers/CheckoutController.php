@@ -645,31 +645,51 @@ class CheckoutController extends Controller
      */
     private function supersedeTerminalOrder(Order $existing, $userId, string $key): ?Order
     {
-        return DB::transaction(function () use ($existing, $userId, $key) {
-            $locked = Order::whereKey($existing->id)->lockForUpdate()->first();
-            if (! $locked || $locked->idempotency_key !== $key) {
+        // Autocommit conditional claim, no DB::transaction +
+        // lockForUpdate (aborts SQLSTATE 25P02 on the Neon pooler).
+        // The claim UPDATE only lands while the order still holds
+        // this exact key, is still terminal non-paid, and has no
+        // successful/refund-pending payment (a refund in flight on
+        // the old attempt must not be superseded into a second
+        // charge) - so exactly one concurrent retry supersedes.
+        AbortedConnectionGuard::clear('checkout.supersede', (string) $userId);
+        $suffix = '#superseded#' . $existing->id;
+        $claimed = Order::whereKey($existing->id)
+            ->where('idempotency_key', $key)
+            ->whereIn('status', ['failed', 'expired', 'abandoned', 'cancelled'])
+            ->whereDoesntHave('payments', fn ($q) => $q->whereIn('status', ['success', 'refund_pending']))
+            ->update([
+                'idempotency_key' => substr($key, 0, max(1, 255 - strlen($suffix))) . $suffix,
+                'updated_at' => now(),
+            ]);
+
+        if ($claimed !== 1) {
+            $current = Order::whereKey($existing->id)->first();
+            if (! $current || $current->idempotency_key !== $key) {
                 return $this->findByIdempotencyKey($userId, $key);
             }
-            if (! in_array($locked->status, ['failed', 'expired', 'abandoned', 'cancelled'], true)) {
-                return $locked; // state changed under us: replay it
-            }
-            // A refund in flight on the old attempt must not be
-            // superseded into a second charge.
-            if (Payment::where('order_id', $locked->id)
-                ->whereIn('status', ['success', 'refund_pending'])->exists()) {
-                return $locked;
-            }
 
-            $suffix = '#superseded#' . $locked->id;
-            $locked->forceFill([
-                'idempotency_key' => substr($key, 0, max(1, 255 - strlen($suffix))) . $suffix,
-            ])->save();
-            Payment::where('order_id', $locked->id)
+            return $current; // state changed under us: replay it
+        }
+
+        // Free the key on the old attempt's payments too, or a
+        // saved-method retry would find the declined payment by
+        // key and replay it forever. If this fails, compensate by
+        // restoring the order key so the whole supersede can be
+        // retried cleanly instead of half-applied.
+        try {
+            Payment::where('order_id', $existing->id)
                 ->where('idempotency_key', $key)
-                ->update(['idempotency_key' => substr($key, 0, 60) . '#superseded#' . substr((string) $locked->id, 0, 8)]);
+                ->update(['idempotency_key' => substr($key, 0, 60) . '#superseded#' . substr((string) $existing->id, 0, 8)]);
+        } catch (\Throwable $e) {
+            AbortedConnectionGuard::clear('checkout.supersede_compensate', (string) $userId);
+            Order::whereKey($existing->id)
+                ->where('idempotency_key', substr($key, 0, max(1, 255 - strlen($suffix))) . $suffix)
+                ->update(['idempotency_key' => $key, 'updated_at' => now()]);
+            throw $e;
+        }
 
-            return null;
-        });
+        return null;
     }
 
     private function findByIdempotencyKey($userId, string $key): ?Order

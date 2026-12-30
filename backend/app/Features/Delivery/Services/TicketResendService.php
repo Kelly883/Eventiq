@@ -89,16 +89,25 @@ class TicketResendService
             return $this->fail(400, 'recipient_mismatch', 'Recipient phone must match the phone number on file. Contact support for assistance.');
         }
 
-        $event = DB::transaction(function () use ($ticket, $channel, $recipient, $actor) {
+        // Autocommit conditional claim, no DB::transaction +
+        // lockForUpdate (aborts SQLSTATE 25P02 on the Neon pooler).
+        // The claim UPDATE only lands while the latest row still
+        // holds the observed attempt_count/status, so concurrent
+        // resends cannot both increment past max_attempts or both
+        // dispatch; the loser re-reads and re-evaluates (in-progress
+        // / max-attempts) instead of double-sending.
+        \App\Support\AbortedConnectionGuard::clear('ticket_delivery.resend', $actor?->id !== null ? (string) $actor->id : null);
+        $event = null;
+        for ($try = 0; $try < 3; $try++) {
             $latest = DeliveryEvent::where('ticket_id', $ticket->id)
                 ->where('channel', $channel)
-                ->orderByDesc('created_at')
-                ->lockForUpdate()
+                ->orderByDesc('created_at')->orderByDesc('id')
                 ->first();
 
             if ($latest && $latest->attempt_count >= $latest->max_attempts
                 && in_array($latest->status, ['failed', 'pending'], true)) {
-                return null;
+                $event = null;
+                break;
             }
             // PRD step 149: 409 while a delivery attempt is in flight
             // (admins may deliberately override via the admin surface).
@@ -106,28 +115,41 @@ class TicketResendService
                 && ! ($actor && method_exists($actor, 'hasRole') && $actor->hasRole('admin'))
                 && $latest->last_attempt_at
                 && $latest->last_attempt_at->greaterThan(now()->subMinutes(2))) {
-                return 'in_progress';
+                $event = 'in_progress';
+                break;
             }
 
             // Exponential backoff: 5, 10, 20... capped at 60 minutes.
             $attempt = $latest ? $latest->attempt_count + 1 : 1;
             $nextRetryAt = now()->addMinutes(min(60, 5 * (2 ** max(0, $attempt - 1))));
             if ($latest && in_array($latest->status, ['failed', 'pending'], true)) {
-                $latest->update([
-                    'status' => 'pending',
-                    'recipient' => $recipient,
-                    'subject' => $this->subject($ticket),
-                    'body' => $this->body($ticket),
-                    'next_retry_at' => $nextRetryAt,
-                    'last_attempt_at' => now(),
-                    'attempt_count' => $latest->attempt_count + 1,
-                    'error_message' => null,
-                ]);
-
-                return $latest->fresh();
+                // recipient is an encrypted cast: a query-builder
+                // update bypasses casts, so encrypt explicitly or
+                // the row becomes unreadable (DecryptException).
+                $claimed = DeliveryEvent::whereKey($latest->id)
+                    ->where('attempt_count', $latest->attempt_count)
+                    ->where('status', $latest->status)
+                    ->update([
+                        'status' => 'pending',
+                        'recipient' => $recipient !== null
+                            ? \Illuminate\Support\Facades\Crypt::encryptString($recipient)
+                            : null,
+                        'subject' => $this->subject($ticket),
+                        'body' => $this->body($ticket),
+                        'next_retry_at' => $nextRetryAt,
+                        'last_attempt_at' => now(),
+                        'attempt_count' => $latest->attempt_count + 1,
+                        'error_message' => null,
+                        'updated_at' => now(),
+                    ]);
+                if ($claimed === 1) {
+                    $event = $latest->fresh();
+                    break;
+                }
+                continue; // lost the claim race: re-read + re-evaluate
             }
 
-            return DeliveryEvent::create([
+            $event = DeliveryEvent::create([
                 'ticket_id' => $ticket->id,
                 'user_id' => $ticket->user_id,
                 'event_id' => $ticket->event_id,
@@ -143,7 +165,13 @@ class TicketResendService
                 'last_attempt_at' => now(),
                 'next_retry_at' => $nextRetryAt,
             ]);
-        });
+            break;
+        }
+        if ($event === null && $try >= 3) {
+            // Claim kept losing to concurrent resends: an attempt
+            // is in flight by construction.
+            $event = 'in_progress';
+        }
 
         if ($event === null) {
             return $this->fail(400, 'max_attempts_exceeded', 'Maximum delivery attempts exceeded. Contact support.');
@@ -152,24 +180,32 @@ class TicketResendService
             return $this->fail(409, 'delivery_in_progress', 'A delivery attempt is already in progress for this ticket.');
         }
 
-        SendTicketDeliveryJob::dispatch($channel, $this->jobPayload($ticket, $channel, $recipient, $event))
-            ->afterCommit();
+        SendTicketDeliveryJob::dispatch($channel, $this->jobPayload($ticket, $channel, $recipient, $event));
 
         // PRD step 149: audit every resend with actor + timestamp.
+        // Best-effort: the job is already dispatched, so an audit
+        // failure must not 500 the resend (a retry would then hit
+        // in-progress/max-attempts for a send that did happen).
         if ($actor) {
-            \App\Models\AuditLog::create([
-                'user_id' => $actor->id,
-                'action' => 'ticket_delivery_resend',
-                'target_type' => 'ticket',
-                'target_id' => (string) $ticket->id,
-                'status' => 'success',
-                'description' => "Ticket delivery resend via {$channel}",
-                'metadata' => [
-                    'delivery_event_id' => $event->id,
-                    'channel' => $channel,
-                    'attempt_count' => $event->attempt_count,
-                ],
-            ]);
+            try {
+                \App\Models\AuditLog::create([
+                    'user_id' => $actor->id,
+                    'action' => 'ticket_delivery_resend',
+                    'target_type' => 'ticket',
+                    'target_id' => (string) $ticket->id,
+                    'status' => 'success',
+                    'description' => "Ticket delivery resend via {$channel}",
+                    'metadata' => [
+                        'delivery_event_id' => $event->id,
+                        'channel' => $channel,
+                        'attempt_count' => $event->attempt_count,
+                    ],
+                ]);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('ticket_delivery_resend audit failed', [
+                    'ticket_id' => (string) $ticket->id, 'error' => $e->getMessage(),
+                ]);
+            }
         }
 
         // Truthful status: 'pending' when queued async, the actual

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { showToast } from '../../../lib/api';
 import EnablePushButton from '../../push-notifications/components/EnablePushButton';
@@ -87,21 +87,27 @@ const NotificationsInboxPage = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [markingAll, setMarkingAll] = useState(false);
+  const loadSeqRef = useRef(0);
+  const openingRef = useRef(new Set());
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const result = await fetchNotifications({ page, perPage: PER_PAGE, unreadOnly });
+      // Filter/page races: only the latest request may paint, so the
+      // unread badge/counts never revert to a stale response.
+      if (seq !== loadSeqRef.current) return;
       setItems(result.items);
       setUnreadCount(result.unreadCount);
       // meta.total is the filtered total; only All view total is inbox total.
       if (!unreadOnly) setTotalCount(result.total);
       setLastPage(Math.max(1, result.lastPage));
     } catch {
-      setError('Could not load your notifications. Please try again.');
+      if (seq === loadSeqRef.current) setError('Could not load your notifications. Please try again.');
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [page, unreadOnly]);
 
@@ -110,6 +116,9 @@ const NotificationsInboxPage = () => {
   }, [load]);
 
   const openNotification = async (item) => {
+    if (openingRef.current.has(item.id)) return;
+    openingRef.current.add(item.id);
+    try {
     const target = safeInternalPath(item.data?.url);
     if (!item.read_at) {
       setItems((prev) =>
@@ -126,6 +135,9 @@ const NotificationsInboxPage = () => {
       }
     }
     if (target) navigate(target);
+    } finally {
+      openingRef.current.delete(item.id);
+    }
   };
 
   const markAll = async () => {

@@ -11,7 +11,6 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -314,20 +313,29 @@ class PaymentMethod extends Model
         return $brand;
     }
 
-    /** Atomic per-gateway default switch. */
+    /**
+     * Per-gateway default switch, autocommit (DB::transaction +
+     * lockForUpdate aborts SQLSTATE 25P02 on the Neon pooler).
+     * Order matters: clear siblings first (the partial
+     * one-default-per-gateway unique index forbids two defaults),
+     * then claim this row, then point the user at it. Every step
+     * is idempotent, so a crash mid-sequence is healed by simply
+     * repeating set-default; the worst intermediate state is "no
+     * default for this gateway", never two.
+     */
     public function setDefault(): static
     {
-        DB::transaction(function () {
-            static::where('user_id', $this->user_id)
-                ->where('gateway', $this->gateway)
-                ->lockForUpdate()
-                ->update(['is_default' => false]);
-            $this->forceFill(['is_default' => true])->save();
-            $this->user?->forceFill([
-                'default_payment_method_id' => $this->id,
-                'default_payment_gateway' => $this->gateway->value,
-            ])->saveQuietly();
-        });
+        \App\Support\AbortedConnectionGuard::clear('payment_method.set_default', (string) $this->user_id);
+        static::where('user_id', $this->user_id)
+            ->where('gateway', $this->gateway)
+            ->whereKeyNot($this->id)
+            ->where('is_default', true)
+            ->update(['is_default' => false]);
+        $this->forceFill(['is_default' => true])->save();
+        $this->user?->forceFill([
+            'default_payment_method_id' => $this->id,
+            'default_payment_gateway' => $this->gateway->value,
+        ])->saveQuietly();
 
         return $this;
     }

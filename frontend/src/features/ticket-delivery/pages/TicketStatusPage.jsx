@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { QRCodeDisplay } from '../../delivery/components/QRCodeDisplay';
 import { DeliveryMethodCard } from '../../delivery/components/DeliveryMethodCard';
 import { DeliveryTimeline } from '../../delivery/components/DeliveryTimeline';
@@ -40,6 +40,7 @@ const TicketStatusPage = () => {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [newRecipient, setNewRecipient] = useState('');
   const [recipientChannel, setRecipientChannel] = useState('email');
+  const fetchSeqRef = useRef(0);
 
   const showToast = useCallback((message, type = 'success') => {
     setToast({ message, type });
@@ -52,12 +53,15 @@ const TicketStatusPage = () => {
       showToast('Please enter a valid ticket code.', 'error');
       return false;
     }
+    const seq = ++fetchSeqRef.current;
     if (!silent) {
       setLoading(true);
       setError(null);
     }
     try {
       const response = await api.get(`/tickets/${encodeURIComponent(lookup)}`);
+      // A slower earlier lookup must not overwrite a newer one.
+      if (seq !== fetchSeqRef.current) return false;
       const payload = response?.data?.data ?? response?.data ?? null;
       if (payload && (payload.id != null || payload.code || payload.ticket_id)) {
         setRawTicket(payload);
@@ -70,6 +74,7 @@ const TicketStatusPage = () => {
       }
       return false;
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return false;
       if (err?.response?.status === 401) {
         navigate('/login');
         return false;
@@ -81,7 +86,7 @@ const TicketStatusPage = () => {
       }
       return false;
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent && seq === fetchSeqRef.current) setLoading(false);
     }
   }, [showToast, navigate]);
 
@@ -122,11 +127,17 @@ const TicketStatusPage = () => {
   const deliveryEvents = Array.isArray(rawTicket?.events) ? rawTicket.events : [];
   const failedEvent = deliveryEvents.find((e) => String(e.status).toLowerCase() === 'failed') || null;
   const anySent = CHANNELS.some((c) => channelState(rawTicket, c.key)?.sent);
+  // 'Pending' only when the backend actually queued an attempt; a
+  // valid ticket with no delivery attempt is not 'pending' delivery.
+  const anyQueued = deliveryEvents.some((e) => ['pending', 'queued'].includes(String(e.status).toLowerCase()))
+    || CHANNELS.some((c) => ['pending', 'queued'].includes(String(channelState(rawTicket, c.key)?.raw || '').toLowerCase()));
   const deliveryBadge = failedEvent && !anySent
     ? { label: 'Delivery failed', classes: 'bg-red-100 text-red-800 border-red-200' }
     : anySent
       ? { label: 'Delivered', classes: 'bg-green-100 text-green-800 border-green-200' }
-      : { label: 'Delivery pending', classes: 'bg-amber-100 text-amber-800 border-amber-200' };
+      : anyQueued
+        ? { label: 'Delivery pending', classes: 'bg-amber-100 text-amber-800 border-amber-200' }
+        : { label: 'Delivery not sent yet', classes: 'bg-slate-100 text-slate-700 border-slate-200' };
 
   const handleDownloadPdf = async () => {
     if (!ticket || ticket.fraudHeld || pdfBusy) return;
@@ -191,7 +202,7 @@ const TicketStatusPage = () => {
       )}
 
       <div className="max-w-4xl mx-auto">
-        <Link to="/my-tickets" className="mb-4 inline-block text-sm font-medium text-indigo-600 hover:text-indigo-800">
+        <Link to="/my-tickets" className="mb-4 inline-flex min-h-[44px] items-center text-sm font-medium text-indigo-600 hover:text-indigo-800">
           ← Back to my tickets
         </Link>
         <div className="text-center mb-10">
@@ -234,11 +245,11 @@ const TicketStatusPage = () => {
           <div className="mb-6 p-4 bg-red-50 text-red-700 rounded-xl border border-red-200 text-sm" role="alert">
             <p>{error}</p>
             <div className="mt-3 flex gap-3">
-              <button type="button" onClick={() => fetchTicket(searchCode)}
-                className="px-4 py-2 rounded-lg bg-white border border-red-300 font-medium hover:bg-red-100">
+              <button type="button" onClick={() => fetchTicket(searchCode)} disabled={loading}
+                className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-white border border-red-300 font-medium hover:bg-red-100 disabled:opacity-50">
                 Retry
               </button>
-              <Link to="/my-tickets" className="px-4 py-2 rounded-lg bg-white border border-slate-300 text-slate-700 font-medium hover:bg-slate-50">
+              <Link to="/my-tickets" className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-white border border-slate-300 text-slate-700 font-medium hover:bg-slate-50">
                 Back to my tickets
               </Link>
             </div>
@@ -270,7 +281,7 @@ const TicketStatusPage = () => {
               {deliveryBadge.label}
             </span>
             <button type="button" onClick={handleDownloadPdf} disabled={pdfBusy || ticket.fraudHeld}
-              className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50">
+              className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50">
               {pdfBusy ? 'Generating…' : 'Download PDF'}
             </button>
           </div>
@@ -282,7 +293,7 @@ const TicketStatusPage = () => {
                   (batch F: this alert duplicated them verbatim). */}
               <button type="button" disabled={resendingChannel !== null}
                 onClick={() => triggerRedelivery(failedEvent.channel || 'email')}
-                className="mt-3 px-4 py-2 rounded-lg bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50">
+                className="mt-3 inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50">
                 {resendingChannel ? 'Resending…' : 'Resend Ticket'}
               </button>
             </div>
@@ -398,8 +409,8 @@ const TicketStatusPage = () => {
                         method={channel.key}
                         recipient={state?.recipient}
                         detail={state?.timestamp ? `Receipt: ${state.timestamp}` : state ? null : 'Status not reported'}
-                        deliveryStatus={state ? (state.raw || (state.sent ? 'sent' : 'pending')) : 'unknown'}
-                        deliveryStatusLabel={state ? (state.sent ? (channel.key === 'dashboard' ? 'Synced' : 'Dispatched') : 'Pending') : 'Unknown'}
+                        deliveryStatus={state?.raw ? state.raw : state?.sent ? 'sent' : 'unknown'}
+                        deliveryStatusLabel={state?.sent ? (channel.key === 'dashboard' ? 'Synced' : 'Dispatched') : state?.raw ? String(state.raw).replace(/_/g, ' ') : 'Not sent yet'}
                         actionLabel={resendingChannel === channel.key ? channel.busy : channel.action}
                         actionDisabled={resendingChannel !== null || !ticketRef}
                         onAction={() => triggerRedelivery(channel.key)}
@@ -415,7 +426,7 @@ const TicketStatusPage = () => {
                     <label className="text-xs font-medium text-slate-500" htmlFor="recipient-channel">Channel</label>
                     <select id="recipient-channel" value={recipientChannel}
                       onChange={(e) => setRecipientChannel(e.target.value)}
-                      className="rounded-lg border border-slate-300 px-3 py-2 text-sm">
+                      className="min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm">
                       <option value="email">Email</option>
                       <option value="sms">SMS</option>
                     </select>
@@ -425,9 +436,9 @@ const TicketStatusPage = () => {
                     <input id="new-recipient" type={recipientChannel === 'email' ? 'email' : 'tel'}
                       value={newRecipient} onChange={(e) => setNewRecipient(e.target.value)}
                       placeholder={recipientChannel === 'email' ? 'name@example.com' : '+234…'}
-                      className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                      className="min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                     <button type="submit" disabled={resendingChannel !== null || !newRecipient.trim()}
-                      className="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-50">
+                      className="inline-flex min-h-[44px] items-center justify-center px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-50">
                       {resendingChannel ? 'Sending…' : 'Resend to this recipient'}
                     </button>
                   </div>
@@ -440,7 +451,7 @@ const TicketStatusPage = () => {
                     <li>Re-send the ticket above, or send it to a different recipient.</li>
                     <li>
                       Review your{' '}
-                      <Link to="/settings/delivery-settings" className="font-medium text-indigo-600 underline">
+                      <Link to="/settings/delivery-settings" className="inline-flex min-h-[44px] items-center font-medium text-indigo-600 underline">
                         delivery settings
                       </Link>{' '}
                       — a disabled method or scheduled timing can delay delivery.

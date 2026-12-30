@@ -82,7 +82,7 @@ const DeliveryStatusPage = () => {
 
       <div className="max-w-4xl mx-auto">
         <div className="mb-6">
-          <Link to="/my-tickets" className="inline-flex items-center gap-2 text-sm font-medium text-slate-500 hover:text-slate-900">
+          <Link to="/my-tickets" className="inline-flex min-h-[44px] items-center gap-2 text-sm font-medium text-slate-500 hover:text-slate-900">
             ← Back to My Tickets
           </Link>
         </div>
@@ -106,9 +106,15 @@ const DeliveryStatusPage = () => {
         {error && !loading && (
           <div className="bg-red-50 text-red-700 rounded-xl border border-red-200 p-6 text-center">
             <p className="font-medium">{error}</p>
-            <Link to="/my-tickets" className="mt-4 inline-block text-sm font-semibold text-red-600 hover:text-red-800">
-              ← Back to My Tickets
-            </Link>
+            <div className="mt-4 flex flex-wrap justify-center gap-3">
+              <button type="button" onClick={() => fetchTicket()} disabled={loading}
+                className="inline-flex min-h-[44px] items-center rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">
+                Retry
+              </button>
+              <Link to="/my-tickets" className="inline-flex min-h-[44px] items-center text-sm font-semibold text-red-600 hover:text-red-800">
+                ← Back to My Tickets
+              </Link>
+            </div>
           </div>
         )}
 
@@ -127,8 +133,8 @@ const DeliveryStatusPage = () => {
                     method={channel}
                     recipient={status?.recipient}
                     detail={status?.timestamp ? `Receipt: ${status.timestamp}` : status ? null : 'Status not reported'}
-                    deliveryStatus={status ? (status.raw || (status.sent ? 'sent' : 'pending')) : 'unknown'}
-                    deliveryStatusLabel={status ? (status.sent ? 'Dispatched' : 'Pending') : 'Unknown'}
+                    deliveryStatus={status?.raw ? status.raw : status?.sent ? 'sent' : 'unknown'}
+                    deliveryStatusLabel={status?.sent ? 'Dispatched' : status?.raw ? String(status.raw).replace(/_/g, ' ') : 'Not sent yet'}
                     actionLabel={resendingChannel === channel ? 'Sending...' : 'Resend'}
                     actionDisabled={resendingChannel !== null}
                     onAction={() => triggerRedelivery(channel)}
@@ -143,7 +149,7 @@ const DeliveryStatusPage = () => {
             <div className="mt-6 pt-6 border-t border-slate-200">
               <Link
                 to={`/my-tickets/${ticketId}/status`}
-                className="text-sm font-medium text-indigo-600 hover:text-indigo-800"
+                className="inline-flex min-h-[44px] items-center text-sm font-medium text-indigo-600 hover:text-indigo-800"
               >
                 View full ticket status →
               </Link>

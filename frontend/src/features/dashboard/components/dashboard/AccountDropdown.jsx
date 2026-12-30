@@ -6,6 +6,8 @@ import Icon from './Icon';
 
 const AccountDropdown = () => {
   const [open, setOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const loggingOutRef = useRef(false);
   const { user, logout } = useAuthContext();
   const navigate = useNavigate();
   const containerRef = useRef(null);
@@ -34,9 +36,15 @@ const AccountDropdown = () => {
     : user.email?.charAt(0).toUpperCase() || 'U';
 
   const handleLogout = async () => {
+    if (loggingOutRef.current) return;
+    loggingOutRef.current = true;
+    setLoggingOut(true);
     setOpen(false);
-    await logout();
-    navigate('/login', { replace: true });
+    try {
+      await logout();
+    } finally {
+      navigate('/login', { replace: true });
+    }
   };
 
   return (
@@ -211,10 +219,12 @@ const AccountDropdown = () => {
             type="button"
             className="dashboard-account-menu-item danger"
             onClick={handleLogout}
+            disabled={loggingOut}
+            aria-busy={loggingOut}
             role="menuitem"
           >
             <Icon name="logout" size={18} />
-            Sign Out
+            {loggingOut ? 'Signing out…' : 'Sign Out'}
           </button>
         </div>
       )}

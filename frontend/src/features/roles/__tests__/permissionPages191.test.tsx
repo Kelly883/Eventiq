@@ -157,6 +157,14 @@ describe('step191 UserPermissionsPage', () => {
     expect(await screen.findByText('admin-access')).toBeInTheDocument();
     expect(screen.getByText('pending')).toBeInTheDocument();
   });
+
+  it('superadmin counts as admin (no access-request form)', async () => {
+    authState.user = { id: 'root-1', role: 'superadmin', roles: [{ name: 'superadmin' }] } as any;
+    render(<MemoryRouter><UserPermissionsPage /></MemoryRouter>);
+    expect(await screen.findByText('Administrator')).toBeInTheDocument();
+    expect(screen.getByText(/Manage other users' permissions/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Submit Request' })).not.toBeInTheDocument();
+  });
 });
 
 describe('step219 roles state', () => {

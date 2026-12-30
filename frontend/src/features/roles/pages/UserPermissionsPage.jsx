@@ -3,7 +3,7 @@ import { useLocation, Link } from 'react-router-dom';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { api, showToast } from '../../../lib/api';
 import { friendlyErrorMessage } from '../../../lib/friendlyError';
-import { getUserRoles } from '../../../lib/authRoles';
+import { getUserRoles, isAdminUser } from '../../../lib/authRoles';
 import { useUserPermissionsStore } from '../store/rolesStores';
 
 const ACCESS_OPTIONS = [
@@ -34,7 +34,7 @@ const UserPermissionsPage = () => {
   }, [location.state?.message, location.state?.messageType]);
 
   const userRoles = getUserRoles(user);
-  const isAdmin = userRoles.includes('admin');
+  const isAdmin = isAdminUser(user); // includes superadmin/super_admin
 
   // PRD 219: permissions/requests/collapsed groups live in the
   // user-permissions Zustand store (survives navigation, reset on logout).

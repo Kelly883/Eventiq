@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { showToast } from '../../../lib/api';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
@@ -33,8 +33,10 @@ const UserRefundStatusPage = () => {
   const [appealError, setAppealError] = useState(null);
 
 
+  const appealingRef = useRef(false);
   const handleAppeal = async () => {
-    if (!appealReason.trim()) return;
+    if (!appealReason.trim() || appealingRef.current) return;
+    appealingRef.current = true;
     setAppealError(null);
     try {
       await appeal(appealReason);
@@ -43,6 +45,8 @@ const UserRefundStatusPage = () => {
       showToast('Appeal submitted', 'Your refund request is back under review.', 'success');
     } catch (err) {
       setAppealError(refundApiError(err, 'Failed to submit appeal.'));
+    } finally {
+      appealingRef.current = false;
     }
   };
 
@@ -58,7 +62,7 @@ const UserRefundStatusPage = () => {
     />
   );
   const backLink = (
-    <Link to={ticketId ? `/my-tickets/${ticketId}` : '/my-tickets'} className="text-sm font-medium text-indigo-600 hover:text-indigo-800">
+    <Link to={ticketId ? `/my-tickets/${ticketId}` : '/my-tickets'} className="inline-flex min-h-[44px] items-center text-sm font-medium text-indigo-600 hover:text-indigo-800">
       ← Back to {ticketId ? 'ticket' : 'My Tickets'}
     </Link>
   );
@@ -93,7 +97,7 @@ const UserRefundStatusPage = () => {
           )}
           {ticketInfo?.eligible !== false && (
             <p className="mt-3">
-              <Link to={`/my-tickets/${ticketId}/refund-request`} className="text-sm font-medium text-indigo-600 underline">
+              <Link to={`/my-tickets/${ticketId}/refund-request`} className="inline-flex min-h-[44px] items-center text-sm font-medium text-indigo-600 underline">
                 Request a refund
               </Link>
             </p>
@@ -111,7 +115,7 @@ const UserRefundStatusPage = () => {
         <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-5" role="alert">
           <p className="text-sm font-medium text-red-800">{error}</p>
           <button type="button" onClick={refetch}
-            className="mt-3 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700">
+            className="mt-3 inline-flex min-h-[44px] items-center rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700">
             Try again
           </button>
         </div>
@@ -138,12 +142,12 @@ const UserRefundStatusPage = () => {
           Refund {refund.referenceNumber || refund.refundRequestId} — {formatRefundStatus(refund.status)}
         </p>
         <button type="button" onClick={() => downloadRefundReceipt(refund)}
-          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+          className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
           Download Receipt
         </button>
         {refund.isEligibleForAppeal && (
           <button type="button" onClick={() => setShowAppeal(true)}
-            className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700">
+            className="inline-flex min-h-[44px] items-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
             Appeal decision
           </button>
         )}

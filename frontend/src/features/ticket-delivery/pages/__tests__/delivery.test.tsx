@@ -49,8 +49,9 @@ describe('TicketStatusPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Check Status/i }));
     expect(await screen.findByText('Lagos Live')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: /Ticket TKT-9 QR code/i })).toBeInTheDocument();
-    // SMS/dashboard not reported by backend: honest Unknown, no crash.
-    expect(screen.getAllByText('Unknown')).toHaveLength(2);
+    // SMS/dashboard not reported by backend: honest 'Not sent yet'
+    // (never an invented Pending), no crash.
+    expect(screen.getAllByText('Not sent yet')).toHaveLength(2);
     expect(screen.getByText('Dispatched')).toBeInTheDocument();
   });
 

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import Icon from './Icon';
 import { formatUserDate } from '../../../../lib/userPreferences';
 
-const UpcomingEvents = ({ events = [], loading = false, onBrowseEvents }) => {
+const UpcomingEvents = ({ events = [], totalCount, loading = false, onBrowseEvents }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const heading = t('dashboard.upcomingEvents', { defaultValue: 'Upcoming Events' });
@@ -43,6 +43,12 @@ const UpcomingEvents = ({ events = [], loading = false, onBrowseEvents }) => {
   return (
     <section className="dashboard-section" aria-label="Upcoming events">
       <h2 className="section-heading">{heading}</h2>
+      {typeof totalCount === 'number' && totalCount > events.length && (
+        <p className="mb-3 text-sm text-slate-500">
+          Showing {events.length} of {totalCount} upcoming events.{' '}
+          <Link to="/my-tickets" className="font-semibold text-indigo-600 hover:underline">View all tickets</Link>
+        </p>
+      )}
       <div className="events-list">
         {events.map((event) => (
           <article key={event.id} className="event-card">

@@ -302,47 +302,51 @@ class PaymentGatewayService
             throw $e;
         }
 
-        DB::transaction(function () use ($order, $payment, $amount, $reason, $reference, $verification, $webhookEventId, $gatewayTransactionId) {
-            $lockedOrder = Order::whereKey($order->id)->lockForUpdate()->first() ?? $order;
-            if (! in_array($lockedOrder->status, ['completed', 'partially_refunded', 'chargeback'], true)) {
-                $lockedOrder->update(['status' => 'refunded']);
-            } else {
-                // Refund issued but the order was concurrently completed:
-                // tickets exist AND money went back. Surface loudly.
-                Log::error('Late-payment refund issued for an order that is not refundable-state', [
-                    'order_id' => $lockedOrder->id,
-                    'order_status' => $lockedOrder->status,
-                    'refund_reference' => $reference,
-                ]);
-            }
+        // Autocommit conditional updates, no DB::transaction +
+        // lockForUpdate + Schema probes (aborts SQLSTATE 25P02 on
+        // the Neon pooler). The gateway refund already happened
+        // exactly once above; these writes are idempotent on retry.
+        \App\Support\AbortedConnectionGuard::clear('refund.late_payment_finalize');
+        $freshOrder = Order::whereKey($order->id)->first() ?? $order;
+        if (! in_array($freshOrder->status, ['completed', 'partially_refunded', 'chargeback'], true)) {
+            Order::whereKey($order->id)
+                ->whereNotIn('status', ['completed', 'partially_refunded', 'chargeback'])
+                ->update(['status' => 'refunded', 'updated_at' => now()]);
+        } else {
+            // Refund issued but the order was concurrently completed:
+            // tickets exist AND money went back. Surface loudly.
+            Log::error('Late-payment refund issued for an order that is not refundable-state', [
+                'order_id' => $freshOrder->id,
+                'order_status' => $freshOrder->status,
+                'refund_reference' => $reference,
+            ]);
+        }
 
-            if ($payment) {
-                $lockedPayment = Payment::whereKey($payment->id)->lockForUpdate()->first() ?? $payment;
-                $attrs = [
-                    'status' => 'refunded',
-                    'refunded_amount' => $amount,
-                    'refunded_at' => now(),
-                    'refund_reason' => $reason,
-                    'is_fully_refunded' => true,
-                    'gateway_transaction_id' => $gatewayTransactionId ?: $lockedPayment->gateway_transaction_id,
-                ];
-                if ($verification !== null) {
-                    $attrs['gateway_response'] = \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification);
-                }
-                if ($webhookEventId !== null && $webhookEventId !== '') {
-                    $attrs['webhook_event_id'] = $webhookEventId;
-                }
-                foreach (array_keys($attrs) as $col) {
-                    if (! Schema::hasColumn('payments', $col)) {
-                        unset($attrs[$col]);
-                    }
-                }
-                if (Schema::hasColumn('payments', 'refund_reference')) {
-                    $attrs['refund_reference'] = $reference;
-                }
-                $lockedPayment->forceFill($attrs)->save();
+        if ($payment) {
+            $freshPayment = Payment::whereKey($payment->id)->first() ?? $payment;
+            $attrs = [
+                'status' => 'refunded',
+                'refunded_amount' => $amount,
+                'refunded_at' => now(),
+                'refund_reason' => $reason,
+                'is_fully_refunded' => true,
+                'gateway_transaction_id' => $gatewayTransactionId ?: $freshPayment->gateway_transaction_id,
+                'refund_reference' => $reference,
+            ];
+            if ($verification !== null) {
+                $attrs['gateway_response'] = json_encode(\App\Features\Payment\Support\GatewayResponseRedactor::redact($verification));
             }
-        });
+            if ($webhookEventId !== null && $webhookEventId !== '') {
+                $attrs['webhook_event_id'] = $webhookEventId;
+            }
+            foreach (array_keys($attrs) as $col) {
+                if (! Schema::hasColumn('payments', $col)) {
+                    unset($attrs[$col]);
+                }
+            }
+            $attrs['updated_at'] = now();
+            Payment::whereKey($payment->id)->update($attrs);
+        }
 
         return $result;
     }
@@ -461,83 +465,104 @@ class PaymentGatewayService
         bool $markPaymentRefundPending,
         bool $force = false,
     ): bool {
-        return DB::transaction(function () use (
-            $gateway, $gatewayTransactionId, $amount, $reason, $reference,
-            $payment, $refundRequest, $markPaymentRefundPending, $force
-        ) {
-            $preExisting = false;
-            $intent = [
-                'reference' => $reference,
-                'gateway' => $gateway,
-                'gateway_transaction_id' => $gatewayTransactionId,
-                'amount' => $amount,
-                'state' => 'initiated',
-                'initiated_at' => now()->toIso8601String(),
-            ];
+        // Autocommit, no DB::transaction + lockForUpdate + Schema
+        // probes inside a transaction (aborts SQLSTATE 25P02 on
+        // the Neon pooler). The per-reference cache lock in
+        // executeGatewayRefund serializes the same intent; the
+        // payment write below is conditional on the observed
+        // refund_reference so a different in-flight intent on the
+        // same payment cannot be clobbered by a race.
+        \App\Support\AbortedConnectionGuard::clear('refund.persist_intent');
+        $preExisting = false;
+        $intent = [
+            'reference' => $reference,
+            'gateway' => $gateway,
+            'gateway_transaction_id' => $gatewayTransactionId,
+            'amount' => $amount,
+            'state' => 'initiated',
+            'initiated_at' => now()->toIso8601String(),
+        ];
 
-            if ($refundRequest) {
-                $locked = RefundRequest::whereKey($refundRequest->id)->lockForUpdate()->first() ?? $refundRequest;
-                $response = is_array($locked->payment_gateway_response) ? $locked->payment_gateway_response : [];
-                $prior = $response['refund_intent'] ?? null;
-                if (is_array($prior) && ($prior['reference'] ?? null) === $reference) {
-                    $preExisting = true;
-                    $intent['initiated_at'] = $prior['initiated_at'] ?? $intent['initiated_at'];
-                    $intent['attempts'] = (int) ($prior['attempts'] ?? 1) + 1;
-                }
-                $response['refund_intent'] = $intent;
-                $locked->forceFill(['payment_gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($response)])->save();
-                $refundRequest->forceFill(['payment_gateway_response' => $locked->payment_gateway_response]);
+        if ($refundRequest) {
+            $locked = RefundRequest::whereKey($refundRequest->id)->first() ?? $refundRequest;
+            $response = is_array($locked->payment_gateway_response) ? $locked->payment_gateway_response : [];
+            $prior = $response['refund_intent'] ?? null;
+            if (is_array($prior) && ($prior['reference'] ?? null) === $reference) {
+                $preExisting = true;
+                $intent['initiated_at'] = $prior['initiated_at'] ?? $intent['initiated_at'];
+                $intent['attempts'] = (int) ($prior['attempts'] ?? 1) + 1;
+            }
+            $response['refund_intent'] = $intent;
+            $locked->forceFill(['payment_gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($response)])->save();
+            $refundRequest->forceFill(['payment_gateway_response' => $locked->payment_gateway_response]);
+        }
+
+        if ($payment) {
+            $lockedPayment = Payment::whereKey($payment->id)->first() ?? $payment;
+            $hasReferenceColumn = Schema::hasColumn('payments', 'refund_reference');
+            $current = $hasReferenceColumn ? $lockedPayment->refund_reference : null;
+
+            // Secondary marker in gateway_response so the intent is
+            // durable even on schemas without refund_reference.
+            $gatewayResponse = is_array($lockedPayment->gateway_response)
+                ? $lockedPayment->gateway_response : [];
+            $priorIntent = $gatewayResponse['refund_intent'] ?? null;
+            if (is_array($priorIntent) && ($priorIntent['reference'] ?? null) === $reference) {
+                $preExisting = true;
             }
 
-            if ($payment) {
-                $lockedPayment = Payment::whereKey($payment->id)->lockForUpdate()->first() ?? $payment;
-                $hasReferenceColumn = Schema::hasColumn('payments', 'refund_reference');
-                $current = $hasReferenceColumn ? $lockedPayment->refund_reference : null;
-
-                // Secondary marker in gateway_response so the intent is
-                // durable even on schemas without refund_reference.
-                $gatewayResponse = is_array($lockedPayment->gateway_response)
-                    ? $lockedPayment->gateway_response : [];
-                $priorIntent = $gatewayResponse['refund_intent'] ?? null;
-                if (is_array($priorIntent) && ($priorIntent['reference'] ?? null) === $reference) {
-                    $preExisting = true;
+            if ($current === $reference) {
+                $preExisting = true;
+            } elseif ($current !== null && $current !== '' && ! $force) {
+                // A different intent marker is on this payment. Only
+                // overwrite it when that intent is finished;
+                // clobbering an in-flight marker would orphan its
+                // reconciliation and invite a double refund.
+                if ($this->intentIsInFlight((string) $current, $lockedPayment)) {
+                    throw new \RuntimeException(
+                        "Payment {$lockedPayment->id} already has an in-flight refund intent ({$current}); refusing to start another."
+                    );
                 }
-
-                if ($current === $reference) {
-                    $preExisting = true;
-                } elseif ($current !== null && $current !== '' && ! $force) {
-                    // A different intent marker is on this payment. Only
-                    // overwrite it when that intent is finished;
-                    // clobbering an in-flight marker would orphan its
-                    // reconciliation and invite a double refund.
-                    if ($this->intentIsInFlight((string) $current, $lockedPayment)) {
-                        throw new \RuntimeException(
-                            "Payment {$lockedPayment->id} already has an in-flight refund intent ({$current}); refusing to start another."
-                        );
-                    }
-                }
-
-                $attrs = [];
-                if ($hasReferenceColumn) {
-                    $attrs['refund_reference'] = $reference;
-                }
-                if (Schema::hasColumn('payments', 'gateway_response')) {
-                    $gatewayResponse['refund_intent'] = $intent;
-                    $attrs['gateway_response'] = \App\Features\Payment\Support\GatewayResponseRedactor::redact($gatewayResponse);
-                }
-                if (Schema::hasColumn('payments', 'refund_reason')) {
-                    $attrs['refund_reason'] = $reason;
-                }
-                if ($markPaymentRefundPending
-                    && ! in_array($lockedPayment->status?->value ?? (string) $lockedPayment->status, ['refunded', 'partially_refunded', 'charged_back'], true)) {
-                    $attrs['status'] = 'refund_pending';
-                }
-                $lockedPayment->forceFill($attrs)->save();
-                $payment->forceFill($attrs);
             }
 
-            return $preExisting;
-        });
+            $attrs = [];
+            if ($hasReferenceColumn) {
+                $attrs['refund_reference'] = $reference;
+            }
+            if (Schema::hasColumn('payments', 'gateway_response')) {
+                $gatewayResponse['refund_intent'] = $intent;
+                $attrs['gateway_response'] = \App\Features\Payment\Support\GatewayResponseRedactor::redact($gatewayResponse);
+            }
+            if (Schema::hasColumn('payments', 'refund_reason')) {
+                $attrs['refund_reason'] = $reason;
+            }
+            if ($markPaymentRefundPending
+                && ! in_array($lockedPayment->status?->value ?? (string) $lockedPayment->status, ['refunded', 'partially_refunded', 'charged_back'], true)) {
+                $attrs['status'] = 'refund_pending';
+            }
+            // Conditional on the observed marker: if another
+            // intent claimed this payment since our read, do
+            // not clobber it - fail closed for reconciliation.
+            $claim = Payment::whereKey($lockedPayment->id);
+            if ($hasReferenceColumn) {
+                $claim = $current === null
+                    ? $claim->whereNull('refund_reference')
+                    : $claim->where('refund_reference', $current);
+            }
+            $writeAttrs = $attrs;
+            if (isset($writeAttrs['gateway_response']) && is_array($writeAttrs['gateway_response'])) {
+                $writeAttrs['gateway_response'] = json_encode($writeAttrs['gateway_response']);
+            }
+            $writeAttrs['updated_at'] = now();
+            if ($claim->update($writeAttrs) !== 1) {
+                throw new \RuntimeException(
+                    "Payment {$lockedPayment->id} refund intent changed concurrently; refusing to start another."
+                );
+            }
+            $payment->forceFill($attrs);
+        }
+
+        return $preExisting;
     }
 
     /** Is the marker currently on the payment an unfinished refund intent? */
@@ -640,82 +665,111 @@ class PaymentGatewayService
         string $reference,
         array $result,
     ): void {
-        DB::transaction(function () use ($refundRequest, $order, $payment, $amount, $reason, $reference, $result) {
-            $locked = RefundRequest::whereKey($refundRequest->id)->lockForUpdate()->first() ?? $refundRequest;
-            if ($locked->payment_gateway_refund_id) {
-                return; // already finalized by a previous attempt
-            }
+        // Autocommit conditional claims, no DB::transaction +
+        // lockForUpdate + Schema probes inside a transaction
+        // (aborts SQLSTATE 25P02 on the Neon pooler).
+        \App\Support\AbortedConnectionGuard::clear('refund.finalize');
+        $locked = RefundRequest::whereKey($refundRequest->id)->first() ?? $refundRequest;
+        if ($locked->payment_gateway_refund_id) {
+            return; // already finalized by a previous attempt
+        }
 
-            $response = is_array($result) ? $result : [];
-            $prior = is_array($locked->payment_gateway_response) ? $locked->payment_gateway_response : [];
-            if (isset($prior['refund_intent']) && is_array($prior['refund_intent'])) {
-                $response['refund_intent'] = array_merge($prior['refund_intent'], [
-                    'state' => 'finalized',
-                    'finalized_at' => now()->toIso8601String(),
+        $response = is_array($result) ? $result : [];
+        $prior = is_array($locked->payment_gateway_response) ? $locked->payment_gateway_response : [];
+        if (isset($prior['refund_intent']) && is_array($prior['refund_intent'])) {
+            $response['refund_intent'] = array_merge($prior['refund_intent'], [
+                'state' => 'finalized',
+                'finalized_at' => now()->toIso8601String(),
+            ]);
+        }
+
+        $attrs = [
+            'payment_gateway_refund_id' => $this->parseRefundId((string) $order->payment_gateway, $result)
+                ?? $reference,
+            'payment_gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($response),
+        ];
+        if (Schema::hasColumn('refund_requests', 'payment_id')) {
+            $attrs['payment_id'] = $payment?->id ?? $locked->payment_id;
+        }
+        // Conditional claim: only the attempt that first sets
+        // payment_gateway_refund_id proceeds to increment the
+        // payment's refunded_amount - exactly once, no row lock.
+        $claimAttrs = $attrs;
+        $claimAttrs['payment_gateway_response'] = json_encode($claimAttrs['payment_gateway_response']);
+        $claimAttrs['updated_at'] = now();
+        $claimed = RefundRequest::whereKey($locked->id)
+            ->whereNull('payment_gateway_refund_id')
+            ->update($claimAttrs);
+        if ($claimed !== 1) {
+            return; // concurrent finalize won; it owns the increment
+        }
+        $refundRequest->forceFill($attrs);
+
+        // Mark only the payment that funded this refund — not every
+        // payment on the order (partial / multi-ticket orders).
+        if ($payment) {
+            $lockedPayment = Payment::whereKey($payment->id)->first() ?? $payment;
+            // The refund webhook may have beaten this finalize
+            // and already recorded a full refund: never count
+            // the same money twice.
+            $alreadyFullyRecorded = ($lockedPayment->status?->value ?? (string) $lockedPayment->status) === 'refunded'
+                && (float) ($lockedPayment->refunded_amount ?? 0) >= (float) $lockedPayment->amount;
+            $refundedTotal = $alreadyFullyRecorded
+                ? (float) $lockedPayment->refunded_amount
+                : round((float) ($lockedPayment->refunded_amount ?? 0) + $amount, 2);
+            if ((float) $lockedPayment->amount > 0
+                && (int) round($refundedTotal * 100) > (int) round(((float) $lockedPayment->amount) * 100)) {
+                // Gateway already moved the money; never record
+                // more refunded than was paid, and surface it.
+                Log::error('Finalized refund exceeds paid amount; clamping refunded_amount', [
+                    'refund_request_id' => $locked->id,
+                    'payment_id' => $lockedPayment->id,
+                    'paid_amount' => (float) $lockedPayment->amount,
+                    'refunded_total' => $refundedTotal,
+                ]);
+                $refundedTotal = (float) $lockedPayment->amount;
+            }
+            $fullyRefunded = $refundedTotal >= (float) $lockedPayment->amount;
+            // A partial refund MUST move the payment out of
+            // 'success': leaving it there defeats the refund
+            // webhook's own-refund guard (which keys on
+            // refunded/partially_refunded), so the gateway's
+            // confirmation webhook double-counted the refund.
+            $currentStatus = $lockedPayment->status?->value ?? (string) $lockedPayment->status;
+            $paymentAttrs = ['status' => $fullyRefunded
+                ? 'refunded'
+                : (in_array($currentStatus, ['charged_back', 'refunded'], true)
+                    ? $currentStatus
+                    : 'partially_refunded')];
+            foreach ([
+                'refunded_amount' => $refundedTotal,
+                'is_fully_refunded' => $fullyRefunded,
+                'refunded_at' => now(),
+                'refund_reference' => $reference,
+                'refund_reason' => $reason,
+            ] as $col => $value) {
+                if (Schema::hasColumn('payments', $col)) {
+                    $paymentAttrs[$col] = $value;
+                }
+            }
+            // Conditional on the observed refunded_amount so a
+            // webhook recording the same refund concurrently
+            // cannot be double-counted by this increment.
+            $observedRefunded = $lockedPayment->refunded_amount;
+            $paymentClaim = Payment::whereKey($lockedPayment->id);
+            if (Schema::hasColumn('payments', 'refunded_amount')) {
+                $paymentClaim = $observedRefunded === null
+                    ? $paymentClaim->whereNull('refunded_amount')
+                    : $paymentClaim->where('refunded_amount', $observedRefunded);
+            }
+            $paymentAttrs['updated_at'] = now();
+            if ($paymentClaim->update($paymentAttrs) !== 1) {
+                Log::warning('Refund finalize payment update lost a concurrent race; webhook/reconciliation owns the recorded total', [
+                    'refund_request_id' => $locked->id,
+                    'payment_id' => $lockedPayment->id,
                 ]);
             }
-
-            $attrs = [
-                'payment_gateway_refund_id' => $this->parseRefundId((string) $order->payment_gateway, $result)
-                    ?? $reference,
-                'payment_gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($response),
-            ];
-            if (Schema::hasColumn('refund_requests', 'payment_id')) {
-                $attrs['payment_id'] = $payment?->id ?? $locked->payment_id;
-            }
-            $locked->forceFill($attrs)->save();
-            $refundRequest->forceFill($attrs);
-
-            // Mark only the payment that funded this refund — not every
-            // payment on the order (partial / multi-ticket orders).
-            if ($payment) {
-                $lockedPayment = Payment::whereKey($payment->id)->lockForUpdate()->first() ?? $payment;
-                // The refund webhook may have beaten this finalize
-                // and already recorded a full refund: never count
-                // the same money twice.
-                $alreadyFullyRecorded = ($lockedPayment->status?->value ?? (string) $lockedPayment->status) === 'refunded'
-                    && (float) ($lockedPayment->refunded_amount ?? 0) >= (float) $lockedPayment->amount;
-                $refundedTotal = $alreadyFullyRecorded
-                    ? (float) $lockedPayment->refunded_amount
-                    : round((float) ($lockedPayment->refunded_amount ?? 0) + $amount, 2);
-                if ((float) $lockedPayment->amount > 0
-                    && (int) round($refundedTotal * 100) > (int) round(((float) $lockedPayment->amount) * 100)) {
-                    // Gateway already moved the money; never record
-                    // more refunded than was paid, and surface it.
-                    Log::error('Finalized refund exceeds paid amount; clamping refunded_amount', [
-                        'refund_request_id' => $locked->id,
-                        'payment_id' => $lockedPayment->id,
-                        'paid_amount' => (float) $lockedPayment->amount,
-                        'refunded_total' => $refundedTotal,
-                    ]);
-                    $refundedTotal = (float) $lockedPayment->amount;
-                }
-                $fullyRefunded = $refundedTotal >= (float) $lockedPayment->amount;
-                // A partial refund MUST move the payment out of
-                // 'success': leaving it there defeats the refund
-                // webhook's own-refund guard (which keys on
-                // refunded/partially_refunded), so the gateway's
-                // confirmation webhook double-counted the refund.
-                $currentStatus = $lockedPayment->status?->value ?? (string) $lockedPayment->status;
-                $paymentAttrs = ['status' => $fullyRefunded
-                    ? 'refunded'
-                    : (in_array($currentStatus, ['charged_back', 'refunded'], true)
-                        ? $currentStatus
-                        : 'partially_refunded')];
-                foreach ([
-                    'refunded_amount' => $refundedTotal,
-                    'is_fully_refunded' => $fullyRefunded,
-                    'refunded_at' => now(),
-                    'refund_reference' => $reference,
-                    'refund_reason' => $reason,
-                ] as $col => $value) {
-                    if (Schema::hasColumn('payments', $col)) {
-                        $paymentAttrs[$col] = $value;
-                    }
-                }
-                $lockedPayment->forceFill($paymentAttrs)->save();
-            }
-        });
+        }
     }
 
     /**

@@ -40,7 +40,7 @@ const UserRefundRequestPage = () => {
     <RefundBreadcrumbs ticketId={ticketId} eventName={prefetch.info?.eventTitle} current="Refund Request" />
   );
   const backLink = (
-    <Link to={ticketId ? `/my-tickets/${ticketId}` : '/my-tickets'} className="text-sm font-medium text-indigo-600 hover:text-indigo-800">
+    <Link to={ticketId ? `/my-tickets/${ticketId}` : '/my-tickets'} className="inline-flex min-h-[44px] items-center text-sm font-medium text-indigo-600 hover:text-indigo-800">
       ← Back to {ticketId ? 'ticket' : 'My Tickets'}
     </Link>
   );
@@ -73,7 +73,7 @@ const UserRefundRequestPage = () => {
           {prefetch.state === 'error' && (
             <p className="mt-3">
               <button type="button" onClick={retryPrefetch}
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
+                className="inline-flex min-h-[44px] items-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
                 Retry
               </button>
             </p>
@@ -82,7 +82,7 @@ const UserRefundRequestPage = () => {
             <p className="mt-3">
               <Link
                 to={`/my-tickets/${ticketId}/refund-status?refundRequestId=${encodeURIComponent(prefetch.info.latestRefundRequestId)}`}
-                className="text-sm font-medium text-indigo-600 underline"
+                className="inline-flex min-h-[44px] items-center text-sm font-medium text-indigo-600 underline"
               >
                 View refund status
               </Link>
@@ -135,11 +135,11 @@ const UserRefundRequestPage = () => {
                 `/my-tickets/${ticketId}/refund-status${id ? `?refundRequestId=${encodeURIComponent(id)}` : ''}`,
                 { state: { refundRequestId: id } },
               )}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
+              className="inline-flex min-h-[44px] items-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
               View Status
             </button>
             <Link to={ticketId ? `/my-tickets/${ticketId}` : '/my-tickets'}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+              className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
               Back to ticket
             </Link>
           </div>
@@ -179,7 +179,7 @@ const UserRefundRequestPage = () => {
           {duplicateExisting && (
             <p className="mt-2">
               <Link to={`/my-tickets/${ticketId}/refund-status`}
-                className="text-sm font-semibold text-indigo-600 underline">
+                className="inline-flex min-h-[44px] items-center text-sm font-semibold text-indigo-600 underline">
                 View Existing Request
               </Link>
             </p>
@@ -217,7 +217,7 @@ const UserRefundRequestPage = () => {
         </div>
 
         <button type="submit" disabled={isSubmitting}
-          className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
+          className="inline-flex min-h-[44px] items-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
           {isSubmitting ? 'Submitting...' : 'Request Refund'}
         </button>
       </form>
@@ -230,7 +230,7 @@ const UserRefundRequestPage = () => {
         )}
         <RefundPolicyInfoCard policy={eligibility?.policy ?? null} />
         <p className="text-sm text-slate-500">
-          <Link to="/refund-policy" className="font-medium text-indigo-600 underline">View full refund policy</Link>
+          <Link to="/refund-policy" className="inline-flex min-h-[44px] items-center font-medium text-indigo-600 underline">View full refund policy</Link>
         </p>
       </div>
     </div>

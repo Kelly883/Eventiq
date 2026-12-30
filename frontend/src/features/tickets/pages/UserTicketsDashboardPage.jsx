@@ -159,7 +159,7 @@ const UserTicketsDashboardPage = () => {
             Your tickets, QR-ready for the door — and available offline once synced.
           </p>
         </div>
-        <Link to="/dashboard" className="shrink-0 rounded-full bg-white/15 px-3 py-1.5 text-sm font-semibold text-white hover:bg-white/25">
+        <Link to="/dashboard" className="inline-flex min-h-[44px] shrink-0 items-center rounded-full bg-white/15 px-3 py-1.5 text-sm font-semibold text-white hover:bg-white/25">
           ← Dashboard
         </Link>
       </div>

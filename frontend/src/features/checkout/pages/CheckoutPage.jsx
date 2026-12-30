@@ -50,10 +50,10 @@ const CheckoutPage = () => {
   const [initialLoading, setInitialLoading] = useState(true);
   const [error, setError] = useState(null);
   const [sessionExpired, setSessionExpired] = useState(false);
-  const [billingDetails, setBillingDetails] = useState({
-    fullName: user?.name || '',
-    email: user?.email || '',
-  });
+  // Billing identity is the account identity: the backend charges and
+  // emails $user->email and accepts no name/email override, so step 2
+  // shows these read-only instead of collecting values it discards.
+  const billingDetails = { fullName: user?.name || '', email: user?.email || '' };
 
   // Server verification (prices/total/currency the charge will use).
   const [verify, setVerify] = useState(null);
@@ -649,28 +649,31 @@ const CheckoutPage = () => {
 
           {step === 2 && (
             <>
-              <h2 style={{ margin: '0 0 8px', fontSize: '1.125rem', fontWeight: 700 }}>Billing Information</h2>
+              <h2 style={{ margin: '0 0 8px', fontSize: '1.125rem', fontWeight: 700 }}>Your Details</h2>
               {renderSummary(true)}
+              <p style={{ fontSize: 14, color: '#475569', marginBottom: 16 }}>
+                Tickets and your receipt go to your account email. To use a
+                different name or email, update them in{' '}
+                <Link to="/settings/account">Account settings</Link> before paying.
+              </p>
               <div className="spa-field">
                 <label htmlFor="checkout-full-name">Full Name</label>
                 <input id="checkout-full-name" name="fullName" type="text"
-                  value={billingDetails.fullName}
-                  onChange={(e) => setBillingDetails((d) => ({ ...d, fullName: e.target.value }))}
-                  className="spa-input" placeholder="Full name" autoComplete="name" required />
+                  value={billingDetails.fullName} readOnly
+                  className="spa-input" placeholder="Full name" autoComplete="name" />
               </div>
               <div className="spa-field">
                 <label htmlFor="checkout-email">Email</label>
                 <input id="checkout-email" name="email" type="email"
-                  value={billingDetails.email}
-                  onChange={(e) => setBillingDetails((d) => ({ ...d, email: e.target.value }))}
-                  className="spa-input" placeholder="name@example.com" autoComplete="email" inputMode="email" required />
+                  value={billingDetails.email} readOnly
+                  className="spa-input" placeholder="name@example.com" autoComplete="email" inputMode="email" />
               </div>
               <div className="checkout-actions">
                 <button type="button" onClick={() => setStep(1)} className="spa-btn spa-btn--secondary">
                   ← Back to summary
                 </button>
                 <button type="button" onClick={() => setStep(3)}
-                  disabled={!billingDetails.fullName.trim() || !billingDetails.email.trim() || mixedEvents}
+                  disabled={mixedEvents}
                   className="spa-btn spa-btn--gradient">
                   Continue to Payment
                 </button>
@@ -833,7 +836,6 @@ const CheckoutPage = () => {
                     onSuccess={() => {}}
                     onError={(message) => setError(message)}
                     onGatewayChange={setGateway}
-                    onEmailChange={(email) => setBillingDetails((d) => ({ ...d, email }))}
                     onSubmit={({ gateway: chosen }) => {
                       setGateway(chosen);
                       void handleSubmit(chosen);

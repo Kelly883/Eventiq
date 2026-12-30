@@ -173,6 +173,7 @@ class AdminApprovalService
             'role' => 'admin',
             'role_id' => $role->id,
             'emailVerified' => true,
+            'email_verified_at' => now(),
             'status' => 'active',
             // Creator chose the password: force rotation on first use.
             'must_change_password' => true,
