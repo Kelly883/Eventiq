@@ -83,6 +83,61 @@ class WebhookGaps20261229Test extends TestCase
         ]);
     }
 
+    public function test_payment_without_user_id_uses_order_user_for_transaction_ledger(): void
+    {
+        // CI #949/#950 Postgres failure: payments.user_id is nullable
+        // and seeded/legacy rows may carry none, while the ledger
+        // insert used it verbatim and violated transactions.user_id
+        // NOT NULL on Postgres (SQLite test schema was nullable, so
+        // SQLite stayed green). The order's user must be used.
+        Queue::fake();
+        [$user, $order, $payment] = $this->seedOrder('paystack', 'ref-nouser-1');
+        $payment->forceFill(['user_id' => null])->save();
+        $paystack = Mockery::mock(PaystackService::class);
+        $paystack->shouldReceive('verifyWebhookSignature')->andReturn(true);
+        $paystack->shouldReceive('verifyTransaction')->with('ref-nouser-1')->andReturn([
+            'data' => ['id' => 103, 'reference' => 'ref-nouser-1', 'status' => 'success', 'amount' => 500000, 'currency' => 'NGN'],
+        ]);
+        $this->app->instance(PaystackService::class, $paystack);
+
+        $this->postJson('/api/webhooks/payment-provider', [
+            'event' => 'charge.success',
+            'data' => ['id' => 103, 'reference' => 'ref-nouser-1'],
+        ], ['x-paystack-signature' => 'valid'])->assertOk();
+
+        $this->assertSame('completed', $order->fresh()->status);
+        $this->assertDatabaseHas('transactions', [
+            'reference' => 'ref-nouser-1',
+            'user_id' => $user->id,
+            'status' => 'success',
+        ]);
+    }
+
+    public function test_guest_order_without_any_user_still_writes_transaction_ledger(): void
+    {
+        Queue::fake();
+        [, $order, $payment] = $this->seedOrder('paystack', 'ref-guest-1');
+        $order->forceFill(['user_id' => null])->save();
+        $payment->forceFill(['user_id' => null])->save();
+        $paystack = Mockery::mock(PaystackService::class);
+        $paystack->shouldReceive('verifyWebhookSignature')->andReturn(true);
+        $paystack->shouldReceive('verifyTransaction')->with('ref-guest-1')->andReturn([
+            'data' => ['id' => 104, 'reference' => 'ref-guest-1', 'status' => 'success', 'amount' => 500000, 'currency' => 'NGN'],
+        ]);
+        $this->app->instance(PaystackService::class, $paystack);
+
+        $this->postJson('/api/webhooks/payment-provider', [
+            'event' => 'charge.success',
+            'data' => ['id' => 104, 'reference' => 'ref-guest-1'],
+        ], ['x-paystack-signature' => 'valid'])->assertOk();
+
+        $this->assertSame('completed', $order->fresh()->status);
+        $transaction = Transaction::where('reference', 'ref-guest-1')->first();
+        $this->assertNotNull($transaction);
+        $this->assertNull($transaction->user_id);
+        $this->assertSame('success', $transaction->status->value);
+    }
+
     public function test_completed_order_with_pending_payment_heals_on_redelivery(): void
     {
         Queue::fake();

@@ -307,7 +307,13 @@ trait CompletesVerifiedPayment
             : $status;
 
         $attrs = [
-            'user_id' => $payment->user_id,
+            // Payments seeded/created without a user still belong to
+            // the order's user; guest orders stay null (the ledger
+            // column is nullable for exactly that case).
+            'user_id' => $payment->user_id
+                ?? ($payment->order_id
+                    ? Order::whereKey($payment->order_id)->value('user_id')
+                    : null),
             'organizer_id' => $payment->organizer_id,
             'order_id' => $payment->order_id,
             'event_id' => $payment->event_id,
@@ -350,10 +356,13 @@ trait CompletesVerifiedPayment
                     'gateway' => $gatewayEnum,
                     'attempts' => 1,
                 ]);
-            } catch (\Illuminate\Database\QueryException $e) {
+            } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
                 // Concurrent completion won the unique(reference,
                 // gateway) race: update its row instead of failing
-                // a paid order.
+                // a paid order. ONLY unique violations land here —
+                // any other QueryException rethrows untouched, since
+                // querying again inside a poisoned Postgres
+                // transaction would mask the primary error as 25P02.
                 $winner = Transaction::where('reference', $reference)
                     ->where('gateway', $gatewayEnum)->first();
                 if (! $winner) {
