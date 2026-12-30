@@ -6,6 +6,7 @@ use App\Features\Payment\Controllers\FlutterwaveController;
 use App\Features\Payment\Controllers\PaystackCallbackController;
 use App\Features\Payment\Controllers\FlutterwaveCallbackController;
 use App\Features\Payment\Http\Controllers\OrganizerPayoutMethodController;
+use App\Features\Payment\Http\Controllers\ResolvePayoutAccountController;
 use App\Features\Payment\Controllers\PaymentMethodController;
 use App\Features\Payment\Controllers\OrganizerPaymentSettingsController;
 use App\Features\Payment\Controllers\TransactionController;
@@ -31,6 +32,10 @@ Route::get('/payments/flutterwave/callback', [FlutterwaveCallbackController::cla
 Route::middleware(['bearer', 'role:organizer'])->prefix('organizer/payout-methods')->group(function () {
     Route::get('/', [OrganizerPayoutMethodController::class, 'index']);
     Route::post('/', [OrganizerPayoutMethodController::class, 'store'])->middleware('throttle:payment-method-write');
+    // Read-only holder-name lookup for the add-account form (debounced
+    // in the UI). Own limiter: gateway resolve is billable and
+    // account-name probing must stay slow.
+    Route::post('/resolve-account', ResolvePayoutAccountController::class)->middleware('throttle:payout-account-resolve');
     Route::post('/{id}/verify', [OrganizerPayoutMethodController::class, 'verify'])->where('id', '[0-9]{1,18}')->middleware('throttle:payment-method-write');
     Route::delete('/{id}', [OrganizerPayoutMethodController::class, 'destroy'])->where('id', '[0-9]{1,18}')->middleware('throttle:payment-method-write');
 });

@@ -92,6 +92,13 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
         });
 
+        // Payout account-name auto-resolve (form lookup): 10/min per
+        // user, separate from writes so checking a name cannot eat
+        // the add/verify/delete budget.
+        RateLimiter::for('payout-account-resolve', function ($request) {
+            return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
+        });
+
         // PRD 297: payment-method reads 30/min, set-default 20/min,
         // organizer connect/settings 5/min (all per user).
         RateLimiter::for('payment-method-read', fn($req) => Limit::perMinute(30)->by($req->user()?->id ?: $req->ip()));

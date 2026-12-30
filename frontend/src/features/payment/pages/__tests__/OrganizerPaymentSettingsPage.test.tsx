@@ -256,10 +256,104 @@ describe('OrganizerPaymentSettingsPage', () => {
     fireEvent.change(screen.getByLabelText(/Account number/), { target: { value: '0123456' } });
     expect(screen.getByText('7/10 digits entered.')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/Account number/), { target: { value: '0123456789' } });
-    expect(screen.getByText(/10 digits — ready to verify/)).toBeInTheDocument();
+    expect(screen.getByText(/10 digits — checking the account name with Paystack/)).toBeInTheDocument();
 
     // Gateway choice is a segmented radio, Flutterwave selectable.
     fireEvent.click(screen.getByLabelText(/Flutterwave/));
     expect(screen.getByLabelText(/Flutterwave/)).toBeChecked();
+  });
+
+  it('auto-resolves the account name after a debounce and shows it verified', async () => {
+    mockGets({ methods: [] });
+    apiPost.mockResolvedValue({ data: { account_name: 'ADEWALE BELLO', verified: true } });
+    renderPage();
+    await screen.findByText(/No payout bank account configured yet/);
+
+    fireEvent.change(screen.getByLabelText('Choose your bank'), { target: { value: '058' } });
+    fireEvent.change(screen.getByLabelText(/Account number/), { target: { value: '0123456789' } });
+
+    // Debounced: no gateway lookup on the keystroke itself.
+    expect(apiPost).not.toHaveBeenCalled();
+    expect(screen.getByText(/Checking account name with Paystack/)).toBeInTheDocument();
+
+    await waitFor(
+      () =>
+        expect(apiPost).toHaveBeenCalledWith('/organizer/payout-methods/resolve-account', {
+          gateway: 'paystack',
+          bank_code: '058',
+          account_number: '0123456789',
+        }),
+      { timeout: 3000 },
+    );
+    expect(await screen.findByText(/Verified account name: ADEWALE BELLO/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Account name')).toHaveValue('ADEWALE BELLO');
+
+    // Switching gateway re-checks via that gateway.
+    apiPost.mockResolvedValue({ data: { account_name: 'ADEWALE BELLO', verified: true } });
+    fireEvent.click(screen.getByLabelText(/Flutterwave/));
+    await waitFor(
+      () =>
+        expect(apiPost).toHaveBeenCalledWith('/organizer/payout-methods/resolve-account', {
+          gateway: 'flutterwave',
+          bank_code: '058',
+          account_number: '0123456789',
+        }),
+      { timeout: 3000 },
+    );
+  });
+
+  it('shows the resolve error and still allows typing the name manually', async () => {
+    mockGets({ methods: [] });
+    apiPost.mockRejectedValue({
+      response: {
+        status: 422,
+        data: {
+          errors: {
+            account_number: ['We could not find an account with those details. Check the account number, bank and gateway.'],
+          },
+        },
+      },
+    });
+    renderPage();
+    await screen.findByText(/No payout bank account configured yet/);
+
+    fireEvent.change(screen.getByLabelText('Choose your bank'), { target: { value: '058' } });
+    fireEvent.change(screen.getByLabelText(/Account number/), { target: { value: '0123456789' } });
+
+    expect(
+      await screen.findByText(/We could not find an account with those details/, {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Account name'), { target: { value: 'Typed Name' } });
+    expect(screen.getByLabelText('Account name')).toHaveValue('Typed Name');
+  });
+
+  it('waits for the current password before auto-resolving a changed account', async () => {
+    mockGets({ methods: [METHOD] });
+    apiPost.mockResolvedValue({ data: { account_name: 'NEW ACCOUNT', verified: true } });
+    renderPage();
+    await screen.findByText(/GTBank · ••••••6789/);
+
+    fireEvent.change(screen.getByLabelText('Choose your bank'), { target: { value: '044' } });
+    fireEvent.change(screen.getByLabelText(/Account number/), { target: { value: '9876543210' } });
+    expect(
+      await screen.findByText(/Enter your current password below and we will check the account name/),
+    ).toBeInTheDocument();
+    // Give the debounce window time to pass: still no lookup.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(apiPost).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText(/Current password/), { target: { value: 'secret-pw' } });
+    await waitFor(
+      () =>
+        expect(apiPost).toHaveBeenCalledWith('/organizer/payout-methods/resolve-account', {
+          gateway: 'paystack',
+          bank_code: '044',
+          account_number: '9876543210',
+          current_password: 'secret-pw',
+        }),
+      { timeout: 3000 },
+    );
+    expect(await screen.findByText(/Verified account name: NEW ACCOUNT/)).toBeInTheDocument();
   });
 });

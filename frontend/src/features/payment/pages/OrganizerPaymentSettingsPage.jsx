@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import PaymentPageHeader from '../components/PaymentPageHeader';
 import GatewayConnectStatusDisplay from '../components/GatewayConnectStatusDisplay';
 import { useOrganizerPayoutStore, organizerErrorMessage } from '../store/paymentStores';
-import { showToast } from '../../../lib/api';
+import { api, showToast } from '../../../lib/api';
 
 const GATEWAY_DEFS = {
   paystack: {
@@ -113,6 +113,11 @@ export default function OrganizerPaymentSettingsPage() {
   const [formError, setFormError] = useState(null);
   const [formSuccess, setFormSuccess] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  // Account-name auto-resolve: idle | pending (debouncing) |
+  // resolving | verified | error | needs-password | manual.
+  const [resolveState, setResolveState] = useState({ status: 'idle', message: null });
+  const resolveSeq = useRef(0);
+  const attemptedResolve = useRef(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [deletePassword, setDeletePassword] = useState('');
 
@@ -130,12 +135,85 @@ export default function OrganizerPaymentSettingsPage() {
   // Deleting every account does not reset this: if the organizer
   // has ever had a payout method, the next add is still a change.
   const isChange = payoutMethods.length > 0 || hasHadPayoutMethod;
+
+  // Auto-resolve the account holder name once a bank is chosen and
+  // the account number reaches 10 digits, via the selected gateway.
+  // Debounced so typing does not fire a gateway lookup per keystroke;
+  // a sequence guard drops stale responses if the inputs change
+  // mid-flight, and the same tuple is never re-asked. When changing
+  // an existing destination the backend requires the current
+  // password before it will probe a name, so we wait for it (the
+  // password is part of the attempt key, so correcting it retries).
+  const resolveTuple = `${form.gateway}|${form.bank_code.trim()}|${form.account_number}`;
+  const canResolve = /^\d{10}$/.test(form.account_number) && form.bank_code.trim() !== '';
+
+  const runResolve = async (attemptKey, payload) => {
+    const seq = ++resolveSeq.current;
+    attemptedResolve.current = attemptKey;
+    setResolveState({ status: 'resolving', message: null });
+    try {
+      const { data } = await api.post('/organizer/payout-methods/resolve-account', payload);
+      if (resolveSeq.current !== seq) return;
+      const name = (data?.account_name || '').trim();
+      if (!name) throw new Error('empty account name');
+      setForm((prev) => ({ ...prev, account_name: name }));
+      setResolveState({ status: 'verified', message: name });
+    } catch (err) {
+      if (resolveSeq.current !== seq) return;
+      const message = err?.response?.status === 503 && err.response.data?.message
+        ? err.response.data.message
+        : organizerErrorMessage(err, 'We could not check this account name. Check the details and try again.');
+      setResolveState({ status: 'error', message });
+    }
+  };
+
+  useEffect(() => {
+    if (!canResolve) {
+      attemptedResolve.current = null;
+      setResolveState((prev) => (prev.status === 'idle' ? prev : { status: 'idle', message: null }));
+      return undefined;
+    }
+    if (isChange && !form.current_password) {
+      setResolveState((prev) => (prev.status === 'needs-password' ? prev : { status: 'needs-password', message: null }));
+      return undefined;
+    }
+    const attemptKey = isChange ? `${resolveTuple}|${form.current_password}` : resolveTuple;
+    if (attemptedResolve.current === attemptKey) return undefined;
+    setResolveState({ status: 'pending', message: null });
+    const payload = {
+      gateway: form.gateway,
+      bank_code: form.bank_code.trim(),
+      account_number: form.account_number,
+      ...(isChange ? { current_password: form.current_password } : {}),
+    };
+    const timer = setTimeout(() => runResolve(attemptKey, payload), 800);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolveTuple, canResolve, isChange, form.current_password]);
+
+  const retryResolve = () => {
+    attemptedResolve.current = null;
+    const attemptKey = isChange ? `${resolveTuple}|${form.current_password}` : resolveTuple;
+    runResolve(attemptKey, {
+      gateway: form.gateway,
+      bank_code: form.bank_code.trim(),
+      account_number: form.account_number,
+      ...(isChange ? { current_password: form.current_password } : {}),
+    });
+  };
+
   const payoutBlocked = payoutVerification && payoutVerification.payoutEligible === false;
   const fraudHold = payoutVerification?.reasons?.includes('fraud_hold');
 
   const updateForm = (key, value) => {
     setFormError(null);
     setFormSuccess(null);
+    // Hand-editing the resolved name means it is no longer the
+    // gateway-verified name as typed (the backend re-resolves on
+    // add either way).
+    if (key === 'account_name') {
+      setResolveState((prev) => (prev.status === 'verified' ? { status: 'manual', message: null } : prev));
+    }
     setForm((prev) => ({ ...prev, [key]: value }));
   };
 
@@ -155,6 +233,9 @@ export default function OrganizerPaymentSettingsPage() {
       setFormError('Enter your current password to change your payout bank account.');
       return;
     }
+    // Adding re-resolves server-side; cancel any in-flight lookup so
+    // it cannot refill the form after a successful add.
+    resolveSeq.current += 1;
     setSubmitting(true);
     try {
       const created = await addPayoutMethod({
@@ -167,6 +248,8 @@ export default function OrganizerPaymentSettingsPage() {
         ...(isChange ? { current_password: form.current_password } : {}),
       });
       setForm(EMPTY_FORM);
+      attemptedResolve.current = null;
+      setResolveState({ status: 'idle', message: null });
       const cooling = created?.cooling_off_until || created?.payout_available_at;
       const unverifiedNote = created?.verification_status && created.verification_status !== 'verified'
         ? ' It is labelled Not verified: payouts cannot be sent to it until the account is verified.'
@@ -577,8 +660,9 @@ export default function OrganizerPaymentSettingsPage() {
                     {isChange ? 'Add a different bank account' : 'Add payout bank account'}
                   </h4>
                   <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-600">
-                    We verify the account holder name with Paystack or Flutterwave when you add the
-                    account. Only the last 4 digits are ever shown back to you. Payouts are only sent
+                    Pick your bank and enter the 10-digit account number — we fetch and verify the
+                    account holder name with Paystack or Flutterwave straight away, and again when you
+                    add the account. Only the last 4 digits are ever shown back to you. Payouts are only sent
                     once you are verified (phone + bank); an account the gateway cannot verify is
                     labelled Not verified and cannot receive payouts, and if you are already verified
                     it will not be saved at all.
@@ -678,22 +762,67 @@ export default function OrganizerPaymentSettingsPage() {
                       />
                       <p id="payout-account-number-hint" className={`mt-1.5 text-xs font-medium ${accountValid ? 'text-emerald-600' : 'text-slate-400'}`} role="status">
                         {accountValid
-                          ? '✓ 10 digits — ready to verify with the gateway.'
+                          ? form.bank_code.trim()
+                            ? `✓ 10 digits — checking the account name with ${GATEWAY_DEFS[form.gateway].name}.`
+                            : '✓ 10 digits — choose your bank above and we will fetch the account name.'
                           : `${accountDigits}/10 digits entered.`}
                       </p>
                     </div>
                     <div>
                       <label htmlFor="payout-account-name" className="text-xs font-bold text-slate-700">
-                        Account name (optional)
+                        Account name
                       </label>
                       <input
                         id="payout-account-name"
-                        className={inputClass}
+                        className={`${inputClass} ${resolveState.status === 'verified' ? 'border-emerald-400 focus:border-emerald-500 focus:ring-emerald-500' : ''}`}
                         value={form.account_name}
                         onChange={(e) => updateForm('account_name', e.target.value)}
-                        placeholder="Replaced by the gateway-verified name when available"
+                        placeholder="Fetched automatically from your bank and account number"
                         autoComplete="off"
+                        aria-describedby="payout-account-name-status"
                       />
+                      <div id="payout-account-name-status" aria-live="polite">
+                        {(resolveState.status === 'pending' || resolveState.status === 'resolving') && (
+                          <p className="mt-1.5 text-xs font-medium text-slate-500" role="status">
+                            Checking account name with {GATEWAY_DEFS[form.gateway].name}…
+                          </p>
+                        )}
+                        {resolveState.status === 'verified' && (
+                          <p className="mt-1.5 text-xs font-bold text-emerald-600" role="status">
+                            ✓ Verified account name: {resolveState.message}
+                          </p>
+                        )}
+                        {resolveState.status === 'needs-password' && (
+                          <p className="mt-1.5 text-xs font-medium text-amber-700" role="status">
+                            Enter your current password below and we will check the account name automatically.
+                          </p>
+                        )}
+                        {resolveState.status === 'error' && (
+                          <p className="mt-1.5 text-xs font-medium text-rose-700" role="alert">
+                            {resolveState.message}{' '}
+                            <button
+                              type="button"
+                              onClick={retryResolve}
+                              className="font-bold underline underline-offset-2 hover:text-rose-900"
+                            >
+                              Try again
+                            </button>
+                            <span className="block font-normal text-slate-500">
+                              You can also type the name yourself — we verify it again when you add the account.
+                            </span>
+                          </p>
+                        )}
+                        {resolveState.status === 'manual' && (
+                          <p className="mt-1.5 text-xs font-medium text-slate-500" role="status">
+                            Name edited by hand — the gateway-verified name is used when you add the account.
+                          </p>
+                        )}
+                        {resolveState.status === 'idle' && (
+                          <p className="mt-1.5 text-xs text-slate-400">
+                            Choose your bank and enter the 10-digit account number — the account name fills in automatically.
+                          </p>
+                        )}
+                      </div>
                     </div>
                   </div>
 
