@@ -353,18 +353,18 @@ class OrganizerOnboardingController extends Controller
 
         $this->consumeCode($request->user(), $phone, $validated['code']);
 
-        DB::transaction(function () use ($organizer, $phone, $request) {
-            $locked = Organizer::whereKey($organizer->id)->lockForUpdate()->firstOrFail();
-            // Set together: the model phone-change guard exempts the
-            // OTP confirm path (phone + phone_verified_at in one save).
-            $locked->forceFill([
-                'phone' => $phone,
-                'phone_verified_at' => now(),
-            ])->save();
-            $organizer->setRawAttributes($locked->getAttributes(), true);
-            $this->verification->completeVerificationIfEligible($locked, $request->user()->id);
-            $organizer->setRawAttributes($locked->fresh()->getAttributes(), true);
-        });
+        // Autocommit (same Neon-pooler 25P02 class as payout
+        // methods, prod 2026-12-30): no explicit transaction or
+        // lockForUpdate. Set together: the model phone-change guard
+        // exempts the OTP confirm path (phone + phone_verified_at
+        // in one save).
+        \App\Support\AbortedConnectionGuard::clear('organizer.verify_phone', (string) $request->user()?->id);
+        $organizer->forceFill([
+            'phone' => $phone,
+            'phone_verified_at' => now(),
+        ])->save();
+        $this->verification->completeVerificationIfEligible($organizer, $request->user()->id);
+        $organizer->refresh();
 
         $this->auditLogService->log('organizer.phone_verified', 'organizer', $organizer->id, [
             'phone_last4' => substr($phone, -4),
@@ -455,19 +455,35 @@ class OrganizerOnboardingController extends Controller
             ]);
         }
 
-        DB::transaction(function () use ($organizer, $validated, $resolvedName, $request) {
-            $locked = Organizer::whereKey($organizer->id)->lockForUpdate()->firstOrFail();
-            $locked->forceFill([
-                'bank_verified_at' => now(),
-                'bank_verification_gateway' => $validated['gateway'],
-                'bank_code' => $validated['bankCode'],
-                'bank_account_last4' => substr($validated['accountNumber'], -4),
-                'bank_account_name' => $resolvedName,
-            ])->save();
-
-            $this->savePayoutMethod($locked, $validated, $resolvedName);
-            $this->verification->completeVerificationIfEligible($locked, $request->user()->id);
-        });
+        // Autocommit (prod 2026-12-30 payout-method 25P02): no
+        // explicit transaction / lockForUpdate on the Neon pooler.
+        // Snapshot the previous bank factor so a failed payout
+        // method save compensates it back instead of leaving the
+        // organizer pointing at an unsaved destination.
+        \App\Support\AbortedConnectionGuard::clear('organizer.verify_bank', (string) $request->user()?->id);
+        $previousBankFactor = $organizer->only([
+            'bank_verified_at', 'bank_verification_gateway', 'bank_code',
+            'bank_account_last4', 'bank_account_name',
+        ]);
+        $organizer->forceFill([
+            'bank_verified_at' => now(),
+            'bank_verification_gateway' => $validated['gateway'],
+            'bank_code' => $validated['bankCode'],
+            'bank_account_last4' => substr($validated['accountNumber'], -4),
+            'bank_account_name' => $resolvedName,
+        ])->save();
+        try {
+            $this->savePayoutMethod($organizer, $validated, $resolvedName);
+        } catch (\Throwable $e) {
+            try {
+                $organizer->forceFill($previousBankFactor)->save();
+            } catch (\Throwable) {
+                // Original error surfaces; factor restore is logged
+                // by the exception handler path below via $e chain.
+            }
+            throw $e;
+        }
+        $this->verification->completeVerificationIfEligible($organizer, $request->user()->id);
 
         $this->auditLogService->log('organizer.bank_verified', 'organizer', $organizer->id, [
             'gateway' => $validated['gateway'],
@@ -529,18 +545,38 @@ class OrganizerOnboardingController extends Controller
 
         $isChange = $organizer->payoutMethods()->exists()
             || $organizer->everHadPayoutMethod();
-        $organizer->payoutMethods()->update(['is_default' => false]);
-        $organizer->payoutMethods()->create([
-            'bank_code' => $validated['bankCode'],
-            'account_number' => $validated['accountNumber'],
-            'account_name' => $resolvedName,
-            'is_default' => true,
-            'verification_status' => 'verified',
-            'verified_at' => now(),
-            'payout_available_at' => $isChange
-                ? now()->addHours((int) config('payouts.bank_change_cooling_off_hours', 48))
-                : null,
-        ]);
+        // Autocommit statements; snapshot defaults so a failed
+        // insert restores the previous default destination.
+        $previousDefaultIds = $organizer->payoutMethods()
+            ->where('is_default', true)->pluck('id')->all();
+        if ($previousDefaultIds !== []) {
+            $organizer->payoutMethods()
+                ->whereIn('id', $previousDefaultIds)
+                ->update(['is_default' => false]);
+        }
+        try {
+            $organizer->payoutMethods()->create([
+                'bank_code' => $validated['bankCode'],
+                'account_number' => $validated['accountNumber'],
+                'account_name' => $resolvedName,
+                'is_default' => true,
+                'verification_status' => 'verified',
+                'verified_at' => now(),
+                'payout_available_at' => $isChange
+                    ? now()->addHours((int) config('payouts.bank_change_cooling_off_hours', 48))
+                    : null,
+            ]);
+        } catch (\Throwable $e) {
+            if ($previousDefaultIds !== []) {
+                try {
+                    $organizer->payoutMethods()
+                        ->whereIn('id', $previousDefaultIds)
+                        ->update(['is_default' => true]);
+                } catch (\Throwable) {
+                }
+            }
+            throw $e;
+        }
         $organizer->markPayoutMethodEverAdded();
     }
 

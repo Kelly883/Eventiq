@@ -10,6 +10,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\PaymentGatewayService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Queue;
 use Mockery;
@@ -399,5 +400,61 @@ class OrganizerPayoutSecurityTest extends TestCase
             ->assertOk()
             ->assertJsonPath('message', 'Retry dispatched.');
         Queue::assertPushed(\App\Features\Payment\Jobs\ProcessOrganizerPayoutJob::class);
+    }
+
+    // ---- Prod 2026-12-30: payout-method store 25P02 -------------
+
+    public function test_store_runs_no_schema_introspection_and_sets_first_default(): void
+    {
+        [$user, $organizer] = $this->makeOrganizer();
+        $this->mockResolve('Adewale Bello');
+
+        $queries = [];
+        DB::listen(function ($query) use (&$queries) {
+            $queries[] = strtolower($query->sql);
+        });
+        $response = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/organizer/payout-methods', [
+                'bank_code' => '058', 'bank_name' => 'GTBank',
+                'account_number' => '0123456789',
+            ]);
+        $response->assertCreated()
+            ->assertJsonPath('account_number_last4', '6789')
+            ->assertJsonPath('is_default', true);
+
+        // The saving hook / tombstone must not introspect schema:
+        // that query was the 25P02 surface inside the old explicit
+        // transaction on the Neon pooler.
+        foreach ($queries as $sql) {
+            $introspects = str_contains($sql, 'pg_attribute')
+                || str_contains($sql, 'information_schema')
+                || str_contains($sql, 'sqlite_master')
+                || str_contains($sql, 'pragma');
+            if ($introspects) {
+                $this->assertStringNotContainsString('organizer_payout_methods', $sql);
+                $this->assertStringNotContainsString("'organizers'", $sql);
+            }
+        }
+        $this->assertNotNull($organizer->fresh()->payout_method_ever_added_at);
+    }
+
+    public function test_store_switching_default_unsets_previous_default(): void
+    {
+        [$user, $organizer] = $this->makeOrganizer();
+        $first = $this->addMethod($organizer);
+        $organizer->markPayoutMethodEverAdded();
+        $this->mockResolve('Adewale Bello');
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/organizer/payout-methods', [
+                'bank_code' => '044', 'account_number' => '9876543210',
+                'is_default' => true, 'current_password' => self::PASSWORD,
+            ])->assertCreated()
+            ->assertJsonPath('is_default', true)
+            ->assertJsonPath('account_number_last4', '3210');
+
+        $this->assertFalse((bool) $first->fresh()->is_default);
+        $this->assertSame(1, OrganizerPayoutMethod::where('organizer_id', $organizer->id)
+            ->where('is_default', true)->count());
     }
 }

@@ -410,12 +410,29 @@ class Organizer extends Model
             || ! empty($this->bank_account_last4);
     }
 
-    /** Record the tombstone on first payout-method creation. */
+    /**
+     * Record the tombstone on first payout-method creation.
+     *
+     * One conditional UPDATE, autocommit-safe: the column is
+     * guaranteed by migration 2026_12_27_000002, so no
+     * Schema::hasColumn introspection (a pooler-poison statement
+     * inside caller transactions, prod 2026-12-30), and no save()
+     * round-trip through the saving hooks. WHERE ... IS NULL makes
+     * concurrent first-adds idempotent.
+     */
     public function markPayoutMethodEverAdded(): void
     {
-        if ($this->payout_method_ever_added_at === null
-            && \Illuminate\Support\Facades\Schema::hasColumn('organizers', 'payout_method_ever_added_at')) {
-            $this->forceFill(['payout_method_ever_added_at' => now()])->save();
+        if ($this->payout_method_ever_added_at !== null) {
+            return;
+        }
+        $now = now();
+        $updated = static::query()
+            ->whereKey($this->id)
+            ->whereNull('payout_method_ever_added_at')
+            ->update(['payout_method_ever_added_at' => $now]);
+        if ($updated > 0) {
+            $this->payout_method_ever_added_at = $now;
+            $this->syncOriginalAttribute('payout_method_ever_added_at');
         }
     }
 

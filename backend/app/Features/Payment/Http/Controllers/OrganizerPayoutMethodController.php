@@ -9,8 +9,9 @@ use App\Features\Payment\Models\OrganizerPayoutMethod;
 use App\Http\Controllers\Controller;
 use App\Services\PaymentGatewayService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -111,38 +112,68 @@ class OrganizerPayoutMethodController extends Controller
             ]);
         }
 
-        $method = DB::transaction(function () use ($request, $organizer, $data, $isChange, $verificationStatus, $verifiedAt) {
-            if (! empty($data['is_default'])) {
-                $organizer->payoutMethods()->update(['is_default' => false]);
-            }
-            $method = $organizer->payoutMethods()->create([
+        // Autocommit essential path (prod 2026-12-30): the previous
+        // DB::transaction shape 500ed SQLSTATE 25P02 on the Neon
+        // pooler — the schema query in the model's saving hook was
+        // the statement that surfaced the aborted transaction, same
+        // class as publish/checkout/fraud-review. So: clear any
+        // inherited aborted state, then single statements only.
+        // Default is decided BEFORE the insert (requested, or first
+        // method ever on file) instead of insert-then-fix-up; the
+        // previous defaults are snapshotted so a failed insert
+        // restores them (compensating update, reverse order).
+        \App\Support\AbortedConnectionGuard::clear('payout_method.store', (string) $request->user()?->id);
+        $wantDefault = ! empty($data['is_default'])
+            || ! $organizer->payoutMethods()->exists();
+        $previousDefaultIds = $wantDefault
+            ? $organizer->payoutMethods()->where('is_default', true)->pluck('id')->all()
+            : [];
+        if ($wantDefault && $previousDefaultIds !== []) {
+            $this->retryPoolerState(fn () => $organizer->payoutMethods()
+                ->whereIn('id', $previousDefaultIds)
+                ->update(['is_default' => false]));
+        }
+        try {
+            $method = $this->retryPoolerState(fn () => $organizer->payoutMethods()->create([
                 'bank_code' => $data['bank_code'],
                 'bank_name' => $data['bank_name'] ?? null,
                 'account_number' => $data['account_number'],
                 'account_name' => $data['account_name'] ?? null,
-                'is_default' => $data['is_default'] ?? false,
+                'is_default' => $wantDefault,
                 'verification_status' => $verificationStatus,
                 'verified_at' => $verifiedAt,
                 'payout_available_at' => $isChange
                     ? now()->addHours((int) config('payouts.bank_change_cooling_off_hours', 48))
                     : null,
-            ]);
-            if ($organizer->payoutMethods()->count() === 1) {
-                $method->update(['is_default' => true]);
+            ]));
+        } catch (\Throwable $e) {
+            if ($previousDefaultIds !== []) {
+                try {
+                    $organizer->payoutMethods()
+                        ->whereIn('id', $previousDefaultIds)
+                        ->update(['is_default' => true]);
+                } catch (\Throwable $compensationError) {
+                    Log::error('payout_method.store_default_restore_failed', [
+                        'organizer_id' => $organizer->id,
+                        'error' => $compensationError->getMessage(),
+                    ]);
+                }
             }
-            $organizer->markPayoutMethodEverAdded();
-            $this->auditLogService->log('payout_method.created', 'organizer_payout_method', $method->id, [
-                'organizer_id' => $organizer->id,
-                'bank_name' => $method->bank_name,
-                'bank_account_last4' => $method->last4(),
-                'is_default' => $method->is_default,
-                'is_change' => $isChange,
-                'verification_status' => $verificationStatus,
-                'payout_available_at' => $method->payout_available_at?->toISO8601String(),
-            ], $request->user()?->id);
-
-            return $method;
-        });
+            throw $e;
+        }
+        $this->retryPoolerState(fn () => $organizer->markPayoutMethodEverAdded());
+        // Audit insert is its own statement and self-swallowing
+        // (AuditLogService logs + returns null on failure); it can
+        // no longer poison or roll back the created method.
+        $this->auditLogService->log('payout_method.created', 'organizer_payout_method', $method->id, [
+            'organizer_id' => $organizer->id,
+            'bank_name' => $method->bank_name,
+            'bank_account_last4' => $method->last4(),
+            'is_default' => $method->is_default,
+            'is_change' => $isChange,
+            'verification_status' => $verificationStatus,
+            'payout_available_at' => $method->payout_available_at?->toISO8601String(),
+        ], $request->user()?->id);
 
         return response()->json($method->fresh()->toApiArray(), 201);
     }
@@ -205,18 +236,19 @@ class OrganizerPayoutMethodController extends Controller
 
         $last4 = $method->last4();
         $wasVerified = $method->isVerified();
-        $bankFactorRevoked = DB::transaction(function () use ($organizer, $method, $request) {
-            // Tombstone first: even if this was the only method, the
-            // next add stays a password-gated, cooling-off change.
-            $organizer->markPayoutMethodEverAdded();
-            $method->delete();
+        // Autocommit, same pooler reason as store(): tombstone,
+        // delete and bank-factor revocation are single statements
+        // in that order. Tombstone first: even if this was the only
+        // method, the next add stays a password-gated, cooling-off
+        // change. Revocation is idempotent, so transient pooler
+        // states retry safely.
+        \App\Support\AbortedConnectionGuard::clear('payout_method.destroy', (string) $request->user()?->id);
+        $this->retryPoolerState(fn () => $organizer->markPayoutMethodEverAdded());
+        $this->retryPoolerState(fn () => $method->delete());
+        $bankFactorRevoked = $this->retryPoolerState(
+            fn () => $this->verification->revokeBankFactorIfNoVerifiedMethod(
+                $organizer, $request->user()?->id));
 
-            // Deleting the last verified method revokes the bank
-            // factor (and downgrades the tier) unless another
-            // verified method remains.
-            return $this->verification->revokeBankFactorIfNoVerifiedMethod(
-                $organizer, $request->user()?->id);
-        });
         $this->auditLogService->log('payout_method.deleted', 'organizer_payout_method', $method->id, [
             'organizer_id' => $organizer->id,
             'bank_account_last4' => $last4,
@@ -225,5 +257,33 @@ class OrganizerPayoutMethodController extends Controller
         ], $request->user()?->id);
 
         return response()->noContent();
+    }
+
+    /**
+     * Retry a single statement on transient Neon-pooler states
+     * where the statement provably did not apply (25P02 aborted
+     * transaction, 40001/40P01 serialization/deadlock, 55P03 lock
+     * not available), clearing the connection between attempts.
+     * Ambiguous failures are never retried.
+     */
+    private function retryPoolerState(callable $statement): mixed
+    {
+        $attempt = 0;
+        while (true) {
+            try {
+                return $statement();
+            } catch (QueryException $e) {
+                $state = (string) ($e->errorInfo[0] ?? $e->getCode());
+                if (++$attempt >= 3
+                    || ! in_array($state, ['25P02', '40001', '40P01', '55P03'], true)) {
+                    throw $e;
+                }
+                Log::warning('payout_method.retrying_pooler_state', [
+                    'attempt' => $attempt,
+                    'sqlstate' => $state,
+                ]);
+                \App\Support\AbortedConnectionGuard::clear('payout_method.retry');
+            }
+        }
     }
 }

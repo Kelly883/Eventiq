@@ -6,7 +6,6 @@ use App\Models\Organizer;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Facades\Schema;
 
 /**
  * Organizer bank destination. account_number is encrypted at rest
@@ -40,7 +39,14 @@ class OrganizerPayoutMethod extends Model
         static::saving(function (self $method) {
             if ($method->isDirty('account_number') || empty($method->account_number_last4)) {
                 $plain = preg_replace('/\D/', '', (string) $method->account_number);
-                if ($plain !== '' && Schema::hasColumn('organizer_payout_methods', 'account_number_last4')) {
+                // No Schema::hasColumn here: account_number_last4 is
+                // guaranteed by migration 2026_12_18_000007, and a
+                // schema-introspection query inside the saving hook
+                // was the statement that surfaced SQLSTATE 25P02 in
+                // production (2026-12-30) when the caller wrapped
+                // the create in an explicit transaction on the Neon
+                // pooler. Saving must be a single statement.
+                if ($plain !== '') {
                     $method->account_number_last4 = substr($plain, -4);
                 }
             }
