@@ -139,6 +139,9 @@ class OrganizerPayoutMethodController extends Controller
                 'bank_name' => $data['bank_name'] ?? null,
                 'account_number' => $data['account_number'],
                 'account_name' => $data['account_name'] ?? null,
+                // Persist the gateway that resolved this account so
+                // a later Verify never borrows the add-form selector.
+                'gateway' => $gateway,
                 'is_default' => $wantDefault,
                 'verification_status' => $verificationStatus,
                 'verified_at' => $verifiedAt,
@@ -170,6 +173,7 @@ class OrganizerPayoutMethodController extends Controller
             'bank_name' => $method->bank_name,
             'bank_account_last4' => $method->last4(),
             'is_default' => $method->is_default,
+            'gateway' => $gateway,
             'is_change' => $isChange,
             'verification_status' => $verificationStatus,
             'payout_available_at' => $method->payout_available_at?->toISO8601String(),
@@ -189,7 +193,18 @@ class OrganizerPayoutMethodController extends Controller
             'gateway' => ['sometimes', 'nullable', 'in:paystack,flutterwave'],
         ]);
         $method = $organizer->payoutMethods()->where('id', $id)->firstOrFail();
-        $gateway = $validated['gateway'] ?? config('payouts.default_gateway', 'paystack');
+        // The method's own stored gateway wins — a request gateway
+        // that disagrees (e.g. an older UI sending the add-form
+        // selector) must not probe the wrong gateway. Only legacy
+        // rows with no stored gateway take the caller's explicit
+        // per-method choice, and there is no silent default: guessing
+        // Paystack is exactly the mismatch this fixes.
+        $gateway = $method->gateway ?: ($validated['gateway'] ?? null);
+        if (! $gateway) {
+            throw ValidationException::withMessages([
+                'gateway' => ['Choose which gateway should verify this account (Paystack or Flutterwave).'],
+            ]);
+        }
         try {
             $resolved = $this->gatewayService->resolveBankAccount(
                 $gateway, (string) $method->account_number, (string) $method->bank_code);
@@ -200,6 +215,9 @@ class OrganizerPayoutMethodController extends Controller
         }
         $method->update([
             'account_name' => $resolved['account_name'] ?? $method->account_name,
+            // Persist the gateway that just verified it, so legacy
+            // rows stop needing a per-method choice after this.
+            'gateway' => $gateway,
             'verification_status' => 'verified',
             'verified_at' => now(),
         ]);

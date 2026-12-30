@@ -169,9 +169,16 @@ describe('OrganizerPaymentSettingsPage', () => {
     renderPage();
     await screen.findByText('Not verified');
 
+    // Legacy account with no stored gateway: Verify stays disabled
+    // until an explicit per-method gateway is chosen — it must not
+    // borrow the add-form selector (which defaults to Paystack).
+    expect(screen.getByRole('button', { name: 'Verify account' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Verify account ending 6789 with gateway/), {
+      target: { value: 'flutterwave' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Verify account' }));
     await waitFor(() =>
-      expect(apiPost).toHaveBeenCalledWith('/organizer/payout-methods/7/verify', { gateway: 'paystack' }),
+      expect(apiPost).toHaveBeenCalledWith('/organizer/payout-methods/7/verify', { gateway: 'flutterwave' }),
     );
     expect(await screen.findByText('Verified')).toBeInTheDocument();
 
@@ -190,6 +197,33 @@ describe('OrganizerPaymentSettingsPage', () => {
         data: { current_password: 'secret-pw' },
       }));
     expect(await screen.findByText(/No payout bank account configured yet/)).toBeInTheDocument();
+  });
+
+  it('verifies with the stored gateway, not the add-form selector', async () => {
+    let methods: unknown[] = [{ ...METHOD, gateway: 'flutterwave' }];
+    apiGet.mockImplementation((url: string) =>
+      url.includes('payment-settings')
+        ? Promise.resolve({ data: SETTINGS })
+        : Promise.resolve({ data: { data: methods } }),
+    );
+    apiPost.mockImplementation(async () => {
+      methods = [{ ...METHOD, gateway: 'flutterwave', verification_status: 'verified' }];
+      return { data: methods[0] };
+    });
+    renderPage();
+    // Stored gateway is shown on the card; no per-method selector.
+    expect(
+      await screen.findByText((content, el) => content.includes('via Flutterwave') && el?.tagName === 'DIV'),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText(/with gateway/)).not.toBeInTheDocument();
+
+    // Add-form selector still defaults to Paystack — Verify must
+    // send the stored Flutterwave instead.
+    fireEvent.click(screen.getByRole('button', { name: 'Verify account' }));
+    await waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith('/organizer/payout-methods/7/verify', { gateway: 'flutterwave' }),
+    );
+    expect(await screen.findByText('Verified')).toBeInTheDocument();
   });
 
   it('shows verification banner and password gate after deleting everything', async () => {

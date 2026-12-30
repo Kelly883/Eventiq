@@ -22,7 +22,7 @@ class OrganizerPayoutMethod extends Model
         'organizer_id', 'bank_code', 'bank_name',
         'account_number', 'account_name', 'is_default',
         'account_number_last4', 'verification_status', 'verified_at',
-        'payout_available_at',
+        'payout_available_at', 'gateway',
     ];
 
     protected $casts = [
@@ -85,6 +85,10 @@ class OrganizerPayoutMethod extends Model
             'account_name' => $this->account_name,
             'account_number_last4' => $this->last4(),
             'is_default' => (bool) $this->is_default,
+            // Which gateway verified (or will verify) this account.
+            // Null only on pre-2026-12-30 rows; the UI then asks for
+            // an explicit per-method choice instead of guessing.
+            'gateway' => $this->gateway,
             'verification_status' => $this->verification_status ?? 'unverified',
             'verified_at' => $this->verified_at?->toISO8601String(),
             'payout_available_at' => $this->payout_available_at?->toISO8601String(),

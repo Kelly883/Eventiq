@@ -118,6 +118,10 @@ export default function OrganizerPaymentSettingsPage() {
   const [resolveState, setResolveState] = useState({ status: 'idle', message: null });
   const resolveSeq = useRef(0);
   const attemptedResolve = useRef(null);
+  // Per-method gateway choice, only for legacy accounts saved
+  // before the gateway was stored on the method. Never borrowed
+  // from the add-form selector below.
+  const [verifyGatewayByMethod, setVerifyGatewayByMethod] = useState({});
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [deletePassword, setDeletePassword] = useState('');
 
@@ -270,8 +274,18 @@ export default function OrganizerPaymentSettingsPage() {
   const handleVerify = async (method) => {
     setFormError(null);
     setFormSuccess(null);
+    // The account's own gateway: stored on the method when it was
+    // added, or the explicit per-method choice for legacy accounts.
+    // Deliberately NOT form.gateway — that selector belongs to the
+    // add-account form and probing the wrong gateway fails good
+    // accounts.
+    const gateway = method.gateway || verifyGatewayByMethod[method.id];
+    if (!gateway) {
+      setFormError('Choose which gateway should verify this account (Paystack or Flutterwave).');
+      return;
+    }
     try {
-      await verifyPayoutMethod(method.id, form.gateway);
+      await verifyPayoutMethod(method.id, gateway);
       setFormSuccess('Bank account verified with the gateway.');
       showToast('Bank account verified', '', 'success');
     } catch (err) {
@@ -521,6 +535,9 @@ export default function OrganizerPaymentSettingsPage() {
                               </div>
                               <div className="text-sm text-slate-500">
                                 {method.bank_name || 'Bank'} · {maskLast4(method.account_number_last4)}
+                                {method.gateway && GATEWAY_DEFS[method.gateway]
+                                  ? ` · via ${GATEWAY_DEFS[method.gateway].name}`
+                                  : ''}
                               </div>
                             </div>
                           </div>
@@ -561,11 +578,33 @@ export default function OrganizerPaymentSettingsPage() {
                         )}
 
                         <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
+                          {!verified && !method.gateway && (
+                            <>
+                              <label className="sr-only" htmlFor={`verify-gateway-${method.id}`}>
+                                Verify account ending {method.account_number_last4 || ''} with gateway
+                              </label>
+                              <select
+                                id={`verify-gateway-${method.id}`}
+                                value={verifyGatewayByMethod[method.id] || ''}
+                                onChange={(e) => setVerifyGatewayByMethod((prev) => ({
+                                  ...prev,
+                                  [method.id]: e.target.value,
+                                }))}
+                                disabled={busyMethodId !== null}
+                                className="min-h-11 rounded-full border border-slate-300 bg-white px-3.5 py-2 text-base sm:text-sm font-semibold text-slate-700 shadow-sm transition focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
+                              >
+                                <option value="">Choose gateway…</option>
+                                <option value="paystack">Paystack</option>
+                                <option value="flutterwave">Flutterwave</option>
+                              </select>
+                            </>
+                          )}
                           {!verified && (
                             <button
                               type="button"
                               onClick={() => handleVerify(method)}
-                              disabled={busyMethodId !== null}
+                              disabled={busyMethodId !== null
+                                || (!method.gateway && !verifyGatewayByMethod[method.id])}
                               className="rounded-full bg-indigo-600 px-4 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50"
                             >
                               {busyMethodId === method.id ? 'Verifying…' : 'Verify account'}

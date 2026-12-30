@@ -534,6 +534,7 @@ class OrganizerOnboardingController extends Controller
         if ($sameAccount) {
             $existingDefault->update([
                 'account_name' => $resolvedName,
+                'gateway' => $validated['gateway'],
                 'verification_status' => 'verified',
                 'verified_at' => now(),
                 'is_default' => true,
@@ -559,6 +560,7 @@ class OrganizerOnboardingController extends Controller
                 'bank_code' => $validated['bankCode'],
                 'account_number' => $validated['accountNumber'],
                 'account_name' => $resolvedName,
+                'gateway' => $validated['gateway'],
                 'is_default' => true,
                 'verification_status' => 'verified',
                 'verified_at' => now(),
