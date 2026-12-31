@@ -105,8 +105,8 @@ describe('attendee dashboard audit', () => {
         ]} />
       </MemoryRouter>,
     );
-    expect(screen.getByRole('link', { name: /view details: lagos live/i })).toHaveAttribute('href', '/events/11');
-    expect(screen.getByRole('link', { name: /view details: abuja tech fest/i })).toHaveAttribute('href', '/events/12');
+    expect(screen.getByRole('link', { name: /view details: lagos live/i })).toHaveAttribute('href', '/events/lagos-live-11');
+    expect(screen.getByRole('link', { name: /view details: abuja tech fest/i })).toHaveAttribute('href', '/events/abuja-tech-fest-12');
   });
 
   it('live badge is Paused when auto-refresh is off, and multi-currency spend is not summed', async () => {

@@ -102,7 +102,7 @@ describe('UserDashboardPage (attendee)', () => {
       '/events',
     );
     const viewLinks = screen.getAllByRole('link', { name: /^View details:/ });
-    expect(viewLinks[0]).toHaveAttribute('href', '/events/11');
+    expect(viewLinks[0]).toHaveAttribute('href', '/events/lagos-live-11');
     expect(screen.getByRole('link', { name: /view all tickets/i })).toHaveAttribute(
       'href',
       '/my-tickets',
