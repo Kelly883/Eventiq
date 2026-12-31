@@ -67,10 +67,16 @@ trait HardenedAuditLog
                 $type = $model->target_type instanceof \BackedEnum
                     ? $model->target_type->value
                     : $model->target_type;
-                $model->target_name = AuditTargetNameResolver::resolve(
-                    $type !== null ? (string) $type : null,
-                    $model->target_id
-                );
+                try {
+                    $model->target_name = AuditTargetNameResolver::resolve(
+                        $type !== null ? (string) $type : null,
+                        $model->target_id
+                    );
+                } catch (\Throwable) {
+                    // Name snapshot is best-effort: never let it fail
+                    // (or mask the real error behind) the audit insert.
+                    $model->target_name = null;
+                }
             }
         });
 
@@ -88,7 +94,19 @@ trait HardenedAuditLog
         // Not cached: hand-built schemas (tests, partial deploys) can
         // differ within one process, and a stale "true" would make
         // every audit insert fail on a missing column.
-        return Schema::hasColumn('audit_logs', 'target_name');
+        //
+        // Never throw: this probe runs inside the caller's
+        // transaction, and on Postgres/Neon-pooler an already-aborted
+        // transaction makes the introspection query itself fail with
+        // SQLSTATE[25P02], masking the original error behind a
+        // schema-probe stack trace (seen in Render logs 2026-12-31).
+        // Returning false just skips the target_name snapshot; the
+        // insert then surfaces the real error if there is one.
+        try {
+            return Schema::hasColumn('audit_logs', 'target_name');
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     public function tags(): HasMany

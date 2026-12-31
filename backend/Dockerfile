@@ -124,6 +124,10 @@ RUN mkdir -p \
 
 # Copy configuration files
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
+# Drop Debian's default site (listen 80 default_server) — our server
+# block above is the only site; the stock one only confuses Render
+# port detection and routing.
+RUN rm -f /etc/nginx/sites-enabled/default
 COPY docker/php.ini /usr/local/etc/php/conf.d/99-eventiq.ini
 COPY docker/php-fpm.conf /usr/local/etc/php-fpm.d/zz-eventiq.conf
 COPY docker/supervisord.conf /etc/supervisor/conf.d/supervisord.conf

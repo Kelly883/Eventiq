@@ -93,10 +93,30 @@ php artisan storage:link --force --no-interaction 2>/dev/null || {
 chown -R www-data:www-data storage bootstrap/cache 2>/dev/null || true
 
 # ─── 7. Configure nginx for Render PORT ──────────────────────────────────────
-# Regex (not literal 8080) so a restart with a different PORT still works.
+# Rewrite the whole listen directive (not just the number) so the bind
+# is always explicit IPv4 0.0.0.0:$PORT — Render's port scan probes
+# IPv4, and a bare/IPv6-only listen leaves the deploy to die with
+# "Port scan timeout reached, no open ports detected" while
+# supervisord reports nginx RUNNING. Also drop Debian's default site
+# (listen 80 default_server): it is not our app and only confuses
+# port detection and request routing.
+
+case "${NGINX_PORT}" in
+    ''|*[!0-9]*)
+        echo "FATAL: PORT '${NGINX_PORT}' is not a number."
+        exit 1
+        ;;
+esac
 
 echo "==> Configuring nginx for port ${NGINX_PORT}..."
-sed -i -E "s/listen [0-9]+;/listen ${NGINX_PORT};/" /etc/nginx/conf.d/default.conf
+rm -f /etc/nginx/sites-enabled/default
+sed -i -E "s|^[[:space:]]*listen [^;]+;|    listen 0.0.0.0:${NGINX_PORT};|" \
+    /etc/nginx/conf.d/default.conf
+grep -E '^[[:space:]]*listen ' /etc/nginx/conf.d/default.conf || {
+    echo "FATAL: no listen directive in /etc/nginx/conf.d/default.conf"
+    exit 1
+}
+nginx -t
 
 # ─── 8. ClamAV (optional, web role only) ─────────────────────────────────────
 
@@ -115,6 +135,52 @@ else
 fi
 
 # ─── 9. Start nginx + PHP-FPM ────────────────────────────────────────────────
+# Start supervisord in the background first and prove the port is
+# actually accepting TCP connections before declaring startup done.
+# Previously this exec'd supervisord blind: nginx could report
+# RUNNING without a reachable IPv4 listener and Render burned its
+# whole ~14-minute port-scan timeout before killing the deploy,
+# with nothing in the logs saying why. Now a bind failure fails
+# fast (previous instance stays live) with diagnostics attached.
 
 echo "==> Starting services on port ${NGINX_PORT}..."
-exec /usr/bin/supervisord -c /etc/supervisor/conf.d/supervisord.conf
+/usr/bin/supervisord -c /etc/supervisor/conf.d/supervisord.conf &
+SUPERVISORD_PID=$!
+
+# Forward platform stop signals to supervisord.
+trap 'kill -TERM "${SUPERVISORD_PID}" 2>/dev/null || true' TERM INT QUIT
+
+port_open=""
+for _ in $(seq 1 60); do
+    if (exec 3<>"/dev/tcp/127.0.0.1/${NGINX_PORT}") 2>/dev/null; then
+        exec 3>&- 3<&- || true
+        port_open="yes"
+        break
+    fi
+    if ! kill -0 "${SUPERVISORD_PID}" 2>/dev/null; then
+        break
+    fi
+    sleep 1
+done
+
+if [ -z "${port_open}" ]; then
+    echo "FATAL: nothing listening on 127.0.0.1:${NGINX_PORT} after 60s."
+    echo "--- listening sockets ---"
+    ss -tlnp 2>/dev/null || cat /proc/net/tcp /proc/net/tcp6 2>/dev/null || true
+    echo "--- nginx config test ---"
+    nginx -t 2>&1 || true
+    echo "--- nginx error log ---"
+    tail -n 50 /var/log/nginx/error.log 2>/dev/null || true
+    kill -TERM "${SUPERVISORD_PID}" 2>/dev/null || true
+    wait "${SUPERVISORD_PID}" 2>/dev/null || true
+    exit 1
+fi
+
+echo "==> Listening on 0.0.0.0:${NGINX_PORT} (TCP connect OK)."
+# Non-fatal HTTP sanity log: status only, never fails startup —
+# /health also checks the DB, which may lag a cold Neon wake-up.
+health_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 \
+    "http://127.0.0.1:${NGINX_PORT}/health" 2>/dev/null || echo "unreachable")"
+echo "==> Local /health HTTP status: ${health_code}"
+
+wait "${SUPERVISORD_PID}"
