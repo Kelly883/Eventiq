@@ -192,6 +192,13 @@ return new class extends Migration
     {
         if ($driver === 'mysql') {
             DB::statement("DROP INDEX {$index} ON ticket_tiers");
+        } elseif ($driver === 'pgsql') {
+            // A unique created via Blueprint is a CONSTRAINT on
+            // Postgres; DROP INDEX on it fails 2BP01. Drop the
+            // constraint first (no-op if it is a plain index),
+            // then the index itself.
+            DB::statement("ALTER TABLE ticket_tiers DROP CONSTRAINT IF EXISTS {$index}");
+            DB::statement("DROP INDEX IF EXISTS {$index}");
         } else {
             DB::statement("DROP INDEX IF EXISTS {$index}");
         }

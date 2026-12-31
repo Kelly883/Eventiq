@@ -319,6 +319,10 @@ class PricingWindow extends Model
 
         $window->exists = true;
         $window->syncOriginal();
+        // Conditional insert bypasses Eloquent events; fire
+        // 'created' explicitly so PricingWindowObserver audit
+        // logging (and any other created listeners) still run.
+        $window->fireModelEvent('created', false);
 
         return $window->fresh() ?? $window;
     }
@@ -355,6 +359,11 @@ class PricingWindow extends Model
 
         $restored = $query->update(['deleted_at' => null, 'updated_at' => now()]);
         $this->refresh();
+        if ($restored === 1) {
+            // Conditional update bypasses Eloquent events; fire
+            // 'restored' so the observer audit log still runs.
+            $this->fireModelEvent('restored', false);
+        }
 
         return $restored === 1 || ! $this->trashed();
     }

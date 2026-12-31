@@ -70,7 +70,10 @@ class TicketSaleNotificationTest extends TestCase
         app(OrganizerNotificationService::class)->notifyPaymentSuccess($order);
 
         Mail::assertQueued(TicketSaleNotification::class, function (TicketSaleNotification $mail) {
-            $this->assertTrue($mail->hasTo('organizer@eventiq.test'));
+            // Audit #53: unverified profile email is bypassed;
+            // sale mail goes to the organizer account email.
+            $this->assertTrue($mail->hasTo('organizer-user@eventiq.test'));
+            $this->assertFalse($mail->hasTo('organizer@eventiq.test'));
             $this->assertSame('Lagos Live', $mail->eventTitle);
             $this->assertSame(2, $mail->ticketCount);
             $rendered = $mail->render();

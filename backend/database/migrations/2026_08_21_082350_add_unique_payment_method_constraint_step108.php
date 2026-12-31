@@ -117,6 +117,11 @@ return new class extends Migration
     {
         if ($driver === 'mysql') {
             DB::statement("DROP INDEX {$index} ON payment_methods");
+        } elseif ($driver === 'pgsql') {
+            // Blueprint-created uniques are constraints on
+            // Postgres; DROP INDEX alone fails 2BP01.
+            DB::statement("ALTER TABLE payment_methods DROP CONSTRAINT IF EXISTS {$index}");
+            DB::statement("DROP INDEX IF EXISTS {$index}");
         } else {
             DB::statement("DROP INDEX IF EXISTS {$index}");
         }

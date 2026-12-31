@@ -196,14 +196,16 @@ class ComplianceApiAuthorizationTest extends TestCase
 
                 public function test_list_sorts_by_action(): void
     {
+        // Both internal-classified so a plain admin can see them
+        // (event_approved is confidential and would be hidden).
         $this->makeAuditLog(['action' => 'event_created']);
-        $this->makeAuditLog(['action' => 'event_approved']);
+        $this->makeAuditLog(['action' => 'check_in']);
 
         $response = $this->actingAs($this->makeAdmin(), 'sanctum')
             ->getJson('/api/admin/compliance/audit-logs?sortBy=action&sortOrder=asc');
 
                 $response->assertOk();
-        $this->assertEquals('event_approved', $response->json('data.0.action'));
+        $this->assertEquals('check_in', $response->json('data.0.action'));
         $this->assertEquals('event_created', $response->json('data.1.action'));
     }
 

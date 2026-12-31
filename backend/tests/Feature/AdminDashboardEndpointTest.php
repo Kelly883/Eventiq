@@ -726,14 +726,19 @@ class AdminDashboardEndpointTest extends TestCase
 
     public function test_activity_feed_includes_prd_aliases(): void
     {
+        // user_suspended is confidential-classified: a plain admin
+        // (no audit.view_restricted) must not see it in the feed.
         AuditLog::create(['user_id' => $this->adminUser->id, 'action' => 'user_suspended',
             'target_type' => 'user', 'target_id' => (string) $this->regularUser->id, 'status' => 'success']);
+        AuditLog::create(['user_id' => $this->adminUser->id, 'action' => 'event_created',
+            'target_type' => 'event', 'target_id' => '1', 'status' => 'success']);
         $r = $this->withHeader('Authorization', 'Bearer ' . $this->adminToken)
             ->getJson('/api/admin/dashboard/activity-feed?limit=5&offset=0')->assertStatus(200);
         $this->assertSame($r->json('data'), $r->json('activities'));
         $this->assertSame($r->json('pagination.total'), $r->json('total'));
         $this->assertSame(5, $r->json('limit'));
-        $first = collect($r->json('activities'))->firstWhere('action', 'user_suspended');
+        $this->assertNull(collect($r->json('activities'))->firstWhere('action', 'user_suspended'));
+        $first = collect($r->json('activities'))->firstWhere('action', 'event_created');
         $this->assertNotNull($first);
         $this->assertSame($this->adminUser->name, $first['performedBy']);
         $this->assertNotEmpty($first['timestamp']);

@@ -2,7 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { formatUserDate } from '../../../lib/userPreferences';
 import { eventPath } from '../../events/utils/eventUrl';
-export interface RecommendedEvent { id: string|number; slug?: string|null; title: string; startDatetime?: string|null; endDatetime?: string|null; isHappeningNow?: boolean; image?: string|null; venue?: string|null; timezone?: string|null; }
+export interface RecommendedEvent { id: string|number; title: string; slug?: string|null; startDatetime?: string|null; endDatetime?: string|null; isHappeningNow?: boolean; image?: string|null; venue?: string|null; timezone?: string|null; }
 export interface RecommendationsCarouselProps { events?: RecommendedEvent[]; loading?: boolean; error?: string|null; onRetry?: () => void; }
 /** PRD 176: recommended (real upcoming public) events, grid layout. */
 export const RecommendationsCarousel: React.FC<RecommendationsCarouselProps> = ({ events=[], loading=false, error=null, onRetry }) => {

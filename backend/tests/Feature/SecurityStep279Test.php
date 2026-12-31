@@ -24,7 +24,7 @@ class SecurityStep279Test extends TestCase
     }
     public function test_public_profile_filters_private_fields_and_private_is_404(): void
     {
-        [, $organizer] = $this->organizerUser();
+        [$owner, $organizer] = $this->organizerUser();
         $res = $this->getJson("/api/organizers/{$organizer->id}")->assertOk();
         $data = $res->json('data');
         $this->assertArrayNotHasKey('email',$data);
@@ -32,9 +32,14 @@ class SecurityStep279Test extends TestCase
         $this->assertArrayNotHasKey('emailPublic',$data);
         $this->assertArrayNotHasKey('phonePublic',$data);
         $this->assertArrayNotHasKey('notificationPreferences',$data);
+        // Audit #53: emailPublic does not publish an unverified
+        // profile email that differs from the account email.
         $organizer->update(['emailPublic'=>true]);
         $this->getJson("/api/organizers/{$organizer->id}")->assertOk()
-            ->assertJsonPath('data.email','hidden@example.com');
+            ->assertJsonMissingPath('data.email');
+        $organizer->update(['email'=>$owner->email]);
+        $this->getJson("/api/organizers/{$organizer->id}")->assertOk()
+            ->assertJsonPath('data.email',$owner->email);
         [, $private] = $this->organizerUser(['isPublic'=>false]);
         $this->getJson("/api/organizers/{$private->id}")->assertNotFound();
         $this->getJson("/api/organizers/{$private->id}/events")->assertNotFound();

@@ -223,7 +223,7 @@ class EventCancellationService
                             ->where('id', $active->id)
                             ->where('status', RefundStatusEnum::PENDING->value)
                             ->whereRaw(
-                                'COALESCE(approved_amount, refund_amount, requested_amount, 0) = ?',
+                                'CAST(COALESCE(approved_amount, refund_amount, requested_amount, 0) AS DECIMAL(12,2)) = ?',
                                 [$activeAmount]
                             )
                             ->update([

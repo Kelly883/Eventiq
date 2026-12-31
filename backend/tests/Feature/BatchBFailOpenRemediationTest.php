@@ -112,7 +112,7 @@ class BatchBFailOpenRemediationTest extends TestCase
     public function test_contact_organizer_queues_mail_without_exposing_address(): void
     {
         Mail::fake();
-        [, $organizer] = $this->makeOrganizer(['email' => 'organizer-secret@example.com']);
+        [$owner, $organizer] = $this->makeOrganizer(['email' => 'organizer-secret@example.com']);
         $sender = User::factory()->create(['role' => 'attendee']);
 
         $this->postJson("/api/organizers/{$organizer->id}/contact", [
@@ -126,8 +126,11 @@ class BatchBFailOpenRemediationTest extends TestCase
             ->assertOk()
             ->assertJsonMissing(['email' => 'organizer-secret@example.com']);
 
-        Mail::assertQueued(OrganizerContactMessage::class, function ($mail) use ($sender) {
-            return $mail->hasTo('organizer-secret@example.com')
+        // Audit #53: the unverified profile email must never
+        // receive contact mail; it goes to the account email.
+        Mail::assertQueued(OrganizerContactMessage::class, function ($mail) use ($sender, $owner) {
+            return $mail->hasTo($owner->email)
+                && ! $mail->hasTo('organizer-secret@example.com')
                 && $mail->senderEmail === $sender->email;
         });
     }
