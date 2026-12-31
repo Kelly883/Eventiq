@@ -4,6 +4,7 @@ import { useAuthContext } from '../../auth/context/AuthContext';
 import { api, showToast } from '../../../lib/api';
 import { LoadingSpinner } from '../../common';
 import { organizerService } from '../services/organizerService';
+import { eventPath } from '../../events/utils/eventUrl';
 
 const SOCIAL_LABELS = {
   twitter: 'Twitter / X', instagram: 'Instagram',
@@ -477,7 +478,7 @@ const OrganizerProfileView = ({ organizerId, actions = null, isOwner = false }) 
           ) : (
             <div className="grid gap-4 sm:grid-cols-2">
               {events.map((event) => (
-                <Link key={event.id} to={`/events/${event.id}`}
+                <Link key={event.id} to={eventPath(event)}
                   className="block bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden hover:border-indigo-300">
                   {event.thumbnailUrl && (
                     <img src={event.thumbnailUrl} alt="" className="h-32 w-full object-cover" />

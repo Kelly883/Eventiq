@@ -10,6 +10,7 @@ import FilterSidebar from '../../events/components/FilterSidebar';
 import SearchBar from '../../events/components/SearchBar';
 import CalendarDayDetailModal from './CalendarDayDetailModal';
 import { useEventFilters } from '../hooks/useEventFilters';
+import { eventPath } from '../../events/utils/eventUrl';
 import {
   calendarMonthParams,
   eventsOnDate,
@@ -364,7 +365,7 @@ const EventCalendarPage = () => {
   // browser back already does via history.
   const handleSelectEvent = useCallback(
     (event) =>
-      navigate(`/events/${event.id}`, {
+      navigate(eventPath(event), {
         state: { fromCalendar: `/events/calendar${location.search}` },
       }),
     [navigate, location.search],

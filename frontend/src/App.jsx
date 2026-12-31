@@ -15,6 +15,7 @@ import { useAuthContext } from './features/auth/context/AuthContext';
 import { safeRedirectPath, normalizeFromPath } from './features/auth/utils';
 import { getUserRoles } from './lib/authRoles';
 import { api, showToast } from './lib/api';
+import { resolveRouteSeo, useSeo } from './lib/seo';
 import { useTranslation } from 'react-i18next';
 import './App.css';
 import './features/homepage/homepage.css';
@@ -284,6 +285,10 @@ function App() {
   useFCMTokenSync();
   useForegroundPushNotifications();
   const location = useLocation();
+  // SEO Phase 1: every route (public + private) gets title/description/
+  // canonical/robots from the shared resolver; pages with dynamic data
+  // (event detail) refine it with their own higher-priority useSeo call.
+  useSeo(resolveRouteSeo(location.pathname), 0);
   const navigate = useNavigate();
   // location is now reactive — header visibility updates on route changes
   const { user, logout, sessionExpired, refreshAuth } = useAuthContext();

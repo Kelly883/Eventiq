@@ -1,7 +1,8 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { formatUserDate } from '../../../lib/userPreferences';
-export interface RecommendedEvent { id: string|number; title: string; startDatetime?: string|null; endDatetime?: string|null; isHappeningNow?: boolean; image?: string|null; venue?: string|null; timezone?: string|null; }
+import { eventPath } from '../../events/utils/eventUrl';
+export interface RecommendedEvent { id: string|number; slug?: string|null; title: string; startDatetime?: string|null; endDatetime?: string|null; isHappeningNow?: boolean; image?: string|null; venue?: string|null; timezone?: string|null; }
 export interface RecommendationsCarouselProps { events?: RecommendedEvent[]; loading?: boolean; error?: string|null; onRetry?: () => void; }
 /** PRD 176: recommended (real upcoming public) events, grid layout. */
 export const RecommendationsCarousel: React.FC<RecommendationsCarouselProps> = ({ events=[], loading=false, error=null, onRetry }) => {
@@ -17,7 +18,7 @@ export const RecommendationsCarousel: React.FC<RecommendationsCarouselProps> = (
           <div className="space-y-2 p-4"><h3 className="break-words font-semibold text-slate-900" title={ev.title}>{ev.title}</h3>
           {ev.isHappeningNow && <span className="inline-flex w-fit items-center rounded-full bg-indigo-600 px-2.5 py-1 text-xs font-bold text-white">Happening now</span>}
           <p className="break-words text-sm text-slate-500">{ev.startDatetime && !Number.isNaN(new Date(ev.startDatetime).getTime()) ? formatUserDate(ev.startDatetime, { withTime: true, timeZone: ev.timezone }) : 'Date TBA'}{ev.venue ? ` · ${ev.venue}` : ''}</p>
-          <Link to={`/events/${ev.id}`} className="btn-secondary event-card-cta" aria-label={`View event: ${ev.title}`}>View Event</Link></div></li>))}</ul>}
+          <Link to={eventPath(ev)} className="btn-secondary event-card-cta" aria-label={`View event: ${ev.title}`}>View Event</Link></div></li>))}</ul>}
   </section>);
 };
 export default RecommendationsCarousel;

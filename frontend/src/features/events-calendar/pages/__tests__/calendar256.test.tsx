@@ -68,7 +68,7 @@ describe('PRD 256 calendar wiring', () => {
     );
     await waitFor(() => expect(gridProps.current).not.toBeNull());
     act(() => gridProps.current?.onSelectEvent({ id: 9 }));
-    expect(await screen.findByTestId('loc')).toHaveTextContent('/events/9');
+    expect(await screen.findByTestId('loc')).toHaveTextContent('/events/event-9');
     expect(screen.getByTestId('loc')).toHaveTextContent('/events/calendar?category=concerts&selectedDate=2026-12-01');
   });
 

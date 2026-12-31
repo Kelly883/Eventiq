@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, showToast } from '../../lib/api';
 import { favoriteEventIdOf, favoriteEventOf, fetchFavorites } from './favoritesApi';
 import { formatUserDate } from '../../lib/userPreferences';
+import { eventPath } from '../events/utils/eventUrl';
 
 const PER_PAGE = 12;
 
@@ -159,7 +160,7 @@ const FavoriteCard = ({ row, removing, onRemove }) => {
         {/* Stretched link: the whole card opens the event, while the
             Remove button below stays a separate, valid target. */}
         <Link
-          to={`/events/${eventId}`}
+          to={eventPath({ ...event, id: eventId })}
           aria-label={`View ${title}`}
           className={`mt-1.5 break-words font-semibold text-slate-900 after:absolute after:inset-0 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
             removing ? 'pointer-events-none' : ''

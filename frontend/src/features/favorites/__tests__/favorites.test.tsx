@@ -160,7 +160,7 @@ describe('favorites UI', () => {
     // organizer displayName, saved date; no meaningless Published chip.
     expect(screen.getByRole('link', { name: /view lagos jazz night/i })).toHaveAttribute(
       'href',
-      '/events/5',
+      '/events/lagos-jazz-night-5',
     );
     expect(screen.getByText('Music')).toBeInTheDocument();
     expect(screen.getByText(/From ₦5,000\.00/)).toBeInTheDocument();

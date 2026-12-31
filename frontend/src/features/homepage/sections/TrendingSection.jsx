@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { useTrendingEvents } from '../hooks/useHomepageData';
 import { formatEventPrice } from './eventPrice';
+import { eventPath } from '../../events/utils/eventUrl';
 
 const EVENT_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
   weekday: 'short',
@@ -107,7 +108,7 @@ const EventCard = ({ event }) => {
 
   return (
     <article className="event-card">
-      <Link to={`/events/${event.id}`} className="event-card-link">
+      <Link to={eventPath(event)} className="event-card-link">
         <div className="event-image-container">
           {imageUrl ? (
             <div className="event-image" aria-hidden="true" style={{ backgroundImage: `url(${imageUrl})` }} />

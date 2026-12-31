@@ -136,7 +136,7 @@ describe('/events/13 fixes', () => {
     await screen.findByRole('heading', { name: /Lagos Sunset Live/ });
     fireEvent.click(screen.getByRole('button', { name: 'Share' }));
     await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
-    expect(writeText.mock.calls[0][0]).toContain('/events/13');
+    expect(writeText.mock.calls[0][0]).toContain('/events/lagos-sunset-live-afrobeats-and-highlife-night-13');
   });
 
   it('helpers: money, unit, limit reason, dedupe', () => {

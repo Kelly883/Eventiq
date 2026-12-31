@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import Icon from './Icon';
 import { formatUserDate } from '../../../../lib/userPreferences';
+import { eventPath } from '../../../events/utils/eventUrl';
 
 const UpcomingEvents = ({ events = [], totalCount, loading = false, onBrowseEvents }) => {
   const { t } = useTranslation();
@@ -77,7 +78,7 @@ const UpcomingEvents = ({ events = [], totalCount, loading = false, onBrowseEven
               </div>
               <p className="event-card-location">{event.location || 'Location TBA'}</p>
             </div>
-            <Link to={`/events/${event.id}`} className="btn-secondary event-card-cta" aria-label={`View details: ${event.title}`}>
+            <Link to={eventPath(event)} className="btn-secondary event-card-cta" aria-label={`View details: ${event.title}`}>
               View Details
             </Link>
           </article>

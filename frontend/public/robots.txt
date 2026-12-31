@@ -1,0 +1,41 @@
+# EventIQ robots.txt (SEO Phase 1)
+# Public pages (/, /events, /events/calendar, /events/<id>, /o/<id>,
+# /about, /contact, /help, /trust, /terms, /refund-policy) are allowed.
+# /login and /register stay crawlable so crawlers can read their
+# "noindex, follow" meta (src/lib/seo.ts); everything private below is
+# disallowed here AND carries "noindex, nofollow" meta as a second layer.
+# Keep this list in sync with PRIVATE_PREFIXES in src/lib/seo.ts.
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /my-tickets
+Disallow: /settings
+Disallow: /checkout
+Disallow: /cart
+Disallow: /admin
+Disallow: /admin-register
+Disallow: /organizer
+Disallow: /venue
+Disallow: /venue-scan
+Disallow: /check-in
+Disallow: /developer
+Disallow: /notifications
+Disallow: /favorites
+Disallow: /offline-tickets
+Disallow: /offline-sync-settings
+Disallow: /verify-email
+Disallow: /forgot-password
+Disallow: /reset-password
+Disallow: /order
+Disallow: /analytics
+Disallow: /my
+Disallow: /profile
+Disallow: /access-denied
+
+# Phase 2: generate the sitemap (public routes + published events +
+# organizer profiles) and serve it from the frontend at /sitemap.xml.
+# The Sitemap directive must be an absolute URL, so replace the
+# placeholder below with the production frontend origin when it lands,
+# e.g. Sitemap: https://<frontend-host>/sitemap.xml
+Sitemap: /sitemap.xml

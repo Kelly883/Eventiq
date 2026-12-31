@@ -9,6 +9,23 @@
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <title>EventIQ — Discover Events &amp; Buy Tickets</title>
     <meta name="description" content="Discover concerts, festivals, comedy, sports and conferences on EventIQ — or host your own event and sell tickets from day one." />
+    <meta name="robots" content="index, follow" />
+    <!-- Phase 1 SEO defaults. Canonical/OG URLs below are root-relative
+         placeholders: src/lib/seo.ts (useSeo) rewrites them per route to
+         absolute URLs against VITE_SITE_URL (or the current origin).
+         Before launch: set VITE_SITE_URL to the production frontend
+         origin and replace the SVG og:image with a 1200x630 PNG/JPG. -->
+    <link rel="canonical" href="/" />
+    <meta property="og:site_name" content="EventIQ" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="EventIQ — Discover Events &amp; Buy Tickets" />
+    <meta property="og:description" content="Discover concerts, festivals, comedy, sports and conferences on EventIQ — or host your own event and sell tickets from day one." />
+    <meta property="og:url" content="/" />
+    <meta property="og:image" content="/brand/eventiq-logo-light.svg" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="EventIQ — Discover Events &amp; Buy Tickets" />
+    <meta name="twitter:description" content="Discover concerts, festivals, comedy, sports and conferences on EventIQ — or host your own event and sell tickets from day one." />
+    <meta name="twitter:image" content="/brand/eventiq-logo-light.svg" />
     <!-- Inter (with system-ui fallback) gives the editorial typography
          defined in DESIGN_SYSTEM.md actual weight on the page; without it
          the hero reads as default-sans, which feels generic. Preconnect +

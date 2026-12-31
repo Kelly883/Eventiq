@@ -148,7 +148,7 @@ describe('EventDetailPage (public detail contract)', () => {
     // Related events come from the canonical endpoint and link to detail.
     expect(await screen.findByRole('link', { name: /Abuja Soul Session/ })).toHaveAttribute(
       'href',
-      '/events/6',
+      '/events/abuja-soul-session-6',
     );
     expect(mockedApi.get).toHaveBeenCalledWith('/events/5/related', {
       params: { limit: 4 },

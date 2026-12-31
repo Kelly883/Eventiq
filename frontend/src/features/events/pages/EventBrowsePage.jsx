@@ -12,6 +12,8 @@ import WishlistSignInModal from '../components/WishlistSignInModal';
 import {
   savePendingWishlist, consumePendingWishlist, clearPendingWishlist,
 } from '../utils/pendingWishlist';
+import { eventPath } from '../utils/eventUrl';
+import { buildBrowseItemListJsonLd, useJsonLd } from '../utils/structuredData';
 import {
   DEFAULT_SORT,
   SORT_OPTIONS,
@@ -358,6 +360,21 @@ const EventBrowsePage = () => {
     [updateParams],
   );
 
+  // ItemList structured data over the loaded public results only;
+  // removed on unmount / when the list empties (builder returns null).
+  useJsonLd(
+    'browse-item-list',
+    !loading && !error
+      ? buildBrowseItemListJsonLd(
+          events,
+          typeof window !== 'undefined' ? window.location.origin : '',
+          category
+            ? `${categories.find((cat) => cat.slug === category)?.name || category} events on EventIQ`
+            : 'Events on EventIQ',
+        )
+      : null,
+  );
+
   const activeCategory = categories.find((cat) => cat.slug === category);
   const hasFilters = Boolean(q || category || filter || dateRange || location || minPriceParam || maxPriceParam || sort !== DEFAULT_SORT);
   const isFilteredEmpty = hasFilters;
@@ -507,7 +524,7 @@ const EventBrowsePage = () => {
             isLoading={loading && events.length === 0}
             error={null}
             onRetry={() => setReloadCount((count) => count + 1)}
-            onEventClick={(e) => navigate(`/events/${e.id}`)}
+            onEventClick={(e) => navigate(eventPath(e))}
             favoriteIds={effectiveFavoriteIds}
             onFavoriteToggle={handleFavoriteToggle}
             onWishlistAuthRequired={handleWishlistAuthRequired}

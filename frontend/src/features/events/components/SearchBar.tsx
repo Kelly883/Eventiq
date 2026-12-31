@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useEventSearch } from '../hooks/useDiscovery.js';
 import type { SearchSuggestion } from '../types/shared';
+import { eventPath } from '../utils/eventUrl';
 
 export interface SearchBarProps {
   /** Called with the chosen suggestion (navigation also happens). */
@@ -48,7 +49,7 @@ const SearchBar = ({ onSearch, value, onQueryChange, placeholder, label, id }: S
   const handleSelect = (suggestion: SearchSuggestion) => {
     setOpen(false);
     onSearch?.(suggestion);
-    navigate(`/events/${suggestion.id}`);
+    navigate(eventPath(suggestion));
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../../lib/api';
+import { useSeo } from '../../../lib/seo';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { useCartContext } from '../../../features/checkout/context/CartContext';
 import { toast } from '@/lib/toast';
@@ -13,6 +14,8 @@ import WishlistSignInModal from '../components/WishlistSignInModal';
 import {
   savePendingWishlist, consumePendingWishlist, clearPendingWishlist,
 } from '../utils/pendingWishlist';
+import { eventPath, parseEventIdParam } from '../utils/eventUrl';
+import { buildEventDetailJsonLd, useJsonLd } from '../utils/structuredData';
 import {
   buildCartItem,
   cartQuantityForTier,
@@ -60,76 +63,30 @@ function formatEventDateTime(iso, timezone) {
   }
 }
 
-function setMetaTag(selector, attributes) {
-  let tag = document.head.querySelector(selector);
-  const created = !tag;
-  if (!tag) {
-    tag = document.createElement('meta');
-    document.head.appendChild(tag);
-  }
-  const previous = {};
-  Object.entries(attributes).forEach(([name, value]) => {
-    previous[name] = tag.getAttribute(name);
-    if (value == null) tag.removeAttribute(name);
-    else tag.setAttribute(name, value);
-  });
-  return () => {
-    if (created) {
-      tag.remove();
-      return;
-    }
-    Object.entries(previous).forEach(([name, value]) => {
-      if (value == null) tag.removeAttribute(name);
-      else tag.setAttribute(name, value);
-    });
-  };
-}
-
-/** Per-event document title + description/OG/Twitter meta, restored on exit. */
+/**
+ * Per-event SEO via the shared useSeo hook (src/lib/seo.ts): refines the
+ * route-level values App set for /events/:eventId once the event loads,
+ * and restores them on exit. Canonical/og:url are the slug-id path
+ * (eventPath) — never the legacy/wrong-slug address the visitor arrived
+ * on, and query params (tracking etc.) never enter it. The replace
+ * navigation below then moves the address bar onto that same path.
+ */
 function useEventSeo(event) {
-  useEffect(() => {
-    if (!event) return undefined;
-    const title = `${eventTitle(event)} | EventIQ`;
-    const description = (event.description || `Get tickets for ${eventTitle(event)} on EventIQ.`)
-      .replace(/<[^>]*>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 300);
-    const image = eventImage(event);
-    const url = window.location.href;
-
-    const previousTitle = document.title;
-    document.title = title;
-    const restores = [
-      setMetaTag('meta[name="description"]', { name: 'description', content: description }),
-      setMetaTag('meta[property="og:title"]', { property: 'og:title', content: title }),
-      setMetaTag('meta[property="og:description"]', {
-        property: 'og:description',
-        content: description,
-      }),
-      setMetaTag('meta[property="og:type"]', { property: 'og:type', content: 'website' }),
-      setMetaTag('meta[property="og:url"]', { property: 'og:url', content: url }),
-      setMetaTag('meta[name="twitter:card"]', {
-        name: 'twitter:card',
-        content: image ? 'summary_large_image' : 'summary',
-      }),
-      setMetaTag('meta[name="twitter:title"]', { name: 'twitter:title', content: title }),
-      setMetaTag('meta[name="twitter:description"]', {
-        name: 'twitter:description',
-        content: description,
-      }),
-    ];
-    if (image) {
-      restores.push(
-        setMetaTag('meta[property="og:image"]', { property: 'og:image', content: image }),
-        setMetaTag('meta[name="twitter:image"]', { name: 'twitter:image', content: image }),
-      );
-    }
-    return () => {
-      document.title = previousTitle;
-      restores.forEach((restore) => restore());
-    };
-  }, [event]);
+  useSeo(
+    event
+      ? {
+          title: `${eventTitle(event)} | EventIQ`,
+          description: (event.description || `Get tickets for ${eventTitle(event)} on EventIQ.`)
+            .replace(/<[^>]*>/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 300),
+          canonicalPath: eventPath(event),
+          robots: 'index, follow',
+          image: eventImage(event) || undefined,
+        }
+      : null,
+  );
 }
 
 const DetailSkeleton = () => (
@@ -144,7 +101,10 @@ const DetailSkeleton = () => (
 );
 
 const EventDetailPage = () => {
-  const { eventId } = useParams();
+  const { eventId: eventIdParam } = useParams();
+  // Canonical /events/{slug}-{id}, legacy /events/{id} and wrong slugs
+  // all resolve by the trailing numeric id; the API only ever sees it.
+  const eventId = parseEventIdParam(eventIdParam);
   const navigate = useNavigate();
   const location = useLocation();
   const { user, loading: authLoading } = useAuthContext();
@@ -238,6 +198,31 @@ const EventDetailPage = () => {
 
   useEventSeo(event);
 
+  // Replace legacy/wrong-slug addresses with the canonical slug-id URL
+  // once the publicly visible event has loaded (query/hash/state kept,
+  // so utm params and Back-to-calendar survive). No history entry.
+  useEffect(() => {
+    if (status !== 'ready' || !event) return;
+    const canonicalPath = eventPath(event);
+    if (location.pathname !== canonicalPath) {
+      navigate(`${canonicalPath}${location.search}${location.hash}`, {
+        replace: true,
+        state: location.state,
+      });
+    }
+  }, [status, event, location.pathname, location.search, location.hash, location.state, navigate]);
+
+  // Event + BreadcrumbList JSON-LD from the public payload only.
+  useJsonLd(
+    'event-detail',
+    status === 'ready' && event
+      ? buildEventDetailJsonLd(
+          event,
+          typeof window !== 'undefined' ? window.location.origin : '',
+        )
+      : null,
+  );
+
   const tiers = useMemo(
     () => (Array.isArray(event?.ticket_tiers) ? event.ticket_tiers : []),
     [event],
@@ -257,7 +242,7 @@ const EventDetailPage = () => {
     if (!user) {
       // PRD 301: persist the intended add and ask via modal; the add
       // retries automatically after sign-in returns here.
-      savePendingWishlist(event.id, location.pathname);
+      savePendingWishlist(event.id, eventPath(event));
       setWishlistModalOpen(true);
       return;
     }
@@ -273,7 +258,7 @@ const EventDetailPage = () => {
       setIsFavorite(!next);
       if (err?.response?.status === 401 && next) {
         // Expired session: same modal + retry-after-login path.
-        savePendingWishlist(event.id, location.pathname);
+        savePendingWishlist(event.id, eventPath(event));
         setWishlistModalOpen(true);
       } else {
         toast.error('Could not update your favorites. Please try again.');
@@ -284,7 +269,7 @@ const EventDetailPage = () => {
   };
 
   const handleShare = async () => {
-    const url = `${window.location.origin}${location.pathname}`;
+    const url = `${window.location.origin}${eventPath(event)}`;
     const shareData = {
       title: eventTitle(event),
       text: (event.description || `Check out ${eventTitle(event)} on EventIQ`)
@@ -716,7 +701,7 @@ const EventDetailPage = () => {
                     return (
                       <Link
                         key={related.id}
-                        to={`/events/${related.id}`}
+                        to={eventPath(related)}
                         className="block bg-white rounded-xl border border-slate-200 hover:border-indigo-200 transition-colors overflow-hidden"
                       >
                         {relatedImage && (

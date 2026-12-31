@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { useUpcomingEvents, useTrendingEvents } from '../hooks/useHomepageData';
 import { formatEventPrice } from './eventPrice';
+import { eventPath } from '../../events/utils/eventUrl';
 
 const DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -114,7 +115,7 @@ const UpcomingEventsSection = () => {
 
             return (
               <article key={event.id} className="event-list-item">
-                <Link to={`/events/${event.id}`} className="event-list-link">
+                <Link to={eventPath(event)} className="event-list-link">
                   <time className="event-list-date" dateTime={isValidDate ? start : undefined}>
                     {isValidDate ? (
                       <>

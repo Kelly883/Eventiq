@@ -11,12 +11,19 @@ import OrganizerCTASection from './sections/OrganizerCTASection';
 import TrustSection from './sections/TrustSection';
 import NewsletterSection from './sections/NewsletterSection';
 import { useTrendingEvents, useUpcomingEvents, useCategories } from './hooks/useHomepageData';
+import { buildHomeJsonLd, useJsonLd } from '../events/utils/structuredData';
 
 const Homepage = () => {
   const trending = useTrendingEvents();
   const upcoming = useUpcomingEvents();
   const categories = useCategories();
   const location = useLocation();
+
+  // Organization + WebSite/SearchAction structured data (client-side).
+  useJsonLd(
+    'home',
+    buildHomeJsonLd(typeof window !== 'undefined' ? window.location.origin : ''),
+  );
 
   // Empty catalogue is a different homepage, not the populated funnel with
   // dead sections: only when both event queries succeeded and returned
