@@ -209,6 +209,23 @@ class OrganizerPayoutMethodController extends Controller
             $resolved = $this->gatewayService->resolveBankAccount(
                 $gateway, (string) $method->account_number, (string) $method->bank_code);
         } catch (\Throwable $e) {
+            // Log the sanitized gateway reason (services mask digit
+            // runs; never log the full account number) so a Verify
+            // failure is diagnosable instead of a generic dead end —
+            // e.g. the OPay 999992-vs-100004 code mismatch.
+            Log::warning('payout_method.verify_failed', [
+                'organizer_id' => $organizer->id,
+                'method_id' => $method->id,
+                'gateway' => $gateway,
+                'bank_code' => $method->bank_code,
+                'bank_account_last4' => $method->last4(),
+                'error' => $e->getMessage(),
+            ]);
+            if (str_contains($e->getMessage(), 'not configured')) {
+                throw ValidationException::withMessages([
+                    'account_number' => ['Bank verification is not available yet because the payment gateway is not configured.'],
+                ]);
+            }
             throw ValidationException::withMessages([
                 'account_number' => ['Bank account could not be verified with the gateway. Check the account number and bank.'],
             ]);

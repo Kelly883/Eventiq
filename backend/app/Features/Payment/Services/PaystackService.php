@@ -3,6 +3,7 @@
 namespace App\Features\Payment\Services;
 
 use App\Features\Payment\Contracts\PaymentGatewayContract;
+use App\Features\Payment\Support\BankCodes;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -210,7 +211,7 @@ class PaystackService implements PaymentGatewayContract
             'type' => 'nuban',
             'name' => $bankDetails['account_name'] ?? 'Organizer',
             'account_number' => $bankDetails['account_number'],
-            'bank_code' => $bankDetails['bank_code'],
+            'bank_code' => BankCodes::forGateway('paystack', (string) $bankDetails['bank_code']),
             'currency' => config('payment.currency', 'NGN'),
         ]);
 
@@ -246,10 +247,10 @@ class PaystackService implements PaymentGatewayContract
             ->timeout((int) config('payment.http_timeout', 10))
             ->get("{$this->baseUrl}/bank/resolve", [
                 'account_number' => $accountNumber,
-                'bank_code' => $bankCode,
+                'bank_code' => BankCodes::forGateway('paystack', $bankCode),
             ]);
         if ($response->failed() || ! $response->json('data.account_name')) {
-            throw new \RuntimeException('Paystack could not resolve this bank account.');
+            throw new \RuntimeException('Paystack could not resolve this bank account: ' . $this->gatewayErrorMessage($response));
         }
 
         return ['account_name' => $response->json('data.account_name')];

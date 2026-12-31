@@ -3,6 +3,7 @@
 namespace App\Features\Payment\Services;
 
 use App\Features\Payment\Contracts\PaymentGatewayContract;
+use App\Features\Payment\Support\BankCodes;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -244,7 +245,7 @@ class FlutterwaveService implements PaymentGatewayContract
     public function transfer(float $amount, array $bankDetails, string $narration, string $reference): array
     {
         $response = Http::withToken($this->secretKey)->acceptJson()->timeout((int) config('payment.http_timeout', 10))->post("{$this->baseUrl}/transfers", [
-            'account_bank' => $bankDetails['bank_code'],
+            'account_bank' => BankCodes::forGateway('flutterwave', (string) $bankDetails['bank_code']),
             'account_number' => $bankDetails['account_number'],
             'amount' => $amount,
             'currency' => config('payment.currency', 'NGN'),
@@ -269,10 +270,10 @@ class FlutterwaveService implements PaymentGatewayContract
             ->timeout((int) config('payment.http_timeout', 10))
             ->post("{$this->baseUrl}/accounts/resolve", [
                 'account_number' => $accountNumber,
-                'account_bank' => $bankCode,
+                'account_bank' => BankCodes::forGateway('flutterwave', $bankCode),
             ]);
         if ($response->failed() || ! $response->json('data.account_name')) {
-            throw new \RuntimeException('Flutterwave could not resolve this bank account.');
+            throw new \RuntimeException('Flutterwave could not resolve this bank account: ' . $this->gatewayErrorMessage($response));
         }
 
         return ['account_name' => $response->json('data.account_name')];
