@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, showToast } from '../../lib/api';
 import { favoriteEventIdOf, favoriteEventOf, fetchFavorites } from './favoritesApi';
+import { formatUserDate } from '../../lib/userPreferences';
 
 const PER_PAGE = 12;
 
@@ -32,18 +33,10 @@ const parseDate = (value) => {
 const formatWhen = (event) => {
   const value = event?.start_datetime || event?.startDatetime || event?.starts_at || event?.startsAt || event?.start_date;
   if (!value) return 'Date TBA';
-  const date = parseDate(value);
-  // Never echo a raw/unparseable backend string as the event date.
-  return date
-    ? date.toLocaleString(undefined, {
-        weekday: 'short',
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-      })
-    : 'Date TBA';
+  // Event-zone wall time via the shared formatter, matching the
+  // event page; never echo a raw/unparseable backend string.
+  const formatted = formatUserDate(value, { withTime: true, timeZone: event?.timezone });
+  return formatted === '—' ? 'Date TBA' : formatted;
 };
 
 /** Ended only from real payload dates: end when present, else start. */
@@ -61,22 +54,34 @@ const hasEnded = (event, now = Date.now()) => {
  */
 const fromPriceLabel = (event) => {
   const tiers = Array.isArray(event?.ticket_tiers) ? event.ticket_tiers : [];
+  // Effective price (pricing window / early bird) is what checkout
+  // charges; base price alone disagreed with the event page.
   const priced = tiers
-    .map((tier) => ({ amount: Number(tier?.price), currency: tier?.currency }))
-    .filter((tier) => Number.isFinite(tier.amount))
-    .sort((a, b) => a.amount - b.amount);
+    .map((tier) => ({
+      amount: Number(tier?.effective_price ?? tier?.effectivePrice ?? tier?.price),
+      currency: tier?.currency ? String(tier.currency).toUpperCase() : null,
+    }))
+    .filter((tier) => Number.isFinite(tier.amount));
   if (priced.length === 0) return null;
-  const { amount, currency } = priced[0];
-  const formatted = amount.toLocaleString(undefined, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-  if (!currency) return `From ${formatted}`;
-  const symbol =
-    { NGN: '₦', USD: '$', EUR: '€', GBP: '£', GHS: '₵', KES: 'KSh', ZAR: 'R' }[
-      String(currency).toUpperCase()
-    ] ?? `${String(currency).toUpperCase()} `;
-  return `From ${symbol}${formatted}`;
+  const symbolFor = (currency) =>
+    ({ NGN: '₦', USD: '$', EUR: '€', GBP: '£', GHS: '₵', KES: 'KSh', ZAR: 'R' }[currency] ??
+      `${currency} `);
+  const formatAmount = (amount) =>
+    amount.toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  // Cheapest per currency; amounts in different currencies are never
+  // compared or summed against each other.
+  const minima = new Map();
+  for (const tier of priced) {
+    const key = tier.currency ?? '';
+    if (!minima.has(key) || tier.amount < minima.get(key).amount) minima.set(key, tier);
+  }
+  const parts = [...minima.values()].map((tier) =>
+    tier.currency ? `${symbolFor(tier.currency)}${formatAmount(tier.amount)}` : formatAmount(tier.amount),
+  );
+  return `From ${parts.join(' · ')}`;
 };
 
 const organizerNameOf = (event) => {

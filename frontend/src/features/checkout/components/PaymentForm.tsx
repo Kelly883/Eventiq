@@ -116,9 +116,6 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
 }) => {
   const [formError, setFormError] = useState<string | null>(null);
   const [errorAnnouncement, setErrorAnnouncement] = useState<string | null>(null);
-  const [email, setEmail] = useState<string>('');
-  const [password, setPassword] = useState<string>('');
-  const [confirmPassword, setConfirmPassword] = useState<string>('');
 
   const announceError = useCallback((message: string) => {
     setFormError(message);
@@ -148,6 +145,9 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
     },
   });
   const selectedGateway = watch('gateway') ?? defaultGateway;
+  // Gate the pay button on the schema's email rule so an empty/invalid
+  // email cannot be submitted (zod validation remains the backstop).
+  const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((watch('email') ?? '').trim());
 
   const onFormSubmit = useCallback(
     (data: { email: string; gateway: PaymentGateway }) => {
@@ -272,7 +272,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
 
       <button
         type="submit"
-        disabled={isLoading || disabled || (!onSubmitProp && !initiator?.isConfigured())}
+        disabled={isLoading || disabled || !emailValid || (!onSubmitProp && !initiator?.isConfigured())}
         className={isLoading ? buttonClass.loading : buttonClass.default}
       >
         {isLoading ? 'Processing…' : submitLabel || (initiator ? initiator.label : 'Pay')}

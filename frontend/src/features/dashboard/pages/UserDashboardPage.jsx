@@ -53,6 +53,7 @@ export function normalizeOverview(raw) {
       end_datetime: end,
       isHappeningNow: item?.is_happening_now ?? event.is_happening_now
         ?? (Number.isFinite(startMs) && startMs <= nowMs && endMs > nowMs),
+      timezone: event.timezone ?? item?.timezone ?? null,
       location: event.venue_name ?? event.venue ?? event.location ?? null,
       ticketCount: item?.ticket_count ?? event.ticket_count ?? null,
       image: event.image ?? event.image_url ?? event.banner_url ?? null,
@@ -82,7 +83,7 @@ export function normalizeOverview(raw) {
     totalSpentLabel: Array.isArray(data.totalSpentByCurrency) && data.totalSpentByCurrency.length > 1
       ? data.totalSpentByCurrency.map((row) => {
           try {
-            return new Intl.NumberFormat(undefined, { style: 'currency', currency: String(row.currency).toUpperCase() }).format(row.total);
+            return new Intl.NumberFormat(undefined, { style: 'currency', currency: String(row.currency).toUpperCase(), minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(row.total);
           } catch {
             return `${row.currency} ${Number(row.total).toFixed(2)}`;
           }
@@ -95,6 +96,7 @@ export function normalizeOverview(raw) {
       startDatetime: e.start_datetime ?? e.startDatetime ?? e.starts_at ?? e.startsAt ?? e.event_start ?? e.start_date ?? null,
       endDatetime: e.end_datetime ?? e.endDatetime ?? e.ends_at ?? e.endsAt ?? e.event_end ?? e.end_date ?? null,
       isHappeningNow: Boolean(e.is_happening_now),
+      timezone: e.timezone ?? null,
       venue: e.venue_name ?? e.venue ?? null, image: e.image ?? e.banner_image_url ?? null,
     })),
     upcomingEvents,
@@ -397,10 +399,10 @@ const UserDashboardPage = () => {
                   )}
                   <div className="ud-ticket-body">
                     {countdown && <span className="ud-countdown">{countdown}</span>}
-                    <p className="mt-3 text-sm text-indigo-200">{nextEvent.isHappeningNow ? 'Happening now' : 'Next upcoming event'}</p>
+                    <p className="mt-3 text-sm text-indigo-200">'Next upcoming event'</p>
                     <h3 className="mt-1 break-words text-2xl font-extrabold text-white">{nextEvent.title}</h3>
                     <p className="mt-1 break-words text-sm text-indigo-100">
-                      {nextEvent.start_datetime ? formatUserDate(nextEvent.start_datetime, { withTime: true }) : ''}
+                      {nextEvent.start_datetime ? formatUserDate(nextEvent.start_datetime, { withTime: true, timeZone: nextEvent.timezone }) : ''}
                       {nextEvent.location ? ` · ${nextEvent.location}` : ''}
                       {nextEvent.ticketCount != null
                         ? ` · ${nextEvent.ticketCount} ticket${nextEvent.ticketCount === 1 ? '' : 's'}`
@@ -432,7 +434,7 @@ const UserDashboardPage = () => {
             {prefsError && <span role="alert">{prefsError}</span>}
           </div>
 
-          <div className="ud-stats">
+          <div className="ud-stats" aria-busy={overviewQuery.isFetching}>
             <SummaryCards
               totalTickets={overview?.totalTickets ?? 0}
               upcomingTickets={overview?.upcomingTickets ?? 0}

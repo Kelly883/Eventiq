@@ -173,6 +173,8 @@ const OrderConfirmationPage = () => {
           currency={order.currency}
           eventTitle={order.eventTitle || order.tickets?.[0]?.eventTitle}
           eventDate={order.eventDate || order.tickets?.[0]?.eventStart}
+          eventTimezone={order.eventTimezone || order.tickets?.[0]?.eventTimezone}
+          priceBreakdown={order.priceBreakdown}
           eventVenue={order.eventVenue || order.tickets?.[0]?.eventVenue}
           createdAt={order.createdAt}
           onTryAgain={() => navigate('/cart')}

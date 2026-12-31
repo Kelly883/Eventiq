@@ -28,7 +28,8 @@ class OrderResource extends JsonResource
             'event' => $this->whenLoaded('event', fn () => $this->event ? [
                 'id' => $this->event->id,
                 'title' => $this->event->title,
-                'start_datetime' => $this->event->start_datetime,
+                'start_datetime' => $this->event->start_datetime?->toIso8601String(),
+                'timezone' => $this->event->timezone ?? null,
                 'venue_name' => $this->event->venue_name,
             ] : null),
             'items' => $this->whenLoaded('items', fn () => $this->items->map(fn ($item) => [

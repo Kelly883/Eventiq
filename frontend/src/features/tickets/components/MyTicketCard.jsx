@@ -8,7 +8,7 @@ import {
   downloadTicketIcs,
 } from '../../checkout/services/ticketDeliveryService';
 import { formatMoney } from '../../checkout/utils/checkoutFlow';
-import { formatUserDate } from '../../../lib/userPreferences';
+import { formatUserDate, parseEventInstant } from '../../../lib/userPreferences';
 
 /**
  * Upgraded My Tickets card. Every action maps to an existing
@@ -21,15 +21,17 @@ const MyTicketCard = ({ ticket, featured = false, onResend, onViewDetails }) => 
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
-  const start = ticket.eventStart ? new Date(ticket.eventStart) : null;
-  const validStart = start && !Number.isNaN(start.getTime()) ? start : null;
+  const validStart = parseEventInstant(ticket.eventStart, ticket.eventTimezone);
   const dateBadge = validStart
-    ? validStart.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+    ? validStart.toLocaleDateString(undefined, {
+        day: 'numeric', month: 'short',
+        ...(ticket.eventTimezone ? { timeZone: ticket.eventTimezone } : {}),
+      })
     : null;
   // Same formatter as the dashboard lists so one event never shows
   // two different date/time strings across attendee pages.
   const dateLabel = validStart
-    ? formatUserDate(validStart, { withTime: true })
+    ? formatUserDate(validStart, { withTime: true, timeZone: ticket.eventTimezone })
     : 'Date not available';
   const statusLabel = ticket.fraudHeld
     ? 'Held for review'

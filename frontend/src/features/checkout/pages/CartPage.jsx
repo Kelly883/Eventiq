@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useCartContext } from '../context/CartContext';
 import { checkoutService } from '../services/checkoutService';
@@ -27,6 +27,7 @@ const CartPage = () => {
   const [initialLoading, setInitialLoading] = useState(true);
   const [updatingTierId, setUpdatingTierId] = useState(null);
   const [confirmingClear, setConfirmingClear] = useState(false);
+  const verifySeqRef = useRef(0);
 
   const groups = groupCartByEvent(cart);
   const mixedEvents = groups.length > 1;
@@ -43,7 +44,7 @@ const CartPage = () => {
   // Pre-verify estimate must never sum across currencies: a mixed-
   // currency cart shows each currency's estimate separately.
   const localTotalsByCurrency = cart.reduce((acc, item) => {
-    const code = item.currency || displayCurrency || 'NGN';
+    const code = String(item.currency || displayCurrency || 'NGN').toUpperCase();
     acc[code] = (acc[code] || 0) + (cartItemUnitPrice(item) || 0) * cartItemQuantity(item);
     return acc;
   }, {});
@@ -55,6 +56,7 @@ const CartPage = () => {
   const invalidItems = verify?.items.filter((i) => !i.valid) || [];
 
   const runVerify = useCallback(async () => {
+    const seq = ++verifySeqRef.current;
     if (cart.length === 0) {
       setVerify(null);
       setVerifyError(null);
@@ -66,6 +68,7 @@ const CartPage = () => {
     try {
       // Guest-safe: verifying a guest cart never triggers session-expired.
       const result = await checkoutService.verifyCart(cart);
+      if (seq !== verifySeqRef.current) return; // stale cart verify
       setVerify(result);
       setVerifyError(
         result && !result.valid
@@ -73,11 +76,14 @@ const CartPage = () => {
           : null,
       );
     } catch {
+      if (seq !== verifySeqRef.current) return;
       setVerify(null);
       setVerifyError('We could not verify prices and availability just now. You can retry, or continue — prices are re-checked at checkout.');
     } finally {
-      setVerifying(false);
-      setInitialLoading(false);
+      if (seq === verifySeqRef.current) {
+        setVerifying(false);
+        setInitialLoading(false);
+      }
     }
   }, [cart]);
 
@@ -215,7 +221,7 @@ const CartPage = () => {
                             quantity: cartItemQuantity(item),
                             unitPrice,
                             eventTitle: cartItemTitle(item) || group.title,
-                            eventDate: formatEventDate(rawDate) || rawDate,
+                            eventDate: formatEventDate(rawDate, item.eventTimezone || item.timezone) || rawDate,
                             eventVenue: item.eventVenue || item.venue_name || '',
                             tierName: cartItemTierName(item) || 'Ticket',
                             currency: displayCurrency || item.currency || undefined,

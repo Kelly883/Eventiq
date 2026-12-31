@@ -10,7 +10,13 @@ interface OrderConfirmationProps {
   currency?: string | null;
   eventTitle?: string | null;
   eventDate?: string | null;
+  /** Event's own timezone: event time renders in this zone, matching
+   *  the event page / dashboard / my tickets. */
+  eventTimezone?: string | null;
   eventVenue?: string | null;
+  /** Server price breakdown; absent means no tax/discount/fee lines
+   *  are invented from the residual. */
+  priceBreakdown?: { subtotal?: number | null; tax?: number; discount?: number } | null;
   createdAt?: string | null;
   /** Failed-payment retry destination (cart, where checkout restarts). */
   onTryAgain?: () => void;
@@ -52,6 +58,8 @@ export default function OrderConfirmation({
   currency,
   eventTitle = null,
   eventDate = null,
+  eventTimezone = null,
+  priceBreakdown = null,
   eventVenue = null,
   createdAt = null,
   onTryAgain,
@@ -70,7 +78,7 @@ export default function OrderConfirmation({
   const formattedTotal = currency ? formatCurrency(total, currency) : formatMoney(total, null);
   const succeeded = status === 'success';
 
-  const eventWhen = formatEventDate(eventDate) || eventDate;
+  const eventWhen = formatEventDate(eventDate, eventTimezone) || eventDate;
   const orderedWhen = formatEventDate(createdAt) || createdAt;
 
   return (
@@ -146,11 +154,14 @@ export default function OrderConfirmation({
                   ticketTierId: String(item.id ?? idx),
                   quantity: item.quantity,
                   unitPrice: item.unitPrice ?? (item.lineTotal != null && item.quantity ? item.lineTotal / item.quantity : 0),
+                  lineTotal: item.lineTotal ?? null,
                   tierName: item.tierName || 'Ticket',
                   eventTitle: item.eventTitle || undefined,
                 }))}
-                subtotal={items.reduce((s, i) => s + (i.lineTotal ?? (i.unitPrice ?? 0) * i.quantity), 0)}
-                fees={Math.max(0, total - items.reduce((s, i) => s + (i.lineTotal ?? (i.unitPrice ?? 0) * i.quantity), 0))}
+                subtotal={priceBreakdown?.subtotal ?? items.reduce((s, i) => s + (i.lineTotal ?? (i.unitPrice ?? 0) * i.quantity), 0)}
+                fees={0}
+                tax={priceBreakdown?.tax ?? 0}
+                discount={priceBreakdown?.discount ?? 0}
                 total={total}
                 currency={currency}
               />

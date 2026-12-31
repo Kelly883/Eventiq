@@ -49,13 +49,14 @@ describe('login audit fixes', () => {
     expect(auth.login.mock.calls[0][0]).toBe('Jane@Example.com');
   });
 
-  it('invalid submit focuses first invalid field; typing clears stale error', async () => {
+  it('invalid email gates submit, blur shows error; typing clears stale error', async () => {
     wrap();
     const email = screen.getByLabelText(/Email address/);
     fireEvent.change(email, { target: { value: 'nope' } });
-    fireEvent.click(screen.getByRole('button', { name: /Sign in/ }));
+    // Submit is gated off for an invalid email; blur surfaces the error.
+    expect(screen.getByRole('button', { name: /Sign in/ })).toBeDisabled();
+    fireEvent.blur(email);
     await waitFor(() => expect(screen.getByText(/valid email/)).toBeInTheDocument());
-    expect(document.activeElement).toBe(email);
     fireEvent.change(email, { target: { value: 'jane@example.com' } });
     expect(screen.queryByText(/valid email/)).not.toBeInTheDocument();
     expect(auth.login).not.toHaveBeenCalled();

@@ -5,6 +5,7 @@ import { formatUserDate } from '../../../lib/userPreferences';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { scrubSensitiveQueryParams } from '../../../lib/scrubSensitiveQueryParams';
 import TwoFactorSettings from '../../admin/components/TwoFactorSettings';
+import PasswordVisibilityToggle from '../../auth/components/PasswordVisibilityToggle';
 import {
   changePassword,
   deleteAccount,
@@ -39,6 +40,61 @@ function FieldError({ message }: { message?: string }) {
     <p role="alert" className="mt-1 text-sm text-red-600">
       {message}
     </p>
+  );
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Mirrors backend updateProfile: phone nullable, max 32, this charset.
+const PHONE_RE = /^[+0-9][0-9\s\-()]*$/;
+
+/**
+ * Password field with the auth family's show/hide toggle
+ * (PasswordVisibilityToggle). The relative wrapper is the toggle's
+ * positioning ancestor; pr-12 keeps typed text clear of it.
+ */
+function PasswordInput({
+  id,
+  label,
+  toggleLabel,
+  value,
+  onChange,
+  autoComplete,
+  error,
+  hint,
+}: {
+  id: string;
+  label: string;
+  toggleLabel: string;
+  value: string;
+  onChange: (value: string) => void;
+  autoComplete: string;
+  error?: string;
+  hint?: string;
+}) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div>
+      <label htmlFor={id} className={labelClass}>{label}</label>
+      <div className="relative">
+        <input
+          id={id}
+          type={visible ? 'text' : 'password'}
+          className={`${inputClass} pr-12`}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          autoComplete={autoComplete}
+          aria-invalid={error ? true : undefined}
+          required
+        />
+        <PasswordVisibilityToggle
+          visible={visible}
+          onClick={() => setVisible((v) => !v)}
+          label={toggleLabel}
+        />
+      </div>
+      {hint && !error && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
+      <FieldError message={error} />
+    </div>
   );
 }
 
@@ -421,6 +477,27 @@ const AccountSettingsPage: React.FC = () => {
 
   const profileDirty =
     name.trim() !== (profile.name ?? '').trim() || phone.trim() !== (profile.phone ?? '').trim();
+  // Submit gating mirrors the backend rules so an empty/invalid form
+  // cannot be sent at all (server validation remains the backstop):
+  // profile name min 2 / phone charset, email-change valid + different
+  // from current + password present, password min 8 max 72 + matching
+  // confirmation + current password present.
+  const profileValid =
+    name.trim().length >= 2 &&
+    name.trim().length <= 255 &&
+    (phone.trim() === '' || (phone.trim().length <= 32 && PHONE_RE.test(phone.trim())));
+  const emailChangeValid =
+    EMAIL_RE.test(newEmail.trim()) &&
+    newEmail.trim().length <= 255 &&
+    newEmail.trim().toLowerCase() !== (profile.email ?? '').trim().toLowerCase() &&
+    emailPassword.length > 0;
+  const passwordChangeValid =
+    currentPassword.length > 0 &&
+    newPassword.length >= 8 &&
+    newPassword.length <= 72 &&
+    confirmPassword === newPassword;
+  const passwordMismatch =
+    confirmPassword.length > 0 && newPassword.length > 0 && confirmPassword !== newPassword;
   const initials = (profile.name || profile.email || 'U').trim().charAt(0).toUpperCase();
   const avatarSrc = avatarPreview ?? profile.avatar_url;
 
@@ -493,6 +570,9 @@ const AccountSettingsPage: React.FC = () => {
               autoComplete="name"
               required
             />
+            {name.trim().length < 2 && !profileErrors.name && (
+              <p className="mt-1 text-xs text-slate-500">Your name needs at least 2 characters.</p>
+            )}
             <FieldError message={profileErrors.name} />
           </div>
           <div>
@@ -512,7 +592,7 @@ const AccountSettingsPage: React.FC = () => {
             <button
               type="submit"
               className={primaryBtn}
-              disabled={savingProfile || !profileDirty}
+              disabled={savingProfile || !profileDirty || !profileValid}
             >
               {savingProfile ? 'Saving…' : 'Save profile'}
             </button>
@@ -563,75 +643,67 @@ const AccountSettingsPage: React.FC = () => {
             />
             <FieldError message={emailErrors.email} />
           </div>
-          <div>
-            <label htmlFor="email-change-password" className={labelClass}>
-              Current password (to confirm it&apos;s you)
-            </label>
-            <input
-              id="email-change-password"
-              type="password"
-              className={inputClass}
-              value={emailPassword}
-              onChange={(e) => setEmailPassword(e.target.value)}
-              autoComplete="current-password"
-              required
-            />
-            <FieldError message={emailErrors.password} />
-          </div>
+          <PasswordInput
+            id="email-change-password"
+            label="Current password (to confirm it's you)"
+            toggleLabel="current password for email change"
+            value={emailPassword}
+            onChange={setEmailPassword}
+            autoComplete="current-password"
+            error={emailErrors.password}
+          />
           {emailNotice && (
             <p role="status" className="p-3 rounded-lg bg-sky-50 border border-sky-200 text-sm text-sky-800">
               {emailNotice}
             </p>
           )}
-          <button type="submit" className={primaryBtn} disabled={savingEmail}>
+          <button type="submit" className={primaryBtn} disabled={savingEmail || !emailChangeValid}>
             {savingEmail ? 'Sending…' : 'Send verification link'}
           </button>
+          {!savingEmail && !emailChangeValid && (
+            <p className="text-xs text-slate-500">
+              Enter a new email address (different from your current one) and your current
+              password to enable this button.
+            </p>
+          )}
         </form>
       </Section>
 
       <Section title="Password" description="Change the password you use to sign in.">
         <form onSubmit={handlePasswordChange} className="space-y-4" noValidate>
-          <div>
-            <label htmlFor="current-password" className={labelClass}>Current password</label>
-            <input
-              id="current-password"
-              type="password"
-              className={inputClass}
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              autoComplete="current-password"
-              required
-            />
-            <FieldError message={passwordErrors.current_password} />
-          </div>
-          <div>
-            <label htmlFor="new-password" className={labelClass}>New password</label>
-            <input
-              id="new-password"
-              type="password"
-              className={inputClass}
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              autoComplete="new-password"
-              required
-            />
-            <FieldError message={passwordErrors.password} />
-          </div>
-          <div>
-            <label htmlFor="confirm-password" className={labelClass}>Confirm new password</label>
-            <input
-              id="confirm-password"
-              type="password"
-              className={inputClass}
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              autoComplete="new-password"
-              required
-            />
-            <FieldError message={passwordErrors.password_confirmation} />
-          </div>
+          <PasswordInput
+            id="current-password"
+            label="Current password"
+            toggleLabel="current password"
+            value={currentPassword}
+            onChange={setCurrentPassword}
+            autoComplete="current-password"
+            error={passwordErrors.current_password}
+          />
+          <PasswordInput
+            id="new-password"
+            label="New password"
+            toggleLabel="new password"
+            value={newPassword}
+            onChange={setNewPassword}
+            autoComplete="new-password"
+            error={passwordErrors.password}
+            hint="At least 8 characters."
+          />
+          <PasswordInput
+            id="confirm-password"
+            label="Confirm new password"
+            toggleLabel="password confirmation"
+            value={confirmPassword}
+            onChange={setConfirmPassword}
+            autoComplete="new-password"
+            error={
+              passwordErrors.password_confirmation ??
+              (passwordMismatch ? 'The password confirmation does not match.' : undefined)
+            }
+          />
           <div className="flex items-center gap-3">
-            <button type="submit" className={primaryBtn} disabled={savingPassword}>
+            <button type="submit" className={primaryBtn} disabled={savingPassword || !passwordChangeValid}>
               {savingPassword ? 'Changing…' : 'Change password'}
             </button>
             {passwordSaved && (
@@ -817,19 +889,15 @@ const AccountSettingsPage: React.FC = () => {
           if you want a copy.
         </p>
         <form onSubmit={handleDeleteAccount} className="mt-4 space-y-4" noValidate>
-          <div>
-            <label htmlFor="delete-password" className={labelClass}>Current password (to delete account)</label>
-            <input
-              id="delete-password"
-              type="password"
-              className={inputClass}
-              value={deletePassword}
-              onChange={(e) => setDeletePassword(e.target.value)}
-              autoComplete="current-password"
-              required
-            />
-            <FieldError message={deleteErrors.password} />
-          </div>
+          <PasswordInput
+            id="delete-password"
+            label="Current password (to delete account)"
+            toggleLabel="current password for account deletion"
+            value={deletePassword}
+            onChange={setDeletePassword}
+            autoComplete="current-password"
+            error={deleteErrors.password}
+          />
           <div>
             <label htmlFor="delete-confirm" className={labelClass}>
               Type DELETE to confirm

@@ -16,6 +16,7 @@ const ForgotPasswordPage = () => {
   const navigate = useNavigate();
   const emailRef = useRef(null);
   const { forgotPassword } = useAuthContext();
+  const formValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -123,14 +124,14 @@ const ForgotPasswordPage = () => {
               {networkError && (
                 <div role="alert" className="auth-page__alert auth-page__alert--error">
                   Network error. Please check your connection.{' '}
-                  <button type="submit" className="auth-page__text-link">Retry</button>{' '}
+                  <button type="submit" className="auth-page__text-link" disabled={loading || !formValid}>Retry</button>{' '}
                   <button type="button" className="auth-page__text-link" onClick={() => setNetworkError(false)}>Dismiss</button>
                 </div>
               )}
 
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || !formValid}
                 className="auth-page__submit"
               >
                 {loading ? (

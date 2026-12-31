@@ -29,6 +29,12 @@ const ResetPasswordPage = () => {
   const [linkInvalid, setLinkInvalid] = useState(false);
   const [networkError, setNetworkError] = useState(false);
   const [validating, setValidating] = useState(Boolean(token));
+  // Gate the submit on the same checks handleSubmit runs. (A known-
+  // invalid link still allows a retry submit: the server re-enforces
+  // the token, and Request new link is offered alongside.)
+  const formValid = password.length >= 8 && password.length <= 72
+    && passwordConfirm === password;
+
   const passwordRef = useRef(null);
   const passwordConfirmRef = useRef(null);
 
@@ -240,14 +246,14 @@ const ResetPasswordPage = () => {
               {networkError && (
                 <div role="alert" className="auth-page__alert auth-page__alert--error">
                   Network error. Please check your connection.{' '}
-                  <button type="submit" className="auth-page__text-link">Retry</button>{' '}
+                  <button type="submit" className="auth-page__text-link" disabled={loading || !formValid}>Retry</button>{' '}
                   <button type="button" className="auth-page__text-link" onClick={() => setNetworkError(false)}>Dismiss</button>
                 </div>
               )}
 
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || !formValid}
                 className="auth-page__submit"
               >
                 {loading ? (

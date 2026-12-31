@@ -131,6 +131,11 @@ const LoginPage = () => {
     };
   }, []);
 
+  // Gate the submit on the same checks handleSubmit runs.
+  const formValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+    && password.length > 0
+    && (!twoFactorRequired || twoFactorCode.trim().length > 0);
+
   const emailRef = useRef(null);
   const passwordRef = useRef(null);
   const twoFactorRef = useRef(null);
@@ -405,14 +410,14 @@ const LoginPage = () => {
             {networkError && (
               <div role="alert" className="login-page__error">
                 Network error. Please check your connection.{' '}
-                <button type="submit" className="login-page__text-link">Retry</button>{' '}
+                <button type="submit" className="login-page__text-link" disabled={loading || !formValid}>Retry</button>{' '}
                 <button type="button" className="login-page__text-link" onClick={() => setNetworkError(false)}>Dismiss</button>
               </div>
             )}
 
             <button
               type="submit"
-              disabled={loading || (captchaRequired && import.meta.env.VITE_TURNSTILE_SITE_KEY && !captchaToken)}
+              disabled={loading || !formValid || (captchaRequired && import.meta.env.VITE_TURNSTILE_SITE_KEY && !captchaToken)}
               className="login-page__submit"
             >
               {loading && <span aria-hidden="true" className="login-page__spinner" />}

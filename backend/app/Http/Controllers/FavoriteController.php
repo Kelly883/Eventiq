@@ -31,13 +31,13 @@ class FavoriteController extends Controller
             ->whereHas('event', fn ($q) => $q->publiclyVisible())
             ->with([
                 'event' => fn ($q) => $q->withoutEagerLoads()
-                    ->select(['id', 'organizer_id', 'title', 'slug', 'description', 'start_datetime', 'end_datetime', 'venue_name', 'banner_image_url', 'status', 'category', 'deleted_at'])
+                    ->select(['id', 'organizer_id', 'title', 'slug', 'description', 'start_datetime', 'end_datetime', 'timezone', 'venue_name', 'banner_image_url', 'status', 'category', 'deleted_at'])
                     ->with([
                         'organizer' => fn ($oq) => $oq->select(['id', 'displayName', 'avatarUrl', 'isPublic']),
                         'ticketTiers' => fn ($tq) => $tq
                             ->where('status', 'published')
                             ->where('is_visible', true)
-                            ->select(['id', 'event_id', 'name', 'price', 'currency', 'status']),
+                            ->select(['id', 'event_id', 'name', 'price', 'early_bird_price', 'early_bird_end_date', 'currency', 'status']),
                     ]),
             ])
             ->latest()
@@ -176,6 +176,7 @@ class FavoriteController extends Controller
                 'description' => $event->description,
                 'start_datetime' => $event->start_datetime?->toIso8601String(),
                 'end_datetime' => $event->end_datetime?->toIso8601String(),
+                'timezone' => $event->timezone ?? null,
                 'venue_name' => $event->venue_name,
                 'banner_image_url' => $event->banner_image_url,
                 'status' => $event->status,
@@ -189,6 +190,9 @@ class FavoriteController extends Controller
                     'id' => $t->id,
                     'name' => $t->name,
                     'price' => (float) $t->price,
+                    // What checkout would charge now (pricing window /
+                    // early bird), matching the event page "from" price.
+                    'effective_price' => $t->getEffectivePrice(),
                     'currency' => $t->currency,
                 ])->all(),
             ] : null,

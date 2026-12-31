@@ -306,3 +306,77 @@ describe('AccountSettingsPage slice B regressions', () => {
     );
   });
 });
+
+describe('AccountSettingsPage submit gating + password toggles (slice B)', () => {
+  beforeEach(() => {
+    [apiGet, apiPatch, apiPost, apiDelete, showToast, logout, refreshAuth].forEach((fn) =>
+      fn.mockReset(),
+    );
+    logout.mockResolvedValue(undefined);
+    refreshAuth.mockResolvedValue(undefined);
+    mockHappyApi();
+  });
+
+  it('email-change and password-change submits start disabled and enable only when valid', async () => {
+    renderPage();
+    await screen.findByLabelText('Name');
+    const sendLink = screen.getByRole('button', { name: 'Send verification link' });
+    const changePw = screen.getByRole('button', { name: 'Change password' });
+    expect(sendLink).toBeDisabled();
+    expect(changePw).toBeDisabled();
+
+    // Invalid new email + password: still disabled. Same-as-current too.
+    fireEvent.change(screen.getByLabelText('New email address'), { target: { value: 'bad' } });
+    fireEvent.change(screen.getByLabelText(/Current password \(to confirm/), { target: { value: 'secret-pass' } });
+    expect(sendLink).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('New email address'), { target: { value: 'ADA@example.com' } });
+    expect(sendLink).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('New email address'), { target: { value: 'new@example.com' } });
+    expect(sendLink).not.toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Current password \(to confirm/), { target: { value: '' } });
+    expect(sendLink).toBeDisabled();
+
+    // Password change: short new password or mismatch stays disabled.
+    fireEvent.change(screen.getByLabelText('Current password', { exact: true }), { target: { value: 'old-pass-1' } });
+    fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'short' } });
+    fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'short' } });
+    expect(changePw).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'new-pass-123' } });
+    expect(changePw).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'new-pass-123' } });
+    expect(changePw).not.toBeDisabled();
+  });
+
+  it('profile save is disabled when the name is emptied', async () => {
+    renderPage();
+    const nameInput = await screen.findByLabelText('Name');
+    const save = screen.getByRole('button', { name: 'Save profile' });
+    fireEvent.change(nameInput, { target: { value: '' } });
+    expect(save).toBeDisabled();
+    fireEvent.change(nameInput, { target: { value: 'A' } });
+    expect(save).toBeDisabled();
+    fireEvent.change(nameInput, { target: { value: 'Ada New' } });
+    expect(save).not.toBeDisabled();
+  });
+
+  it('every password field has a distinct show/hide toggle and correct autocomplete', async () => {
+    renderPage();
+    await screen.findByLabelText('Name');
+    const fields: Array<[RegExp | string, string, string]> = [
+      [/Current password \(to confirm/, 'current password for email change', 'current-password'],
+      ['Current password', 'current password', 'current-password'],
+      ['New password', 'new password', 'new-password'],
+      ['Confirm new password', 'password confirmation', 'new-password'],
+      ['Current password (to delete account)', 'current password for account deletion', 'current-password'],
+    ];
+    for (const [label, toggleLabel, autoComplete] of fields) {
+      const input = screen.getByLabelText(label as any, { exact: typeof label === 'string' });
+      expect(input).toHaveAttribute('type', 'password');
+      expect(input).toHaveAttribute('autocomplete', autoComplete);
+      fireEvent.click(screen.getByRole('button', { name: `Show ${toggleLabel}` }));
+      expect(input).toHaveAttribute('type', 'text');
+      fireEvent.click(screen.getByRole('button', { name: `Hide ${toggleLabel}` }));
+      expect(input).toHaveAttribute('type', 'password');
+    }
+  });
+});

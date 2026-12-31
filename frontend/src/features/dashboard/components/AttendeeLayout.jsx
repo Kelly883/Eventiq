@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AttendeeBottomNav } from './AttendeeBottomNav';
 import AccountDropdown from './dashboard/AccountDropdown';
@@ -49,6 +49,15 @@ const prefetchRoute = (to) => {
 const AttendeeLayout = ({ children }) => {
   const { t } = useTranslation();
   const { user, loading: authLoading } = useAuthContext();
+  const { pathname } = useLocation();
+  // Browse stays highlighted on event detail/category pages, but
+  // not on Calendar (both would light up with a plain prefix match).
+  const isLinkActive = (link, isActive) =>
+    link.to === '/events'
+      ? pathname === '/events' || (pathname.startsWith('/events/') && !pathname.startsWith('/events/calendar'))
+      : link.to === '/my-tickets'
+        ? isActive || pathname.startsWith('/offline-tickets')
+        : isActive;
 
   const roles = getUserRoles(user);
   const links = [
@@ -89,7 +98,7 @@ const AttendeeLayout = ({ children }) => {
                 onFocus={() => prefetchRoute(link.to)}
                 className={({ isActive }) =>
                   `inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                    isActive ? 'bg-indigo-50 text-indigo-700' : 'text-slate-700 hover:bg-slate-100'
+                    isLinkActive(link, isActive) ? 'bg-indigo-50 text-indigo-700' : 'text-slate-700 hover:bg-slate-100'
                   }`
                 }
               >
@@ -124,8 +133,8 @@ const AttendeeLayout = ({ children }) => {
           )}
         </div>
       </header>
-      <main className="min-w-0 max-w-full flex-1 overflow-x-clip pb-24">{children}</main>
-      <AttendeeBottomNav />
+      <main className="min-w-0 max-w-full flex-1 overflow-x-clip pb-24 md:pb-0">{children}</main>
+      <AttendeeBottomNav user={authLoading && !user ? null : user} />
     </div>
   );
 };

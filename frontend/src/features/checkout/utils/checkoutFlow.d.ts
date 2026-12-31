@@ -21,4 +21,4 @@ export function isTerminalOrderStatus(status: unknown): boolean;
 export function normalizeOrder(body: unknown): Record<string, any>;
 export function normalizeTicket(raw: unknown): Record<string, any>;
 export function formatMoney(amount: unknown, currency?: unknown): string;
-export function formatEventDate(value: unknown): string;
+export function formatEventDate(value: unknown, timeZone?: string | null): string | null;

@@ -455,7 +455,7 @@ function App() {
       )}
       {/* Navigation Bar — Help/static pages (homepage has its own Header; rendering both duplicated logo/cart); hidden on auth pages and authenticated app layouts
           (DashboardLayout, AdminLayout, MyTicketsLayout, SettingsLayout, etc. have their own headers) */}
-      {!isAuthPage && location.pathname !== '/' && !location.pathname.startsWith('/events') && !location.pathname.startsWith('/dashboard') && !location.pathname.startsWith('/admin') && !location.pathname.startsWith('/my-tickets') && !location.pathname.startsWith('/settings') && !location.pathname.startsWith('/organizer') && !location.pathname.startsWith('/venue') && !location.pathname.startsWith('/check-in') && !location.pathname.startsWith('/notifications') && !location.pathname.startsWith('/favorites') && !location.pathname.startsWith('/cart') && !location.pathname.startsWith('/checkout') && !location.pathname.startsWith('/order') && (
+      {!isAuthPage && location.pathname !== '/' && !location.pathname.startsWith('/events') && !location.pathname.startsWith('/dashboard') && !location.pathname.startsWith('/admin') && !location.pathname.startsWith('/my-tickets') && !location.pathname.startsWith('/settings') && !location.pathname.startsWith('/organizer') && !location.pathname.startsWith('/venue') && !location.pathname.startsWith('/check-in') && !location.pathname.startsWith('/notifications') && !location.pathname.startsWith('/favorites') && !location.pathname.startsWith('/cart') && !location.pathname.startsWith('/checkout') && !location.pathname.startsWith('/order') && !location.pathname.startsWith('/offline-tickets') && (
         <header className="app-header">
           <div className="app-header-inner">
             {/* Logo */}
@@ -660,7 +660,7 @@ function App() {
                 <Route path="*" element={<Navigate to="/organizer/settings" replace />} />
               </Route>
             </Route>
-            <Route path="/offline-tickets" element={<ProtectedRoute><OfflineTicketsPage /></ProtectedRoute>} />
+            <Route path="/offline-tickets" element={<ProtectedRoute><AttendeeLayout><OfflineTicketsPage /></AttendeeLayout></ProtectedRoute>} />
             {/* PRD 268 alias: canonical page lives under settings */}
             <Route path="/offline-sync-settings" element={<ProtectedRoute><OfflineSyncSettingsRedirect /></ProtectedRoute>} />
             <Route path="/developer" element={<ProtectedRoute requiredRole="organizer" deniedPage={<AccessDeniedPage title="Access Denied" message="Only organizers can access the developer portal." />}><DeveloperPortalPage /></ProtectedRoute>} />

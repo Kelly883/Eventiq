@@ -75,10 +75,11 @@ describe('step 190 auth pages', () => {
     expect(screen.getByTestId('password-strength-meter')).toHaveTextContent(/Strong/);
     expect(screen.getByLabelText(/Confirm Password/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/Confirm Password/), { target: { value: 'Str0ng!pass' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create Account' }));
-    expect(await screen.findByText(/accept the Terms/)).toBeInTheDocument();
+    // Terms unchecked: submit is gated off, nothing is sent.
+    expect(screen.getByRole('button', { name: 'Create Account' })).toBeDisabled();
     expect(auth.register).not.toHaveBeenCalled();
     fireEvent.click(screen.getByLabelText(/I agree to the/));
+    expect(screen.getByRole('button', { name: 'Create Account' })).not.toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Create Account' }));
     await waitFor(() => expect(auth.register).toHaveBeenCalled());
   });
@@ -91,8 +92,11 @@ describe('step 190 auth pages', () => {
     fireEvent.change(screen.getByLabelText('Password', { exact: true }), { target: { value: 'password123' } });
     fireEvent.change(screen.getByLabelText(/Confirm Password/), { target: { value: 'different123' } });
     fireEvent.click(screen.getByLabelText(/I agree to the/));
-    fireEvent.click(screen.getByRole('button', { name: 'Create Account' }));
+    // Mismatched confirmation: submit gated off; blur surfaces the error.
+    expect(screen.getByRole('button', { name: 'Create Account' })).toBeDisabled();
+    fireEvent.blur(screen.getByLabelText(/Confirm Password/));
     expect(await screen.findByText('Passwords do not match.')).toBeInTheDocument();
+    expect(auth.register).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText(/Confirm Password/), { target: { value: 'password123' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create Account' }));
     expect(await screen.findByText('The email must be valid.')).toBeInTheDocument();
@@ -134,5 +138,41 @@ describe('step 190 auth pages', () => {
     wrap(<ResetPasswordPage />, '/reset-password');
     expect(screen.getByText(/invalid or has expired/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Request new link' })).toBeInTheDocument();
+  });
+});
+
+describe('auth submit gating (slice B)', () => {
+  beforeEach(() => { vi.clearAllMocks(); sessionStorage.clear(); });
+
+  it('login/forgot/reset/register submits start disabled and enable when valid', () => {
+    const login = wrap(<LoginPage />, '/login');
+    const signIn = screen.getByRole('button', { name: /Sign in to EventIQ/ });
+    expect(signIn).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Email address/), { target: { value: 'a@b.com' } });
+    expect(signIn).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Password', { exact: true }), { target: { value: 'secret123' } });
+    expect(signIn).not.toBeDisabled();
+    login.unmount();
+
+    const forgot = wrap(<ForgotPasswordPage />, '/forgot-password');
+    const send = screen.getByRole('button', { name: 'Send Reset Link' });
+    expect(send).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Email Address/), { target: { value: 'bad' } });
+    expect(send).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Email Address/), { target: { value: 'a@b.com' } });
+    expect(send).not.toBeDisabled();
+    forgot.unmount();
+
+    const reset = wrap(<ResetPasswordPage />, '/reset-password?token=<redacted>&email=a@b.com');
+    const resetBtn = screen.getByRole('button', { name: 'Reset Password' });
+    expect(resetBtn).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('New Password', { exact: true }), { target: { value: 'Str0ng!pass' } });
+    expect(resetBtn).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Confirm New Password/), { target: { value: 'Str0ng!pass' } });
+    expect(resetBtn).not.toBeDisabled();
+    reset.unmount();
+
+    wrap(<RegisterPage />, '/register');
+    expect(screen.getByRole('button', { name: 'Create Account' })).toBeDisabled();
   });
 });

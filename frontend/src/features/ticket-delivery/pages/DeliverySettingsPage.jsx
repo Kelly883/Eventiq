@@ -130,9 +130,22 @@ const DeliverySettingsPage = () => {
     } catch { /* hook surfaces the error */ }
   };
 
+  // Save gating mirrors the backend contract (DeliverySettingsController):
+  // at least one method enabled, email_address empty-or-valid,
+  // phone_number empty-or-E.164 (+ then 8-15 digits, first non-zero),
+  // backup different from primary. Empty email/phone stay saveable
+  // (both are nullable server-side), so clearing a field is not blocked.
+  const deliveryValid = Boolean(settings)
+    && (settings.email_enabled || settings.sms_enabled || settings.dashboard_enabled)
+    && (!settings.email_address?.trim()
+      || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(settings.email_address.trim()))
+    && (!settings.phone_number?.trim()
+      || /^\+[1-9]\d{7,14}$/.test(settings.phone_number.trim()))
+    && (!settings.backup_method || settings.backup_method !== settings.primary_method);
+
   const save = async (e) => {
     e.preventDefault();
-    if (!settings || saving) return;
+    if (!settings || saving || !deliveryValid) return;
     try {
       await updatePreferences();
       showToast('Delivery settings saved', '', 'success');
@@ -173,8 +186,8 @@ const DeliverySettingsPage = () => {
           <p className="mt-1 text-sm text-slate-500">{t('delivery.subtitle', { defaultValue: 'Choose how and when your tickets are delivered.' })}</p>
           {saved && <p role="status" className="mt-1 text-sm font-medium text-emerald-700">Settings saved.</p>}
         </div>
-        <button type="submit" disabled={saving}
-          className="min-h-[44px] rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
+        <button type="submit" disabled={saving || !deliveryValid}
+          className="min-h-[44px] rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">
           {saving ? t('delivery.saving', { defaultValue: 'Saving…' }) : t('delivery.saveSettings', { defaultValue: 'Save settings' })}
         </button>
       </div>
@@ -187,12 +200,23 @@ const DeliverySettingsPage = () => {
             description={method.description} checked={Boolean(settings[method.key])}
             disabled={saving} onChange={(value) => update({ [method.key]: value })} />
         ))}
+        {!settings.email_enabled && !settings.sms_enabled && !settings.dashboard_enabled && (
+          <p role="alert" className="py-2 text-sm text-red-600">
+            Turn on at least one delivery method to save.
+          </p>
+        )}
         <div className="space-y-3 py-3">
           <div>
             <label htmlFor="delivery-email" className="text-sm font-semibold text-slate-800">Delivery email address</label>
             <input id="delivery-email" type="email" value={settings.email_address ?? ''}
               onChange={(e) => update({ email_address: e.target.value })}
+              aria-invalid={Boolean(settings.email_address?.trim())
+                && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(settings.email_address.trim())}
               className={`${inputClass} mt-1`} autoComplete="email" />
+            {settings.email_address?.trim()
+              && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(settings.email_address.trim()) && (
+              <p role="alert" className="mt-1 text-sm text-red-600">Enter a valid email address, or clear the field.</p>
+            )}
             <p className="mt-1"><VerificationBadge verified={Boolean(settings.email_verified)} label="Email" /></p>
             {!settings.email_verified && (
               <div className="mt-1 text-xs text-slate-500">
@@ -206,7 +230,7 @@ const DeliverySettingsPage = () => {
                   )}
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <button type="button" disabled={verifying === 'email' || !settings.email_address || cooldownSeconds('email') > 0}
+                  <button type="button" disabled={verifying === 'email' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(settings.email_address?.trim() ?? '') || cooldownSeconds('email') > 0}
                     onClick={() => sendCode('email')}
                     className="min-h-[44px] rounded-lg border border-indigo-300 bg-white px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50">
                     {verifying === 'email' ? 'Sending…'
@@ -234,14 +258,23 @@ const DeliverySettingsPage = () => {
             <label htmlFor="delivery-phone" className="text-sm font-semibold text-slate-800">Phone number for SMS</label>
             <input id="delivery-phone" type="tel" value={settings.phone_number ?? ''}
               onChange={(e) => update({ phone_number: e.target.value })}
+              aria-invalid={Boolean(settings.phone_number?.trim())
+                && !/^\+[1-9]\d{7,14}$/.test(settings.phone_number.trim())}
               placeholder="+2348012345678" className={`${inputClass} mt-1`} autoComplete="tel" />
+            {settings.phone_number?.trim()
+              && !/^\+[1-9]\d{7,14}$/.test(settings.phone_number.trim()) && (
+              <p role="alert" className="mt-1 text-sm text-red-600">
+                Use international format starting with + and your country code (for example
+                +2348012345678), or clear the field.
+              </p>
+            )}
             <p className="mt-1"><VerificationBadge verified={Boolean(settings.phone_verified)} label="Phone" /></p>
             {!settings.phone_verified && settings.phone_number && (
               settings.sms_verification_available && !smsUnavailable ? (
                 <div className="mt-1 text-xs text-slate-500">
                   <p>We can text a 6-digit code to this number to verify it for SMS delivery.</p>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <button type="button" disabled={verifying === 'phone' || cooldownSeconds('phone') > 0}
+                    <button type="button" disabled={verifying === 'phone' || !/^\+[1-9]\d{7,14}$/.test(settings.phone_number?.trim() ?? '') || cooldownSeconds('phone') > 0}
                       onClick={() => sendCode('phone')}
                       className="min-h-[44px] rounded-lg border border-indigo-300 bg-white px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50">
                       {verifying === 'phone' ? 'Sending…'

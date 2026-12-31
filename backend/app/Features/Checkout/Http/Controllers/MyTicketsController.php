@@ -54,7 +54,7 @@ class MyTicketsController extends Controller
                 'tickets.created_at',
             ])
             ->with([
-                'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'banner_image_url', 'deleted_at']),
+                'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'timezone', 'venue_name', 'banner_image_url', 'deleted_at']),
                 'ticketTier' => fn ($q) => $q->select(['id', 'name', 'price', 'currency']),
                 'deliveryEvents' => fn ($q) => $q->select(['id', 'ticket_id', 'status', 'channel', 'created_at'])->orderByDesc('created_at')->orderByDesc('id'),
                 // Fraud hold + refund payload without per-ticket queries.
@@ -123,6 +123,7 @@ class MyTicketsController extends Controller
                 'event_name' => $t->event->title ?? null,
                 'event_start' => $t->event->start_datetime?->toIso8601String(),
                 'event_end' => $t->event->end_datetime?->toIso8601String(),
+                'event_timezone' => $t->event->timezone ?? null,
                 'event_venue' => $t->event->venue_name ?? null,
                 'event_image' => $t->event->banner_image_url ?? null,
                 'attendee_name' => $t->attendee_name,
@@ -158,6 +159,7 @@ class MyTicketsController extends Controller
                     'event_id' => $eventId !== '' ? (int) $eventId : null,
                     'event_name' => $group->first()['event_name'] ?? null,
                     'event_start' => $group->first()['event_start'] ?? null,
+                    'event_timezone' => $group->first()['event_timezone'] ?? null,
                     'tickets' => $group->values(),
                 ])->values(),
             'total' => $tickets->total(),
@@ -230,7 +232,7 @@ class MyTicketsController extends Controller
 
             $nextUpcomingQuery = Ticket::where('tickets.user_id', $user->id)
                 ->whereHas('event', fn ($q) => $q->whereRaw('COALESCE(events.end_datetime, events.start_datetime) > ?', [$now]))
-                ->with(['event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'banner_image_url', 'deleted_at'])])
+                ->with(['event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'timezone', 'venue_name', 'banner_image_url', 'deleted_at'])])
                 ->join('events', 'events.id', '=', 'tickets.event_id')
                 ->orderBy('events.start_datetime', 'asc')
                 ->orderBy('tickets.id', 'asc')
@@ -240,7 +242,7 @@ class MyTicketsController extends Controller
             $recentQuery = Ticket::select(['id', 'event_id', 'ticket_id', 'ticket_tier_id', 'status', 'created_at'])
                 ->where('user_id', $user->id)
                 ->with([
-                    'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'banner_image_url', 'deleted_at']),
+                    'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'timezone', 'venue_name', 'banner_image_url', 'deleted_at']),
                     'ticketTier' => fn ($q) => $q->select(['id', 'name']),
                     'deliveryEvents' => fn ($q) => $q->select(['id', 'ticket_id', 'status', 'created_at'])->orderByDesc('created_at')->orderByDesc('id'),
                 ])
@@ -263,11 +265,11 @@ class MyTicketsController extends Controller
                 ->join('events', 'events.id', '=', 'tickets.event_id')
                 ->whereNull('events.deleted_at')
                 ->whereRaw('COALESCE(events.end_datetime, events.start_datetime) > ?', [$now])
-                ->groupBy('events.id', 'events.title', 'events.start_datetime', 'events.end_datetime', 'events.venue_name', 'events.banner_image_url')
+                ->groupBy('events.id', 'events.title', 'events.start_datetime', 'events.end_datetime', 'events.timezone', 'events.venue_name', 'events.banner_image_url')
                 ->orderBy('events.start_datetime', 'asc')
                 ->orderBy('events.id', 'asc')
                 ->limit(10)
-                ->selectRaw('events.id as id, events.title as title, events.start_datetime as start_datetime, events.end_datetime as end_datetime, events.venue_name as venue_name, events.banner_image_url as banner_image_url, COUNT(*) as ticket_count');
+                ->selectRaw('events.id as id, events.title as title, events.start_datetime as start_datetime, events.end_datetime as end_datetime, events.timezone as timezone, events.venue_name as venue_name, events.banner_image_url as banner_image_url, COUNT(*) as ticket_count');
             $upcomingEvents = $this->usableTicketStatusesQuery($upcomingEvents)
                 ->get()
                 ->map(fn ($row) => [
@@ -280,6 +282,7 @@ class MyTicketsController extends Controller
                         ? \Carbon\Carbon::parse($row->end_datetime)->toIso8601String()
                         : null,
                     'is_happening_now' => $isHappeningNow($row->start_datetime, $row->end_datetime),
+                    'timezone' => $row->timezone ?? null,
                     'venue_name' => $row->venue_name,
                     'banner_image_url' => $row->banner_image_url,
                     'image' => $row->banner_image_url,
@@ -329,12 +332,13 @@ class MyTicketsController extends Controller
                 ->whereRaw('COALESCE(events.end_datetime, events.start_datetime) > ?', [$now])
                 ->whereNotIn('events.id', $heldEventIds)
                 ->orderBy('events.start_datetime')->orderBy('events.id')->limit(10)
-                ->get(['events.id', 'events.title', 'events.start_datetime', 'events.end_datetime', 'events.venue_name', 'events.banner_image_url'])
+                ->get(['events.id', 'events.title', 'events.start_datetime', 'events.end_datetime', 'events.timezone', 'events.venue_name', 'events.banner_image_url'])
                 ->map(fn ($e) => [
                     'id' => $e->id, 'title' => $e->title,
                     'start_datetime' => $e->start_datetime?->toIso8601String(),
                     'end_datetime' => $e->end_datetime?->toIso8601String(),
                     'is_happening_now' => $isHappeningNow($e->start_datetime, $e->end_datetime),
+                    'timezone' => $e->timezone ?? null,
                     'venue_name' => $e->venue_name, 'image' => $e->banner_image_url,
                 ]);
 
@@ -360,6 +364,7 @@ class MyTicketsController extends Controller
                         $nextUpcomingEvent->event->start_datetime,
                         $nextUpcomingEvent->event->end_datetime
                     ),
+                    'timezone' => $nextUpcomingEvent->event->timezone ?? null,
                     'venue' => $nextUpcomingEvent->event->venue_name,
                     'venue_name' => $nextUpcomingEvent->event->venue_name,
                     'banner_image_url' => $nextUpcomingEvent->event->banner_image_url,
@@ -490,9 +495,9 @@ class MyTicketsController extends Controller
             ])
             ->with([
                 'checkedInBy' => fn ($q) => $q->select(['id', 'name']),
-                'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'venue_name', 'venue_address', 'banner_image_url', 'organizer_id', 'deleted_at']),
+                'event' => fn ($q) => $q->withoutEagerLoads()->select(['id', 'title', 'start_datetime', 'end_datetime', 'timezone', 'venue_name', 'venue_address', 'banner_image_url', 'organizer_id', 'deleted_at']),
                 'event.organizer' => fn ($q) => $q->select(['id', 'displayName', 'avatarUrl']),
-                'ticketTier' => fn ($q) => $q->select(['id', 'name']),
+                'ticketTier' => fn ($q) => $q->select(['id', 'name', 'price', 'currency']),
                 'fraudEvents' => fn ($q) => $q->select(['id', 'ticket_id', 'order_id', 'status', 'created_at']),
                 'refundRequests' => fn ($q) => $q->select(['id', 'ticket_id', 'status', 'created_at'])->orderByDesc('created_at'),
                 'order' => fn ($q) => $q->select(['id', 'status', 'created_at']),
@@ -578,6 +583,9 @@ class MyTicketsController extends Controller
                 'eventId' => $ticket->event_id,
                 'eventTitle' => $ticket->event->title ?? null,
                 'eventDate' => $ticket->event->start_datetime?->toIso8601String(),
+                'event_timezone' => $ticket->event->timezone ?? null,
+                'tier_price' => $ticket->ticketTier->price ?? null,
+                'tier_currency' => $ticket->ticketTier->currency ?? null,
                 'eventVenue' => $ticket->event->venue_name ?? null,
                 'venue_address' => $ticket->event->venue_address ?? null,
                 'eventOrganizer' => $ticket->event?->organizer?->displayName,
@@ -622,6 +630,7 @@ class MyTicketsController extends Controller
                     'title' => $ticket->event->title,
                     'start_datetime' => $ticket->event->start_datetime?->toIso8601String(),
                     'end_datetime' => $ticket->event->end_datetime?->toIso8601String(),
+                    'timezone' => $ticket->event->timezone ?? null,
                     'venue_name' => $ticket->event->venue_name,
                     'venue_address' => $ticket->event->venue_address,
                     'banner_image_url' => $ticket->event->banner_image_url,

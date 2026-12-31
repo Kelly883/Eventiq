@@ -1,5 +1,5 @@
 import React from 'react';
-const formatMoney=(amount:number,currency:string)=>{try{return new Intl.NumberFormat(undefined,{style:'currency',currency:currency.toUpperCase()}).format(amount);}catch{return `${currency} ${amount.toFixed(2)}`;}};
+const formatMoney=(amount:number,currency:string)=>{const value=Number.isFinite(amount)?amount:0;try{return new Intl.NumberFormat(undefined,{style:'currency',currency:currency.toUpperCase(),minimumFractionDigits:2,maximumFractionDigits:2}).format(value);}catch{return `${currency} ${value.toFixed(2)}`;}};
 
 export interface SummaryCardsProps {
   totalTickets?: number; upcomingTickets?: number; upcomingEventsCount?: number;

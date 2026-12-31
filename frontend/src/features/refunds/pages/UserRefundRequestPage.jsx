@@ -2,7 +2,7 @@ import React from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuthContext } from '../../../features/auth/context/AuthContext';
 import { LoadingSpinner } from '../../common';
-import { useRefundRequest, REFUND_EXPLANATION_MAX } from '../hooks/useRefundRequest';
+import { useRefundRequest, validateRefundRequestForm, REFUND_EXPLANATION_MAX } from '../hooks/useRefundRequest';
 import RefundCalculationCard from '../components/RefundCalculationCard';
 import RefundPolicyInfoCard from '../components/RefundPolicyInfoCard';
 import RefundReasonSelect from '../components/RefundReasonSelect';
@@ -22,6 +22,9 @@ const UserRefundRequestPage = () => {
   } = useRefundRequest(ticketId);
 
   const [confirmation, setConfirmation] = React.useState(null);
+  // Gate the submit on the same validator submit() runs, so an empty
+  // form (no reason / terms unchecked) cannot be sent at all.
+  const formValid = Object.keys(validateRefundRequestForm(form, eligibility)).length === 0;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -216,10 +219,17 @@ const UserRefundRequestPage = () => {
           {errors.termsAccepted && <p role="alert" className="mt-1 text-sm text-red-600">{errors.termsAccepted}</p>}
         </div>
 
-        <button type="submit" disabled={isSubmitting}
-          className="inline-flex min-h-[44px] items-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
-          {isSubmitting ? 'Submitting...' : 'Request Refund'}
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="submit" disabled={isSubmitting || !formValid}
+            className="inline-flex min-h-[44px] items-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">
+            {isSubmitting ? 'Submitting...' : 'Request Refund'}
+          </button>
+          {!isSubmitting && !formValid && (
+            <p className="text-xs text-slate-500">
+              Choose a refund reason and confirm you understand the refund terms to enable this button.
+            </p>
+          )}
+        </div>
       </form>
 
       <div className="mt-6 space-y-4">

@@ -64,7 +64,10 @@ describe('register audit fixes', () => {
     wrap();
     fill({ name: 'J', password: 'x'.repeat(73), confirm: 'x'.repeat(73) });
     fireEvent.click(screen.getByLabelText(/I agree/));
-    fireEvent.click(screen.getByRole('button', { name: /Create Account/ }));
+    // Invalid name/password: submit gated off; blur surfaces the errors.
+    expect(screen.getByRole('button', { name: /Create Account/ })).toBeDisabled();
+    fireEvent.blur(screen.getByLabelText(/Full Name/));
+    fireEvent.blur(screen.getByLabelText('Password', { exact: true }));
     expect(await screen.findByText(/at least 2 characters/)).toBeInTheDocument();
     expect(screen.getByText(/at most 72 characters/)).toBeInTheDocument();
     expect(auth.register).not.toHaveBeenCalled();
@@ -74,8 +77,12 @@ describe('register audit fixes', () => {
     wrap();
     const terms = screen.getByRole('link', { name: /Terms/ });
     expect(terms).toHaveAttribute('target', '_blank');
-    fireEvent.click(screen.getByRole('button', { name: /Create Account/ }));
+    // Empty form: submit gated off. An invalid email + blur wires the
+    // described-by error.
+    expect(screen.getByRole('button', { name: /Create Account/ })).toBeDisabled();
     const email = screen.getByLabelText(/Email address/);
+    fireEvent.change(email, { target: { value: 'bad' } });
+    fireEvent.blur(email);
     await waitFor(() => expect(email).toHaveAttribute('aria-invalid', 'true'));
     expect(email.getAttribute('aria-describedby')).toBeTruthy();
     expect(document.getElementById(email.getAttribute('aria-describedby')!)).toBeTruthy();

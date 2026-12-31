@@ -24,6 +24,7 @@ class TicketResource extends JsonResource
             'eventId' => $ticket->event_id,
             'eventTitle' => $event?->title,
             'eventDate' => $event?->start_datetime?->toIso8601String(),
+            'eventTimezone' => $event?->timezone ?? null,
             'eventVenue' => $event?->venue_name,
             'tierId' => $ticket->ticket_tier_id,
             'tierName' => $tier?->name ?? $ticket->tier,

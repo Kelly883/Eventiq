@@ -275,24 +275,97 @@ export function cacheDateTimeFormats(dateFormat?: string | null, timeFormat?: st
 }
 
 /**
+ * Resolve an IANA timezone string from the API, or null when absent /
+ * unknown (callers then fall back to the viewer's zone rather than
+ * blanking the date).
+ */
+export function validTimeZone(timeZone?: string | null): string | null {
+  if (!timeZone || typeof timeZone !== 'string') return null;
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone });
+    return timeZone;
+  } catch {
+    return null;
+  }
+}
+
+const NAIVE_DATETIME = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/;
+
+/** Offset (ms) of `timeZone` at `instant`: wall-clock minus UTC. */
+function timeZoneOffsetMs(instant: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone, hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(instant);
+  const get = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? 0);
+  const wallAsUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
+  return wallAsUtc - Math.floor(instant.getTime() / 1000) * 1000;
+}
+
+/**
+ * Parse an event datetime to an instant. Offset-bearing ISO strings
+ * parse normally. A naive datetime (legacy cart/cache rows, no offset)
+ * is wall time in the EVENT's timezone when one is known — never the
+ * viewer's zone, which shifted the displayed hour per device. Without
+ * a known event zone it keeps the browser-local interpretation.
+ */
+export function parseEventInstant(
+  value: string | Date | null | undefined,
+  timeZone?: string | null,
+): Date | null {
+  if (!value) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  const zone = validTimeZone(timeZone);
+  const naive = NAIVE_DATETIME.exec(value.trim());
+  if (naive && zone) {
+    const [, y, mo, d, h, mi, sec] = naive;
+    const wallAsUtc = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(sec ?? 0));
+    // Two passes settle DST-boundary offsets.
+    let instant = wallAsUtc - timeZoneOffsetMs(new Date(wallAsUtc), zone);
+    instant = wallAsUtc - timeZoneOffsetMs(new Date(instant), zone);
+    const date = new Date(instant);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/**
  * Format a date with the user's saved date pattern + locale. The
  * Language & Region page saved dateFormat for a long time while every
  * screen hardcoded en-US; dashboard/ticket dates now go through here.
  * Without a saved pattern, falls back to a locale medium date.
+ *
+ * Event times pass the event's own `timeZone`: the event detail page
+ * always rendered in the event zone while dashboard / my-tickets /
+ * favorites / offline rendered the same instant in the viewer's zone,
+ * so one event showed two different times. With a zone the wall time
+ * is the event-zone time on every surface, labelled with its short
+ * zone name; purchase/order timestamps pass no zone and stay local.
  */
 export function formatUserDate(
   value: string | Date | null | undefined,
-  options: { withTime?: boolean } = {},
+  options: { withTime?: boolean; timeZone?: string | null } = {},
 ): string {
   if (!value) return '—';
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return '—';
+  const zone = validTimeZone(options.timeZone);
+  const date = parseEventInstant(value, zone);
+  if (!date) return '—';
   const pattern = getSavedDateFormat();
   let datePart: string;
   if (pattern === 'MM/DD/YYYY' || pattern === 'DD/MM/YYYY' || pattern === 'YYYY-MM-DD') {
-    const dd = String(date.getDate()).padStart(2, '0');
-    const mm = String(date.getMonth() + 1).padStart(2, '0');
-    const yyyy = String(date.getFullYear());
+    // Pattern fields must come from the event zone too, not local getters.
+    const fields = zone
+      ? Object.fromEntries(
+          new Intl.DateTimeFormat('en-US', {
+            timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+          }).formatToParts(date).map((part) => [part.type, part.value]),
+        )
+      : null;
+    const dd = fields ? fields.day : String(date.getDate()).padStart(2, '0');
+    const mm = fields ? fields.month : String(date.getMonth() + 1).padStart(2, '0');
+    const yyyy = fields ? fields.year : String(date.getFullYear());
     datePart =
       pattern === 'MM/DD/YYYY' ? `${mm}/${dd}/${yyyy}`
       : pattern === 'DD/MM/YYYY' ? `${dd}/${mm}/${yyyy}`
@@ -300,6 +373,7 @@ export function formatUserDate(
   } else {
     datePart = new Intl.DateTimeFormat(getCurrentLocale(), {
       month: 'short', day: 'numeric', year: 'numeric',
+      ...(zone ? { timeZone: zone } : {}),
     }).format(date);
   }
   if (!options.withTime) return datePart;
@@ -311,6 +385,7 @@ export function formatUserDate(
   } catch { /* ignore */ }
   const timePart = new Intl.DateTimeFormat(getCurrentLocale(), {
     hour: 'numeric', minute: '2-digit', hour12,
+    ...(zone ? { timeZone: zone, timeZoneName: 'short' as const } : {}),
   }).format(date);
   return `${datePart}, ${timePart}`;
 }

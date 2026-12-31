@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import { formatCurrency } from '../../../lib/currencyUtils';
+import { formatUserDate } from '../../../lib/userPreferences';
 import QRCodeDisplay from './QRCodeDisplay';
 import { DeliveryStatusBadge } from '../../delivery/components/DeliveryStatusBadge';
 import {
@@ -15,6 +16,8 @@ interface Ticket {
   readonly eventId: string;
   readonly eventTitle: string;
   readonly eventDate: string;
+  /** Event's own timezone, when the API sends one. */
+  readonly eventTimezone?: string | null;
   readonly eventVenue: string;
   readonly qrCodeData: string;
   readonly status: string;
@@ -59,12 +62,11 @@ const TicketCard: React.FC<TicketCardProps> = ({
   const [notice, setNotice] = useState<string | null>(null);
 
   const dateStr = event?.date || ticket.eventDate;
+  // Same formatter + event zone as the ticket list/detail, with the
+  // time included: date-only in the viewer's zone could show a
+  // different day than the list for the same ticket.
   const formattedDate = dateStr
-    ? new Date(dateStr).toLocaleDateString('en-US', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-      })
+    ? formatUserDate(dateStr, { withTime: true, timeZone: ticket.eventTimezone })
     : 'Date not available';
   const formattedVenue = event?.venue || ticket.eventVenue || 'Venue not available';
 

@@ -135,3 +135,25 @@ describe('PaymentForm', () => {
     expect(screen.getByRole('radio', { name: /Pay with Flutterwave/i })).toBeChecked();
   });
 });
+
+describe('PaymentForm submit gating (slice B)', () => {
+  it('pay button is disabled with an empty/invalid email, enabled with a valid one', () => {
+    render(
+      <PaymentForm
+        onSuccess={mockOnSuccess}
+        onError={mockOnError}
+        isLoading={false}
+        amount={11400}
+        currency="NGN"
+        email=""
+        onSubmit={vi.fn()}
+      />,
+    );
+    const pay = screen.getByRole('button', { name: /Pay with Paystack/i });
+    expect(pay).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Email address/i), { target: { value: 'bad' } });
+    expect(pay).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Email address/i), { target: { value: 'buyer@example.com' } });
+    expect(pay).not.toBeDisabled();
+  });
+});

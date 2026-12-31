@@ -53,6 +53,9 @@ const MyTicketsLayout = () => {
     <div className="min-w-0 p-3 sm:p-6 md:p-10">
       <div className="mx-auto w-full min-w-0 max-w-5xl">
         {/* Breadcrumbs */}
+        {/* List view: hero already titles the page; a lone
+            "My Tickets" breadcrumb duplicated it. */}
+        {!isListView && (
         <nav className="mb-4 flex flex-wrap items-center gap-2 text-sm" aria-label="Breadcrumb">
           {breadcrumbs.map((crumb, index) => (
             <React.Fragment key={index}>
@@ -70,6 +73,7 @@ const MyTicketsLayout = () => {
             </React.Fragment>
           ))}
         </nav>
+        )}
 
         {/* Page Header (list view carries its own gradient hero) */}
         {!isListView && (

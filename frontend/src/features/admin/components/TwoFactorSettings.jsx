@@ -1,6 +1,36 @@
 import React from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { authService } from '../../auth/services/authService';
+import PasswordVisibilityToggle from '../../auth/components/PasswordVisibilityToggle';
+
+/** Current-password field with the auth family's show/hide toggle. */
+function PasswordInput({ id, label, toggleLabel, value, onChange, disabled, placeholder }) {
+  const [visible, setVisible] = React.useState(false);
+  return (
+    <div>
+      <label htmlFor={id} className={labelClass}>{label}</label>
+      <div className="relative">
+        <input
+          id={id}
+          type={visible ? 'text' : 'password'}
+          className={`${inputClass} pr-12`}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          autoComplete="current-password"
+          required
+          disabled={disabled}
+          placeholder={placeholder}
+        />
+        <PasswordVisibilityToggle
+          visible={visible}
+          onClick={() => setVisible((v) => !v)}
+          disabled={disabled}
+          label={toggleLabel}
+        />
+      </div>
+    </div>
+  );
+}
 
 /**
  * Admin two-factor (TOTP) setup / confirm / disable.
@@ -141,42 +171,19 @@ const TwoFactorSettings = () => {
         </p>
       )}
 
-      {phase === 'idle' && !showDisable && (
-        <div>
-          <label htmlFor="two-factor-setup-password" className={labelClass}>
-            Current password (to set up two-factor)
-          </label>
-          <input
-            id="two-factor-setup-password"
-            type="password"
-            className={inputClass}
-            value={setupPassword}
-            onChange={(e) => setSetupPassword(e.target.value)}
-            autoComplete="current-password"
-            disabled={busy}
-          />
-        </div>
-      )}
-
       {phase === 'idle' && (
         <div className="space-y-3">
-          <div>
-            <label htmlFor="two-factor-setup-password" className={labelClass}>
-              Current password (to set up two-factor)
-            </label>
-            <input
-              id="two-factor-setup-password"
-              type="password"
-              className={inputClass}
-              value={setupPassword}
-              onChange={(e) => setSetupPassword(e.target.value)}
-              autoComplete="current-password"
-              disabled={busy}
-              placeholder="Current password…"
-            />
-          </div>
+          <PasswordInput
+            id="two-factor-setup-password"
+            label="Current password (to set up two-factor)"
+            toggleLabel="current password for two-factor setup"
+            value={setupPassword}
+            onChange={setSetupPassword}
+            disabled={busy}
+            placeholder="Current password…"
+          />
         <div className="flex flex-wrap gap-3">
-          <button type="button" className={primaryBtn} disabled={busy} onClick={() => void startSetup()}>
+          <button type="button" className={primaryBtn} disabled={busy || !setupPassword} onClick={() => void startSetup()}>
             {busy ? 'Starting…' : 'Set up two-factor authentication'}
           </button>
           <button
@@ -230,7 +237,7 @@ const TwoFactorSettings = () => {
             />
           </div>
           <div className="flex flex-wrap gap-3">
-            <button type="submit" className={primaryBtn} disabled={busy}>
+            <button type="submit" className={primaryBtn} disabled={busy || !confirmCode.trim()}>
               {busy ? 'Confirming…' : 'Confirm and enable'}
             </button>
             <button
@@ -284,21 +291,14 @@ const TwoFactorSettings = () => {
             Disabling removes the code requirement at sign-in. Confirm with your password and a
             current two-factor (or recovery) code.
           </p>
-          <div>
-            <label htmlFor="two-factor-disable-password" className={labelClass}>
-              Current password (to disable two-factor)
-            </label>
-            <input
-              id="two-factor-disable-password"
-              type="password"
-              className={inputClass}
-              value={disablePassword}
-              onChange={(e) => setDisablePassword(e.target.value)}
-              autoComplete="current-password"
-              required
-              disabled={busy}
-            />
-          </div>
+          <PasswordInput
+            id="two-factor-disable-password"
+            label="Current password (to disable two-factor)"
+            toggleLabel="current password for disabling two-factor"
+            value={disablePassword}
+            onChange={setDisablePassword}
+            disabled={busy}
+          />
           <div>
             <label htmlFor="two-factor-disable-code" className={labelClass}>
               Two-factor code (to disable)
@@ -318,7 +318,7 @@ const TwoFactorSettings = () => {
           <button
             type="submit"
             className="inline-flex min-h-[44px] items-center justify-center px-4 py-2 rounded-lg bg-red-600 text-white text-sm font-semibold shadow-sm hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
-            disabled={busy}
+            disabled={busy || !disablePassword || !disableCode.trim()}
           >
             {busy ? 'Disabling…' : 'Disable two-factor authentication'}
           </button>

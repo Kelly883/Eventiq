@@ -11,7 +11,7 @@
  * camelCase. Assumptions are noted at each function.
  */
 
-import { formatUserDate, getSavedDateFormat } from '../../../lib/userPreferences';
+import { formatUserDate } from '../../../lib/userPreferences';
 
 export const IDEMPOTENCY_STORAGE_KEY = 'eventiq-checkout-idempotency';
 export const CART_STORAGE_KEY = 'cart';
@@ -126,7 +126,7 @@ export function detectPriceChanges(cart, verify) {
     const cartCurrency = cartItem.currency || null;
     const priceChanged = cartPrice != null && Math.abs(cartPrice - serverItem.unitPrice) > 0.005;
     const currencyChanged = Boolean(
-      cartCurrency && verify.currency && cartCurrency !== verify.currency,
+      cartCurrency && verify.currency && String(cartCurrency).toUpperCase() !== String(verify.currency).toUpperCase(),
     );
     if (priceChanged || currencyChanged) {
       changes.push({
@@ -266,6 +266,22 @@ export function normalizeOrder(body) {
     eventVenue:
       root.event?.venue_name ?? root.event?.venue ?? root.event_venue ??
       root.venue_name ?? tickets[0]?.eventVenue ?? null,
+    eventTimezone:
+      root.event?.timezone ?? root.event_timezone ?? root.eventTimezone ??
+      tickets[0]?.eventTimezone ?? null,
+    // Server price breakdown (subtotal/tax/discount). The confirmation
+    // must render THESE lines — never a residual "service fee" derived
+    // from total minus item sum, which fabricated a fee the backend
+    // does not charge (tax/discount are 0, subtotal == total).
+    priceBreakdown: (() => {
+      const b = root.price_breakdown ?? root.priceBreakdown ?? null;
+      if (!b || typeof b !== 'object') return null;
+      return {
+        subtotal: num(b.subtotal),
+        tax: num(b.tax ?? b.tax_amount) ?? 0,
+        discount: num(b.discount ?? b.discount_amount) ?? 0,
+      };
+    })(),
     items,
     tickets,
     ticketCount: num(root.ticket_count ?? root.ticketCount) ?? (tickets.length || null),
@@ -341,6 +357,7 @@ export function normalizeTicket(raw) {
     orderId: t.order_id ?? t.orderId ?? null,
     eventId: t.event_id ?? t.eventId ?? event.id ?? null,
     deliveryStatus: t.delivery_status ?? t.deliveryStatus ?? null,
+    eventTimezone: t.event_timezone ?? t.eventTimezone ?? event.timezone ?? t.timezone ?? null,
     tierPrice: t.tier_price ?? t.tierPrice ?? null,
     tierCurrency: t.tier_currency ?? t.tierCurrency ?? null,
   };
@@ -362,15 +379,16 @@ export function formatMoney(amount, currency) {
   }
 }
 
-export function formatEventDate(value) {
+/**
+ * One event date/time string for cart, checkout confirmation, ticket
+ * detail and ticket status — the same formatter (and, when the API
+ * sends the event timezone, the same event-zone wall time) the
+ * dashboard and my-tickets lists use, so an event never shows two
+ * different times across attendee pages. Returns null for
+ * missing/unparseable values; callers keep their TBA fallback.
+ */
+export function formatEventDate(value, timeZone) {
   if (!value) return null;
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return null;
-  // Honour the saved Language & region date pattern when the user set
-  // one; otherwise keep the friendly locale default.
-  if (getSavedDateFormat()) return formatUserDate(d, { withTime: true });
-  return d.toLocaleString(undefined, {
-    weekday: 'short', year: 'numeric', month: 'short', day: 'numeric',
-    hour: 'numeric', minute: '2-digit',
-  });
+  const formatted = formatUserDate(value, { withTime: true, timeZone: timeZone ?? null });
+  return formatted === '—' ? null : formatted;
 }

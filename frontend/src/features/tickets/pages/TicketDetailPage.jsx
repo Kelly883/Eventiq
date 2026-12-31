@@ -107,7 +107,7 @@ const TicketDetailPage = () => {
   }
 
   const ticket = normalizeTicket(data);
-  const eventDate = formatEventDate(ticket.eventStart);
+  const eventDate = formatEventDate(ticket.eventStart, ticket.eventTimezone);
   const raw = data?.data ?? data ?? {};
   const related = Array.isArray(raw.relatedTickets ?? raw.related_tickets)
     ? (raw.relatedTickets ?? raw.related_tickets) : [];
@@ -187,6 +187,7 @@ const TicketDetailPage = () => {
             eventId: String(ticket.eventId ?? ''),
             eventTitle: ticket.eventTitle || 'Event ticket',
             eventDate: ticket.eventStart || '',
+            eventTimezone: ticket.eventTimezone || null,
             eventVenue: ticket.eventVenue || '',
             qrCodeData: ticket.qrValue || '',
             status: ticket.checkedIn ? 'Checked in' : ticket.status || 'unknown',
@@ -194,7 +195,7 @@ const TicketDetailPage = () => {
             code: ticket.code,
             deliveryStatus: deliveryQuery.data?.delivery_status ?? ticket.deliveryStatus,
           }}
-          ticketTier={{ id: 0, name: ticket.tierName || 'Ticket', price: 0, currency: 'NGN' }}
+          ticketTier={{ id: 0, name: ticket.tierName || 'Ticket', price: Number(ticket.tierPrice) || 0, currency: ticket.tierCurrency || 'NGN' }}
           lazyQr={false}
         />
         {!ticket.fraudHeld && !ticket.qrValue && ticket.code && (

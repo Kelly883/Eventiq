@@ -2,6 +2,7 @@ import React from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import type { OfflineEvent, OfflineTicket, OfflineTier } from '../types';
 import { relativeTime } from './relativeTime';
+import { formatUserDate } from '../../../lib/userPreferences';
 
 export interface OfflineTicketCardProps {
   ticket: OfflineTicket & { eventName?: string; tierName?: string; qrCode?: string };
@@ -35,7 +36,7 @@ export const OfflineTicketCard: React.FC<OfflineTicketCardProps> = ({ ticket, ev
           <div className="flex gap-2"><dt className="font-medium text-slate-500">Order</dt><dd className="min-w-0 break-all">{ticket.orderNumber ?? ticket.orderId ?? '—'}</dd></div>
           {ticket.ticket_code && <div className="flex gap-2"><dt className="font-medium text-slate-500">Ticket code</dt><dd className="min-w-0 break-all">{ticket.ticket_code}</dd></div>}
           {start && <div className="flex gap-2"><dt className="font-medium text-slate-500">Starts</dt>
-            <dd><time dateTime={start}>{new Date(start).toLocaleString()}</time></dd></div>}
+            <dd><time dateTime={start}>{formatUserDate(start, { withTime: true, timeZone: event?.timezone })}</time></dd></div>}
           {event?.venueName && <div className="flex gap-2"><dt className="font-medium text-slate-500">Venue</dt><dd className="min-w-0 break-all">{event.venueName}</dd></div>}
         </dl>
         {onRefresh && (

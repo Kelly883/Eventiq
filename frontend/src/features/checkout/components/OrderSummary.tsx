@@ -8,6 +8,9 @@ interface OrderItem {
   readonly ticketTierId: string;
   readonly quantity: number;
   readonly unitPrice: number;
+  /** Server line total when known: lines then sum exactly to the
+   *  server total instead of re-multiplying rounded unit prices. */
+  readonly lineTotal?: number | null;
   readonly tierName?: string;
   readonly eventTitle?: string;
   readonly note?: string;
@@ -23,6 +26,7 @@ interface OrderSummaryProps {
   subtotal: number;
   fees: number;
   tax?: number;
+  discount?: number;
   total: number;
   currency?: string | null;
   feeBreakdown?: FeeBreakdownItem[];
@@ -39,6 +43,7 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
   subtotal,
   fees,
   tax = 0,
+  discount = 0,
   total,
   currency,
   feeBreakdown,
@@ -59,6 +64,7 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
     : [
         fees !== 0 ? { label: 'Service fee', amount: fees } : null,
         tax > 0 ? { label: 'Tax', amount: tax } : null,
+        discount > 0 ? { label: 'Discount', amount: -discount } : null,
       ].filter(Boolean) as FeeBreakdownItem[]).filter((f) => f.amount !== 0);
 
   if (isLoading) {
@@ -131,7 +137,7 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
           {items.map((item) => (
             <div key={item.id} className="flex justify-between gap-3">
               <span className="min-w-0 break-words text-slate-700">{item.quantity}x {item.tierName || item.ticketTierId}</span>
-              <span className="min-w-0 break-words text-right tabular-nums text-slate-900">{money(item.quantity * item.unitPrice)}</span>
+              <span className="min-w-0 break-words text-right tabular-nums text-slate-900">{money(item.lineTotal ?? item.quantity * item.unitPrice)}</span>
             </div>
           ))}
           {breakdown.map((fee) => (
@@ -173,7 +179,7 @@ const OrderSummary: React.FC<OrderSummaryProps> = ({
                 </span>
               </div>
               <span className="min-w-0 break-words text-right text-slate-900 font-medium tabular-nums">
-                {money(item.quantity * item.unitPrice)}
+                {money(item.lineTotal ?? item.quantity * item.unitPrice)}
               </span>
             </div>
           ))}

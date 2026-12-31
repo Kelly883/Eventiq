@@ -17,9 +17,13 @@ const NotificationBell = ({ className = '', to = '/notifications' }) => {
   const { user } = useAuthContext() || {};
   const [unread, setUnread] = useState(0);
   const inFlight = useRef(false);
+  const refreshQueued = useRef(false);
 
   const refresh = useCallback(async () => {
-    if (!user || inFlight.current) return;
+    if (!user) return;
+    // A mark-read/push event during an in-flight poll must not be
+    // dropped: queue one follow-up so the badge never stays stale.
+    if (inFlight.current) { refreshQueued.current = true; return; }
     inFlight.current = true;
     try {
       setUnread(await fetchUnreadCount());
@@ -27,6 +31,10 @@ const NotificationBell = ({ className = '', to = '/notifications' }) => {
       // Badge is best-effort; a failed count must not break the header.
     } finally {
       inFlight.current = false;
+      if (refreshQueued.current) {
+        refreshQueued.current = false;
+        void refresh();
+      }
     }
   }, [user]);
 

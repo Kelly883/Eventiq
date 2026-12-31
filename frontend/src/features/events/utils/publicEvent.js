@@ -177,6 +177,7 @@ export function buildCartItem(event, tier, quantity) {
     name: title,
     tierName,
     eventDate: eventStart(event) || '',
+    eventTimezone: event?.timezone ?? null,
     eventVenue: eventVenue(event) || '',
   };
 }

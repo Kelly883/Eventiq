@@ -116,7 +116,7 @@ const UserTicketsDashboardPage = () => {
     const map = new Map();
     for (const ticket of tickets) {
       const key = String(ticket.eventId ?? ticket.eventTitle ?? ticket.id);
-      if (!map.has(key)) map.set(key, { event: { id: ticket.eventId, title: ticket.eventTitle || 'Event', date: ticket.eventStart, venue: ticket.eventVenue }, tickets: [] });
+      if (!map.has(key)) map.set(key, { event: { id: ticket.eventId, title: ticket.eventTitle || 'Event', date: ticket.eventStart, venue: ticket.eventVenue, timezone: ticket.eventTimezone }, tickets: [] });
       map.get(key).tickets.push(ticket);
     }
     return [...map.values()];
@@ -384,9 +384,14 @@ const UserTicketsDashboardPage = () => {
       {controls}
       <div className="space-y-4" aria-busy={isFetching}>
         <p className="text-sm text-slate-500">
-          {total} ticket{total !== 1 ? 's' : ''}
-          {isFetching ? ' · updating…' : ''}
+          Showing {tickets.length} of {total} ticket{total !== 1 ? 's' : ''}
+          {isFiltered ? ' matching your search/filter' : ''}
         </p>
+        {isFetching && !isFetchingNextPage && (
+          <p role="status" className="rounded-xl border border-indigo-100 bg-indigo-50 px-3 py-2 text-sm font-medium text-indigo-700">
+            Updating tickets — showing your previous results until the new ones load.
+          </p>
+        )}
         {nextUp && (
           <section aria-label="Next up">
             <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-slate-500">Next up</h2>

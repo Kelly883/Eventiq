@@ -5,21 +5,29 @@ import './AuthComponents.css';
  * PasswordVisibilityToggle is an icon button that toggles password input
  * between plain text and masked dots.
  */
-const PasswordVisibilityToggle = ({ onClick, visible, disabled = false, dataTestId }) => {
+const PasswordVisibilityToggle = ({ onClick, visible, disabled = false, dataTestId, label }) => {
+  // `label` names the field (e.g. "current password") so pages with
+  // several password fields don't expose identical toggle names.
+  const toggleLabel = label
+    ? `${visible ? 'Hide' : 'Show'} ${label}`
+    : visible ? 'Hide password' : 'Show password';
   const generatedId = useId();
   // No onKeyDown handler: a native <button> already fires click on
   // Enter/Space, so handling keys here toggled twice (net no-op).
 
   const statusId = `${generatedId}-password-visibility-status`;
 
+  // No wrapper element: .auth-password-toggle is absolutely positioned
+  // against the nearest positioned ancestor (the field wrapper), and a
+  // wrapper div here would become that ancestor and collapse the button.
   return (
-    <div className="auth-password-field">
+    <>
       <button
         type="button"
         onClick={onClick}
         disabled={disabled}
-        title={visible ? 'Hide password' : 'Show password'}
-        aria-label={visible ? 'Hide password' : 'Show password'}
+        title={toggleLabel}
+        aria-label={toggleLabel}
         aria-pressed={visible}
         aria-describedby={statusId}
         className="auth-password-toggle"
@@ -66,7 +74,7 @@ const PasswordVisibilityToggle = ({ onClick, visible, disabled = false, dataTest
       >
         {visible ? 'Password visible' : 'Password hidden'}
       </span>
-    </div>
+    </>
   );
 };
 

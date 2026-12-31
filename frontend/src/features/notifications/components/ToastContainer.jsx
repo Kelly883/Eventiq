@@ -29,7 +29,9 @@ export default function ToastContainer() {
             && t.actionLabel === newToast.actionLabel
         );
         if (isDuplicate) return prev;
-        return [...prev, newToast];
+        // Cap the stack: unbounded distinct toasts covered the
+        // header/bottom nav on mobile. Keep the three newest.
+        return [...prev, newToast].slice(-3);
       });
 
       // Auto-dismiss (PRD 298): success/info 5s, errors/warnings 8s.

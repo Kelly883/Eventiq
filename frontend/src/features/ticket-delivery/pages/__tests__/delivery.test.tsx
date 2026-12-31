@@ -257,3 +257,17 @@ describe('PRD 259 delivery wiring', () => {
     expect(await screen.findByRole('link', { name: /Back to admin dashboard/ })).toHaveAttribute('href', '/admin');
   });
 });
+
+describe('TicketStatusPage submit gating (slice B)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('Check Status is disabled with an empty or whitespace ticket code', () => {
+    render(<TicketStatusPage />);
+    const check = screen.getByRole('button', { name: /Check Status/i });
+    expect(check).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Ticket Code/i), { target: { value: '   ' } });
+    expect(check).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Ticket Code/i), { target: { value: 'TKT-9' } });
+    expect(check).not.toBeDisabled();
+  });
+});

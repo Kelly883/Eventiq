@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useOfflineSync } from '../hooks/useOfflineSync';
 import { OfflineTicketCard } from '../components/OfflineTicketCard';
 import { relativeTime } from '../components/relativeTime';
+import { formatUserDate } from '../../../lib/userPreferences';
 
 /**
  * PRD 213: read-only cached tickets, grouped by event, rendered
@@ -105,7 +106,7 @@ const OfflineTicketsPage = () => {
         <section key={String(event?.id ?? groupTickets[0]?.eventId)} aria-label={event?.name ?? 'Event'} className="space-y-3">
           <h2 className="text-lg font-semibold text-slate-900">
             {event?.name ?? 'Event'}
-            {event?.startDate && <span className="ml-2 text-sm font-normal text-slate-500">{new Date(event.startDate).toLocaleString()}</span>}
+            {event?.startDate && <span className="ml-2 text-sm font-normal text-slate-500">{formatUserDate(event.startDate, { withTime: true, timeZone: event.timezone })}</span>}
           </h2>
           <div className="grid gap-3 md:grid-cols-2">
             {groupTickets.map((ticket) => (

@@ -123,12 +123,15 @@ const CheckoutPage = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cart.length, navigate]);
 
+  const verifySeqRef = useRef(0);
   const runVerify = useCallback(async () => {
+    const seq = ++verifySeqRef.current;
     if (cartRef.current.length === 0) return null;
     setVerifyLoading(true);
     setVerifyError(null);
     try {
       const result = await checkoutService.verifyCart(cartRef.current);
+      if (seq !== verifySeqRef.current) return result; // stale cart verify
       setVerify(result);
       if (!result) {
         setVerifyError('We could not confirm prices with the server. Please retry before paying.');
@@ -137,6 +140,7 @@ const CheckoutPage = () => {
       }
       return result;
     } catch (err) {
+      if (seq !== verifySeqRef.current) return null;
       if (err?.response?.status === 401) {
         // Mid-checkout expiry: keep the cart, send the buyer to login
         // and back to /checkout afterwards.
@@ -149,7 +153,7 @@ const CheckoutPage = () => {
       }
       return null;
     } finally {
-      setVerifyLoading(false);
+      if (seq === verifySeqRef.current) setVerifyLoading(false);
     }
   }, []);
 
@@ -508,19 +512,20 @@ const CheckoutPage = () => {
       ticketTierId: String(cartItemTierId(item) ?? ''),
       quantity: cartItemQuantity(item),
       unitPrice: line?.unitPrice ?? cartItemUnitPrice(item) ?? 0,
+      lineTotal: line?.lineTotal ?? null,
       tierName: cartItemTierName(item) || cartItemTitle(item),
       eventTitle: cartItemTitle(item),
       note: line && !line.valid ? line.reason || 'unavailable' : undefined,
     };
   });
-  const summarySubtotal = summaryItems.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
+  const summarySubtotal = summaryItems.reduce((s, i) => s + (i.lineTotal ?? i.quantity * i.unitPrice), 0);
   const renderSummary = (compact = false) => (
     <div style={{ marginBottom: 20 }}>
       <OrderSummary
         compact={compact}
         items={summaryItems}
         subtotal={summarySubtotal}
-        fees={verify ? Math.max(0, displayTotal - summarySubtotal) : 0}
+        fees={0}
         total={displayTotal}
         currency={displayCurrency}
         isLoading={verifyLoading && !verify}

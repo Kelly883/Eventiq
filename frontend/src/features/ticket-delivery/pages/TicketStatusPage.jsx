@@ -233,7 +233,7 @@ const TicketStatusPage = () => {
             <button
               id="search-button"
               type="submit"
-              disabled={loading}
+              disabled={loading || !searchCode.trim()}
               className="mt-3 sm:mt-0 w-full sm:w-auto px-6 py-3 bg-slate-900 hover:bg-slate-800 text-white font-medium rounded-xl transition duration-250 flex items-center justify-center shadow-sm disabled:opacity-50"
             >
               {loading ? 'Searching...' : 'Check Status'}
@@ -245,7 +245,7 @@ const TicketStatusPage = () => {
           <div className="mb-6 p-4 bg-red-50 text-red-700 rounded-xl border border-red-200 text-sm" role="alert">
             <p>{error}</p>
             <div className="mt-3 flex gap-3">
-              <button type="button" onClick={() => fetchTicket(searchCode)} disabled={loading}
+              <button type="button" onClick={() => fetchTicket(searchCode)} disabled={loading || !searchCode.trim()}
                 className="inline-flex min-h-[44px] items-center px-4 py-2 rounded-lg bg-white border border-red-300 font-medium hover:bg-red-100 disabled:opacity-50">
                 Retry
               </button>
@@ -335,7 +335,7 @@ const TicketStatusPage = () => {
                     {ticket.eventStart && (
                       <div className="flex items-center">
                         <span className="text-indigo-300 w-5 mr-1">📅</span>
-                        <span>{formatEventDate(ticket.eventStart) || ticket.eventStart}</span>
+                        <span>{formatEventDate(ticket.eventStart, ticket.eventTimezone) || ticket.eventStart}</span>
                       </div>
                     )}
                     {ticket.eventVenue && (

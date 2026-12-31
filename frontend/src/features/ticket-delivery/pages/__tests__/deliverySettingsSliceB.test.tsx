@@ -75,3 +75,59 @@ describe('DeliverySettingsPage slice B regressions', () => {
     expect(updateLocal).toHaveBeenCalledWith({ primary_method: 'sms', backup_method: null });
   });
 });
+
+describe('DeliverySettingsPage save gating (slice B)', () => {
+  const defaults = { ...settings };
+  beforeEach(() => { Object.assign(settings, defaults); updateLocal.mockReset(); });
+
+  const renderPage = () => render(
+    <MemoryRouter>
+      <DeliverySettingsPage />
+    </MemoryRouter>,
+  );
+
+  it('valid settings can save; all methods off cannot', () => {
+    const { rerender } = renderPage();
+    expect(screen.getByRole('button', { name: 'Save settings' })).not.toBeDisabled();
+    Object.assign(settings, { email_enabled: false, sms_enabled: false, dashboard_enabled: false });
+    rerender(
+      <MemoryRouter>
+        <DeliverySettingsPage />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+    expect(screen.getByText(/Turn on at least one delivery method/)).toBeInTheDocument();
+  });
+
+  it('invalid email or phone blocks save; clearing them does not', () => {
+    Object.assign(settings, { email_address: 'not-an-email' });
+    const { rerender } = renderPage();
+    expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+    expect(screen.getByText(/Enter a valid email address/)).toBeInTheDocument();
+
+    Object.assign(settings, { email_address: '', phone_number: '08012345678' });
+    rerender(
+      <MemoryRouter>
+        <DeliverySettingsPage />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+    expect(screen.getByText(/international format/)).toBeInTheDocument();
+
+    Object.assign(settings, { phone_number: '' });
+    rerender(
+      <MemoryRouter>
+        <DeliverySettingsPage />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('button', { name: 'Save settings' })).not.toBeDisabled();
+
+    Object.assign(settings, { phone_number: '+2348012345678' });
+    rerender(
+      <MemoryRouter>
+        <DeliverySettingsPage />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('button', { name: 'Save settings' })).not.toBeDisabled();
+  });
+});

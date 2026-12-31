@@ -87,3 +87,23 @@ describe('PRD 264 refund wiring', () => {
     expect(screen.getByRole('link', { name: /Back to ticket/i })).toHaveAttribute('href', '/my-tickets/t1');
   });
 });
+
+describe('refund request submit gating (slice B)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('Request Refund is disabled until a reason is chosen and terms accepted', async () => {
+    mockedApi.get.mockResolvedValue({
+      data: { id: 't1', code: 'TKT-9', eventName: 'Lagos Live', refund_eligible: true },
+    });
+    renderAt('/my-tickets/t1/refund-request', '/my-tickets/:ticketId/refund-request', <UserRefundRequestPage />);
+    const submit = await screen.findByRole('button', { name: 'Request Refund' });
+    expect(submit).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(/Refund Reason/i), { target: { value: 'other' } });
+    expect(submit).toBeDisabled();
+    fireEvent.click(screen.getByLabelText(/I understand the refund terms/i));
+    expect(submit).not.toBeDisabled();
+    fireEvent.click(screen.getByLabelText(/I understand the refund terms/i));
+    expect(submit).toBeDisabled();
+  });
+});

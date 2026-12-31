@@ -135,7 +135,7 @@ const SettingsLayout = () => {
             </button>
           </nav>
 
-          <main className="flex-1 min-w-0 w-full">
+          <div className="flex-1 min-w-0 w-full">
             {/* PRD step 133: explicit way back to the settings menu
                 (browser back alone dead-ends on a deep link opened in
                 a fresh tab). Shown on every subpage — it used to
@@ -149,7 +149,7 @@ const SettingsLayout = () => {
               </Link>
             )}
             <Outlet />
-          </main>
+          </div>
         </div>
       </div>
     </div>

@@ -65,3 +65,43 @@ describe('admin two-factor settings', () => {
     expect(screen.getByRole('button', { name: /^Disable two-factor/ })).toBeInTheDocument();
   });
 });
+
+describe('two-factor gating + toggles (slice B)', () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  it('one setup password field, gated setup/confirm/disable, show/hide toggle', async () => {
+    svc.setupTwoFactor.mockResolvedValue({ secret: 'JBSWY3DPEHPK3PXP', otpauth_uri: 'otpauth://totp/x' });
+    render(<TwoFactorSettings />);
+
+    const setupPw = screen.getByLabelText(/Current password \(to set up/);
+    expect(screen.getAllByLabelText(/Current password \(to set up/)).toHaveLength(1);
+    expect(setupPw).toHaveAttribute('type', 'password');
+    expect(setupPw).toHaveAttribute('autocomplete', 'current-password');
+    const setupBtn = screen.getByRole('button', { name: /Set up two-factor/ });
+    expect(setupBtn).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show current password for two-factor setup' }));
+    expect(setupPw).toHaveAttribute('type', 'text');
+    fireEvent.change(setupPw, { target: { value: 'secret123' } });
+    expect(setupBtn).not.toBeDisabled();
+    fireEvent.click(setupBtn);
+
+    const confirmBtn = await screen.findByRole('button', { name: /Confirm and enable/ });
+    expect(confirmBtn).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Confirmation code/), { target: { value: '123456' } });
+    expect(confirmBtn).not.toBeDisabled();
+  });
+
+  it('disable submit is gated on password + code', () => {
+    render(<TwoFactorSettings />);
+    fireEvent.click(screen.getByRole('button', { name: /^Disable two-factor/ }));
+    const buttons = screen.getAllByRole('button', { name: /^Disable two-factor/ });
+    const submit = buttons[buttons.length - 1];
+    expect(submit).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Current password \(to disable/), { target: { value: 'secret123' } });
+    expect(submit).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Two-factor code \(to disable\)/), { target: { value: '654321' } });
+    expect(submit).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Show current password for disabling two-factor' })).toBeInTheDocument();
+  });
+});

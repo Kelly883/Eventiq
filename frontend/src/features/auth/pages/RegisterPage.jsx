@@ -77,6 +77,14 @@ const RegisterPage = () => {
     };
   }, [turnstileSiteKey]);
 
+  // Gate the submit on the same checks handleSubmit runs.
+  const formValid = name.trim().length >= 2
+    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+    && password.length >= 8 && password.length <= 72
+    && passwordConfirm === password
+    && termsAccepted
+    && (!turnstileSiteKey || Boolean(captchaToken));
+
   const clearFieldError = (field) =>
     setFieldErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev));
 
@@ -355,7 +363,7 @@ const RegisterPage = () => {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || !formValid}
               className="register-page__submit"
             >
               {loading && <span aria-hidden="true" className="register-page__spinner" />}

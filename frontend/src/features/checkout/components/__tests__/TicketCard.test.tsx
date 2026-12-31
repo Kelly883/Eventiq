@@ -59,7 +59,8 @@ describe('TicketCard', () => {
     render(<TicketCard ticket={mockTicket} event={mockEvent} ticketTier={mockTicketTier} />);
     
     expect(screen.getByText('Jazz Night Live')).toBeInTheDocument();
-    expect(screen.getByText('December 15, 2026')).toBeInTheDocument();
+    // Unified event date+time formatter (slice C): same string as list/detail.
+    expect(screen.getByText(/Dec 15, 2026/)).toBeInTheDocument();
     expect(screen.getByText('The Blue Note, New York')).toBeInTheDocument();
     expect(screen.getByText('VIP')).toBeInTheDocument();
     expect(screen.getByText('US$15,000.00')).toBeInTheDocument();
@@ -187,7 +188,8 @@ describe('TicketCard', () => {
     render(<TicketCard ticket={mockTicket} ticketTier={mockTicketTier} />);
     
     expect(screen.getByText('Jazz Night Live')).toBeInTheDocument();
-    expect(screen.getByText('December 15, 2026')).toBeInTheDocument();
+    // Unified event date+time formatter (slice C): same string as list/detail.
+    expect(screen.getByText(/Dec 15, 2026/)).toBeInTheDocument();
     expect(screen.getByText('The Blue Note, New York')).toBeInTheDocument();
   });
 

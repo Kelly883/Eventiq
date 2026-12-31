@@ -72,7 +72,7 @@ const UpcomingEvents = ({ events = [], totalCount, loading = false, onBrowseEven
               <div className="event-card-meta">
                 <Icon name="calendar" size={14} />
                 <time dateTime={event.start_datetime ?? undefined}>
-                  {formatUserDate(event.start_datetime, { withTime: true })}
+                  {formatUserDate(event.start_datetime, { withTime: true, timeZone: event.timezone })}
                 </time>
               </div>
               <p className="event-card-location">{event.location || 'Location TBA'}</p>

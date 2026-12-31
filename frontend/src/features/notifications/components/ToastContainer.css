@@ -18,7 +18,7 @@
 
 @media (max-width: 639px) {
   #global-toast-container {
-    bottom: 88px; /* clears the fixed mobile bottom nav */
+    bottom: calc(88px + env(safe-area-inset-bottom, 0px)); /* clears bottom nav + safe area */
     right: var(--space-sm);
     left: var(--space-sm);
     max-width: none;
@@ -182,8 +182,9 @@
   align-items: center;
   justify-content: center;
   transition: var(--transition);
-  width: 28px;
-  height: 28px;
+  width: 44px;
+  height: 44px;
+  margin: -8px -8px 0 0;
 }
 
 .toast-close:hover {
