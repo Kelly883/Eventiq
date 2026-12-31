@@ -7,7 +7,7 @@ export const ErrorBanner = ({ error, onRetry }) => {
       <span className="text-sm">{message}</span>
       {onRetry && (
         <button type="button" onClick={onRetry}
-          className="min-h-[44px] rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 sm:min-h-0">
+          className="min-h-[44px] rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700">
           Retry</button>)}
     </div>);
 };

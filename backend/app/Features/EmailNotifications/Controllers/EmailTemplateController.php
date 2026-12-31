@@ -159,6 +159,15 @@ class EmailTemplateController extends Controller
         if (! $this->policy()->update($request->user(), $template)) {
             abort(403);
         }
+        // System templates cannot be deleted; renaming their type
+        // would orphan the transactional lookup just as surely.
+        if ($template->is_system_template
+            && isset($request->validated()['type'])
+            && $request->validated()['type'] !== $template->type) {
+            return response()->json([
+                'success' => false, 'message' => 'System template type cannot be changed.',
+            ], 403);
+        }
         $before = $template->only(['name', 'type', 'subject', 'from_name', 'from_email', 'is_active']);
         try {
             $result = $this->templateService->save($request->validated(), $template);

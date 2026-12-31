@@ -27,7 +27,7 @@ export function money(amount: number, currency: string): string {
 }
 
 const inputClass =
-  'rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
+  'min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
 const buttonClass =
   'inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-60';
 
@@ -365,7 +365,7 @@ export function TiersSection({ tiers }: { tiers: TierTotals[] }) {
         <h2 className="text-lg font-bold text-slate-800">Ticket tiers</h2>
         <input type="search" aria-label="Filter tiers by name" placeholder="Filter tiers…"
           value={tierFilter} onChange={(e) => setTierFilter(e.target.value)}
-          className="max-w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm" />
+          className="min-h-[44px] max-w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm" />
         <span className="text-xs text-slate-400">
           Filters this table only; headline totals cover all tiers.
         </span>

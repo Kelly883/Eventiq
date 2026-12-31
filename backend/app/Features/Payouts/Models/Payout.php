@@ -516,68 +516,118 @@ class Payout extends Model
             }
         }
 
-        // Transition + consumption release + balance reversal are
-        // ONE transaction: previously a failure after the status
-        // flip left a cancelled payout whose earnings stayed
-        // consumed (or released without the balance reversal).
-        try {
-            // Same per-organizer lock as settlement generation:
-            // releasing consumptions + reversing the carry delta
-            // must not interleave with a settlement reading that
-            // carry. (Gateway reconcile above stays outside.)
-            return \App\Features\Payouts\Services\SettlementService::withOrganizerLock(
-                (int) $this->organizer_id,
-                fn () => \Illuminate\Support\Facades\DB::transaction(function () use ($reason) {
-                // Re-check the transfer under lock inside the
-                // transaction so a concurrent reconcile/completion
-                // cannot slip between the guard above and release.
-                $lockedTransfer = $this->transfer()->lockForUpdate()->first();
-                if ($lockedTransfer) {
-                    $lockedStatus = $lockedTransfer->status instanceof \BackedEnum
-                        ? $lockedTransfer->status->value : (string) $lockedTransfer->status;
-                    if ($lockedStatus !== 'failed') {
+        // Autocommit conditional claims, no DB::transaction +
+        // lockForUpdate (aborts SQLSTATE 25P02 on the Neon pooler).
+        // Same per-organizer lock as settlement generation:
+        // releasing consumptions + reversing the carry delta must
+        // not interleave with a settlement reading that carry.
+        // (Gateway reconcile above stays outside.)
+        //
+        // Ordering: the status transition is the claim and lands
+        // FIRST — releasing consumptions while the payout is still
+        // payable would let the same earnings settle twice. The
+        // release is idempotent (released_at IS NULL) and the
+        // balance reversal is claimed exactly once via
+        // balance_reversed_at, so a crash after the transition is
+        // healed by calling markAsCancelled again on the cancelled
+        // payout (repair path below), never by double-reversing.
+        return \App\Features\Payouts\Services\SettlementService::withOrganizerLock(
+            (int) $this->organizer_id,
+            function () use ($reason) {
+                // Re-check the transfer under the organizer lock so
+                // a concurrent reconcile/completion cannot slip
+                // between the guard above and the release.
+                $transfer = $this->transfer()->first();
+                if ($transfer) {
+                    $transferStatus = $transfer->status instanceof \BackedEnum
+                        ? $transfer->status->value : (string) $transfer->status;
+                    if ($transferStatus !== 'failed') {
                         throw new RuntimeException(
-                            "Payout cannot be cancelled: its gateway transfer is '{$lockedStatus}', "
+                            "Payout cannot be cancelled: its gateway transfer is '{$transferStatus}', "
                             .'not definitively failed.'
                         );
                     }
                 }
 
-                $payout = $this->transitionTo(PayoutStatus::Cancelled, [
+                $fresh = static::query()->whereKey($this->id)->first() ?? $this;
+                if ($fresh->status === PayoutStatus::Cancelled
+                    && $this->status === PayoutStatus::Cancelled) {
+                    // Repair: a previous cancel claimed the
+                    // transition but crashed before releasing /
+                    // reversing. Finish idempotently. (A stale
+                    // non-cancelled copy still loses below: someone
+                    // else cancelled it meanwhile.)
+                    $this->releaseConsumptionsAndReverseBalance(deltaMayHaveBeenApplied: true);
+
+                    return $this;
+                }
+
+                // Conditional on the status THIS copy observed:
+                // a stale copy loses instead of cancelling a
+                // payout that has since been approved/processed.
+                $wasPending = $this->status === PayoutStatus::Pending;
+                $this->transitionTo(PayoutStatus::Cancelled, [
                     'cancelled_at' => now(),
                     'failure_reason' => $reason ?? $this->failure_reason,
                 ]);
-                // Release settled items so the earnings can settle
-                // again, and reverse the carry-balance delta.
-                if (\Illuminate\Support\Facades\Schema::hasTable('settlement_consumptions')) {
-                    \Illuminate\Support\Facades\DB::table('settlement_consumptions')
-                        ->where('payout_id', $this->id)->whereNull('released_at')
-                        ->update(['released_at' => now(), 'updated_at' => now()]);
-                }
-                $details = $this->calculation?->calculation_details ?? [];
-                $delta = $details['balance_delta'] ?? null;
-                if ($delta !== null && Money::compare((string) $delta, '0') !== 0) {
-                    OrganizerBalance::adjust(
-                        (int) $this->organizer_id,
-                        $this->currency ?? 'NGN',
-                        Money::sub('0', (string) $delta),
-                    );
-                }
+                // A still-Pending payout is an interrupted creation:
+                // its delta was applied only if balance_applied_at
+                // was stamped. A Calculated+ payout completed
+                // creation, so its delta was applied (legacy rows
+                // predate the stamp; migration backfills them).
+                $this->releaseConsumptionsAndReverseBalance(
+                    deltaMayHaveBeenApplied: ! $wasPending
+                        || $this->balance_applied_at !== null
+                        || ! \Illuminate\Support\Facades\Schema::hasColumn('payouts', 'balance_applied_at')
+                );
 
-                return $payout;
-                })
-            );
-        } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::error('Payout cancel failed; transaction rolled back', [
-                'payout_id' => $this->id, 'error' => $e->getMessage(),
-            ]);
-            // In-memory state may have been mutated by transitionTo
-            // before the rollback; resync with the database.
-            if ($this->exists) {
-                $this->refresh();
+                return $this;
             }
-            throw $e;
+        );
+    }
+
+    /**
+     * Release settled items so the earnings can settle again, and
+     * reverse the carry-balance delta exactly once. Only a delta
+     * that was actually applied (balance_applied_at stamped at
+     * creation; legacy rows without the column assumed applied)
+     * is reversed, and the reversal itself is claimed by
+     * conditional UPDATE on balance_reversed_at.
+     */
+    private function releaseConsumptionsAndReverseBalance(bool $deltaMayHaveBeenApplied): void
+    {
+        if (\Illuminate\Support\Facades\Schema::hasTable('settlement_consumptions')) {
+            \Illuminate\Support\Facades\DB::table('settlement_consumptions')
+                ->where('payout_id', $this->id)->whereNull('released_at')
+                ->update(['released_at' => now(), 'updated_at' => now()]);
         }
+
+        $details = $this->calculation?->calculation_details ?? [];
+        $delta = $details['balance_delta'] ?? null;
+        if ($delta === null || Money::compare((string) $delta, '0') === 0) {
+            return;
+        }
+
+        if (\Illuminate\Support\Facades\Schema::hasColumn('payouts', 'balance_reversed_at')) {
+            // Claim exactly once. When the delta was never applied
+            // (interrupted creation), still stamp the claim so a
+            // later repair call cannot reverse it then.
+            $claimed = \Illuminate\Support\Facades\DB::table('payouts')
+                ->where('id', $this->id)
+                ->whereNull('balance_reversed_at')
+                ->update(['balance_reversed_at' => now(), 'updated_at' => now()]);
+            if ($claimed !== 1 || ! $deltaMayHaveBeenApplied) {
+                return;
+            }
+        } elseif (! $deltaMayHaveBeenApplied) {
+            return;
+        }
+
+        OrganizerBalance::adjust(
+            (int) $this->organizer_id,
+            $this->currency ?? 'NGN',
+            Money::sub('0', (string) $delta),
+        );
     }
 
     public function calculateNetAmount(): string

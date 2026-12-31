@@ -17,7 +17,7 @@ const ExpandablePayoutRow = ({ payout, calculationDetails, expanded: controlled,
         <td className="px-4 py-3 text-sm text-gray-500">{payout.created_at ? new Date(payout.created_at).toLocaleDateString() : '—'}</td>
         <td className="px-4 py-3">
           <button type="button" aria-expanded={expanded} aria-label={`${expanded ? 'Collapse' : 'Expand'} payout ${payout.id}`}
-            onClick={toggle} className="min-h-[44px] min-w-[44px] rounded bg-slate-100 px-2 text-xs sm:min-h-0 sm:min-w-0">{expanded ? '−' : '+'}</button>
+            onClick={toggle} className="min-h-[44px] min-w-[44px] rounded bg-slate-100 px-2 text-xs">{expanded ? '−' : '+'}</button>
         </td>
       </tr>
       {expanded && (

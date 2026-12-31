@@ -32,7 +32,7 @@ const TestEmailModal = ({ isOpen, onClose, onSend, templateName, defaultEmail = 
         <label className="mb-1 block text-sm font-medium text-slate-700" htmlFor="test-email-recipient">Recipient email address</label>
         <input id="test-email-recipient" type="email" value={email} autoFocus placeholder="test@example.com"
           onChange={(e) => { setEmail(e.target.value); setError(''); }}
-          className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 ${error ? 'border-red-300' : 'border-slate-200'}`} />
+          className={`min-h-[44px] w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 ${error ? 'border-red-300' : 'border-slate-200'}`} />
         {error && <div role="alert" className="mt-2 text-sm text-red-700"><p>{error}</p></div>}
         <div className="mt-4 flex justify-end gap-3">
           <button type="button" onClick={onClose} className="min-h-[44px] rounded-lg px-4 text-sm font-medium text-slate-700 hover:bg-slate-100">Cancel</button>

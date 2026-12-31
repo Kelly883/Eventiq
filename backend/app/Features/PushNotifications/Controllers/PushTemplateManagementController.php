@@ -118,6 +118,13 @@ class PushTemplateManagementController extends Controller
         if (! $this->policy()->update($request->user(), $template)) {
             abort(403);
         }
+        if ($template->is_system_template
+            && isset($request->validated()['type'])
+            && $request->validated()['type'] !== $template->type) {
+            return response()->json([
+                'success' => false, 'message' => 'System template type cannot be changed.',
+            ], 403);
+        }
         try {
             $template->update($request->validated());
         } catch (QueryException) {
@@ -207,6 +214,13 @@ class PushTemplateManagementController extends Controller
         ]);
         if (! $this->policy()->sendTest($request->user())) {
             abort(403);
+        }
+        // Overriding a recipient's notification preferences with
+        // arbitrary test content is a superadmin action.
+        if (($validated['bypass_preferences'] ?? false) && ! $request->user()->isSuperAdmin()) {
+            return response()->json([
+                'success' => false, 'message' => 'Only a superadmin can bypass notification preferences.',
+            ], 403);
         }
         if (! Str::isUuid($validated['user_id']) || ! \App\Models\User::whereKey($validated['user_id'])->exists()) {
             return response()->json(['success' => false, 'message' => 'User not found.'], 404);

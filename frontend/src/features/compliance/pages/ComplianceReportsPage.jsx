@@ -25,6 +25,7 @@ const ComplianceReportsPage = () => {
   const [scheduleBusy, setScheduleBusy] = React.useState(false);
   const [scheduleError, setScheduleError] = React.useState('');
   const [checkingStatus, setCheckingStatus] = React.useState(false);
+  const [deletingId, setDeletingId] = React.useState(null);
 
   const handlePreview = async (generation) => {
     setPreviewError('');
@@ -37,13 +38,17 @@ const ComplianceReportsPage = () => {
   };
 
   const handleDelete = async (generation) => {
+    if (deletingId != null) return;
     if (!window.confirm(`Delete generated report ${generation.reportCode} (#${generation.id})? The file will be removed.`)) return;
+    setDeletingId(generation.id);
     try {
       await deleteReport(generation.id);
       if (preview?.generation?.id === generation.id) setPreview(null);
       showToast('Report deleted', '', 'success');
     } catch (e) {
       showToast('Delete failed', complianceErrorMessage(e, 'Could not delete report.'), 'error');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -66,12 +71,16 @@ const ComplianceReportsPage = () => {
   };
 
   const handleDeleteSchedule = async (schedule) => {
+    if (deletingId != null) return;
     if (!window.confirm(`Delete the ${schedule.frequency} schedule for ${schedule.name}?`)) return;
+    setDeletingId(schedule.id);
     try {
       await deleteSchedule(schedule.id);
       showToast('Schedule deleted', '', 'success');
     } catch (e) {
       showToast('Delete failed', complianceErrorMessage(e, 'Could not delete schedule.'), 'error');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -113,8 +122,8 @@ const ComplianceReportsPage = () => {
       <div className="spa-container">
         <AdminPageHeader icon="📄" title="Compliance Reports" subtitle="Generated compliance reports and exports." actions={(
           <>
-          <Link className="underline text-sm" to="/admin/compliance/audit-logs">Audit Logs</Link>
-            <button type="button" className="px-3 py-2 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50" onClick={() => refetch()} disabled={isRefetching}>
+          <Link className="min-h-[44px] inline-flex items-center justify-center underline text-sm" to="/admin/compliance/audit-logs">Audit Logs</Link>
+            <button type="button" className="min-h-[44px] inline-flex items-center justify-center px-3 py-2 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50" onClick={() => refetch()} disabled={isRefetching}>
               {isRefetching ? 'Refreshing…' : 'Refresh'}
             </button>
             <ExportButton onExport={handleExport} label="Export CSV" disabled={!loading && definitions.length === 0 && generations.length === 0 && checklist.length === 0} disabledReason="Nothing to export yet" />
@@ -183,9 +192,9 @@ const ComplianceReportsPage = () => {
                     {schedule.nextRunAt ? ` · next ${new Date(schedule.nextRunAt).toLocaleString()}` : ''}
                     {schedule.lastRunAt ? ` · last ${new Date(schedule.lastRunAt).toLocaleString()}` : ''}
                   </span>
-                  <button type="button" onClick={() => handleDeleteSchedule(schedule)}
-                    className="px-3 py-1.5 rounded bg-white border border-red-300 text-red-700 text-sm hover:bg-red-50">
-                    Delete schedule
+                  <button type="button" onClick={() => handleDeleteSchedule(schedule)} disabled={deletingId != null}
+                    className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-white border border-red-300 text-red-700 text-sm hover:bg-red-50 disabled:opacity-50">
+                    {deletingId === schedule.id ? 'Deleting…' : 'Delete schedule'}
                   </button>
                 </li>
               ))}
@@ -200,11 +209,11 @@ const ComplianceReportsPage = () => {
               <label className="sr-only" htmlFor="report-search">Search generated reports</label>
               <input id="report-search" type="search" value={search} placeholder="Search by report or ID"
                 onChange={(e) => applySearch(e.target.value, statusFilter)}
-                className="min-h-[44px] min-w-0 max-w-full rounded border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:min-h-0" />
+                className="min-h-[44px] min-w-0 max-w-full rounded border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
               <label className="sr-only" htmlFor="report-status-filter">Filter by status</label>
               <select id="report-status-filter" value={statusFilter}
                 onChange={(e) => applySearch(search, e.target.value)}
-                className="min-h-[44px] max-w-full rounded border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:min-h-0">
+                className="min-h-[44px] max-w-full rounded border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                 <option value="">All statuses</option>
                 {['queued', 'processing', 'ready', 'failed'].map((st) => (
                   <option key={st} value={st}>{st}</option>
@@ -220,7 +229,7 @@ const ComplianceReportsPage = () => {
                   Preview: {preview.generation.reportCode} (#{preview.generation.id})
                 </h3>
                 <button type="button" onClick={() => setPreview(null)}
-                  className="px-2 py-1 rounded bg-white border border-gray-300 text-xs text-gray-700">Close preview</button>
+                  className="min-h-[44px] inline-flex items-center justify-center px-2 py-1 rounded bg-white border border-gray-300 text-xs text-gray-700">Close preview</button>
               </div>
               <p className="mt-1 text-xs text-gray-500">
                 {preview.preview.total_rows} row(s)
@@ -249,7 +258,7 @@ const ComplianceReportsPage = () => {
           {loading && generations.length === 0 ? (
             <div className="text-sm text-gray-500 mt-2" role="status" aria-label="Loading generated reports">Loading…</div>
           ) : generations.length === 0 ? (
-            <div className="text-sm text-gray-500 mt-2">No reports have been generated yet.</div>
+            <div className="text-sm text-gray-500 mt-2">{search || statusFilter ? 'No generated reports match this search/filter.' : 'No reports have been generated yet.'}</div>
           ) : (
             <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left mt-3" aria-label="Generated reports">
               <thead>
@@ -270,15 +279,15 @@ const ComplianceReportsPage = () => {
                       <span className="inline-flex flex-wrap justify-end gap-1">
                       <button
                         type="button"
-                        className="px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
+                        className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
                         onClick={() => handlePreview(g)}
-                        disabled={g.status !== 'ready'}
+                        disabled={!READY_STATUSES.includes(String(g.status).toLowerCase())}
                       >
                         Preview
                       </button>
                       <button
                         type="button"
-                        className="px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
+                        className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
                         onClick={() => handleDownload(g.id)}
                         disabled={downloadingId === g.id || g.downloadable === false || !READY_STATUSES.includes(String(g.status).toLowerCase())}
                         title={READY_STATUSES.includes(String(g.status).toLowerCase()) ? undefined : 'May not be ready yet — the server reports its status if so'}
@@ -287,9 +296,9 @@ const ComplianceReportsPage = () => {
                       </button>
                       <button
                         type="button"
-                        className="px-3 py-1.5 rounded bg-white border border-red-300 text-red-700 text-sm hover:bg-red-50 disabled:opacity-50"
+                        className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-white border border-red-300 text-red-700 text-sm hover:bg-red-50 disabled:opacity-50"
                         onClick={() => handleDelete(g)}
-                        disabled={g.status === 'processing'}
+                        disabled={g.status === 'processing' || deletingId != null}
                       >
                         Delete
                       </button>
@@ -304,9 +313,9 @@ const ComplianceReportsPage = () => {
 
         {meta && meta.lastPage > 1 && (
           <div className="flex flex-wrap items-center gap-2" style={{ marginTop: 12 }}>
-            <button type="button" className="px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm disabled:opacity-50" disabled={page <= 1 || isRefetching} onClick={() => goToPage(page - 1)}>Previous</button>
+            <button type="button" className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm disabled:opacity-50" disabled={page <= 1 || isRefetching} onClick={() => goToPage(page - 1)}>Previous</button>
             <span className="text-sm text-gray-600">Page {meta.currentPage} of {meta.lastPage} ({meta.total} generations)</span>
-            <button type="button" className="px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm disabled:opacity-50" disabled={page >= meta.lastPage || isRefetching} onClick={() => goToPage(page + 1)}>Next</button>
+            <button type="button" className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-white border border-gray-300 text-gray-900 text-sm disabled:opacity-50" disabled={page >= meta.lastPage || isRefetching} onClick={() => goToPage(page + 1)}>Next</button>
           </div>
         )}
 
@@ -336,11 +345,11 @@ const ComplianceReportsPage = () => {
               )}
               <div className="mt-6 flex flex-wrap justify-end gap-3">
                 <button type="button" onClick={() => setScheduleFor(null)}
-                  className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50">
+                  className="min-h-[44px] inline-flex items-center justify-center rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50">
                   Cancel
                 </button>
                 <button type="submit" disabled={scheduleBusy}
-                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
+                  className="min-h-[44px] inline-flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
                   {scheduleBusy ? 'Scheduling…' : 'Create schedule'}
                 </button>
               </div>

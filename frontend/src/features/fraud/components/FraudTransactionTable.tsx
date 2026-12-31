@@ -64,7 +64,7 @@ const FraudTransactionTable: React.FC<FraudAlertTableProps> = ({
     <th key={field} scope="col" aria-sort={sortBy === field ? (sortOrder === 'asc' ? 'ascending' : 'descending') : undefined}
       className="p-3 text-left text-xs font-medium uppercase tracking-wide text-slate-600">
       {onSort ? (
-        <button type="button" onClick={() => onSort(field)} className="font-medium uppercase tracking-wide hover:text-indigo-700"
+        <button type="button" onClick={() => onSort(field)} className="inline-flex min-h-[44px] items-center font-medium uppercase tracking-wide hover:text-indigo-700"
           aria-label={`Sort by ${label.toLowerCase()}`}>
           {label}{sortBy === field ? (sortOrder === 'asc' ? ' ▲' : ' ▼') : ''}
         </button>
@@ -147,14 +147,14 @@ const FraudTransactionTable: React.FC<FraudAlertTableProps> = ({
                   data-fraud-alert-id={alert.id}
                   aria-label={`Review fraud alert ${alert.id} for ${alert.user?.name || alert.user?.email || 'unknown user'}, status ${fraudStatusLabel(alert.status)}`}
                   onClick={(e) => { e.stopPropagation(); onRowClick(alert, e.currentTarget); }}
-                  className="rounded bg-indigo-600 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-700">
+                  className="min-h-[44px] inline-flex items-center justify-center rounded bg-indigo-600 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-700">
                   Review
                 </button>
                 <button type="button"
                   aria-expanded={expandedId === alert.id}
                   aria-label={`${expandedId === alert.id ? 'Hide' : 'Show'} details for fraud alert ${alert.id}`}
                   onClick={(e) => { e.stopPropagation(); setExpandedId(expandedId === alert.id ? null : alert.id); }}
-                  className="rounded border border-slate-300 px-2 py-1 text-xs font-medium hover:bg-slate-50">
+                  className="min-h-[44px] inline-flex items-center justify-center rounded border border-slate-300 px-2 py-1 text-xs font-medium hover:bg-slate-50">
                   {expandedId === alert.id ? 'Hide' : 'Details'}
                 </button>
                 </div>
@@ -201,7 +201,7 @@ const FraudTransactionTable: React.FC<FraudAlertTableProps> = ({
           onClick={() => onPageChange(page - 1)}
           disabled={page <= 1}
           aria-label="Previous page"
-          className="rounded border px-3 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:pointer-events-none disabled:opacity-50"
+          className="min-h-[44px] inline-flex items-center justify-center rounded border px-3 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:pointer-events-none disabled:opacity-50"
         >
           Previous
         </button>
@@ -210,7 +210,7 @@ const FraudTransactionTable: React.FC<FraudAlertTableProps> = ({
           onClick={() => onPageChange(page + 1)}
           disabled={page >= lastPage}
           aria-label="Next page"
-          className="rounded border px-3 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:pointer-events-none disabled:opacity-50"
+          className="min-h-[44px] inline-flex items-center justify-center rounded border px-3 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:pointer-events-none disabled:opacity-50"
         >
           Next
         </button>

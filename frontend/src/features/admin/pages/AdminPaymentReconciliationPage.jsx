@@ -138,8 +138,8 @@ const AdminPaymentReconciliationPage = () => {
       {error && <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-red-800" role="alert">{error} <button type="button" className="ml-2 min-h-[44px] underline" onClick={() => refetch()}>Retry</button></div>}
 
       <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-        <div className="p-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="min-w-0 lg:col-span-2">
+        <div className="p-4 grid grid-cols-1 xl:grid-cols-3 gap-4">
+          <div className="min-w-0 xl:col-span-2">
             {!loading && !error && (
               <p className="mb-2 text-sm text-slate-500" aria-live="polite">
                 Showing {payments.length} of {pagination.total} payments{hasFilters ? ' matching these filters' : ''}

@@ -18,7 +18,6 @@ use App\Mail\RefundRequested;
 use App\Mail\RefundRequestedOrganizer;
 use App\Mail\RefundStatusUpdated;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
@@ -580,64 +579,111 @@ class RefundService
      */
     public function approve(string $refundRequestId, string $adminUserId, ?float $approvedAmount = null, ?string $adminNotes = null): RefundRequest
     {
-        $refundRequest = DB::transaction(function () use ($refundRequestId, $adminUserId, $approvedAmount, $adminNotes) {
-            $refundRequest = RefundRequest::where('id', $refundRequestId)->lockForUpdate()->firstOrFail();
+        // Autocommit conditional claim, no DB::transaction +
+        // lockForUpdate (aborts SQLSTATE 25P02 on the Neon pooler,
+        // same shape appeal() was converted from). Pre-read guards,
+        // then ONE conditional UPDATE pending -> approved is the
+        // claim: a concurrent approve/reject makes it affect 0 rows
+        // and the loser re-reads for the same 422 the locked
+        // version produced. Only the claimer resolves appeals,
+        // dispatches processing and audits.
+        \App\Support\AbortedConnectionGuard::clear('refund.approve', $adminUserId);
+        $refundRequest = RefundRequest::where('id', $refundRequestId)->firstOrFail();
 
-            $this->assertNotOwnRefund($refundRequest, $adminUserId, 'approve');
+        $this->assertNotOwnRefund($refundRequest, $adminUserId, 'approve');
 
-            if ($refundRequest->status !== RefundStatusEnum::PENDING) {
-                throw new \RuntimeException(
-                    "Only pending refund requests can be approved (current status: {$refundRequest->status->value}).",
-                    422
-                );
-            }
+        if ($refundRequest->status !== RefundStatusEnum::PENDING) {
+            throw new \RuntimeException(
+                "Only pending refund requests can be approved (current status: {$refundRequest->status->value}).",
+                422
+            );
+        }
 
-            // Legacy rows may carry an unimplemented method; approving
-            // one would execute it as a gateway refund. Reject instead.
-            $method = $refundRequest->refund_method instanceof \BackedEnum
-                ? $refundRequest->refund_method->value
-                : (string) ($refundRequest->refund_method ?? '');
-            if ($method !== '' && $method !== RefundMethodEnum::ORIGINAL_PAYMENT_METHOD->value) {
-                throw new \RuntimeException(
-                    "Refund method '{$method}' is not supported; only original_payment_method refunds can be approved.",
-                    422
-                );
-            }
+        // Legacy rows may carry an unimplemented method; approving
+        // one would execute it as a gateway refund. Reject instead.
+        $method = $refundRequest->refund_method instanceof \BackedEnum
+            ? $refundRequest->refund_method->value
+            : (string) ($refundRequest->refund_method ?? '');
+        if ($method !== '' && $method !== RefundMethodEnum::ORIGINAL_PAYMENT_METHOD->value) {
+            throw new \RuntimeException(
+                "Refund method '{$method}' is not supported; only original_payment_method refunds can be approved.",
+                422
+            );
+        }
 
-            $amount = $approvedAmount ?? (float) $refundRequest->refund_amount;
-            $cap = (float) $refundRequest->refund_amount;
-            if ($amount <= 0 || $amount > $cap) {
-                throw new \RuntimeException(
-                    "Approved amount must be greater than 0 and no more than the refund amount ({$cap}).",
-                    422
-                );
-            }
+        $amount = $approvedAmount ?? (float) $refundRequest->refund_amount;
+        $cap = (float) $refundRequest->refund_amount;
+        if ($amount <= 0 || $amount > $cap) {
+            throw new \RuntimeException(
+                "Approved amount must be greater than 0 and no more than the refund amount ({$cap}).",
+                422
+            );
+        }
 
-            $refundRequest->forceFill([
-                'status' => RefundStatusEnum::APPROVED,
+        $now = now();
+        $claimed = RefundRequest::where('id', $refundRequest->id)
+            ->where('status', RefundStatusEnum::PENDING->value)
+            ->update([
+                'status' => RefundStatusEnum::APPROVED->value,
                 'approved_amount' => $amount,
                 'admin_notes' => $adminNotes,
-                'reviewed_at' => now(),
+                'reviewed_at' => $now,
                 'reviewed_by' => $adminUserId,
-                'approved_at' => now(),
+                'approved_at' => $now,
                 'approved_by' => $adminUserId,
-            ])->save();
+                'updated_at' => $now,
+            ]);
+        if ($claimed !== 1) {
+            $fresh = RefundRequest::where('id', $refundRequestId)->firstOrFail();
+            throw new \RuntimeException(
+                "Only pending refund requests can be approved (current status: {$fresh->status->value}).",
+                422
+            );
+        }
+        $refundRequest = $refundRequest->fresh();
 
-            $this->resolvePendingAppeals($refundRequest, RefundAppealStatusEnum::APPROVED, $adminUserId, $adminNotes);
+        $this->resolvePendingAppeals($refundRequest, RefundAppealStatusEnum::APPROVED, $adminUserId, $adminNotes);
 
-            return $refundRequest;
-        });
+        try {
+            ProcessRefundJob::dispatch($refundRequest->id);
+        } catch (\Throwable $e) {
+            // Dispatch failure must not strand an approved refund
+            // with no processing job (retry only accepts failed):
+            // compensate back to pending, conditional on our claim
+            // still being in place, so the admin can re-approve.
+            // A job that did queue despite the error sees pending
+            // and drops without claiming.
+            \App\Support\AbortedConnectionGuard::clear('refund.approve_compensate', $adminUserId);
+            RefundRequest::where('id', $refundRequest->id)
+                ->where('status', RefundStatusEnum::APPROVED->value)
+                ->where('approved_by', $adminUserId)
+                ->where('approved_at', $now)
+                ->update([
+                    'status' => RefundStatusEnum::PENDING->value,
+                    'approved_amount' => null,
+                    'approved_at' => null,
+                    'approved_by' => null,
+                    'updated_at' => now(),
+                ]);
+            throw new \RuntimeException('Refund approval could not queue processing; please retry.', 503, $e);
+        }
 
-        ProcessRefundJob::dispatch($refundRequest->id);
-
-        $this->auditLogService->log('refund.approved', 'refund_request', $refundRequest->id, [
-            'previous_status' => RefundStatusEnum::PENDING->value,
-            'status' => RefundStatusEnum::APPROVED->value,
-            'approved_amount' => $refundRequest->approved_amount,
-            'processing_queued' => true,
-        ], $adminUserId);
-
-        $this->notifyRefundInbox($refundRequest, 'approved');
+        // Audit/notify/email are best-effort after the claim and
+        // dispatch landed: a failure there must not 500 an
+        // approval that already queued money movement.
+        try {
+            $this->auditLogService->log('refund.approved', 'refund_request', $refundRequest->id, [
+                'previous_status' => RefundStatusEnum::PENDING->value,
+                'status' => RefundStatusEnum::APPROVED->value,
+                'approved_amount' => $refundRequest->approved_amount,
+                'processing_queued' => true,
+            ], $adminUserId);
+            $this->notifyRefundInbox($refundRequest, 'approved');
+        } catch (\Throwable $e) {
+            Log::warning('Refund approval audit/notify failed', [
+                'refund_request_id' => $refundRequest->id, 'error' => $e->getMessage(),
+            ]);
+        }
         $this->sendStatusEmail($refundRequest);
 
         return $refundRequest->fresh();
@@ -645,37 +691,52 @@ class RefundService
 
     public function reject(string $refundRequestId, string $adminUserId, string $adminNotes): RefundRequest
     {
-        $refundRequest = DB::transaction(function () use ($refundRequestId, $adminUserId, $adminNotes) {
-            $refundRequest = RefundRequest::where('id', $refundRequestId)->lockForUpdate()->firstOrFail();
+        // Autocommit conditional claim (see approve()).
+        \App\Support\AbortedConnectionGuard::clear('refund.reject', $adminUserId);
+        $refundRequest = RefundRequest::where('id', $refundRequestId)->firstOrFail();
 
-            $this->assertNotOwnRefund($refundRequest, $adminUserId, 'reject');
+        $this->assertNotOwnRefund($refundRequest, $adminUserId, 'reject');
 
-            if ($refundRequest->status !== RefundStatusEnum::PENDING) {
-                throw new \RuntimeException(
-                    "Only pending refund requests can be rejected (current status: {$refundRequest->status->value}).",
-                    422
-                );
-            }
+        if ($refundRequest->status !== RefundStatusEnum::PENDING) {
+            throw new \RuntimeException(
+                "Only pending refund requests can be rejected (current status: {$refundRequest->status->value}).",
+                422
+            );
+        }
 
-            $refundRequest->forceFill([
-                'status' => RefundStatusEnum::REJECTED,
+        $now = now();
+        $claimed = RefundRequest::where('id', $refundRequest->id)
+            ->where('status', RefundStatusEnum::PENDING->value)
+            ->update([
+                'status' => RefundStatusEnum::REJECTED->value,
                 'rejection_reason' => $adminNotes,
                 'admin_notes' => $adminNotes,
-                'reviewed_at' => now(),
+                'reviewed_at' => $now,
                 'reviewed_by' => $adminUserId,
-            ])->save();
+                'updated_at' => $now,
+            ]);
+        if ($claimed !== 1) {
+            $fresh = RefundRequest::where('id', $refundRequestId)->firstOrFail();
+            throw new \RuntimeException(
+                "Only pending refund requests can be rejected (current status: {$fresh->status->value}).",
+                422
+            );
+        }
+        $refundRequest = $refundRequest->fresh();
 
-            $this->resolvePendingAppeals($refundRequest, RefundAppealStatusEnum::REJECTED, $adminUserId, $adminNotes);
+        $this->resolvePendingAppeals($refundRequest, RefundAppealStatusEnum::REJECTED, $adminUserId, $adminNotes);
 
-            return $refundRequest;
-        });
-
-        $this->auditLogService->log('refund.rejected', 'refund_request', $refundRequest->id, [
-            'previous_status' => RefundStatusEnum::PENDING->value,
-            'status' => RefundStatusEnum::REJECTED->value,
-        ], $adminUserId);
-
-        $this->notifyRefundInbox($refundRequest, 'rejected');
+        try {
+            $this->auditLogService->log('refund.rejected', 'refund_request', $refundRequest->id, [
+                'previous_status' => RefundStatusEnum::PENDING->value,
+                'status' => RefundStatusEnum::REJECTED->value,
+            ], $adminUserId);
+            $this->notifyRefundInbox($refundRequest, 'rejected');
+        } catch (\Throwable $e) {
+            Log::warning('Refund rejection audit/notify failed', [
+                'refund_request_id' => $refundRequest->id, 'error' => $e->getMessage(),
+            ]);
+        }
         $this->sendStatusEmail($refundRequest);
 
         return $refundRequest->fresh();

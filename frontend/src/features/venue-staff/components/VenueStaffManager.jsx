@@ -65,6 +65,7 @@ const VenueStaffManager = ({ eventId }) => {
   const remove = async (member) => {
     const userId = staffUserId(member);
     if (userId == null || removingId != null) return;
+    if (!window.confirm(`Remove ${staffName(member) || staffEmail(member) || 'this person'} from door staff? They will lose check-in access for this event.`)) return;
     setRemovingId(userId);
     try {
       await removeEventStaff(eventId, userId);

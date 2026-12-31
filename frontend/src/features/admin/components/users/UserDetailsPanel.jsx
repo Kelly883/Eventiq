@@ -28,7 +28,7 @@ export const UserDetailsPanel = ({ user, auditLogs, loading, onSuspend, onUnsusp
       <div className="text-sm text-gray-600 mt-1 [overflow-wrap:anywhere]">{user.email}</div>
       <div className="text-sm text-gray-600 mt-1">Role: {user.role ?? '—'} · Status: {user.status ?? '—'}</div>
       <div className="text-sm text-gray-600 mt-1">
-        Email verified: {user.emailVerified ? 'yes' : 'no'} · 2FA: {user.twoFactorEnabled ? 'enabled' : 'off'}
+        Email verified: {(user.emailVerified || user.emailVerifiedAt) ? `yes${user.emailVerifiedAt ? ` (${new Date(user.emailVerifiedAt).toLocaleDateString()})` : ''}` : 'no'} · 2FA: {user.twoFactorEnabled ? 'enabled' : 'off'}
       </div>
       {suspended && (
         <div className="text-sm text-red-700 mt-1">
@@ -42,7 +42,7 @@ export const UserDetailsPanel = ({ user, auditLogs, loading, onSuspend, onUnsusp
         {!suspended ? (
           <button
             type="button"
-            className="px-3 py-1.5 rounded bg-red-600 text-white text-sm"
+            className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-red-600 text-white text-sm"
             onClick={() => setDialog('suspend')}
           >
             Suspend user
@@ -50,7 +50,7 @@ export const UserDetailsPanel = ({ user, auditLogs, loading, onSuspend, onUnsusp
         ) : (
           <button
             type="button"
-            className="px-3 py-1.5 rounded bg-gray-900 text-white text-sm"
+            className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-gray-900 text-white text-sm"
             onClick={() => setDialog('unsuspend')}
           >
             Unsuspend user

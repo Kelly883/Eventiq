@@ -249,6 +249,17 @@ class AdminDeliveryController extends Controller
         }
 
         $ticket = $event->ticket_id ? Ticket::with(['order', 'user', 'event', 'ticketTier'])->find($event->ticket_id) : null;
+        if (! $ticket) {
+            // Never resend a stored body/recipient for a ticket that
+            // no longer exists (purged/deleted): the stored payload
+            // may carry the ticket reference being destroyed.
+            $this->audit($request, 'admin_delivery_retry', $event, ['ok' => false, 'reason' => 'ticket_not_found']);
+
+            return response()->json([
+                'message' => 'Ticket not found.',
+                'reason' => 'ticket_not_found',
+            ], 404);
+        }
         if ($ticket && ($ticket->fraudHeld()
             || in_array($ticket->status, ['void', 'purged', 'checked_in'], true)
             || in_array($ticket->refund_status, ['refunded', 'fully_refunded', 'charged_back', 'voided'], true)
@@ -261,25 +272,29 @@ class AdminDeliveryController extends Controller
             ], 403);
         }
 
-        $event->update([
-            'status' => 'pending',
-            'attempt_count' => $event->attempt_count + 1,
-            'last_attempt_at' => now(),
-            'next_retry_at' => now()->addMinutes(5),
-            'error_message' => null,
-        ]);
+        // Conditional claim on the observed attempt_count/status:
+        // concurrent retries cannot both increment and dispatch
+        // (the canonical resend path claims the same way).
+        $claimed = DeliveryEvent::whereKey($event->id)
+            ->where('attempt_count', $event->attempt_count)
+            ->whereIn('status', ['failed', 'pending'])
+            ->update([
+                'status' => 'pending',
+                'attempt_count' => $event->attempt_count + 1,
+                'last_attempt_at' => now(),
+                'next_retry_at' => now()->addMinutes(5),
+                'error_message' => null,
+                'updated_at' => now(),
+            ]);
+        if ($claimed !== 1) {
+            return response()->json([
+                'message' => 'Delivery retry already in progress.',
+                'reason' => 'retry_in_progress',
+            ], 409);
+        }
+        $event->refresh();
 
-        $payload = $ticket
-            ? app(TicketResendService::class)->jobPayload($ticket, $event->channel, $event->recipient, $event)
-            : [
-                'to' => $event->recipient,
-                'subject' => $event->subject ?? 'Your ticket',
-                'body' => $event->body ?? '',
-                'message' => $event->body ?? '',
-                'user_id' => $event->user_id,
-                'ticket_reference' => $event->ticket_reference,
-                'delivery_event_id' => $event->id,
-            ];
+        $payload = app(TicketResendService::class)->jobPayload($ticket, $event->channel, $event->recipient, $event);
         if ($event->channel === 'email') {
             $payload['to'] = $event->recipient;
             $payload['subject'] = $event->subject ?? $payload['subject'];
@@ -318,13 +333,23 @@ class AdminDeliveryController extends Controller
 
     private function audit(Request $request, string $action, DeliveryEvent $event, array $metadata): void
     {
-        AuditLog::create([
+        // Best-effort: the job is already dispatched by the time
+        // this runs on the success path; an audit failure must not
+        // 500 a landed resend/retry (caller would retry and
+        // double-send).
+        try {
+            AuditLog::create([
             'user_id' => $request->user()?->id,
             'action' => $action,
             'target_type' => 'delivery_event',
             'target_id' => (string) $event->id,
-            'metadata' => $metadata,
-            'ip_address' => $request->ip(),
-        ]);
+                'metadata' => $metadata,
+                'ip_address' => $request->ip(),
+            ]);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('admin_delivery audit failed', [
+                'action' => $action, 'error' => $e->getMessage(),
+            ]);
+        }
     }
 }

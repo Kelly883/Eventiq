@@ -101,8 +101,17 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
   const toggleSelect = (id) => useAdminRoleStore.getState().toggleSelect(id);
 
   const bulkRole = roles.find((r) => String(r.id) === String(bulkRoleId));
+  // Server requires a recorded reason when the role carries a
+  // high-risk permission (indirect grant policy); mirror that here
+  // instead of letting the confirm fail with a 400.
+  const bulkRoleHighRisk = Boolean(bulkRole?.permissions?.some((name) => {
+    const perm = allPermissions.find((p) => p.name === name);
+    return perm?.riskLevel === 'high'
+      || ['audit.view_restricted', 'admin-access'].includes(String(name).toLowerCase());
+  }));
 
   const runBulkAssign = async () => {
+    if (busy) return;
     setBusy(true);
     setBulkError('');
     try {
@@ -148,7 +157,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
   };
 
   const runToggle = async () => {
-    if (!pendingToggle) return;
+    if (!pendingToggle || busy) return;
     const { user, permission, action } = pendingToggle;
     setBusy(true);
     setToggleError('');
@@ -226,17 +235,17 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
         <input
           type="search" aria-label="Search users by name or email"
           placeholder="Search name or email…"
-          className="min-w-[min(200px,100%)] flex-1 border rounded px-3 py-2 text-sm"
+          className="min-h-[44px] min-w-[min(200px,100%)] flex-1 border rounded px-3 py-2 text-sm"
           value={search}
           onChange={(e) => changeSearch(e.target.value)}
         />
-        <select aria-label="Filter by role" className="max-w-full border rounded px-3 py-2 text-sm bg-white"
+        <select aria-label="Filter by role" className="min-h-[44px] max-w-full border rounded px-3 py-2 text-sm bg-white"
           value={roleFilter}
           onChange={(e) => changeRoleFilter(e.target.value)}>
           <option value="">All roles</option>
           {roles.map((r) => <option key={r.id} value={r.name}>{r.name}</option>)}
         </select>
-        <select aria-label="Filter by permission status" className="max-w-full border rounded px-3 py-2 text-sm bg-white"
+        <select aria-label="Filter by permission status" className="min-h-[44px] max-w-full border rounded px-3 py-2 text-sm bg-white"
           value={permissionStatus}
           onChange={(e) => changePermissionStatus(e.target.value)}>
           <option value="">Any permissions</option>
@@ -248,7 +257,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
       {error && users.length > 0 && (
         <div role="alert" className="mt-4 text-sm text-red-700">
           {error}{' '}
-          <button type="button" className="font-semibold underline" onClick={() => void load()}>
+          <button type="button" className="min-h-[44px] inline-flex items-center justify-center font-semibold underline" onClick={() => void load()}>
             Retry
           </button>
         </div>
@@ -256,7 +265,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
       {error && users.length === 0 ? (
         <div role="alert" className="mt-4 text-sm text-red-700">
           {error}{' '}
-          <button type="button" className="font-semibold underline" onClick={() => void load()}>
+          <button type="button" className="min-h-[44px] inline-flex items-center justify-center font-semibold underline" onClick={() => void load()}>
             Retry
           </button>
         </div>
@@ -269,8 +278,8 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
       ) : users.length === 0 ? (
         <div className="mt-4 text-sm text-gray-600">
           No users found.{' '}
-          <button type="button" className="font-semibold underline"
-            onClick={() => { changeSearch(''); changeRoleFilter(''); }}>
+          <button type="button" className="min-h-[44px] inline-flex items-center justify-center font-semibold underline"
+            onClick={() => { changeSearch(''); changeRoleFilter(''); changePermissionStatus(''); }}>
             Reset filters
           </button>
         </div>
@@ -316,7 +325,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
                         <button type="button"
                           aria-expanded={expandedId === u.id}
                           aria-label={`Permissions for ${u.email}`}
-                          className="px-2.5 py-1 rounded bg-white border text-sm text-gray-900 hover:bg-gray-50"
+                          className="min-h-[44px] inline-flex items-center justify-center px-2.5 py-1 rounded bg-white border text-sm text-gray-900 hover:bg-gray-50"
                           onClick={() => setExpandedId(expandedId === u.id ? null : u.id)}>
                           {expandedId === u.id ? 'Hide' : 'Permissions'}
                         </button>
@@ -366,10 +375,10 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
             <span>{total} user{total === 1 ? '' : 's'} · page {page}</span>
             <span className="flex gap-2">
               <button type="button" disabled={page <= 1 || loading}
-                className="px-2.5 py-1 rounded border bg-white disabled:opacity-50"
+                className="min-h-[44px] inline-flex items-center justify-center px-2.5 py-1 rounded border bg-white disabled:opacity-50"
                 onClick={() => changePage(Math.max(1, page - 1))}>Previous</button>
               <button type="button" disabled={loading || page * 20 >= total}
-                className="px-2.5 py-1 rounded border bg-white disabled:opacity-50"
+                className="min-h-[44px] inline-flex items-center justify-center px-2.5 py-1 rounded border bg-white disabled:opacity-50"
                 onClick={() => changePage(page + 1)}>Next</button>
             </span>
           </div>
@@ -381,19 +390,19 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
           <label className="text-sm text-gray-700">
             Bulk assign role
             <select aria-label="Bulk assign role"
-              className="mt-1 block border rounded px-3 py-2 text-sm bg-white"
+              className="min-h-[44px] mt-1 block border rounded px-3 py-2 text-sm bg-white"
               value={bulkRoleId} onChange={(e) => setBulkRoleId(e.target.value)}>
               <option value="">Select a role…</option>
               {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             </select>
           </label>
           <label className="min-w-[min(180px,100%)] flex-1 text-sm text-gray-700">
-            Reason (optional, audited)
-            <input className="mt-1 block w-full border rounded px-3 py-2 text-sm"
+            Reason ({bulkRoleHighRisk ? 'required — high-risk role' : 'optional'}, audited)
+            <input className="min-h-[44px] mt-1 block w-full border rounded px-3 py-2 text-sm"
               value={bulkReason} onChange={(e) => setBulkReason(e.target.value)} />
           </label>
-          <button type="button" disabled={!bulkRoleId || busy}
-            className="px-3 py-2 rounded bg-gray-900 text-white text-sm disabled:opacity-50"
+          <button type="button" disabled={!bulkRoleId || busy || (bulkRoleHighRisk && !bulkReason.trim())}
+            className="min-h-[44px] inline-flex items-center justify-center px-3 py-2 rounded bg-gray-900 text-white text-sm disabled:opacity-50"
             onClick={() => { setBulkError(''); setConfirmBulk(true); }}>
             Apply to {selected.size} user{selected.size === 1 ? '' : 's'}
           </button>
@@ -411,12 +420,12 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
           {bulkError && <p role="alert" className="mt-2 font-medium text-red-700">{bulkError}</p>}
           <div className="mt-3 flex gap-2">
             <button type="button" disabled={busy}
-              className="px-3 py-1.5 rounded bg-gray-900 text-white text-sm disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-gray-900 text-white text-sm disabled:opacity-50"
               onClick={() => void runBulkAssign()}>
               {bulkError ? 'Retry assignment' : 'Confirm assignment'}
             </button>
             <button type="button" disabled={busy}
-              className="px-3 py-1.5 rounded bg-white border text-sm"
+              className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-white border text-sm"
               onClick={() => setConfirmBulk(false)}>Cancel</button>
           </div>
         </div>
@@ -436,19 +445,19 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
           </p>
           <label className="mt-2 block text-sm text-gray-700">
             Reason{pendingToggle.permission.riskLevel === 'high' ? ' (required)' : ' (optional)'}
-            <input className="mt-1 block w-full border rounded px-3 py-2 text-sm bg-white"
+            <input className="min-h-[44px] mt-1 block w-full border rounded px-3 py-2 text-sm bg-white"
               value={toggleReason} onChange={(e) => setToggleReason(e.target.value)} />
           </label>
           {toggleError && <p role="alert" className="mt-2 font-medium text-red-700">{toggleError}</p>}
           <div className="mt-3 flex gap-2">
             <button type="button"
               disabled={busy || (pendingToggle.permission.riskLevel === 'high' && !toggleReason.trim())}
-              className="px-3 py-1.5 rounded bg-gray-900 text-white text-sm disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-gray-900 text-white text-sm disabled:opacity-50"
               onClick={() => void runToggle()}>
               Confirm permission change
             </button>
             <button type="button" disabled={busy}
-              className="px-3 py-1.5 rounded bg-white border text-sm"
+              className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-white border text-sm"
               onClick={() => setPendingToggle(null)}>Cancel</button>
           </div>
         </div>
@@ -456,7 +465,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
 
       <div className="mt-6 border-t border-slate-100 pt-4">
         <button type="button" aria-expanded={auditOpen}
-          className="text-sm font-semibold text-gray-900"
+          className="min-h-[44px] inline-flex items-center justify-center text-sm font-semibold text-gray-900"
           onClick={() => void openAudit()}>
           {auditOpen ? '▾' : '▸'} Audit log (recent role/permission changes)
         </button>
@@ -465,7 +474,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
             <label className="text-sm text-gray-700">
               Filter by action{' '}
               <input aria-label="Filter audit log by action"
-                className="border rounded px-2 py-1 text-sm"
+                className="min-h-[44px] border rounded px-2 py-1 text-sm"
                 placeholder="e.g. role_assigned"
                 defaultValue={auditActionFilter}
                 onKeyDown={(e) => { if (e.key === 'Enter') void changeAuditAction(e.target.value.trim()); }} />
@@ -476,7 +485,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
           auditError && auditLogs === null ? (
             <p role="alert" className="mt-2 text-sm text-red-700">
               {auditError}{' '}
-              <button type="button" className="font-semibold underline"
+              <button type="button" className="min-h-[44px] inline-flex items-center justify-center font-semibold underline"
                 onClick={() => void fetchAuditFirstPage()}>
                 Retry
               </button>
@@ -501,7 +510,7 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
         )}
         {auditOpen && auditLogs && auditLogs.length < auditTotal && (
           <button type="button" disabled={auditLoadingMore}
-            className="mt-2 text-sm font-semibold text-indigo-600 underline disabled:opacity-50"
+            className="min-h-[44px] inline-flex items-center justify-center mt-2 text-sm font-semibold text-indigo-600 underline disabled:opacity-50"
             onClick={() => void loadMoreAudit()}>
             {auditLoadingMore ? 'Loading…' : `Load more (${auditLogs.length} of ${auditTotal})`}
           </button>

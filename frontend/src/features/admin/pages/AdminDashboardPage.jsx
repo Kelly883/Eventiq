@@ -93,7 +93,7 @@ const AdminDashboardPage = () => {
               You previously dismissed the permission prompt. To re-enable notifications, click the lock icon in your browser's address bar and update the notification permission for this site.
             </p>
           </div>
-          <button onClick={handleEnableNotifications} disabled={enabling} className="spa-btn spa-btn--primary w-full sm:w-auto">
+          <button type="button" onClick={handleEnableNotifications} disabled={enabling} className="spa-btn spa-btn--primary w-full sm:w-auto">
             {enabling ? 'Checking...' : 'Try Again'}
           </button>
         </div>
@@ -113,7 +113,7 @@ const AdminDashboardPage = () => {
           <h3 style={{ fontSize: '14px', fontWeight: 600, margin: 0 }}>Enable push notifications</h3>
           <p style={{ fontSize: '12px', margin: '4px 0 0' }}>Stay alerted on new events, refunds, and security events.</p>
         </div>
-        <button onClick={handleEnableNotifications} disabled={enabling} className="spa-btn spa-btn--primary w-full sm:w-auto">
+        <button type="button" onClick={handleEnableNotifications} disabled={enabling} className="spa-btn spa-btn--primary w-full sm:w-auto">
           {enabling ? 'Enabling...' : 'Enable'}
         </button>
       </div>
@@ -198,7 +198,8 @@ const AdminDashboardPage = () => {
             </div>
             <div className="min-w-0 rounded-2xl bg-white/15 px-3 py-3 sm:px-4">
               <dt className="text-xs font-semibold uppercase tracking-wide text-white/80">Payment volume</dt>
-              <dd className="mt-1 text-lg font-bold">{metrics ? TREND_TEXT[metrics.transactionsTrend] : '—'}</dd>
+              <dd className="mt-1 text-lg font-bold">{metrics?.paymentVolume ?? '—'}</dd>
+              {metrics && <dd className="mt-1 text-xs text-white/80">{TREND_TEXT[metrics.transactionsTrend]} vs previous period</dd>}
             </div>
             <div className="min-w-0 rounded-2xl bg-white/15 px-3 py-3 sm:px-4">
               <dt className="text-xs font-semibold uppercase tracking-wide text-white/80">Open alerts</dt>
@@ -227,7 +228,7 @@ const AdminDashboardPage = () => {
           <button type="button" className="spa-btn flex-1 border border-slate-300 bg-white sm:flex-none" onClick={() => refetch()} disabled={isRefetching}>
             {isRefetching ? 'Refreshing…' : 'Refresh'}
           </button>
-          <button type="button" className="spa-btn flex-1 border border-slate-300 bg-white sm:flex-none" onClick={exportActivities}>Export activity CSV</button>
+          <button type="button" className="spa-btn flex-1 border border-slate-300 bg-white sm:flex-none" onClick={exportActivities} disabled={!activity?.length}>Export activity CSV</button>
           <label className="flex w-full items-center justify-between gap-3 text-xs text-gray-600 sm:w-auto sm:justify-start">
             Activity items{' '}
             <select aria-label="Activity items" value={activityLimit}

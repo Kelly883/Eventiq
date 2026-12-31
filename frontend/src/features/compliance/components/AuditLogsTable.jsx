@@ -59,7 +59,7 @@ const AuditLogsTable = ({ loading, logs = [], selectedIds, setSelectedIds, onRow
         <th scope="col" className="px-2 py-3"><span className="sr-only">Expand</span></th>
         {COLUMNS.map((c) => (
           <th scope="col" key={c.key} aria-sort={sort.key === c.key ? (sort.dir === 1 ? 'ascending' : 'descending') : undefined} className={`px-2 py-3 ${c.key==='targetType'?'hidden md:table-cell':c.key==='metadata'?'hidden lg:table-cell':''}`}>
-            <button type="button" aria-label={`Sort by ${c.label}`} className="hover:text-gray-900"
+            <button type="button" aria-label={`Sort by ${c.label}`} className="inline-flex min-h-[44px] items-center hover:text-gray-900"
               onClick={() => { const next = { key: c.key, dir: sort.key === c.key ? -sort.dir : 1 }; setSort(next); onSort?.(next.key, next.dir === 1 ? 'asc' : 'desc'); }}>
               {c.label}{sort.key === c.key ? (sort.dir === 1 ? ' ↑' : ' ↓') : ''}</button>
           </th>))}
@@ -84,7 +84,7 @@ const AuditLogsTable = ({ loading, logs = [], selectedIds, setSelectedIds, onRow
               <td className="px-2 py-2">
                 <button type="button" aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} log ${l.id}`}
                   onClick={(e) => { e.stopPropagation(); const next = open ? null : l.id; setExpanded(next); onExpand?.(next); }}
-                  className="min-h-[44px] min-w-[44px] rounded bg-slate-100 px-2 text-xs sm:min-h-0 sm:min-w-0">{open ? '−' : '+'}</button>
+                  className="min-h-[44px] min-w-[44px] rounded bg-slate-100 px-2 text-xs">{open ? '−' : '+'}</button>
               </td>
               <td className="whitespace-nowrap px-2 py-2"><span className="block font-medium text-slate-700">{l.createdAt ? relativeTime(l.createdAt) : '—'}</span><span className="block text-xs text-gray-500">{l.createdAt ? new Date(l.createdAt).toLocaleString() : ''}</span></td>
               <td className="px-2 py-2"><span data-category={category} className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${CATEGORY_CLASS[category]}`}>{humanizeAction(l.action)}</span><span className="mt-0.5 block font-mono text-[11px] text-gray-400">{l.action ?? ''}</span></td>

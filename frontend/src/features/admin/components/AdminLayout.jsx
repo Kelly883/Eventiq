@@ -58,6 +58,23 @@ const AdminLayout = () => {
   // content comes first instead of the full 16-item sidebar stacking
   // above it. Desktop keeps the always-visible sidebar (md:block).
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  // Navigation feedback: clicking a nav item shows a loading bar +
+  // live region until the route actually changes, so a slow lazy
+  // chunk / data load never looks like a dead click on stale content.
+  const [pendingNav, setPendingNav] = useState(null);
+  useEffect(() => { setPendingNav(null); }, [location.pathname]);
+  useEffect(() => {
+    if (!pendingNav) return undefined;
+    const t = setTimeout(() => setPendingNav(null), 15000);
+    return () => clearTimeout(t);
+  }, [pendingNav]);
+  // New admin section starts at the top, not at the previous
+  // section's scroll position.
+  const firstPathRef = useRef(true);
+  useEffect(() => {
+    if (firstPathRef.current) { firstPathRef.current = false; return; }
+    window.scrollTo({ top: 0 });
+  }, [location.pathname]);
   // Close on navigation (nav-link tap or any route change).
   useEffect(() => { setMobileNavOpen(false); }, [location.pathname]);
   // Close on Escape while open.
@@ -227,6 +244,8 @@ const AdminLayout = () => {
         )}
         onLogout={logout ? async () => { await logout(); navigate('/login'); } : undefined}
         onSearch={(q) => { if (q) navigate(`/admin/users?search=${encodeURIComponent(q)}`); }}
+        showDateRange={!location.pathname.startsWith('/admin/compliance/audit-logs')
+          && !location.pathname.startsWith('/admin/payments')}
         onDateRangeChange={(start, end) => {
           if (start && end && end >= start) navigate(`/admin?start=${start}&end=${end}`);
         }}
@@ -256,6 +275,7 @@ const AdminLayout = () => {
                     <li key={item.to}>
                       <NavLink
                         to={item.to}
+                        onClick={() => { if (item.to !== location.pathname) setPendingNav(item.label); }}
                         end={item.to === '/admin'}
                         className={({ isActive }) =>
                           `flex items-center gap-3 px-4 py-3 text-sm font-medium transition-colors ${
@@ -297,6 +317,7 @@ const AdminLayout = () => {
                     <li key={item.to}>
                       <NavLink
                         to={item.to}
+                        onClick={() => { if (item.to !== location.pathname) setPendingNav(item.label); }}
                         className={({ isActive }) =>
                           `flex items-center gap-3 px-4 py-3 text-sm font-medium transition-colors ${
                             isActive
@@ -328,10 +349,11 @@ const AdminLayout = () => {
                     <li key={item.to}>
                       <NavLink
                         to={item.to}
+                        onClick={() => { if (item.to !== location.pathname) setPendingNav(item.label); }}
                         end={item.end}
                         className={({ isActive }) =>
                           item.subItem
-                            ? `flex min-h-[44px] items-center gap-2 pl-10 pr-4 py-2.5 text-sm transition-colors border-l-4 md:min-h-0 ${
+                            ? `flex min-h-[44px] items-center gap-2 pl-10 pr-4 py-2.5 text-sm transition-colors border-l-4 ${
                                 isActive
                                   ? 'bg-indigo-50 text-indigo-700 border-indigo-600'
                                   : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
@@ -346,7 +368,7 @@ const AdminLayout = () => {
                         {item.subItem ? (
                           <>
                             <span className="text-slate-300 select-none" aria-hidden="true">└</span>
-                            <span className="text-base">{item.icon}</span>
+                            <AdminIcon name={item.icon} size={16} className="flex-shrink-0" />
                             <span>{item.label}</span>
                           </>
                         ) : (
@@ -368,8 +390,16 @@ const AdminLayout = () => {
           </nav>
 
           {/* Main Content */}
-          <main className="flex-1 min-w-0">
-            <Outlet />
+          <main className="flex-1 min-w-0" aria-busy={Boolean(pendingNav)}>
+            {pendingNav && (
+              <div role="status" aria-live="polite" className="mb-3">
+                <div className="h-1 overflow-hidden rounded bg-indigo-100">
+                  <div className="h-full w-1/3 animate-pulse bg-indigo-600" />
+                </div>
+                <span className="mt-1 block text-xs font-medium text-indigo-700">Loading {pendingNav}…</span>
+              </div>
+            )}
+            <Outlet key={location.pathname} />
           </main>
         </div>
       </div>

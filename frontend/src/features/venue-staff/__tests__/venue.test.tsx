@@ -134,6 +134,8 @@ describe('venue door-staff UI', () => {
     });
     apiPost.mockResolvedValue({ data: { data: { user_id: 4 } } });
     apiDelete.mockResolvedValue({ data: {} });
+    // Removing door staff now asks for confirmation first.
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
 
     render(<VenueStaffManager eventId={8} />);
     expect(await screen.findByText('Door Dana')).toBeInTheDocument();

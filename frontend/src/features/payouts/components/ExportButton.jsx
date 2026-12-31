@@ -20,12 +20,12 @@ const ExportButton = ({ payouts, format: initialFormat = 'csv', filename, filter
     <span className="inline-flex max-w-full flex-wrap items-stretch gap-1">
       <label className="sr-only" htmlFor="payout-export-format">Export format</label>
       <select id="payout-export-format" value={format} onChange={(e) => setFormat(e.target.value)}
-        className="min-h-[44px] rounded-md border px-2 py-2 text-sm sm:min-h-0">
+        className="min-h-[44px] rounded-md border px-2 py-2 text-sm">
         <option value="csv">CSV</option>
         <option value="pdf">PDF</option>
       </select>
       <button type="button" onClick={handleExport} disabled={exporting} aria-busy={exporting}
-        className="min-h-[44px] rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50 sm:min-h-0">
+        className="min-h-[44px] rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
         {exporting ? 'Exporting…' : `Export ${format.toUpperCase()}`}
       </button>
     </span>);

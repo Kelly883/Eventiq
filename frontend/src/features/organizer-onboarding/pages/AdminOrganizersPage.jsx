@@ -60,13 +60,20 @@ const AdminOrganizersPage = () => {
   const [checks, setChecks] = useState([]);
   const [checkReason, setCheckReason] = useState({});
   const [checkBusy, setCheckBusy] = useState(null);
+  const [checksError, setChecksError] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
     setLoadError('');
     try {
       setOrganizers(await listAdminOrganizers());
-      try { setChecks(await listAdminVerificationChecks('manual_review')); } catch { setChecks([]); }
+      try {
+        setChecks(await listAdminVerificationChecks('manual_review'));
+        setChecksError('');
+      } catch (err) {
+        // Never present a failed load as "no checks awaiting review".
+        setChecksError(onboardingErrorMessage(err, 'Could not load verification checks awaiting review.'));
+      }
     } catch (err) {
       setLoadError(onboardingErrorMessage(
         err,
@@ -88,7 +95,7 @@ const AdminOrganizersPage = () => {
 
   const confirmAction = async (e) => {
     e.preventDefault();
-    if (!pending || !reason.trim()) return;
+    if (!pending || !reason.trim() || busy) return;
     setBusy(true);
     setActionError('');
     try {
@@ -112,8 +119,10 @@ const AdminOrganizersPage = () => {
   };
 
   const decideCheck = async (check, decision) => {
+    if (checkBusy != null) return;
     const reason = (checkReason[check.id] || '').trim();
     if (!reason) { setActionError('A reason is required to decide a verification check.'); return; }
+    if (!window.confirm(`${decision === 'approve' ? 'Approve' : 'Reject'} this ${check.type} check for ${check.organizerName || `Organizer #${check.organizerId}`}? The decision and reason are recorded for audit.`)) return;
     setCheckBusy(check.id); setActionError('');
     try {
       const result = await reviewAdminVerificationCheck(check.organizerId, check.id, decision, reason);
@@ -275,6 +284,12 @@ const AdminOrganizersPage = () => {
         </ul>
       )}
 
+      {checksError && (
+        <div className="mt-8 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700" role="alert">
+          {checksError}{' '}
+          <button type="button" className="inline-flex min-h-[44px] items-center font-semibold underline" onClick={() => void load()}>Retry</button>
+        </div>
+      )}
       {checks.length > 0 && (
         <section aria-label="Verification checks awaiting review" className="mt-8 border-t border-slate-100 pt-6">
           <h2 className="text-base font-bold text-slate-900">KYC/KYB/AML checks awaiting review ({checks.length})</h2>
@@ -297,12 +312,12 @@ const AdminOrganizersPage = () => {
                   onChange={(e) => setCheckReason((p) => ({ ...p, [check.id]: e.target.value }))}
                   className="mt-1 w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30" />
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button type="button" disabled={checkBusy === check.id}
+                  <button type="button" disabled={checkBusy === check.id || !(checkReason[check.id] || '').trim()}
                     onClick={() => void decideCheck(check, 'approve')}
                     className="inline-flex min-h-[44px] items-center rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
                     Approve check
                   </button>
-                  <button type="button" disabled={checkBusy === check.id}
+                  <button type="button" disabled={checkBusy === check.id || !(checkReason[check.id] || '').trim()}
                     onClick={() => void decideCheck(check, 'reject')}
                     className="inline-flex min-h-[44px] items-center rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
                     Reject check

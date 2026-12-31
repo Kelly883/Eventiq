@@ -342,7 +342,7 @@ const FraudDetectionDashboardPage = () => {
         <div role="alert" className="mx-auto max-w-2xl rounded-xl border border-red-200 bg-red-50 p-8 text-center">
           <h1 className="text-xl font-bold text-slate-900">Access Denied — only admins can view fraud dashboard</h1>
           <p className="mt-2 text-sm text-red-600">You do not have permission to view flagged transactions.</p>
-          <Link to="/admin" className="mt-4 inline-block rounded border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-100">
+          <Link to="/admin" className="min-h-[44px] mt-4 inline-block rounded border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-100">
             Back to admin dashboard
           </Link>
         </div>
@@ -382,7 +382,7 @@ const FraudDetectionDashboardPage = () => {
             <button
               type="button"
               onClick={fetchStats}
-              className="rounded border border-red-300 bg-white px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-400"
+              className="min-h-[44px] inline-flex items-center justify-center rounded border border-red-300 bg-white px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-400"
             >
               Retry statistics
             </button>
@@ -453,7 +453,7 @@ const FraudDetectionDashboardPage = () => {
           <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
             <p className="text-sm font-medium text-amber-900">{deepLinkError}</p>
             <button type="button" onClick={() => { setDeepLinkError(''); clearDeepLink(); }}
-              className="rounded border border-amber-300 bg-white px-3 py-1.5 text-sm font-medium text-amber-900">
+              className="min-h-[44px] inline-flex items-center justify-center rounded border border-amber-300 bg-white px-3 py-1.5 text-sm font-medium text-amber-900">
               Dismiss
             </button>
           </div>
@@ -473,7 +473,7 @@ const FraudDetectionDashboardPage = () => {
                 Real-time updates
               </label>
               <button type="button" onClick={exportCsv} disabled={alerts.length === 0}
-                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                className="min-h-[44px] inline-flex items-center justify-center rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
                 Export as CSV
               </button>
             </div>
@@ -482,15 +482,15 @@ const FraudDetectionDashboardPage = () => {
             <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-indigo-200 bg-indigo-50 p-3" role="region" aria-label="Bulk actions">
               <span className="text-sm font-medium text-indigo-900">{bulkIds.size} selected</span>
               <button type="button" disabled={bulkBusy} onClick={() => setBulkAction('approve')}
-                className="rounded bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50">
+                className="min-h-[44px] inline-flex items-center justify-center rounded bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50">
                 Allow selected
               </button>
               <button type="button" disabled={bulkBusy} onClick={() => setBulkAction('reject')}
-                className="rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50">
+                className="min-h-[44px] inline-flex items-center justify-center rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50">
                 Keep hold on selected
               </button>
               <button type="button" disabled={bulkBusy} onClick={() => setBulkIds(new Set())}
-                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700">
+                className="min-h-[44px] inline-flex items-center justify-center rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700">
                 Clear selection
               </button>
               {bulkBusy && <span role="status" className="text-sm text-indigo-700">Reviewing…</span>}
@@ -517,7 +517,7 @@ const FraudDetectionDashboardPage = () => {
               <button
                 type="button"
                 onClick={fetchAlerts}
-                className="mt-4 rounded border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-400"
+                className="min-h-[44px] inline-flex items-center justify-center mt-4 rounded border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-400"
               >
                 Retry
               </button>
@@ -536,7 +536,7 @@ const FraudDetectionDashboardPage = () => {
                 <button
                   type="button"
                   onClick={() => handleFilterChange({})}
-                  className="mt-4 rounded border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="min-h-[44px] inline-flex items-center justify-center mt-4 rounded border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
                   Clear filters
                 </button>
@@ -565,7 +565,7 @@ const FraudDetectionDashboardPage = () => {
           {alerts.length > 0 && meta.current_page < meta.last_page && (
             <button type="button" disabled={listLoading}
               onClick={() => setPage((p) => p + 1)}
-              className="mt-4 rounded border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+              className="min-h-[44px] inline-flex items-center justify-center mt-4 rounded border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
               {listLoading ? 'Loading more…' : `Load more (${alerts.length} of ${meta.total})`}
             </button>
           )}

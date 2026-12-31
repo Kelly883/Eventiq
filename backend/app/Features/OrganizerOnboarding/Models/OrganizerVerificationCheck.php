@@ -46,7 +46,7 @@ class OrganizerVerificationCheck extends Model
             'dobMatch' => $this->dob_match,
             'riskLevel' => $this->risk_level,
             'resultCode' => $this->result_code,
-            'metadata' => $this->metadata,
+            'metadata' => \App\Support\AuditSanitizer::sanitizeJsonField($this->metadata),
             'reviewedAt' => $this->reviewed_at?->toISO8601String(),
             'expiresAt' => $this->expires_at?->toISO8601String(),
             'createdAt' => $this->created_at?->toISO8601String(),

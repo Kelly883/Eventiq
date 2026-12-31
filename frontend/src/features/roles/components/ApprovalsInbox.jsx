@@ -151,7 +151,7 @@ export const ApprovalsInbox = ({ currentUserId }) => {
         </h2>
         <button
           type="button"
-          className="px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50"
+          className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50"
           onClick={() => void load()}
         >
           Refresh
@@ -200,7 +200,7 @@ export const ApprovalsInbox = ({ currentUserId }) => {
                     <button
                       type="button"
                       disabled={!canDecide}
-                      className="px-3 py-1.5 rounded bg-green-700 text-white text-sm disabled:opacity-50"
+                      className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-green-700 text-white text-sm disabled:opacity-50"
                       onClick={() => { setActionError(''); setAction({ kind: 'approval', decision: 'approve', request: approval }); }}
                     >
                       Approve
@@ -208,7 +208,7 @@ export const ApprovalsInbox = ({ currentUserId }) => {
                     <button
                       type="button"
                       disabled={Boolean(ownRequest)}
-                      className="px-3 py-1.5 rounded bg-red-600 text-white text-sm disabled:opacity-50"
+                      className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-red-600 text-white text-sm disabled:opacity-50"
                       onClick={() => { setActionError(''); setAction({ kind: 'approval', decision: 'reject', request: approval }); }}
                     >
                       Reject
@@ -261,14 +261,14 @@ export const ApprovalsInbox = ({ currentUserId }) => {
                       type="button"
                       disabled={Boolean(ownRequest)}
                       title={ownRequest ? 'A second admin must approve your request' : ''}
-                      className="px-3 py-1.5 rounded bg-green-700 text-white text-sm disabled:opacity-50"
+                      className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-green-700 text-white text-sm disabled:opacity-50"
                       onClick={() => { setActionError(''); setAction({ kind: 'role', decision: 'approve', request: req }); }}
                     >
                       Approve
                     </button>
                     <button
                       type="button"
-                      className="px-3 py-1.5 rounded bg-red-600 text-white text-sm"
+                      className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-red-600 text-white text-sm"
                       onClick={() => { setActionError(''); setAction({ kind: 'role', decision: 'reject', request: req }); }}
                     >
                       Reject
@@ -309,14 +309,14 @@ export const ApprovalsInbox = ({ currentUserId }) => {
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    className="px-3 py-1.5 rounded bg-green-700 text-white text-sm"
+                    className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-green-700 text-white text-sm"
                     onClick={() => { setActionError(''); setAction({ kind: 'permission', decision: 'approve', request: req }); }}
                   >
                     Approve
                   </button>
                   <button
                     type="button"
-                    className="px-3 py-1.5 rounded bg-red-600 text-white text-sm"
+                    className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-red-600 text-white text-sm"
                     onClick={() => { setActionError(''); setAction({ kind: 'permission', decision: 'reject', request: req }); }}
                   >
                     Reject

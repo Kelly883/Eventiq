@@ -39,11 +39,11 @@ export function ConfirmationDialog({ isOpen, title, message, confirmText = 'Conf
         <p id="confirm-message" className="mt-2 break-words text-sm text-slate-600">{message}</p>
         <div className="mt-6 flex flex-col-reverse gap-3 min-[420px]:flex-row">
           <button type="button" onClick={onCancel} disabled={isLoading}
-            className="flex-1 rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-50 disabled:opacity-50">
+            className="min-h-[44px] flex-1 rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-50 disabled:opacity-50">
             {cancelText}
           </button>
           <button ref={confirmRef} type="button" onClick={onConfirm} disabled={isLoading}
-            className={`flex-1 rounded-lg px-4 py-2 text-sm font-medium text-white disabled:opacity-50 ${isDangerous ? 'bg-red-600 hover:bg-red-700' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
+            className={`min-h-[44px] flex-1 rounded-lg px-4 py-2 text-sm font-medium text-white disabled:opacity-50 ${isDangerous ? 'bg-red-600 hover:bg-red-700' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
             {isLoading ? 'Working…' : confirmText}
           </button>
         </div>

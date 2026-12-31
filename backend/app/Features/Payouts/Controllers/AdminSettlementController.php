@@ -324,7 +324,11 @@ class AdminSettlementController extends Controller
         $carryApplied = Money::compare($priorBalance, '0') < 0 ? Money::sub('0', $priorBalance) : '0.00';
 
         try {
-        $payout = DB::transaction(function () use (
+        // Autocommit creation, no DB::transaction (25P02 on the
+        // Neon pooler): payout starts Pending (approve requires
+        // Calculated), flips at the end; failure compensates rows
+        // + applied balance delta. See SettlementService.
+        $payout = (function () use (
             $request, $validated, $organizer, $policy, $orders, $refunds, $deductions,
             $periodStart, $periodEnd, $gross, $refundsDeducted, $net,
             $commission, $processing, $tax, $rawAmount, $amount,
@@ -353,10 +357,12 @@ class AdminSettlementController extends Controller
                 'payout_amount' => $amount,
                 'balance_carry_applied' => $carryApplied,
                 'carry_forward_amount' => '0.00',
-                'status' => PayoutStatus::Calculated,
+                'status' => PayoutStatus::Pending,
                 'calculated_at' => now(),
             ])->save();
 
+            $balanceApplied = false;
+            try {
             $calculation = PayoutCalculation::create([
                 'payout_id' => $payout->id,
                 'organizer_id' => $organizer->id,
@@ -465,14 +471,48 @@ class AdminSettlementController extends Controller
             }
             if (Money::compare($balanceDelta, '0') !== 0) {
                 \App\Features\Payouts\Models\OrganizerBalance::adjustExpecting((int) $organizer->id, $currency, $balanceDelta, $priorBalance);
+                $balanceApplied = true;
+                if (\Illuminate\Support\Facades\Schema::hasColumn('payouts', 'balance_applied_at')) {
+                    DB::table('payouts')->where('id', $payout->id)
+                        ->update(['balance_applied_at' => now(), 'updated_at' => now()]);
+                }
+            }
+            $payout->markAsCalculated();
+            } catch (\Throwable $e) {
+                \App\Support\AbortedConnectionGuard::clear('settlement.manual_create_compensate', (string) $organizer->id);
+                try {
+                    if ($balanceApplied) {
+                        \App\Features\Payouts\Models\OrganizerBalance::adjust((int) $organizer->id, $currency, Money::sub('0', $balanceDelta));
+                    }
+                    if (\Illuminate\Support\Facades\Schema::hasTable('settlement_consumptions')) {
+                        DB::table('settlement_consumptions')->where('payout_id', $payout->id)->delete();
+                    }
+                    $calculationIds = DB::table('payout_calculations')->where('payout_id', $payout->id)->pluck('id');
+                    DB::table('payout_calculation_items')->whereIn('payout_calculation_id', $calculationIds)->delete();
+                    DB::table('payout_calculations')->where('payout_id', $payout->id)->delete();
+                    DB::table('payouts')->where('id', $payout->id)->delete();
+                } catch (\Throwable $compensationError) {
+                    \Illuminate\Support\Facades\Log::error('Manual settlement compensation failed; pending payout may strand consumed earnings', [
+                        'payout_id' => $payout->id, 'organizer_id' => $organizer->id,
+                        'error' => $compensationError->getMessage(),
+                    ]);
+                }
+                throw $e;
             }
 
             return $payout;
-        });
+        })();
         } catch (\DomainException $e) {
             throw ValidationException::withMessages(['organizer_id' => [$e->getMessage()]]);
         }
 
+        $this->audit('payout.manual_created', $payout, $request, [
+            'organizer_id' => (int) $organizer->id,
+            'gross_revenue' => $gross,
+            'refunds_deducted' => $refundsDeducted,
+            'orders_consumed' => $orders->count(),
+            'notes' => $validated['notes'] ?? null,
+        ]);
         $payout->load(['calculation', 'organizer', 'settlementPolicy', 'payoutMethod']);
         return (new PayoutResource($payout))->response()->setStatusCode(201);
     }
@@ -494,6 +534,12 @@ class AdminSettlementController extends Controller
         }
         if (! (new PayoutPolicy())->approve($request->user(), $payout)) {
             abort(403);
+        }
+        if ($payout->status !== PayoutStatus::Calculated) {
+            throw ValidationException::withMessages([
+                'payout' => ['Only a calculated settlement can be approved (current status: '
+                    . ($payout->status instanceof PayoutStatus ? $payout->status->value : (string) $payout->status) . ').'],
+            ]);
         }
         try {
             $payout->markAsApproved($request->user()?->id);
@@ -583,6 +629,11 @@ class AdminSettlementController extends Controller
     public function failPayout(Request $request, Payout $payout)
     {
         $this->requireAdmin($request);
+        // Same own-payout bar as process/retry: failing your own
+        // settlement manufactures a retryable state.
+        if (! (new PayoutPolicy())->process($request->user(), $payout)) {
+            abort(403);
+        }
         $request->validate(['notes' => ['nullable', 'string', 'max:1000']]);
         try {
             $payout->markAsFailed($request->input('notes', 'Marked failed by admin'));
@@ -622,6 +673,7 @@ class AdminSettlementController extends Controller
                 calculatedBy: 'admin:' . $request->user()?->id,
                 calculatedByUserId: $request->user()?->id,
             );
+            $this->auditGenerate($request, $organizer->id, $start, $end, (bool) ($validated['force'] ?? false));
             return response()->json([
                 'created' => $result['created'],
                 'skipped_reason' => $result['skipped_reason'],
@@ -638,6 +690,7 @@ class AdminSettlementController extends Controller
             calculatedByUserId: $request->user()?->id,
         );
 
+        $this->auditGenerate($request, null, $start, $end, (bool) ($validated['force'] ?? false));
         return response()->json([
             'period_start' => $start->toISO8601String(),
             'period_end' => $end->toISO8601String(),
@@ -653,7 +706,7 @@ class AdminSettlementController extends Controller
     {
         $this->requireAdmin($request);
         return SettlementPolicyResource::collection(
-            SettlementPolicy::orderByDesc('created_at')->get()
+            SettlementPolicy::orderByDesc('created_at')->limit(500)->get()
         );
     }
 
@@ -664,6 +717,7 @@ class AdminSettlementController extends Controller
             $this->assertNotOwnOrganizer($request, Organizer::findOrFail($request->validated()['organizer_id']));
         }
         $policy = SettlementPolicy::create($request->validated());
+        $this->auditPolicy('settlement_policy.created', $policy, $request, $request->validated());
         return (new SettlementPolicyResource($policy))->response()->setStatusCode(201);
     }
 
@@ -679,7 +733,11 @@ class AdminSettlementController extends Controller
         if (! empty($request->validated()['organizer_id'])) {
             $this->assertNotOwnOrganizer($request, Organizer::findOrFail($request->validated()['organizer_id']));
         }
+        $before = $policy->only(array_keys($request->validated()));
         $policy->update($request->validated());
+        $this->auditPolicy('settlement_policy.updated', $policy, $request, [
+            'before' => $before, 'after' => $request->validated(),
+        ]);
         return new SettlementPolicyResource($policy->fresh());
     }
 
@@ -691,6 +749,15 @@ class AdminSettlementController extends Controller
         ]);
         $perPage = min(max((int) $request->input('per_page', 100), 1), 500);
         $payouts = $this->filteredQuery($request)->paginate($perPage);
+        try {
+            app(\App\Features\Compliance\Services\AuditLogService::class)->log(
+                'payout.export', 'payout', null,
+                ['format' => $request->input('format') ?? 'json', 'row_count' => count($payouts->items()),
+                 'total' => $payouts->total()],
+                $request->user()?->id,
+            );
+        } catch (\Throwable) {
+        }
         $filename = 'payouts_export_' . now()->format('Y_m_d_H_i_s') . '.csv';
 
         $rows = collect($payouts->items())->map(function (Payout $p) {
@@ -736,6 +803,31 @@ class AdminSettlementController extends Controller
                 'total' => $payouts->total(),
             ],
         ]);
+    }
+
+    private function auditGenerate(Request $request, ?int $organizerId, $start, $end, bool $force): void
+    {
+        try {
+            app(\App\Features\Compliance\Services\AuditLogService::class)->log(
+                'payout.generate_requested', 'payout', null,
+                ['organizer_id' => $organizerId, 'period_start' => $start->toISO8601String(),
+                 'period_end' => $end->toISO8601String(), 'force' => $force],
+                $request->user()?->id,
+            );
+        } catch (\Throwable) {
+        }
+    }
+
+    private function auditPolicy(string $action, SettlementPolicy $policy, Request $request, array $changes): void
+    {
+        try {
+            app(\App\Features\Compliance\Services\AuditLogService::class)->log(
+                $action, 'settlement_policy', $policy->id,
+                $changes + ['organizer_id' => $policy->organizer_id],
+                $request->user()?->id,
+            );
+        } catch (\Throwable) {
+        }
     }
 
     private function toCsv(array $rows): string

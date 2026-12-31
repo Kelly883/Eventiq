@@ -12,10 +12,10 @@ export const BulkActionBar = ({ selectedCount = 0, actions = [], onAction, onCle
       <span className="text-sm font-medium text-slate-900" aria-live="polite">{selectedCount} selected</span>
       {normalized.map((a) => (
         <button key={a.id} type="button" disabled={a.disabled} onClick={() => onAction?.(a.id)}
-          className={`min-h-[44px] rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50 sm:min-h-0 ${a.destructive ? 'bg-red-600 text-white hover:bg-red-700' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>
+          className={`min-h-[44px] rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${a.destructive ? 'bg-red-600 text-white hover:bg-red-700' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>
           {a.label}</button>))}
       {onClear && (
-        <button type="button" onClick={onClear} className="min-h-[44px] rounded-lg px-3 py-1.5 text-xs font-medium text-indigo-600 hover:bg-indigo-50 sm:min-h-0">
+        <button type="button" onClick={onClear} className="min-h-[44px] rounded-lg px-3 py-1.5 text-xs font-medium text-indigo-600 hover:bg-indigo-50">
           Clear selection</button>)}
     </div>);
 };

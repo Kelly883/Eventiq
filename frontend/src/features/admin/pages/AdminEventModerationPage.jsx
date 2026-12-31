@@ -133,13 +133,13 @@ const AdminEventModerationPage = () => {
         <>
           <Link
             to="/admin/events?status=pending_review"
-            className="px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50"
+            className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50"
           >
             Pending approvals
           </Link>
           <button
             type="button"
-            className="px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
+            className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
             onClick={handleExport}
             disabled={exporting}
           >
@@ -147,7 +147,7 @@ const AdminEventModerationPage = () => {
           </button>
           <button
             type="button"
-            className="px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
+            className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-white border text-gray-900 text-sm hover:bg-gray-50 disabled:opacity-50"
             onClick={() => refetch()}
             disabled={isRefetching}
           >
@@ -165,21 +165,21 @@ const AdminEventModerationPage = () => {
           <input id="bulk-event-reason" value={bulkReason}
             onChange={(e) => setBulkReason(e.target.value)}
             placeholder="Reason (required to flag/cancel)"
-            className="min-h-[44px] min-w-0 max-w-full flex-1 rounded border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:min-h-0 sm:flex-none" />
+            className="min-h-[44px] min-w-0 max-w-full flex-1 rounded border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:flex-none" />
           <button type="button" disabled={bulkBusy} onClick={() => runBulk('approve')}
-            className="rounded bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50">
+            className="min-h-[44px] inline-flex items-center justify-center rounded bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50">
             Bulk approve
           </button>
           <button type="button" disabled={bulkBusy || !bulkReason.trim()} onClick={() => runBulk('flag')}
-            className="rounded bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50">
+            className="min-h-[44px] inline-flex items-center justify-center rounded bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50">
             Bulk flag
           </button>
           <button type="button" disabled={bulkBusy || !bulkReason.trim()} onClick={() => runBulk('cancel')}
-            className="rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50">
+            className="min-h-[44px] inline-flex items-center justify-center rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50">
             Bulk cancel
           </button>
           <button type="button" disabled={bulkBusy} onClick={() => setSelectedIds(new Set())}
-            className="rounded bg-white border px-3 py-1.5 text-sm text-gray-900 disabled:opacity-50">
+            className="min-h-[44px] inline-flex items-center justify-center rounded bg-white border px-3 py-1.5 text-sm text-gray-900 disabled:opacity-50">
             Clear selection
           </button>
           {bulkBusy && <span role="status" className="text-sm text-indigo-700">Working…</span>}
@@ -190,8 +190,8 @@ const AdminEventModerationPage = () => {
       {error && <div className="p-4 rounded-md bg-red-50 text-red-800" role="alert">{error} <button type="button" className="ml-2 min-h-[44px] underline" onClick={() => refetch()}>Retry</button></div>}
 
       <div className="bg-white shadow rounded-lg overflow-hidden">
-        <div className="p-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="min-w-0 lg:col-span-2">
+        <div className="p-4 grid grid-cols-1 xl:grid-cols-3 gap-4">
+          <div className="min-w-0 xl:col-span-2">
             <EventTable loading={loading} events={events} onRowClick={(e) => setSelectedEvent(e)}
               selectedIds={selectedIds} onToggleSelect={toggleSelect} />
             <PaginationControls

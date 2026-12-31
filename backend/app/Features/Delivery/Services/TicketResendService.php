@@ -74,7 +74,11 @@ class TicketResendService
                 return $this->fail(400, 'invalid_email', 'Invalid email format.');
             }
             $ownerEmail = $ticket->user?->email;
-            if ($ownerEmail && strcasecmp($recipient, $ownerEmail) !== 0
+            // Guest tickets (no user row) still have an attendee
+            // email on file: an arbitrary recipient must not pass
+            // merely because ownerEmail is empty.
+            if (($ownerEmail || $ticket->attendee_email)
+                && strcasecmp($recipient, (string) $ownerEmail) !== 0
                 && strcasecmp($recipient, (string) $ticket->attendee_email) !== 0) {
                 return $this->fail(400, 'recipient_mismatch', 'Recipient email must match the ticket owner email. Contact support for assistance.');
             }

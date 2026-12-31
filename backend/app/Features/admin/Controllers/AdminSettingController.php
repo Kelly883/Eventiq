@@ -138,6 +138,11 @@ class AdminSettingController extends Controller
             // Raising a fraud threshold weakens defence.
             'fraud.auto_block_threshold',
             'fraud.review_threshold' => is_numeric($new) && is_numeric($old) && $new > $old,
+            // Shortening audit retention destroys evidence sooner;
+            // redirecting the support mailbox is a phishing lever.
+            // Both are maker-checker like the other destructive keys.
+            'system.audit_retention_days' => is_numeric($new) && is_numeric($old) && $new < $old,
+            'platform.support_email' => $new !== $old,
             default => false,
         };
     }
@@ -199,6 +204,9 @@ class AdminSettingController extends Controller
             default:
                 if ($valueType === 'string' && strlen((string) $typed) > 1000) {
                     $fail('Value must be at most 1000 characters.');
+                }
+                if (is_array($typed) && strlen((string) json_encode($typed)) > 10000) {
+                    $fail('Value must be at most 10000 bytes when encoded.');
                 }
                 if ($valueType === 'number' && ! is_finite((float) $typed)) {
                     $fail('Value must be a finite number.');

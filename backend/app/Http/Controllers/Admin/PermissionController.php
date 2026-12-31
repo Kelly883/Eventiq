@@ -86,8 +86,12 @@ class PermissionController extends Controller
         $new = $permissions->pluck('name')->all();
 
         // Permission changes revoke affected users' credentials.
-        foreach ($role->users()->get() as $user) {
-            $user->revokeAllCredentials();
+        // Chunked: a role held by many users must not hydrate all
+        // of them into memory in one request.
+        foreach ($role->users()->pluck('users.id')->chunk(200) as $ids) {
+            foreach (User::whereIn('id', $ids)->get() as $user) {
+                $user->revokeAllCredentials();
+            }
         }
 
         $this->auditLogService->log('role_permissions_updated', 'role', $role->id, [
@@ -112,8 +116,13 @@ class PermissionController extends Controller
             ->orderByDesc('created_at')
             ->paginate($validated['limit'] ?? 50);
 
+        // Sanitized resource, not raw models: raw rows exposed
+        // ip_address/user_agent/geolocation/request_data verbatim,
+        // bypassing the masking every peer audit surface applies.
         return response()->json([
-            'data' => $logs->items(),
+            'data' => collect($logs->items())->map(
+                fn ($log) => (new \App\Features\admin\Resources\AuditLogResource($log))->toArray($request)
+            )->all(),
             'total' => $logs->total(),
             'page' => $logs->currentPage(),
             'limit' => $logs->perPage(),
@@ -131,7 +140,19 @@ class PermissionController extends Controller
             ->paginate($validated['limit'] ?? 50);
 
         return response()->json([
-            'data' => $requests->items(),
+            'data' => collect($requests->items())->map(fn (PermissionRequest $r) => [
+                'id' => $r->id,
+                'userId' => $r->userId,
+                'user' => $r->user ? ['id' => $r->user->id, 'name' => $r->user->name, 'email' => $r->user->email] : null,
+                'permissionId' => $r->permissionId,
+                'permission' => $r->permission ? ['id' => $r->permission->id, 'name' => $r->permission->name] : null,
+                'reason' => $r->reason,
+                'status' => $r->status,
+                'approvedBy' => $r->approvedBy,
+                'approvalReason' => $r->approvalReason,
+                'resolvedAt' => $r->resolvedAt?->toIso8601String(),
+                'createdAt' => $r->created_at?->toIso8601String(),
+            ])->all(),
             'total' => $requests->total(),
             'page' => $requests->currentPage(),
             'limit' => $requests->perPage(),
@@ -158,6 +179,19 @@ class PermissionController extends Controller
             return response()->json([
                 'message' => 'This request has already been resolved.',
             ], 409);
+        }
+
+        // Approving a high-risk permission (incl. admin-access /
+        // audit.view_restricted by name) is superadmin-only, the
+        // same policy as direct grants and role-permission edits;
+        // a plain admin previously approved admin-access requests.
+        if ($status === PermissionRequest::STATUS_APPROVED) {
+            $perm = $request->permissionId ? Permission::find($request->permissionId) : null;
+            if ($perm && $perm->isHighRisk() && ! auth()->user()?->isSuperAdmin()) {
+                return response()->json([
+                    'message' => 'Only a superadmin can approve high-risk permission requests.',
+                ], 403);
+            }
         }
 
         // Maker-checker: nobody approves/rejects their own request.

@@ -25,7 +25,7 @@ export const BulkActionBar = ({
       type="button"
       disabled={loading}
       onClick={() => onRefresh?.()}
-      className="px-3 py-1.5 rounded bg-white border text-gray-900 text-sm disabled:opacity-50"
+      className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-white border text-gray-900 text-sm disabled:opacity-50"
     >
       Refresh
     </button>
@@ -40,13 +40,13 @@ export const BulkActionBar = ({
           value={reason}
           onChange={(e) => onReasonChange?.(e.target.value)}
           placeholder="Reason (required to suspend)"
-          className="min-h-[44px] rounded border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:min-h-0"
+          className="min-h-[44px] rounded border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
         <button
           type="button"
           disabled={bulkBusy || !reason.trim()}
           onClick={() => onBulkSuspend?.()}
-          className="rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+          className="min-h-[44px] inline-flex items-center justify-center rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
         >
           {bulkBusy ? 'Working…' : 'Bulk suspend'}
         </button>
@@ -54,7 +54,7 @@ export const BulkActionBar = ({
           type="button"
           disabled={bulkBusy}
           onClick={() => onBulkUnsuspend?.()}
-          className="rounded bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+          className="min-h-[44px] inline-flex items-center justify-center rounded bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
         >
           Bulk unsuspend
         </button>
@@ -62,7 +62,7 @@ export const BulkActionBar = ({
           type="button"
           disabled={bulkBusy}
           onClick={() => onClearSelection?.()}
-          className="rounded bg-white border px-3 py-1.5 text-sm text-gray-900 disabled:opacity-50"
+          className="min-h-[44px] inline-flex items-center justify-center rounded bg-white border px-3 py-1.5 text-sm text-gray-900 disabled:opacity-50"
         >
           Clear selection
         </button>

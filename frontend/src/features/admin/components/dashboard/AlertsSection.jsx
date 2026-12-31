@@ -80,7 +80,7 @@ export const AlertsSection = ({ loading, isLoading, data, alerts, severity, onSe
                     <time dateTime={alert.timestamp} title={new Date(alert.timestamp).toLocaleString()}>{relativeTime(alert.timestamp)}</time>
                   )}
                   {alert.actionUrl && (
-                    <Link className="inline-flex min-h-[44px] items-center font-semibold text-indigo-700 underline-offset-2 hover:underline sm:min-h-0" to={alert.actionUrl}>View</Link>
+                    <Link className="inline-flex min-h-[44px] items-center font-semibold text-indigo-700 underline-offset-2 hover:underline" to={alert.actionUrl}>View</Link>
                   )}
                 </div>
               </li>

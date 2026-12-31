@@ -32,11 +32,26 @@ class GenerateComplianceReportJob implements ShouldQueue
             return;
         }
 
-        $generation->status = 'processing';
-        $generation->save();
+        // Conditional claim: a generation deleted (or already
+        // claimed) after dispatch must not be resurrected.
+        $claimed = ComplianceReportGeneration::whereKey($generation->id)
+            ->whereIn('status', ['queued', 'failed'])
+            ->update(['status' => 'processing', 'updated_at' => now()]);
+        if ($claimed !== 1) {
+            return;
+        }
+        $generation->refresh();
 
         try {
             $viewer = $generation->requested_by ? User::find($generation->requested_by) : null;
+            // Recompute the restricted-scope snapshot from the
+            // viewer's CURRENT rights: rights gained between queue
+            // and generation would otherwise put restricted rows in
+            // a file whose download gate still says plain-admin.
+            if ($generation->report_code === 'access_audit') {
+                $generation->includes_restricted = (bool) $viewer?->canViewRestrictedAudit();
+                $generation->save();
+            }
             $result = $service->generate($this->reportCode, $this->filters, $this->generationId, $viewer);
 
             // Expecting result to include optional result_location
@@ -46,7 +61,9 @@ class GenerateComplianceReportJob implements ShouldQueue
             $generation->save();
         } catch (\Throwable $e) {
             $generation->status = 'failed';
-            $generation->error_message = $e->getMessage();
+            // Exception text can carry SQL/paths/hosts; the API
+            // presents error_message to admins verbatim.
+            $generation->error_message = \App\Support\AuditSanitizer::sanitizeString($e->getMessage());
             $generation->save();
         }
     }

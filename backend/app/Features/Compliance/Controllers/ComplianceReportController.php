@@ -76,7 +76,7 @@ class ComplianceReportController extends Controller
                 ])->values()->all(),
             'schedules' => \Illuminate\Support\Facades\Schema::hasTable('compliance_report_schedules')
                 ? \App\Features\Compliance\Models\ComplianceReportSchedule::query()
-                    ->latest()->get()->map(fn ($sch) => $this->presentSchedule($sch))->all()
+                    ->latest()->limit(100)->get()->map(fn ($sch) => $this->presentSchedule($sch))->all()
                 : [],
             'meta' => [
                 'current_page' => $page->currentPage(),
@@ -212,12 +212,19 @@ class ComplianceReportController extends Controller
         $rows = [];
         $totalRows = 0;
         try {
+            // Bounded scan: counting every row of a max-size report
+            // on each preview is an unbounded read; stop at the
+            // generation row cap and report truncation.
+            $scanCap = ComplianceReportService::maxRows() + 1;
             while (($line = fgetcsv($handle)) !== false) {
                 if ($headers === []) {
                     $headers = $line;
                     continue;
                 }
                 $totalRows++;
+                if ($totalRows > $scanCap) {
+                    break;
+                }
                 if (count($rows) < $limit) {
                     $rows[] = array_combine(
                         array_pad($headers, count($line), 'column'),
@@ -261,6 +268,16 @@ class ComplianceReportController extends Controller
                 'message' => 'Report is still generating; delete it once it finishes.',
             ], 409);
         }
+        // Conditional delete: the job may claim queued->processing
+        // between the check above and the delete; only delete a
+        // row that is still not processing.
+        $deleted = ComplianceReportGeneration::whereKey($report->id)
+            ->where('status', '!=', 'processing')->delete();
+        if ($deleted !== 1) {
+            return response()->json([
+                'message' => 'Report is still generating; delete it once it finishes.',
+            ], 409);
+        }
         if ($report->result_location && \App\Support\ObjectStorage::privateDisk()->exists($report->result_location)) {
             \App\Support\ObjectStorage::privateDisk()->delete($report->result_location);
         }
@@ -268,7 +285,6 @@ class ComplianceReportController extends Controller
             'report_code' => $report->report_code,
             'status' => $report->status,
         ], $request->user()?->id);
-        $report->delete();
 
         return response()->json(['message' => 'Report deleted.', 'id' => (int) $reportId]);
     }
@@ -451,7 +467,8 @@ class ComplianceReportController extends Controller
             'includes_restricted' => (bool) $generation->includes_restricted,
             'downloadable' => $generation->status === 'ready' && ! empty($generation->result_location)
                 && $this->canDownload($generation, $viewer),
-            'error_message' => $generation->error_message,
+            'error_message' => $generation->error_message !== null
+                ? \App\Support\AuditSanitizer::sanitizeString((string) $generation->error_message) : null,
             'created_at' => $generation->created_at?->toIso8601String(),
             'updated_at' => $generation->updated_at?->toIso8601String(),
         ];

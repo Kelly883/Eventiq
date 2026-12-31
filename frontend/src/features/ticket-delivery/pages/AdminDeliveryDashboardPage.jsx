@@ -96,7 +96,12 @@ const AdminDeliveryDashboardPage = () => {
     refetchInterval: realtime ? 30000 : false,
   });
 
+  const invalidRange = Boolean(startDate && endDate && endDate < startDate);
+  // Bulk selection is scoped to the visible list: filter/page changes
+  // clear it so retry can never include rows no longer shown.
+  useEffect(() => { setBulkIds(new Set()); }, [page, status, search, channel, startDate, endDate]);
   const listQuery = useQuery({
+    enabled: !invalidRange,
     queryKey: ['admin', 'delivery', 'list', { page, status, search, channel, startDate, endDate }],
     queryFn: async () => {
       const params = { page, per_page: PER_PAGE };
@@ -210,7 +215,7 @@ const AdminDeliveryDashboardPage = () => {
   return (
     <div className="space-y-6 p-4 sm:p-6">
       <div>
-        <Link to="/admin" className="mb-2 inline-block text-sm font-medium text-indigo-600 hover:text-indigo-800">
+        <Link to="/admin" className="min-h-[44px] mb-2 inline-block text-sm font-medium text-indigo-600 hover:text-indigo-800">
           ← Back to admin dashboard
         </Link>
         <AdminPageHeader icon="📦" title="Ticket Delivery" subtitle="Monitor ticket delivery across email, SMS and dashboard, and retry failures." />
@@ -239,7 +244,7 @@ const AdminDeliveryDashboardPage = () => {
       ) : statsQuery.isError ? (
         <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-sm text-amber-800" role="alert">
           Delivery stats unavailable.{' '}
-          <button type="button" onClick={() => statsQuery.refetch()} className="font-semibold underline">
+          <button type="button" onClick={() => statsQuery.refetch()} className="min-h-[44px] inline-flex items-center justify-center font-semibold underline">
             Retry stats
           </button>
         </div>
@@ -280,14 +285,14 @@ const AdminDeliveryDashboardPage = () => {
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
           placeholder="Search by ticket code or recipient…"
-          className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
         <label className="sr-only" htmlFor="delivery-channel-filter">Delivery method</label>
         <select
           id="delivery-channel-filter"
           value={channel}
           onChange={(e) => { setChannel(e.target.value); setPage(1); }}
-          className="max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          className="min-h-[44px] max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         >
           <option value="all">All methods</option>
           <option value="email">Email</option>
@@ -297,17 +302,17 @@ const AdminDeliveryDashboardPage = () => {
         <label className="sr-only" htmlFor="delivery-start-date">From date</label>
         <input id="delivery-start-date" type="date" value={startDate} max={endDate || undefined}
           onChange={(e) => { setStartDate(e.target.value); setPage(1); }}
-          className="max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          className="min-h-[44px] max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
         <label className="sr-only" htmlFor="delivery-end-date">To date</label>
         <input id="delivery-end-date" type="date" value={endDate} min={startDate || undefined}
           onChange={(e) => { setEndDate(e.target.value); setPage(1); }}
-          className="max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          className="min-h-[44px] max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
         <label className="flex items-center gap-2 text-sm text-slate-600">
           <input type="checkbox" checked={realtime} onChange={(e) => setRealtime(e.target.checked)} />
           Real-time updates
         </label>
         <button type="button" onClick={exportCsv} disabled={rows.length === 0}
-          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+          className="min-h-[44px] inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
           Export CSV
         </button>
         <label className="sr-only" htmlFor="delivery-status-filter">Delivery status</label>
@@ -315,7 +320,7 @@ const AdminDeliveryDashboardPage = () => {
           id="delivery-status-filter"
           value={status}
           onChange={(e) => { setStatus(e.target.value); setPage(1); }}
-          className="max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          className="min-h-[44px] max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         >
           {STATUS_FILTERS.map((f) => (
             <option key={f.value} value={f.value}>{f.label}</option>
@@ -323,6 +328,11 @@ const AdminDeliveryDashboardPage = () => {
         </select>
       </div>
 
+      {invalidRange && (
+        <div className="p-4 rounded-xl border border-red-200 bg-red-50 text-sm text-red-800" role="alert">
+          End date must be on or after the start date.
+        </div>
+      )}
       {listQuery.isError && rows.length > 0 && (
         <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-sm text-amber-800" role="alert">
           Could not update deliveries — something went wrong. Showing previous results.
@@ -374,11 +384,11 @@ const AdminDeliveryDashboardPage = () => {
             <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-indigo-200 bg-indigo-50 p-3" role="region" aria-label="Bulk actions">
               <span className="text-sm font-medium text-indigo-900">{bulkIds.size} selected</span>
               <button type="button" disabled={bulkBusy} onClick={() => void bulkRetry()}
-                className="rounded bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
+                className="min-h-[44px] inline-flex items-center justify-center rounded bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
                 {bulkBusy ? 'Retrying…' : 'Retry selected'}
               </button>
               <button type="button" disabled={bulkBusy} onClick={() => setBulkIds(new Set())}
-                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700">
+                className="min-h-[44px] inline-flex items-center justify-center rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700">
                 Clear selection
               </button>
             </div>
@@ -441,7 +451,7 @@ const AdminDeliveryDashboardPage = () => {
                             type="button"
                             disabled={retryMutation.isPending}
                             onClick={() => { setNotice(null); retryMutation.mutate(row.id); }}
-                            className="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold border border-indigo-100 hover:bg-indigo-600 hover:text-white transition-colors disabled:opacity-50"
+                            className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold border border-indigo-100 hover:bg-indigo-600 hover:text-white transition-colors disabled:opacity-50"
                           >
                             {retrying ? 'Retrying…' : row.status === 'failed' ? 'Retry' : 'Resend'}
                           </button>
@@ -453,7 +463,7 @@ const AdminDeliveryDashboardPage = () => {
                           aria-expanded={expandedId === row.id}
                           aria-label={`${expandedId === row.id ? 'Hide' : 'Show'} details for delivery ${row.id}`}
                           onClick={() => setExpandedId(expandedId === row.id ? null : row.id)}
-                          className="ml-2 px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                          className="min-h-[44px] inline-flex items-center justify-center ml-2 px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
                         >
                           {expandedId === row.id ? 'Hide' : 'Details'}
                         </button>
@@ -484,7 +494,7 @@ const AdminDeliveryDashboardPage = () => {
                 type="button"
                 disabled={currentPage <= 1 || listQuery.isFetching}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                className="min-h-[44px] inline-flex items-center justify-center px-4 py-2 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
                 ← Previous
               </button>
@@ -493,7 +503,7 @@ const AdminDeliveryDashboardPage = () => {
                 type="button"
                 disabled={currentPage >= lastPage || listQuery.isFetching}
                 onClick={() => setPage((p) => Math.min(lastPage, p + 1))}
-                className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                className="min-h-[44px] inline-flex items-center justify-center px-4 py-2 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
                 Next →
               </button>

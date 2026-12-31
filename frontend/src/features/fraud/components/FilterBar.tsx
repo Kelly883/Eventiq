@@ -44,7 +44,7 @@ const FilterBar: React.FC<FilterBarProps> = ({ filters, onFilterChange }) => {
   };
   const hasActiveFilters = Boolean(filters.search || filters.status || filters.risk_level || filters.start_date || filters.end_date || filters.gateway || filters.reason);
   const selectClass =
-    'w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500';
+    'min-h-[44px] w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500';
 
   return (
     <div className="bg-white rounded-xl p-4 shadow-sm border mb-6" aria-label="Fraud filters">
@@ -159,7 +159,7 @@ const FilterBar: React.FC<FilterBarProps> = ({ filters, onFilterChange }) => {
         <button
           type="button"
           onClick={() => { setDateRangeError(null); onFilterChange({}); }}
-          className="mt-3 text-sm font-medium text-indigo-600 hover:text-indigo-800 transition-colors"
+          className="min-h-[44px] inline-flex items-center justify-center mt-3 text-sm font-medium text-indigo-600 hover:text-indigo-800 transition-colors"
           aria-label="Clear all filters"
         >
           Clear all filters

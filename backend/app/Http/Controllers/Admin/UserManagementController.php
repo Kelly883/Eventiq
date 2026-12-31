@@ -494,9 +494,12 @@ class UserManagementController extends Controller
         // (a self-attested boolean alone is not a control).
         $highRiskPerms = $permissions->filter(fn($p) => $p->isHighRisk());
         if ($highRiskPerms->isNotEmpty()) {
-            if ($action === 'grant' && ! $admin->isSuperAdmin()) {
+            // Grant AND revoke: peer role-permission edits gate both
+            // directions; a plain admin could strip a superadmin's
+            // high-risk permissions with only confirm+reason.
+            if (! $admin->isSuperAdmin()) {
                 return response()->json([
-                    'message' => 'Only a superadmin can grant high-risk permissions',
+                    'message' => 'Only a superadmin can grant or revoke high-risk permissions',
                     'highRiskPermissions' => $highRiskPerms->pluck('name'),
                 ], 403);
             }
@@ -542,8 +545,8 @@ class UserManagementController extends Controller
                 }
                 $freshHighRisk = $freshPerms->filter(fn ($perm) => $perm->isHighRisk());
                 if ($freshHighRisk->isNotEmpty()) {
-                    if ($action === 'grant' && ! $freshAdmin->isSuperAdmin()) {
-                        throw new \RuntimeException('Only a superadmin can grant high-risk permissions', 403);
+                    if (! $freshAdmin->isSuperAdmin()) {
+                        throw new \RuntimeException('Only a superadmin can grant or revoke high-risk permissions', 403);
                     }
                     if (! $confirmHighRisk || ! $reason || trim($reason) === '') {
                         throw new \RuntimeException('High-risk permissions require explicit confirmation and a reason', 400);
@@ -682,6 +685,11 @@ class UserManagementController extends Controller
                     $newValue = $changed['permission_name'];
                 }
                 $reason = $changed['reason'] ?? $metadata['reason'] ?? $log->description ?? null;
+                // Legacy rows may hold unsanitized payloads; peer
+                // audit surfaces sanitize on read.
+                $oldValue = \App\Support\AuditSanitizer::sanitizeJsonField($oldValue);
+                $newValue = \App\Support\AuditSanitizer::sanitizeJsonField($newValue);
+                $reason = is_string($reason) ? \App\Support\AuditSanitizer::sanitizeString($reason) : $reason;
 
                 return [
                     'id' => $log->id,
@@ -809,8 +817,19 @@ class UserManagementController extends Controller
                 }
 
                 $oldRoleId = $target->role_id ?? $target->role ?? null;
+                $wasAdmin = $target->isAdmin();
                 $target->forceFill(['role_id' => $role->id, 'role' => $role->name])->save();
                 $target->roles()->sync([$role->id]);
+                if ($wasAdmin && ! $role->isPrivileged()) {
+                    // Demotion must not leave direct high-risk grants
+                    // (incl. audit.view_restricted) behind: direct
+                    // permissions survive role sync by design.
+                    $highRiskIds = $target->permissions()->get()
+                        ->filter(fn ($p) => $p->isHighRisk())->pluck('id');
+                    if ($highRiskIds->isNotEmpty()) {
+                        $target->permissions()->detach($highRiskIds);
+                    }
+                }
                 $target->revokeAllCredentials();
 
                 $locked->update([

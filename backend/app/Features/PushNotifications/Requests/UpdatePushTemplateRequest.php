@@ -41,10 +41,13 @@ class UpdatePushTemplateRequest extends FormRequest
             'variables.*' => ['string', 'max:100', 'regex:/^[A-Za-z_][A-Za-z0-9_.]*$/'],
             'is_active' => ['sometimes', 'boolean'],
             'priority' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:10'],
-            'badge' => ['sometimes', 'nullable', 'integer', 'min:0'],
-            'sound' => ['sometimes', 'nullable', 'string', 'max:255'],
-            'click_action' => ['sometimes', 'nullable', 'string', 'max:255'],
-            'collapse_key' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'badge' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:999'],
+            'sound' => ['sometimes', 'nullable', 'string', 'max:255', 'not_regex:/[\r\n]/'],
+            // Deep link: in-app path or https URL only — no
+            // javascript:/data:/custom-scheme click targets.
+            'click_action' => ['sometimes', 'nullable', 'string', 'max:255',
+                'regex:#^(https://[^\s]+|/[A-Za-z0-9/_\-\.\?=&%]*)$#'],
+            'collapse_key' => ['sometimes', 'nullable', 'string', 'max:255', 'not_regex:/[\r\n]/'],
         ];
     }
 }

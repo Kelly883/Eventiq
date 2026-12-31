@@ -21,7 +21,7 @@ const AdminSettlementDashboardPage = () => {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkResult, setBulkResult] = useState('');
   const {
-    settlements, meta, summary, loading, error, actingId, generating,
+    settlements, meta, summary, summaryError, loading, error, actingId, generating,
     approvePayout, rejectPayout, cancelPayout, retryPayout, processPayout,
     generateSettlements,
   } = useSettlementData({ ...filters, page, per_page: PER_PAGE });
@@ -68,10 +68,10 @@ const AdminSettlementDashboardPage = () => {
       run(`Payout approved for ${amount}.`, () => approvePayout(payout.id));
     } else if (action === 'reject') {
       const notes = window.prompt('Reason for rejecting this payout:', 'Rejected by admin');
-      if (notes != null) run(`Payout rejected (${amount}).`, () => rejectPayout(payout.id, notes));
+      if (notes?.trim()) run(`Payout rejected (${amount}).`, () => rejectPayout(payout.id, notes.trim()));
     } else if (action === 'cancel') {
       const notes = window.prompt('Reason for cancelling this payout:', 'Cancelled by admin');
-      if (notes != null) run('Payout cancelled.', () => cancelPayout(payout.id, notes));
+      if (notes?.trim()) run('Payout cancelled.', () => cancelPayout(payout.id, notes.trim()));
     } else if (action === 'process' && window.confirm(`Process payout #${payout.id} (${amount}) via the payment gateway?`)) {
       run(`Payout processing started for ${amount}.`, () => processPayout(payout.id));
     } else if (action === 'retry' && window.confirm(`Retry payout #${payout.id}?`)) {
@@ -91,14 +91,14 @@ const AdminSettlementDashboardPage = () => {
     const targets = settlements.filter((p) => selectedIds.has(p.id) && ['calculated', 'pending'].includes(p.status));
     if (!targets.length || bulkBusy) return;
     const notes = kind === 'reject' ? window.prompt('Reason for rejecting these payouts:', 'Rejected by admin') : null;
-    if (kind === 'reject' && notes == null) return;
+    if (kind === 'reject' && !notes?.trim()) return;
     if (!window.confirm(`${kind === 'approve' ? 'Approve' : 'Reject'} ${targets.length} settlement(s)? Each is processed individually.`)) return;
     setBulkBusy(true); setBulkResult('');
     let ok = 0; const failures = [];
     for (const payout of targets) {
       try {
         if (kind === 'approve') await approvePayout(payout.id);
-        else await rejectPayout(payout.id, notes);
+        else await rejectPayout(payout.id, notes.trim());
         ok += 1;
       } catch (err) {
         failures.push(`#${String(payout.id).slice(0, 8)}: ${payoutErrorMessage(err, 'failed')}`);
@@ -122,6 +122,7 @@ const AdminSettlementDashboardPage = () => {
   const [manualError, setManualError] = useState('');
   const handleManualTrigger = async (e) => {
     e.preventDefault();
+    if (generating) return;
     const payload = {};
     if (manualForm.organizerId.trim()) {
       const organizerId = Number(manualForm.organizerId.trim());
@@ -159,7 +160,7 @@ const AdminSettlementDashboardPage = () => {
             type="button"
             onClick={() => setShowManualTrigger(true)}
             disabled={generating}
-            className="px-4 py-2 text-sm font-medium text-white bg-emerald-600 rounded-md hover:bg-emerald-700 disabled:opacity-50"
+            className="min-h-[44px] inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-emerald-600 rounded-md hover:bg-emerald-700 disabled:opacity-50"
           >
             {generating ? 'Generating…' : 'Manual Payout Trigger'}
           </button>
@@ -176,7 +177,12 @@ const AdminSettlementDashboardPage = () => {
         </div>
       )}
 
-      <SummaryCards summary={summary} variant="admin" loading={!summary && !error} />
+      {summaryError && (
+        <div className="p-4 text-amber-900 bg-amber-50 border border-amber-200 rounded-md" role="alert">
+          Settlement summary unavailable: {summaryError}
+        </div>
+      )}
+      <SummaryCards summary={summary} variant="admin" loading={!summary && !error && !summaryError} />
 
       <CommissionRateCard />
 
@@ -205,7 +211,7 @@ const AdminSettlementDashboardPage = () => {
         </select>
         {page < lastPage && (
           <button type="button" disabled={loading} onClick={() => setPage((p) => p + 1)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+            className="min-h-[44px] inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
             Load more ({settlements.length} of {meta?.total ?? settlements.length})
           </button>
         )}
@@ -214,11 +220,11 @@ const AdminSettlementDashboardPage = () => {
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs text-gray-500">{selectedIds.size} selected (calculated/pending only)</span>
         <button type="button" disabled={!selectedIds.size || bulkBusy} onClick={() => runBulk('approve')}
-          className="rounded-lg bg-green-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-green-700 disabled:opacity-50">
+          className="min-h-[44px] inline-flex items-center justify-center rounded-lg bg-green-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-green-700 disabled:opacity-50">
           {bulkBusy ? 'Working…' : 'Bulk approve'}
         </button>
         <button type="button" disabled={!selectedIds.size || bulkBusy} onClick={() => runBulk('reject')}
-          className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50">
+          className="min-h-[44px] inline-flex items-center justify-center rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50">
           Bulk reject
         </button>
         {methodBreakdown.length > 0 && (
@@ -239,7 +245,7 @@ const AdminSettlementDashboardPage = () => {
           {deepLinkError === 'not-found'
             ? <>Settlement {deepLinkSettlementId} was not found.</>
             : <>Could not load settlement {deepLinkSettlementId}. Please try again.</>}{' '}
-          <Link to="/admin/settlements/dashboard" className="font-semibold underline">View all settlements</Link>
+          <Link to="/admin/settlements/dashboard" className="min-h-[44px] inline-flex items-center justify-center font-semibold underline">View all settlements</Link>
         </div>
       )}
 
@@ -276,7 +282,7 @@ const AdminSettlementDashboardPage = () => {
               id="manual-organizer-id" inputMode="numeric" value={manualForm.organizerId}
               onChange={(e) => setManualForm((f) => ({ ...f, organizerId: e.target.value }))}
               placeholder="All organizers"
-              className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="min-h-[44px] mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
@@ -284,7 +290,7 @@ const AdminSettlementDashboardPage = () => {
                 <input
                   id="manual-period-start" type="date" value={manualForm.periodStart}
                   onChange={(e) => setManualForm((f) => ({ ...f, periodStart: e.target.value }))}
-                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  className="min-h-[44px] mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
               <div>
@@ -292,18 +298,18 @@ const AdminSettlementDashboardPage = () => {
                 <input
                   id="manual-period-end" type="date" value={manualForm.periodEnd}
                   onChange={(e) => setManualForm((f) => ({ ...f, periodEnd: e.target.value }))}
-                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  className="min-h-[44px] mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
             </div>
             {manualError && <p role="alert" className="mt-3 text-sm text-red-600">{manualError}</p>}
             <div className="mt-6 flex flex-wrap justify-end gap-3">
               <button type="button" onClick={() => setShowManualTrigger(false)}
-                className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50">
+                className="min-h-[44px] inline-flex items-center justify-center rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50">
                 Cancel
               </button>
               <button type="submit" disabled={generating}
-                className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
+                className="min-h-[44px] inline-flex items-center justify-center rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
                 {generating ? 'Triggering…' : 'Trigger payout generation'}
               </button>
             </div>
@@ -323,9 +329,9 @@ const AdminSettlementDashboardPage = () => {
           <span>Page {meta?.current_page ?? page} of {lastPage}{meta?.total != null ? ` · ${meta.total} payouts` : ''}</span>
           <div className="flex gap-2">
             <button type="button" disabled={page <= 1 || loading} onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 font-medium disabled:opacity-50">Previous</button>
+              className="min-h-[44px] inline-flex items-center justify-center rounded-lg border border-gray-200 bg-white px-3 py-1.5 font-medium disabled:opacity-50">Previous</button>
             <button type="button" disabled={page >= lastPage || loading} onClick={() => setPage((p) => Math.min(lastPage, p + 1))}
-              className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 font-medium disabled:opacity-50">Next</button>
+              className="min-h-[44px] inline-flex items-center justify-center rounded-lg border border-gray-200 bg-white px-3 py-1.5 font-medium disabled:opacity-50">Next</button>
           </div>
         </div>
       )}

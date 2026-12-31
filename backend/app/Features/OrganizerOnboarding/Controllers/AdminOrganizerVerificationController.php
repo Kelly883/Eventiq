@@ -75,6 +75,16 @@ class AdminOrganizerVerificationController extends Controller
 
         $paginator = $query->paginate($validated['per_page'] ?? 25);
 
+        // PII access audit (email + bank/identity last4 in rows),
+        // matching admin users/tickets list auditing.
+        try {
+            $this->auditLogService->log('admin_organizers_viewed', 'organizer', $request->user()->id, [
+                'search' => $validated['search'] ?? null,
+                'result_count' => $paginator->total(),
+            ], $request->user()->id);
+        } catch (\Throwable) {
+        }
+
         return response()->json([
             'data' => collect($paginator->items())->map(fn (Organizer $o) => $this->row($o))->all(),
             'meta' => [
@@ -238,6 +248,14 @@ class AdminOrganizerVerificationController extends Controller
             ->when($validated['type'] ?? null, fn ($q, $v) => $q->where('type', $v))
             ->orderByDesc('created_at');
         $paginator = $query->paginate($validated['per_page'] ?? 25);
+
+        try {
+            $this->auditLogService->log('admin_verification_checks_viewed', 'organizer', $request->user()->id, [
+                'status' => $validated['status'] ?? null,
+                'result_count' => $paginator->total(),
+            ], $request->user()->id);
+        } catch (\Throwable) {
+        }
 
         return response()->json([
             'data' => collect($paginator->items())->map(fn ($c) => $c->toSafeArray() + [

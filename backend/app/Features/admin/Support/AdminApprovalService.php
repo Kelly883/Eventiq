@@ -89,123 +89,118 @@ class AdminApprovalService
             throw new \RuntimeException('Request has expired; submit it again', 409);
         }
 
-        // Audit #69: event cancellation processes tickets in
-        // autocommit chunks; wrapping it in this approval
-        // transaction nested every chunk as a savepoint in one
-        // multi-statement transaction (locks held throughout,
-        // 25P02 on the Neon pooler). For that type the approval
-        // is claimed by one conditional UPDATE first — the
-        // checker decision is durable before money moves — and
-        // execution runs outside any transaction. A crash during
-        // execution leaves an approved request and a cancelled
-        // event whose remaining tickets a re-run of
-        // EventCancellationService::cancel(approvalExecuted: true)
-        // finishes idempotently.
-        if ($approval->type === AdminApprovalRequest::TYPE_EVENT_CANCEL) {
-            $approval = AdminApprovalRequest::whereKey($approval->id)->firstOrFail();
-            if (! $approval->isPending()) {
-                throw new \RuntimeException('Request already resolved', 409);
-            }
-            if ($approval->isExpired()) {
-                throw new \RuntimeException('Request has expired; submit it again', 409);
-            }
-            if ((string) $approval->requester_id === (string) $approver->id) {
-                throw new \RuntimeException('Cannot approve your own request — a second admin must approve', 403);
-            }
-            if ($approval->requiresSuperAdminApprover() && ! $approver->isSuperAdmin()) {
-                throw new \RuntimeException('Only a superadmin can approve this request', 403);
-            }
-
-            $claimed = DB::table('admin_approval_requests')
-                ->where('id', $approval->id)
-                ->where('status', AdminApprovalRequest::STATUS_PENDING)
-                ->where(function ($q) {
-                    $q->whereNull('expires_at')->orWhere('expires_at', '>', now());
-                })
-                ->update([
-                    'status' => AdminApprovalRequest::STATUS_APPROVED,
-                    'approved_by' => $approver->id,
-                    'resolved_at' => now(),
-                    'updated_at' => now(),
-                ]);
-            if ($claimed !== 1) {
-                throw new \RuntimeException('Request already resolved', 409);
-            }
-            $approval->refresh();
-
-            $result = $this->execute($approval, $approver);
-
-            $this->auditLogService->log('admin_approval_approved', $approval->target_type ?? 'admin_approval', $approval->target_id, [
-                'approval_id' => $approval->id,
-                'type' => $approval->type,
-                'requester_id' => $approval->requester_id,
-                'result' => $result,
-            ], $approver->id, classification: 'restricted');
-
-            return ['approval' => $approval, 'result' => $result];
+        // Autocommit conditional claim for every type (audit #69
+        // did this for event-cancel only; the remaining types
+        // still ran DB::transaction + lockForUpdate, which aborts
+        // SQLSTATE 25P02 on the Neon pooler). The checker decision
+        // is claimed by ONE conditional UPDATE pending -> approved
+        // before execution, so two checkers cannot both execute.
+        // If execution fails, the claim is compensated back to
+        // pending (conditional on our claim still being in place)
+        // so the request can be reviewed again — except
+        // event-cancel, whose execution is resumable/idempotent
+        // per ticket and must stay approved once money may have
+        // moved (see EventCancellationService).
+        $approval = AdminApprovalRequest::whereKey($approval->id)->firstOrFail();
+        if (! $approval->isPending()) {
+            throw new \RuntimeException('Request already resolved', 409);
+        }
+        if ($approval->isExpired()) {
+            $approval->forceFill(['status' => AdminApprovalRequest::STATUS_EXPIRED])->save();
+            throw new \RuntimeException('Request has expired; submit it again', 409);
+        }
+        if ((string) $approval->requester_id === (string) $approver->id) {
+            throw new \RuntimeException('Cannot approve your own request — a second admin must approve', 403);
+        }
+        if ($approval->requiresSuperAdminApprover() && ! $approver->isSuperAdmin()) {
+            throw new \RuntimeException('Only a superadmin can approve this request', 403);
         }
 
-        return DB::transaction(function () use ($approval, $approver) {
-            $approval = AdminApprovalRequest::whereKey($approval->id)->lockForUpdate()->firstOrFail();
-
-            if (! $approval->isPending()) {
-                throw new \RuntimeException('Request already resolved', 409);
-            }
-            if ($approval->isExpired()) {
-                throw new \RuntimeException('Request has expired; submit it again', 409);
-            }
-            if ((string) $approval->requester_id === (string) $approver->id) {
-                throw new \RuntimeException('Cannot approve your own request — a second admin must approve', 403);
-            }
-            if ($approval->requiresSuperAdminApprover() && ! $approver->isSuperAdmin()) {
-                throw new \RuntimeException('Only a superadmin can approve this request', 403);
-            }
-
-            $result = $this->execute($approval, $approver);
-
-            $approval->forceFill([
+        $resolvedAt = now();
+        $claimed = DB::table('admin_approval_requests')
+            ->where('id', $approval->id)
+            ->where('status', AdminApprovalRequest::STATUS_PENDING)
+            ->where(function ($q) use ($resolvedAt) {
+                $q->whereNull('expires_at')->orWhere('expires_at', '>', $resolvedAt);
+            })
+            ->update([
                 'status' => AdminApprovalRequest::STATUS_APPROVED,
                 'approved_by' => $approver->id,
-                'resolved_at' => now(),
-            ])->save();
+                'resolved_at' => $resolvedAt,
+                'updated_at' => $resolvedAt,
+            ]);
+        if ($claimed !== 1) {
+            throw new \RuntimeException('Request already resolved', 409);
+        }
+        $approval->refresh();
 
-            $this->auditLogService->log('admin_approval_approved', $approval->target_type ?? 'admin_approval', $approval->target_id, [
-                'approval_id' => $approval->id,
-                'type' => $approval->type,
-                'requester_id' => $approval->requester_id,
-                'result' => $result,
-            ], $approver->id, classification: 'restricted');
+        try {
+            $result = $this->execute($approval, $approver);
+        } catch (\Throwable $e) {
+            if ($approval->type !== AdminApprovalRequest::TYPE_EVENT_CANCEL) {
+                \App\Support\AbortedConnectionGuard::clear('admin_approval.compensate', (string) $approver->id);
+                DB::table('admin_approval_requests')
+                    ->where('id', $approval->id)
+                    ->where('status', AdminApprovalRequest::STATUS_APPROVED)
+                    ->where('approved_by', $approver->id)
+                    ->where('resolved_at', $resolvedAt)
+                    ->update([
+                        'status' => AdminApprovalRequest::STATUS_PENDING,
+                        'approved_by' => null,
+                        'resolved_at' => null,
+                        'updated_at' => now(),
+                    ]);
+            }
+            throw $e;
+        }
 
-            return ['approval' => $approval, 'result' => $result];
-        });
+        $this->auditLogService->log('admin_approval_approved', $approval->target_type ?? 'admin_approval', $approval->target_id, [
+            'approval_id' => $approval->id,
+            'type' => $approval->type,
+            'requester_id' => $approval->requester_id,
+            'result' => $result,
+        ], $approver->id, classification: 'restricted');
+
+        return ['approval' => $approval, 'result' => $result];
     }
 
     public function reject(AdminApprovalRequest $approval, User $approver, ?string $reason = null): AdminApprovalRequest
     {
-        return DB::transaction(function () use ($approval, $approver, $reason) {
-            $approval = AdminApprovalRequest::whereKey($approval->id)->lockForUpdate()->firstOrFail();
-            if (! $approval->isPending()) {
-                throw new \RuntimeException('Request already resolved', 409);
-            }
-            if ((string) $approval->requester_id === (string) $approver->id) {
-                throw new \RuntimeException('Cannot reject your own request — withdraw it by letting it expire or ask a second admin', 403);
-            }
+        // Autocommit conditional claim (see approve()).
+        $approval = AdminApprovalRequest::whereKey($approval->id)->firstOrFail();
+        if (! $approval->isPending()) {
+            throw new \RuntimeException('Request already resolved', 409);
+        }
+        if ((string) $approval->requester_id === (string) $approver->id) {
+            throw new \RuntimeException('Cannot reject your own request — withdraw it by letting it expire or ask a second admin', 403);
+        }
+        if ($approval->requiresSuperAdminApprover() && ! $approver->isSuperAdmin()) {
+            throw new \RuntimeException('Only a superadmin can reject this request', 403);
+        }
 
-            $approval->forceFill([
+        $resolvedAt = now();
+        $claimed = DB::table('admin_approval_requests')
+            ->where('id', $approval->id)
+            ->where('status', AdminApprovalRequest::STATUS_PENDING)
+            ->update([
                 'status' => AdminApprovalRequest::STATUS_REJECTED,
                 'approved_by' => $approver->id,
-                'resolved_at' => now(),
+                'resolved_at' => $resolvedAt,
                 'reason' => $reason ?? $approval->reason,
-            ])->save();
+                'updated_at' => $resolvedAt,
+            ]);
+        if ($claimed !== 1) {
+            throw new \RuntimeException('Request already resolved', 409);
+        }
+        $approval->refresh();
 
-            $this->auditLogService->log('admin_approval_rejected', $approval->target_type ?? 'admin_approval', $approval->target_id, [
-                'approval_id' => $approval->id,
-                'type' => $approval->type,
-                'requester_id' => $approval->requester_id,
-            ], $approver->id, classification: 'restricted');
+        $this->auditLogService->log('admin_approval_rejected', $approval->target_type ?? 'admin_approval', $approval->target_id, [
+            'approval_id' => $approval->id,
+            'type' => $approval->type,
+            'requester_id' => $approval->requester_id,
+        ], $approver->id, classification: 'restricted');
 
-            return $approval;
-        });
+        return $approval;
     }
 
     private function execute(AdminApprovalRequest $approval, User $approver): array
@@ -255,7 +250,7 @@ class AdminApprovalService
 
     private function executeTicketPurge(AdminApprovalRequest $approval, User $approver): array
     {
-        $ticket = Ticket::whereKey($approval->target_id)->lockForUpdate()->first();
+        $ticket = Ticket::whereKey($approval->target_id)->first();
         if (! $ticket) {
             throw new \RuntimeException('Ticket not found', 404);
         }
@@ -272,7 +267,11 @@ class AdminApprovalService
             ? CheckIn::where('ticket_id', $ticket->id)->count()
             : 0;
 
-        $ticket->forceFill([
+        // Conditional claim: only the run that flips a non-purged
+        // ticket purges it; a racing purge affects 0 rows.
+        $purged = Ticket::whereKey($ticket->id)
+            ->where('status', '!=', 'purged')
+            ->update([
             'attendee_name' => null,
             'attendee_email' => null,
             'qr_code_data' => null,
@@ -286,7 +285,11 @@ class AdminApprovalService
             'qr_code_scanned_count' => 0,
             'last_qr_scan_at' => null,
             'first_scanned_at' => null,
-        ])->save();
+            'updated_at' => now(),
+            ]);
+        if ($purged !== 1) {
+            throw new \RuntimeException('Ticket already purged', 409);
+        }
 
         $this->auditLogService->log('ticket.purged', 'ticket', $ticket->id, [
             'ticket_id' => $ticket->ticket_id,
@@ -304,7 +307,7 @@ class AdminApprovalService
     private function executeSettingChange(AdminApprovalRequest $approval, User $approver): array
     {
         $payload = $approval->payload ?? [];
-        $setting = AdminSettings::byKey($payload['key'])->lockForUpdate()->first();
+        $setting = AdminSettings::byKey($payload['key'])->first();
         if (! $setting) {
             throw new \RuntimeException('Setting not found', 404);
         }
@@ -321,12 +324,24 @@ class AdminApprovalService
             throw new \RuntimeException('Setting has changed since this request was made; submit it again.', 409);
         }
         $value = self::validateSettingValue($setting, $payload['value'] ?? null);
-        $setting->forceFill([
-            'setting_value' => $value,
-            'description' => $payload['description'] ?? $setting->description,
-            'last_modified_by' => $approver->id,
-            'last_modified_at' => now(),
-        ])->save();
+        // Compare-and-swap on the observed updated_at + editable
+        // flag (autocommit; the old lockForUpdate died with its
+        // statement): a concurrent deliberate change between the
+        // old-value check and this write makes the claim affect
+        // 0 rows instead of being silently overwritten.
+        $claimed = AdminSettings::whereKey($setting->id)
+            ->where('is_editable', true)
+            ->where('updated_at', $setting->updated_at)
+            ->update([
+                'setting_value' => json_encode($value),
+                'description' => $payload['description'] ?? $setting->description,
+                'last_modified_by' => $approver->id,
+                'last_modified_at' => now(),
+                'updated_at' => now(),
+            ]);
+        if ($claimed !== 1) {
+            throw new \RuntimeException('Setting has changed since this request was made; submit it again.', 409);
+        }
         PlatformSettings::forget($setting->setting_key);
 
         $this->auditLogService->log('admin_setting_changed', 'setting', $setting->id, [
@@ -407,6 +422,9 @@ class AdminApprovalService
                 if ($type === 'string' && strlen((string) $typed) > 1000) {
                     $fail('Value must be at most 1000 characters.');
                 }
+                if (is_array($typed) && strlen((string) json_encode($typed)) > 10000) {
+                    $fail('Value must be at most 10000 bytes when encoded.');
+                }
                 if ($type === 'number' && ! is_finite((float) $typed)) {
                     $fail('Value must be a finite number.');
                 }
@@ -417,7 +435,7 @@ class AdminApprovalService
 
     private function executeRoleDelete(AdminApprovalRequest $approval, User $approver): array
     {
-        $role = Role::whereKey($approval->target_id)->lockForUpdate()->first();
+        $role = Role::whereKey($approval->target_id)->first();
         if (! $role) {
             throw new \RuntimeException('Role not found', 404);
         }

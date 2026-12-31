@@ -372,7 +372,7 @@ const AdminSettingsNotFoundPage = () => (
     </p>
     <Link
       to="/admin/settings"
-      className="mt-6 inline-block rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+      className="min-h-[44px] mt-6 inline-block rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
     >
       Back to Settings
     </Link>

@@ -280,6 +280,46 @@ trait CompletesVerifiedPayment
         if (Schema::hasColumn('payments', 'action_type')) {
             $attrs['action_type'] = null;
         }
+        // Buyer / method / fees / net from the VERIFIED gateway
+        // payload. Nothing populated these before, so admin
+        // payments showed Buyer/Method blank and Net 0 for every
+        // real payment. Only fill blanks (a redelivery must not
+        // rewrite recorded money), only from bounded numeric /
+        // allowlisted-shape values, fees never above the amount.
+        $data = GatewayVerification::data($verification);
+        $gatewayName = strtolower((string) ($fresh->gateway?->value ?? $fresh->gateway ?? ''));
+        $email = data_get($data, 'customer.email');
+        if (! $fresh->customer_email && is_string($email)
+            && filter_var(trim($email), FILTER_VALIDATE_EMAIL)) {
+            $attrs['customer_email'] = trim($email);
+        }
+        $channel = $data['channel'] ?? data_get($data, 'authorization.channel')
+            ?? $data['payment_type'] ?? null;
+        if (is_string($channel) && preg_match('/^[A-Za-z0-9 _-]{1,50}$/', trim($channel))) {
+            $method = str_replace([' ', '-'], '_', strtolower(trim($channel)));
+            if (! $fresh->payment_channel) {
+                $attrs['payment_channel'] = $method;
+            }
+            if (! $fresh->payment_method) {
+                $attrs['payment_method'] = $method;
+            }
+        }
+        $fees = null;
+        if ($gatewayName === 'paystack' && is_numeric($data['fees'] ?? null)) {
+            $fees = bcdiv((string) $data['fees'], '100', 2); // kobo -> major
+        } elseif ($gatewayName === 'flutterwave'
+            && (is_numeric($data['app_fee'] ?? null) || is_numeric($data['merchant_fee'] ?? null))) {
+            $fees = bcadd((string) ($data['app_fee'] ?? 0), (string) ($data['merchant_fee'] ?? 0), 2);
+        }
+        $amount = bcadd((string) $fresh->amount, '0', 2);
+        if ($fees !== null && bccomp($fees, '0', 2) >= 0 && bccomp($fees, $amount, 2) <= 0) {
+            if ($fresh->fees === null) {
+                $attrs['fees'] = $fees;
+            }
+            if ($fresh->net_amount === null) {
+                $attrs['net_amount'] = bcsub($amount, (string) ($attrs['fees'] ?? $fresh->fees), 2);
+            }
+        }
         // A refund intent/terminal state must never be overwritten
         // with success (checked on the fresh read under the
         // per-order completion lock).

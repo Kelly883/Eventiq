@@ -15,7 +15,7 @@ export const EventTable = ({ loading, events, onRowClick, selectedIds = null, on
           <th scope="col" className="py-2 px-2">Attendees</th>
           <th scope="col" className="py-2 px-2">Revenue</th>
           <th scope="col" className="py-2 px-2">Starts</th>
-          <th scope="col" className="py-2 px-2"><span className="sr-only">Actions</span></th>
+          <th scope="col" className="sticky right-0 bg-white py-2 px-2 shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.25)]"><span className="sr-only">Actions</span></th>
         </tr>
       </thead>
       <tbody>
@@ -39,7 +39,7 @@ export const EventTable = ({ loading, events, onRowClick, selectedIds = null, on
               <td className="py-2 px-2 text-gray-600">{ev.attendeeCount}</td>
               <td className="py-2 px-2 text-gray-600">{ev.revenue}</td>
               <td className="py-2 px-2 text-gray-600">{ev.startDatetime ? new Date(ev.startDatetime).toLocaleString() : '—'}</td>
-            <td className="py-2 px-2"><button type="button" className="min-h-[44px] underline" onClick={(e) => { e.stopPropagation(); onRowClick?.(ev); }}>View Event</button></td>
+            <td className="sticky right-0 bg-white py-2 px-2 shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.25)]"><button type="button" className="min-h-[44px] whitespace-nowrap underline" onClick={(e) => { e.stopPropagation(); onRowClick?.(ev); }}>View Event</button></td>
             </tr>
           ))
         )}

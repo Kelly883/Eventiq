@@ -29,17 +29,17 @@ const TemplateList = ({
         <label className="sr-only" htmlFor="template-search">Search templates</label>
         <input id="template-search" type="text" value={searchQuery}
           onChange={(e) => onSearchChange?.(e.target.value)} placeholder="Search templates..."
-          className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          className="min-h-[44px] w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
         <div className="flex gap-2">
           <label className="sr-only" htmlFor="template-type-filter">Filter by type</label>
           <select id="template-type-filter" value={typeFilter} onChange={(e) => onTypeFilterChange?.(e.target.value)}
-            className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-slate-200 px-2 text-sm">
+            className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-slate-200 px-2 text-sm">
             <option value="">All types</option>
             {types.map((t) => <option key={t} value={t}>{typeLabel(t)}</option>)}
           </select>
           <label className="sr-only" htmlFor="template-status-filter">Filter by status</label>
           <select id="template-status-filter" value={statusFilter} onChange={(e) => onStatusFilterChange?.(e.target.value)}
-            className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-slate-200 px-2 text-sm">
+            className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-slate-200 px-2 text-sm">
             <option value="">All statuses</option>
             <option value="true">Active</option>
             <option value="false">Inactive</option>
@@ -51,7 +51,7 @@ const TemplateList = ({
           <div className="space-y-3 p-4">{[1, 2, 3].map((i) => <div key={i} role="status" aria-label="Loading templates" className="h-16 animate-pulse rounded-lg bg-slate-100" />)}</div>
         ) : error ? (
           <div role="alert" className="p-4 text-sm text-red-700"><p>{error}</p>
-            {onRetry && <button type="button" onClick={onRetry} className="mt-2 font-semibold underline">Retry</button>}</div>
+            {onRetry && <button type="button" onClick={onRetry} className="min-h-[44px] inline-flex items-center justify-center mt-2 font-semibold underline">Retry</button>}</div>
         ) : rows.length > 0 ? rows.map((template) => (
           <button key={template.id} type="button" onClick={() => onSelect(template)}
             aria-current={selectedTemplate?.id === template.id || undefined}

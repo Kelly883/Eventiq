@@ -208,40 +208,63 @@ class ProcessRefundJob implements ShouldQueue
         }
 
         try {
-            $topUp = DB::transaction(function () use ($completed, $amount) {
-                $locked = RefundRequest::whereKey($completed->id)->lockForUpdate()->first();
-                if (! $locked || ! preg_match('/event_cancelled_topup_due=/', (string) $locked->admin_notes)) {
-                    return null; // already consumed by a racing completion
-                }
-                // Consume the marker first, in the same transaction
-                // as the top-up row, so it can never queue twice.
-                $locked->forceFill([
-                    'admin_notes' => trim(preg_replace(
-                        '/event_cancelled_topup_due=[0-9]+(?:\.[0-9]{1,2})?/',
-                        'event_cancelled_topup_queued=' . number_format($amount, 2, '.', ''),
-                        (string) $locked->admin_notes
-                    )),
-                ])->save();
+            // Autocommit conditional claim, no DB::transaction +
+            // lockForUpdate (25P02 on the Neon pooler). The claim
+            // UPDATE consumes the marker only from the exact
+            // admin_notes observed, so a racing completion that
+            // already consumed it affects 0 rows and queues
+            // nothing. The top-up's unique idempotency key is the
+            // second arbiter. A failure after the claim restores
+            // the marker (conditional on our queued marker) so a
+            // later completion can retry instead of the top-up
+            // being silently dropped.
+            $observedNotes = (string) $completed->admin_notes;
+            $queuedNotes = trim(preg_replace(
+                '/event_cancelled_topup_due=[0-9]+(?:\.[0-9]{1,2})?/',
+                'event_cancelled_topup_queued=' . number_format($amount, 2, '.', ''),
+                $observedNotes
+            ));
+            $claimed = RefundRequest::whereKey($completed->id)
+                ->where('admin_notes', $observedNotes)
+                ->update(['admin_notes' => $queuedNotes, 'updated_at' => now()]);
+            if ($claimed !== 1) {
+                return; // already consumed by a racing completion
+            }
 
-                if (RefundRequest::where('ticket_id', $locked->ticket_id)
-                    ->whereIn('status', RefundStatusEnum::activeValues())->exists()) {
-                    return null;
-                }
+            $restoreMarker = function () use ($completed, $observedNotes, $queuedNotes) {
+                \App\Support\AbortedConnectionGuard::clear('refund.topup_restore', (string) $completed->id);
+                RefundRequest::whereKey($completed->id)
+                    ->where('admin_notes', $queuedNotes)
+                    ->update(['admin_notes' => $observedNotes, 'updated_at' => now()]);
+            };
 
-                return RefundRequest::create([
-                    'ticket_id' => $locked->ticket_id,
-                    'order_id' => $locked->order_id,
-                    'user_id' => $locked->user_id,
-                    'guest_email' => $locked->guest_email,
-                    'event_id' => $locked->event_id,
-                    'payment_id' => $locked->payment_id,
-                    'original_amount' => $locked->original_amount,
+            if (RefundRequest::where('ticket_id', $completed->ticket_id)
+                ->whereIn('status', RefundStatusEnum::activeValues())->exists()) {
+                // Another active refund owns the ticket; keep the
+                // marker due instead of consuming it into nothing.
+                $restoreMarker();
+                Log::warning('ProcessRefundJob: cancellation top-up deferred, active refund exists', [
+                    'refund_request_id' => $completed->id,
+                ]);
+
+                return;
+            }
+
+            try {
+                $topUp = RefundRequest::create([
+                    'ticket_id' => $completed->ticket_id,
+                    'order_id' => $completed->order_id,
+                    'user_id' => $completed->user_id,
+                    'guest_email' => $completed->guest_email,
+                    'event_id' => $completed->event_id,
+                    'payment_id' => $completed->payment_id,
+                    'original_amount' => $completed->original_amount,
                     'refund_amount' => $amount,
                     'approved_amount' => $amount,
-                    'refund_percentage' => (float) $locked->original_amount > 0
-                        ? round($amount / (float) $locked->original_amount * 100, 2) : 100,
+                    'refund_percentage' => (float) $completed->original_amount > 0
+                        ? round($amount / (float) $completed->original_amount * 100, 2) : 100,
                     'requested_amount' => $amount,
-                    'currency' => $locked->currency,
+                    'currency' => $completed->currency,
                     'reason' => \App\Features\Refunds\Enums\RefundReasonEnum::EVENT_CANCELLED->value,
                     'explanation' => 'Event cancellation top-up after partial refund.',
                     'refund_method' => \App\Features\Refunds\Enums\RefundMethodEnum::ORIGINAL_PAYMENT_METHOD->value,
@@ -250,9 +273,21 @@ class ProcessRefundJob implements ShouldQueue
                     'reviewed_at' => now(),
                     'reference_number' => 'REF-' . strtoupper(\Illuminate\Support\Str::random(10)),
                     'expected_processing_days' => 3,
-                    'idempotency_key' => 'event-cancel-topup:' . $locked->id,
+                    'idempotency_key' => 'event-cancel-topup:' . $completed->id,
                 ]);
-            });
+            } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+                // The top-up row already exists (a racing run
+                // created it): marker stays consumed, dispatch the
+                // existing row below via $topUp lookup.
+                $topUp = RefundRequest::where('idempotency_key', 'event-cancel-topup:' . $completed->id)->first();
+                if (! $topUp) {
+                    $restoreMarker();
+                    throw $e;
+                }
+            } catch (\Throwable $e) {
+                $restoreMarker();
+                throw $e;
+            }
 
             if ($topUp) {
                 self::dispatch($topUp->id);

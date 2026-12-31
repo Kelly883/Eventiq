@@ -66,6 +66,8 @@ describe('admin KYC review queue', () => {
             tier: 1, amlStatus: 'review', payoutEligible: false }] },
     }));
     mocks.apiPost.mockResolvedValue({ data: { message: 'Check approved.' } });
+    // Check decisions now ask for confirmation before posting.
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<MemoryRouter><AdminOrganizersPage /></MemoryRouter>);
     expect(await screen.findByText(/checks awaiting review \(1\)/)).toBeInTheDocument();
     expect(screen.getByText(/••••9999/)).toBeInTheDocument();

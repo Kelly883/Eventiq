@@ -157,11 +157,11 @@ const DeleteConfirmModal = ({ isOpen, onClose, onConfirm, templateName, isLoadin
           This cannot be undone.
         </p>
         <div className="mt-6 flex flex-wrap justify-end gap-3">
-          <button onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-600">Cancel</button>
-          <button
+          <button type="button" onClick={onClose} className="min-h-[44px] inline-flex items-center justify-center px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-600">Cancel</button>
+          <button type="button"
             onClick={onConfirm}
             disabled={isLoading}
-            className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-50"
+            className="min-h-[44px] inline-flex items-center justify-center px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-50"
           >
             {isLoading ? 'Deleting…' : 'Delete'}
           </button>
@@ -187,23 +187,23 @@ const SendTestModal = ({ template, defaultUserId, isLoading, onClose, onSend, re
         </p>
         <label htmlFor="push-test-user-id" className="mt-4 block text-sm font-medium text-slate-700">User ID</label>
         <input id="push-test-user-id" value={userId} onChange={(e) => setUserId(e.target.value)}
-          required className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          required className="min-h-[44px] mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
         {result && (
           <p role="alert" className={`mt-4 rounded-lg border p-3 text-sm ${result.ok ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-800'}`}>
             {result.message}{' '}
             {!result.ok && (
-              <button type="button" className="font-semibold underline"
+              <button type="button" className="min-h-[44px] inline-flex items-center justify-center font-semibold underline"
                 onClick={() => { if (String(userId).trim()) onSend(template, String(userId).trim()); }}>
                 Retry
               </button>
             )}{' '}
-            <button type="button" className="font-semibold underline" onClick={onDismissResult}>Dismiss</button>
+            <button type="button" className="min-h-[44px] inline-flex items-center justify-center font-semibold underline" onClick={onDismissResult}>Dismiss</button>
           </p>
         )}
         <div className="mt-6 flex flex-wrap justify-end gap-3">
-          <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-600">Cancel</button>
+          <button type="button" onClick={onClose} className="min-h-[44px] inline-flex items-center justify-center px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-600">Cancel</button>
           <button type="submit" disabled={isLoading || !String(userId).trim()}
-            className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50">
+            className="min-h-[44px] inline-flex items-center justify-center px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50">
             {isLoading ? 'Sending…' : 'Send Test Notification'}
           </button>
         </div>
@@ -382,7 +382,12 @@ const AdminPushTemplateManagementPage = () => {
       invalidate();
       showToast('Templates seeded', 'Default push notification templates created.', 'success');
     },
-    onError: (err) => showToast('Seeding failed', pushErrorMessage(err, 'Failed to seed default templates.'), 'error'),
+    onError: (err) => {
+      // Partial seed: refresh so created templates show and the seed
+      // button cannot duplicate them on retry.
+      invalidate();
+      showToast('Seeding failed', pushErrorMessage(err, 'Failed to seed default templates.'), 'error');
+    },
   });
 
   const filtered = templates; // server-side search + pagination
@@ -409,7 +414,7 @@ const AdminPushTemplateManagementPage = () => {
           {pushErrorMessage(error, 'Failed to load templates. Please try again.')}
         </p>
         <button type="button" onClick={() => refetch()}
-          className="mt-4 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700">
+          className="min-h-[44px] inline-flex items-center justify-center mt-4 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700">
           Retry
         </button>
       </div>
@@ -419,9 +424,9 @@ const AdminPushTemplateManagementPage = () => {
   return (
     <div className="space-y-6">
       <AdminPageHeader icon="📱" title="Push Notification Templates" subtitle="Manage templates used for push notifications." actions={(
-        <button
+        <button type="button"
           onClick={() => setShowCreate(true)}
-          className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 shrink-0"
+          className="min-h-[44px] inline-flex items-center justify-center px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 shrink-0"
         >
           + New Template
         </button>
@@ -439,10 +444,11 @@ const AdminPushTemplateManagementPage = () => {
 
       <div className="relative">
         <input
+          aria-label="Search push templates"
           value={searchQuery}
           onChange={(e) => { setSearchQuery(e.target.value); setPage(1); }}
           placeholder="Search templates…"
-          className="w-full rounded-lg border border-slate-200 pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          className="min-h-[44px] w-full rounded-lg border border-slate-200 pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">🔍</span>
       </div>
@@ -458,19 +464,19 @@ const AdminPushTemplateManagementPage = () => {
           </p>
           {!searchQuery.trim() && (
             <div className="mt-5 space-y-3">
-              <button
+              <button type="button"
                 onClick={() => seedMutation.mutate()}
                 disabled={seedMutation.isPending}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white rounded-lg text-sm font-semibold transition-colors"
+                className="min-h-[44px] w-full flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white rounded-lg text-sm font-semibold transition-colors"
               >
                 {seedMutation.isPending ? 'Seeding...' : '✨ Seed Default Templates'}
               </button>
               <p className="text-xs text-slate-500 text-center">
                 Instantly create Order Confirmation, Event Reminder, and Check-in Alert templates.
               </p>
-              <button
+              <button type="button"
                 onClick={() => setShowCreate(true)}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2 border border-slate-300 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-50 transition-colors"
+                className="min-h-[44px] w-full flex items-center justify-center gap-2 px-4 py-2 border border-slate-300 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-50 transition-colors"
               >
                 Create Custom Template
               </button>
@@ -487,15 +493,17 @@ const AdminPushTemplateManagementPage = () => {
                   <span className="px-2 py-0.5 bg-slate-100 text-slate-500 text-[10px] font-bold rounded-full uppercase tracking-wide">
                     {typeLabels[template.type] || template.type}
                   </span>
-                  <button
+                  <button type="button"
                     disabled={toggleActiveMutation.isPending && toggleActiveMutation.variables?.id === template.id}
                     onClick={() => toggleActiveMutation.mutate({ id: template.id, isActive: template.isActive })}
-                    className={`px-2 py-0.5 text-[10px] font-bold rounded-full ${
+                    className={`min-h-[44px] inline-flex items-center justify-center px-2 py-0.5 text-[10px] font-bold rounded-full ${
                       template.isActive
                         ? 'bg-emerald-100 text-emerald-700'
                         : 'bg-slate-100 text-slate-400'
                     }`}
                     title="Click to toggle active state"
+                    aria-pressed={Boolean(template.isActive)}
+                    aria-label={`${template.name} is ${template.isActive ? 'active' : 'inactive'} — toggle active state`}
                   >
                     {template.isActive ? '● Active' : '○ Inactive'}
                   </button>
@@ -504,22 +512,22 @@ const AdminPushTemplateManagementPage = () => {
                 <p className="text-xs text-slate-400 mt-0.5 truncate">{template.body}</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <button
+                <button type="button"
                   onClick={() => setTestTemplate(template)}
                   disabled={sendTestMutation.isPending}
-                  className="px-3 py-1.5 rounded-lg border border-indigo-200 text-xs font-medium text-indigo-600 hover:bg-indigo-50 disabled:opacity-50"
+                  className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded-lg border border-indigo-200 text-xs font-medium text-indigo-600 hover:bg-indigo-50 disabled:opacity-50"
                 >
                   {sendTestMutation.isPending ? 'Sending…' : 'Send test'}
                 </button>
-                <button
+                <button type="button"
                   onClick={() => setEditing(template)}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                  className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
                 >
                   Edit
                 </button>
-                <button
+                <button type="button"
                   onClick={() => setDeleting(template)}
-                  className="px-3 py-1.5 rounded-lg border border-rose-200 text-xs font-medium text-rose-600 hover:bg-rose-50"
+                  className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded-lg border border-rose-200 text-xs font-medium text-rose-600 hover:bg-rose-50"
                 >
                   Delete
                 </button>
@@ -532,10 +540,10 @@ const AdminPushTemplateManagementPage = () => {
       {lastPage > 1 && (
         <div className="flex items-center justify-between text-sm text-slate-600">
           <button type="button" disabled={page <= 1 || isFetching} onClick={() => setPage((v) => Math.max(1, v - 1))}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium disabled:opacity-50">Previous</button>
+            className="min-h-[44px] inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium disabled:opacity-50">Previous</button>
           <span>Page {meta.current_page ?? page} of {lastPage}{meta.total != null ? ` · ${meta.total} templates` : ''}</span>
           <button type="button" disabled={page >= lastPage || isFetching} onClick={() => setPage((v) => Math.min(lastPage, v + 1))}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium disabled:opacity-50">Next</button>
+            className="min-h-[44px] inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium disabled:opacity-50">Next</button>
         </div>
       )}
 

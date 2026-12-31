@@ -19,7 +19,7 @@ const FilterPanel = ({ filters = {}, onFiltersChange, onFilterChange }) => {
         <legend className="mb-1 text-sm font-medium text-gray-700">{legend}</legend>
         <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
           {options.map((opt) => (
-            <label key={opt} className={`flex min-h-[44px] cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-xs sm:min-h-0 ${selected.includes(opt) ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200'}`}>
+            <label key={opt} className={`flex min-h-[44px] cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-xs ${selected.includes(opt) ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200'}`}>
               <input type="checkbox" checked={selected.includes(opt)} className="h-3.5 w-3.5 accent-indigo-600"
                 onChange={() => {
                   const next = selected.includes(opt) ? selected.filter((s) => s !== opt) : [...selected, opt];
@@ -44,9 +44,9 @@ const FilterPanel = ({ filters = {}, onFiltersChange, onFilterChange }) => {
         </div>
         <span className="flex gap-2">
           <button type="button" onClick={() => emit({ ...EMPTY_AUDIT_FILTERS })}
-            className="min-h-[44px] rounded-lg px-3 py-1.5 text-xs font-medium text-indigo-600 hover:bg-indigo-50 sm:min-h-0">Clear All</button>
+            className="min-h-[44px] rounded-lg px-3 py-1.5 text-xs font-medium text-indigo-600 hover:bg-indigo-50">Clear All</button>
           <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
-            className="min-h-[44px] rounded-lg border px-3 py-1.5 text-xs hover:bg-gray-50 sm:min-h-0">{open ? 'Collapse' : 'Expand'}</button>
+            className="min-h-[44px] rounded-lg border px-3 py-1.5 text-xs hover:bg-gray-50">{open ? 'Collapse' : 'Expand'}</button>
         </span>
       </div>
       {open && (

@@ -26,7 +26,12 @@ class AdminPaymentResource extends JsonResource
             'orderId' => $payment->order_id ? (string) $payment->order_id : null,
             'amount' => (string) $payment->amount,
             'currency' => $payment->currency ?? 'NGN',
-            'paymentMethod' => $payment->payment_method,
+            // Fallbacks for rows recorded before completion
+            // populated method/channel: channel, then gateway.
+            'paymentMethod' => $payment->payment_method
+                ?? $payment->payment_channel
+                ?? ($payment->gateway instanceof PaymentGateway
+                    ? $payment->gateway->value : $payment->gateway),
             'gateway' => $payment->gateway instanceof PaymentGateway
                 ? $payment->gateway->value
                 : $payment->gateway,
@@ -36,7 +41,12 @@ class AdminPaymentResource extends JsonResource
             'gatewayResponseCode' => $payment->gateway_response_code,
             'gatewayReference' => $payment->gateway_reference,
             'timestamp' => $payment->created_at?->toIso8601String(),
-            'buyerEmail' => $payment->customer_email,
+            // Fallback to the buyer's account email (eager-loaded
+            // by the controller; never lazy-load per row).
+            'buyerEmail' => $payment->customer_email
+                ?: ($payment->relationLoaded('order') ? $payment->order?->billing_email : null)
+                ?: ($payment->relationLoaded('order') && $payment->order?->relationLoaded('user') ? $payment->order->user?->email : null)
+                ?: ($payment->relationLoaded('user') ? $payment->user?->email : null),
             'fraudDetectionMethod' => $payment->fraud_detection_method,
             'refundedAmount' => $payment->refunded_amount !== null ? (string) $payment->refunded_amount : null,
             'isFullyRefunded' => (bool) $payment->is_fully_refunded,
@@ -44,7 +54,13 @@ class AdminPaymentResource extends JsonResource
             'settledAt' => $payment->settled_at?->toIso8601String(),
             'paidAt' => $payment->paid_at?->toIso8601String(),
             'fees' => $payment->fees !== null ? (string) $payment->fees : null,
-            'netAmount' => $payment->net_amount !== null ? (string) $payment->net_amount : null,
+            // Net derived only when fees are actually recorded;
+            // unknown fees stay null (honest), never gross-as-net.
+            'netAmount' => $payment->net_amount !== null
+                ? (string) $payment->net_amount
+                : ($payment->fees !== null
+                    ? bcsub(bcadd((string) $payment->amount, '0', 2), bcadd((string) $payment->fees, '0', 2), 2)
+                    : null),
             // Step 238: real pending refund request for this payment,
             // so the reconciliation refund action approves that
             // request (maker-checker in RefundService). Amount/

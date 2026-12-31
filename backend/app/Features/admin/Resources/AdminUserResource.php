@@ -29,7 +29,7 @@ class AdminUserResource extends JsonResource
             'status' => $user->status ?? 'active',
             'registeredAt' => $user->created_at?->toIso8601String(),
             'lastLoginAt' => $user->lastLoginAt?->toIso8601String(),
-            'emailVerified' => (bool) $user->emailVerified,
+            'emailVerified' => (bool) ($user->emailVerified || $user->email_verified_at),
             'emailVerifiedAt' => $user->email_verified_at?->toIso8601String(),
             'twoFactorEnabled' => $user->hasTwoFactorEnabled(),
             // getRelation(): the legacy `permissions` column shadows the relation.

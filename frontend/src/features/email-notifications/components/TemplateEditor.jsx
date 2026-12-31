@@ -9,7 +9,7 @@ const ToolbarButton = ({ onClick, active, children, label }) => (
     onClick={onClick}
     aria-label={label}
     aria-pressed={active}
-    className={`px-2.5 py-1.5 rounded text-sm font-medium ${
+    className={`min-h-[44px] inline-flex items-center justify-center px-2.5 py-1.5 rounded text-sm font-medium ${
       active ? 'bg-indigo-100 text-indigo-700' : 'text-slate-600 hover:bg-slate-100'
     }`}
   >
@@ -100,20 +100,20 @@ const TemplateEditor = forwardRef(({ content = '', onChange, template = null, on
     <div className="space-y-3 border-b border-slate-200 bg-white p-4">
       <div className="grid gap-3 sm:grid-cols-2">
         <div><label className="mb-1 block text-sm font-medium text-slate-700" htmlFor="template-name">Template name</label>
-          <input id="template-name" value={fields.name} disabled={saving} aria-invalid={fieldErrors.name ? 'true' : undefined} onChange={(e) => setField('name', e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm disabled:opacity-50" />
+          <input id="template-name" value={fields.name} disabled={saving} aria-invalid={fieldErrors.name ? 'true' : undefined} onChange={(e) => setField('name', e.target.value)} className="min-h-[44px] w-full rounded-lg border border-slate-200 px-3 py-2 text-sm disabled:opacity-50" />
           {fieldErrors.name && <p role="alert" className="mt-1 text-xs text-red-600">{fieldErrors.name}</p>}</div>
         <div><label className="mb-1 block text-sm font-medium text-slate-700" htmlFor="template-type">Type</label>
-          <select id="template-type" value={fields.type} disabled={saving} onChange={(e) => setField('type', e.target.value)} className="min-h-[40px] w-full rounded-lg border border-slate-200 px-2 text-sm disabled:opacity-50">
+          <select id="template-type" value={fields.type} disabled={saving} onChange={(e) => setField('type', e.target.value)} className="min-h-[44px] w-full rounded-lg border border-slate-200 px-2 text-sm disabled:opacity-50">
             {[...new Set([fields.type, ...EMAIL_TEMPLATE_TYPES].filter(Boolean))].map((t) => <option key={t} value={t}>{t.replace(/_/g, ' ')}</option>)}
           </select></div>
       </div>
       <div><label className="mb-1 block text-sm font-medium text-slate-700" htmlFor="template-subject">Subject</label>
-        <input id="template-subject" value={fields.subject} disabled={saving} aria-invalid={fieldErrors.subject ? 'true' : undefined} onChange={(e) => setField('subject', e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm disabled:opacity-50" />
+        <input id="template-subject" value={fields.subject} disabled={saving} aria-invalid={fieldErrors.subject ? 'true' : undefined} onChange={(e) => setField('subject', e.target.value)} className="min-h-[44px] w-full rounded-lg border border-slate-200 px-3 py-2 text-sm disabled:opacity-50" />
         {fieldErrors.subject && <p role="alert" className="mt-1 text-xs text-red-600">{fieldErrors.subject}</p>}
         {fieldErrors.body && <p role="alert" className="mt-1 text-xs text-red-600">{fieldErrors.body}</p>}</div>
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Editor mode">
         {['html', 'mjml'].map((m) => (
-          <button key={m} type="button" aria-pressed={mode === m} onClick={() => switchMode(m)} className={`min-h-[40px] rounded-lg px-3 text-sm font-medium ${mode === m ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}`}>{m.toUpperCase()} mode</button>
+          <button key={m} type="button" aria-pressed={mode === m} onClick={() => switchMode(m)} className={`min-h-[44px] inline-flex items-center justify-center rounded-lg px-3 text-sm font-medium ${mode === m ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}`}>{m.toUpperCase()} mode</button>
         ))}
         <span className="ml-auto flex flex-wrap gap-2">
           {onSendTest && <button type="button" onClick={onSendTest} disabled={saving} className="min-h-[44px] rounded-lg border border-slate-300 px-4 text-sm font-medium disabled:opacity-50">Send Test Email</button>}
@@ -214,7 +214,7 @@ const TemplateEditor = forwardRef(({ content = '', onChange, template = null, on
             </p>
             <button
               type="button"
-              className="mt-2 text-indigo-300 hover:text-indigo-200 font-medium"
+              className="mt-2 inline-flex min-h-[44px] items-center text-indigo-300 hover:text-indigo-200 font-medium"
               onClick={() => setMjmlTooltipOpen(false)}
             >
               Got it
@@ -225,7 +225,7 @@ const TemplateEditor = forwardRef(({ content = '', onChange, template = null, on
           {/* Info trigger */}
           <button
             type="button"
-            className="ml-1 text-slate-400 hover:text-indigo-500 cursor-help text-xs font-bold"
+            className="min-h-[44px] inline-flex items-center justify-center ml-1 text-slate-400 hover:text-indigo-500 cursor-help text-xs font-bold"
             onClick={() => setMjmlTooltipOpen((v) => !v)}
             aria-label="What is MJML?"
           >

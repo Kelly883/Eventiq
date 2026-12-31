@@ -21,13 +21,13 @@ const AdminNotFoundPage = () => {
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           <Link
             to="/admin"
-            className="inline-flex rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+            className="min-h-[44px] inline-flex rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
           >
             Go to admin dashboard
           </Link>
           <Link
             to="/"
-            className="inline-flex rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700"
+            className="min-h-[44px] inline-flex rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700"
           >
             Go home
           </Link>

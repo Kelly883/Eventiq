@@ -97,7 +97,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({ template, onSave
         <div className="flex flex-wrap gap-2">
           {VARIABLES.map((v) => (
             <button key={v} type="button" disabled={loading} onClick={() => insertVariable(v)} aria-label={`Insert variable ${v}`}
-              className="min-h-[36px] rounded-lg border border-slate-200 bg-white px-2 text-xs font-mono text-indigo-700 disabled:opacity-50">{v}</button>
+              className="min-h-[44px] inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-xs font-mono text-indigo-700 disabled:opacity-50">{v}</button>
           ))}
         </div>
         <p className="mt-2 text-xs text-slate-500">Inserts into the last focused field ({focusField}).</p>

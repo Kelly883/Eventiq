@@ -256,7 +256,14 @@ class SettlementService
         }
 
         try {
-            $payout = DB::transaction(function () use (
+            // Autocommit creation, no DB::transaction (25P02 on the
+            // Neon pooler). The payout starts Pending — approve
+            // requires Calculated — and flips to Calculated only
+            // after calculation/items/consumptions/balance all
+            // land. Any failure compensates: rows deleted, applied
+            // balance delta reversed, so a retry starts clean and
+            // no earnings stay consumed by a phantom settlement.
+            $payout = (function () use (
                 $organizer, $policy, $periodStart, $periodEnd, $orderIds, $orderEventIds, $refundIds, $refundEventIds, $deductions,
                 $gross, $refundsDeducted, $net, $commission, $processing, $tax,
                 $rawAmount, $payoutAmount, $carryForwardAmount, $carryApplied,
@@ -290,10 +297,12 @@ class SettlementService
                     'payout_amount' => $payoutAmount,
                     'balance_carry_applied' => $carryApplied,
                     'carry_forward_amount' => $carryForwardAmount,
-                    'status' => PayoutStatus::Calculated,
+                    'status' => PayoutStatus::Pending,
                     'calculated_at' => now(),
                 ])->save();
 
+                $balanceApplied = false;
+                try {
                 $calculation = PayoutCalculation::create([
                     'payout_id' => $payout->id,
                     'organizer_id' => $organizer->id,
@@ -385,6 +394,11 @@ class SettlementService
 
                 if (Money::compare($balanceDelta, '0') !== 0) {
                     OrganizerBalance::adjustExpecting((int) $organizer->id, $currency, $balanceDelta, $priorBalance);
+                    $balanceApplied = true;
+                    if (Schema::hasColumn('payouts', 'balance_applied_at')) {
+                        DB::table('payouts')->where('id', $payout->id)
+                            ->update(['balance_applied_at' => now(), 'updated_at' => now()]);
+                    }
                 }
 
                 // Maker-checker: a human maker who owns this organizer
@@ -393,12 +407,34 @@ class SettlementService
                 // (calculatedByUserId null) keep auto-approve.
                 $makerOwnsOrganizer = $calculatedByUserId !== null
                     && (string) ($organizer->user_id ?? $organizer->userId ?? '') === (string) $calculatedByUserId;
+                $payout->markAsCalculated();
                 if (! $makerOwnsOrganizer && Money::isPositive($payoutAmount) && $policy->canAutoApprove($payoutAmount)) {
                     $payout->markAsApproved();
                 }
+                } catch (\Throwable $e) {
+                    \App\Support\AbortedConnectionGuard::clear('settlement.create_compensate', (string) $organizer->id);
+                    try {
+                        if ($balanceApplied) {
+                            OrganizerBalance::adjust((int) $organizer->id, $currency, Money::sub('0', $balanceDelta));
+                        }
+                        if (Schema::hasTable('settlement_consumptions')) {
+                            DB::table('settlement_consumptions')->where('payout_id', $payout->id)->delete();
+                        }
+                        $calculationIds = DB::table('payout_calculations')->where('payout_id', $payout->id)->pluck('id');
+                        DB::table('payout_calculation_items')->whereIn('payout_calculation_id', $calculationIds)->delete();
+                        DB::table('payout_calculations')->where('payout_id', $payout->id)->delete();
+                        DB::table('payouts')->where('id', $payout->id)->delete();
+                    } catch (\Throwable $compensationError) {
+                        \Illuminate\Support\Facades\Log::error('Settlement creation compensation failed; pending payout may strand consumed earnings', [
+                            'payout_id' => $payout->id, 'organizer_id' => $organizer->id,
+                            'error' => $compensationError->getMessage(),
+                        ]);
+                    }
+                    throw $e;
+                }
 
                 return $payout->fresh();
-            });
+            })();
         } catch (\DomainException) {
             return ['payout' => null, 'created' => false, 'skipped_reason' => 'carry_balance_changed', 'historical_excluded' => $historicalExcluded];
         } catch (QueryException $e) {

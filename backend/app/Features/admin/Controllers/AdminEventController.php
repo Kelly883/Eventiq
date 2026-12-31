@@ -16,7 +16,6 @@ use App\Models\Event;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 class AdminEventController extends Controller
 {
@@ -90,10 +89,16 @@ class AdminEventController extends Controller
             'moderated_at' => now(),
             'moderation_reason' => $validated['reason'],
         ];
-        if (Schema::hasColumn('events', 'status_before_flag')) {
-            $fill['status_before_flag'] = $event->status;
+        // status_before_flag is migration-guaranteed; no Schema
+        // probe in the submit path (pooler 25P02 shape). Conditional
+        // claim: a concurrent moderation decision wins, this 409s
+        // instead of overwriting status_before_flag.
+        $fill['status_before_flag'] = $event->status;
+        $claimed = Event::whereKey($event->id)->where('status', $event->status)->update($fill);
+        if ($claimed !== 1) {
+            return response()->json(['message' => 'Event status changed concurrently; reload and retry.'], 409);
         }
-        $event->forceFill($fill)->save();
+        $event->forceFill($fill);
 
         $this->auditLogService->log('event_flagged', 'event', $event->id, [
             'reason' => $validated['reason'],
@@ -126,9 +131,7 @@ class AdminEventController extends Controller
 
         // Fail safe: unknown prior status restores to draft, never
         // straight to published.
-        $prior = Schema::hasColumn('events', 'status_before_flag')
-            ? $event->status_before_flag
-            : null;
+        $prior = $event->status_before_flag;
         $restored = in_array($prior, [EventStatus::Published->value, EventStatus::Draft->value], true)
             ? $prior
             : EventStatus::Draft->value;
@@ -141,10 +144,12 @@ class AdminEventController extends Controller
             'moderated_at' => now(),
             'moderation_reason' => $validated['reason'] ?? null,
         ];
-        if (Schema::hasColumn('events', 'status_before_flag')) {
-            $fill['status_before_flag'] = null;
+        $fill['status_before_flag'] = null;
+        $claimed = Event::whereKey($event->id)->where('status', EventStatus::Flagged->value)->update($fill);
+        if ($claimed !== 1) {
+            return response()->json(['message' => 'Event status changed concurrently; reload and retry.'], 409);
         }
-        $event->forceFill($fill)->save();
+        $event->forceFill($fill);
 
         $this->auditLogService->log('event_unflagged', 'event', $event->id, [
             'reason' => $validated['reason'] ?? null,
@@ -190,13 +195,14 @@ class AdminEventController extends Controller
             'moderated_at' => now(),
             'moderation_reason' => $validated['reason'] ?? null,
         ];
-        if (Schema::hasColumn('events', 'status_before_flag')) {
-            $fill['status_before_flag'] = null;
+        $fill['status_before_flag'] = null;
+        $claimed = Event::whereKey($event->id)->where('status', $event->status)->update($fill);
+        if ($claimed !== 1) {
+            return response()->json(['message' => 'Event status changed concurrently; reload and retry.'], 409);
         }
-        $event->forceFill($fill)->save();
+        $event->forceFill($fill);
 
         if ($wasPendingReview && $event->organizer
-            && Schema::hasColumn('organizers', 'first_publish_approved_at')
             && $event->organizer->first_publish_approved_at === null) {
             $event->organizer->forceFill(['first_publish_approved_at' => now()])->save();
         }
@@ -226,12 +232,17 @@ class AdminEventController extends Controller
             return response()->json(['message' => 'Only pending-review events can be rejected back to draft.'], 422);
         }
 
-        $event->forceFill([
-            'status' => EventStatus::Draft->value,
-            'moderated_by' => $request->user()->id,
-            'moderated_at' => now(),
-            'moderation_reason' => $validated['reason'],
-        ])->save();
+        $claimed = Event::whereKey($event->id)
+            ->where('status', EventStatus::PendingReview->value)
+            ->update([
+                'status' => EventStatus::Draft->value,
+                'moderated_by' => $request->user()->id,
+                'moderated_at' => now(),
+                'moderation_reason' => $validated['reason'],
+            ]);
+        if ($claimed !== 1) {
+            return response()->json(['message' => 'Event status changed concurrently; reload and retry.'], 409);
+        }
 
         $this->auditLogService->log('event_review_rejected', 'event', $event->id, [
             'reason' => $validated['reason'],

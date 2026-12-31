@@ -5,13 +5,14 @@ export const UserFilters = ({ filters, onFiltersChange }) => (
     <div className="text-sm font-semibold text-gray-900">User Filters</div>
     <div className="mt-3 flex gap-3 flex-wrap">
       <input
-        className="border rounded px-3 py-2 text-sm"
+        className="min-h-[44px] border rounded px-3 py-2 text-sm"
+        aria-label="Search users by name or email"
         placeholder="Search name or email..."
         value={filters?.search ?? ''}
         onChange={(e) => onFiltersChange?.({ ...filters, search: e.target.value })}
       />
       <select
-        className="border rounded px-3 py-2 text-sm"
+        className="min-h-[44px] border rounded px-3 py-2 text-sm"
         value={filters?.role ?? ''}
         onChange={(e) => onFiltersChange?.({ ...filters, role: e.target.value })}
         aria-label="Role"
@@ -20,9 +21,11 @@ export const UserFilters = ({ filters, onFiltersChange }) => (
         <option value="admin">Admin</option>
         <option value="organizer">Organizer</option>
         <option value="attendee">Attendee</option>
+        <option value="superadmin">Superadmin</option>
+        <option value="venue_staff">Venue staff</option>
       </select>
       <select
-        className="border rounded px-3 py-2 text-sm"
+        className="min-h-[44px] border rounded px-3 py-2 text-sm"
         value={filters?.status ?? ''}
         onChange={(e) => onFiltersChange?.({ ...filters, status: e.target.value })}
         aria-label="Status"

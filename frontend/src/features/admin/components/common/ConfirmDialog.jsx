@@ -26,9 +26,11 @@ export const ConfirmDialog = ({
   const reasonRef = React.useRef(null);
   const confirmRef = React.useRef(null);
   const restoreFocusRef = React.useRef(null);
+  const submittedRef = React.useRef(false);
 
   React.useEffect(() => {
     if (!open) return undefined;
+    submittedRef.current = false;
     setReason(initialReason);
     restoreFocusRef.current = document.activeElement;
     const target = requireReason ? reasonRef.current : confirmRef.current;
@@ -98,7 +100,7 @@ export const ConfirmDialog = ({
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           <button
             type="button"
-            className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 hover:bg-gray-50 disabled:opacity-50"
+            className="min-h-[44px] inline-flex items-center justify-center rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 hover:bg-gray-50 disabled:opacity-50"
             disabled={busy}
             onClick={() => onCancel?.()}
           >
@@ -107,11 +109,17 @@ export const ConfirmDialog = ({
           <button
             type="button"
             ref={confirmRef}
-            className={`rounded px-3 py-1.5 text-sm text-white disabled:opacity-50 ${
+            className={`min-h-[44px] inline-flex items-center justify-center rounded px-3 py-1.5 text-sm text-white disabled:opacity-50 ${
               destructive ? 'bg-red-600 hover:bg-red-700' : 'bg-gray-900 hover:bg-gray-800'
             }`}
             disabled={busy || reasonMissing}
-            onClick={() => onConfirm?.(reason.trim())}
+            onClick={() => {
+              // Guard the double-click window before the parent's busy
+              // state re-renders this button disabled.
+              if (busy || submittedRef.current) return;
+              submittedRef.current = true;
+              onConfirm?.(reason.trim());
+            }}
           >
             {busy ? 'Working…' : confirmLabel}
           </button>

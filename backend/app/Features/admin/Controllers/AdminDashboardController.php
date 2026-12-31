@@ -194,6 +194,14 @@ class AdminDashboardController extends Controller
             $period = 'custom';
             $startDate = Carbon::parse($validated['start_date'])->startOfDay();
             $endDate = Carbon::parse($validated['end_date'])->endOfDay();
+            // Bounded custom range: an unbounded span makes every
+            // aggregate scan the whole history and mints a fresh
+            // cache entry per distinct range.
+            if ($startDate->diffInDays($endDate) > 1096) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'end_date' => ['Custom range may not exceed 3 years.'],
+                ]);
+            }
         }
         $periodLength = max(1, $startDate->diffInSeconds($endDate));
         $prevStart = (clone $startDate)->subSeconds($periodLength);
@@ -243,6 +251,7 @@ class AdminDashboardController extends Controller
             'revenueTrend' => $direction($revenue, $prevRevenue),
             'eventsTrend' => $direction($eventsCreated($startDate, $endDate), $eventsCreated($prevStart, $prevEnd)),
             'transactionsTrend' => $direction($transactions($startDate, $endDate), $transactions($prevStart, $prevEnd)),
+            'paymentVolume' => (int) $transactions($startDate, $endDate),
         ]]);
     }
 
@@ -263,6 +272,14 @@ class AdminDashboardController extends Controller
             $period = 'custom';
             $startDate = Carbon::parse($validated['start_date'])->startOfDay();
             $endDate = Carbon::parse($validated['end_date'])->endOfDay();
+            // Bounded custom range: an unbounded span makes every
+            // aggregate scan the whole history and mints a fresh
+            // cache entry per distinct range.
+            if ($startDate->diffInDays($endDate) > 1096) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'end_date' => ['Custom range may not exceed 3 years.'],
+                ]);
+            }
         }
 
         $cacheKey = 'admin.dashboard.overview.' . $period . '.' . $startDate->toDateString() . '.' . $endDate->toDateString();
@@ -271,7 +288,7 @@ class AdminDashboardController extends Controller
         });
 
         $previousMetrics = Cache::remember(
-            'admin.dashboard.overview.previous.' . $period,
+            'admin.dashboard.overview.previous.' . $period . '.' . $startDate->toDateString() . '.' . $endDate->toDateString(),
             120,
             function () use ($startDate, $endDate) {
                 $periodLength = $startDate->diffInSeconds($endDate);
@@ -315,6 +332,7 @@ class AdminDashboardController extends Controller
             'revenueTrend' => $trends['revenue']['direction'],
             'eventsTrend' => $trends['eventsCreated']['direction'],
             'transactionsTrend' => $txNow > $txPrev ? 'up' : ($txNow < $txPrev ? 'down' : 'flat'),
+            'paymentVolume' => (int) $txNow,
             'metrics' => $metrics,
             'trends' => $trends,
         ]);
@@ -712,12 +730,15 @@ class AdminDashboardController extends Controller
                         'metadata' => [
                             'payoutAmount' => (float) $alert->payout_amount,
                             'currency' => $alert->currency,
-                            'failureReason' => $alert->failure_reason,
+                            'failureReason' => $alert->failure_reason !== null
+                                ? \App\Support\AuditSanitizer::sanitizeString((string) $alert->failure_reason) : null,
                             'retryCount' => (int) $alert->retry_count,
                         ],
                     ];
                 case 'audit_failure':
-                    $message = ($alert->description ?: $this->getActionLabel($alert->action)) . ($alert->error_message ? ': ' . $alert->error_message : '');
+                    $message = \App\Support\AuditSanitizer::sanitizeString(
+                        ($alert->description ?: $this->getActionLabel($alert->action)) . ($alert->error_message ? ': ' . $alert->error_message : '')
+                    );
                     return [
                         'id' => (string) $alert->id,
                         'type' => 'system_error',

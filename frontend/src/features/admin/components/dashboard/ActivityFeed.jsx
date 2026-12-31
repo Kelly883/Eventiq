@@ -118,7 +118,7 @@ export const ActivityFeed = ({ loading, isLoading, data, activities, error, onRe
           </ul>
           <p className="mt-2 text-xs text-slate-500">
             Showing {filteredActivity.length} of {(data || []).length} recent admin actions
-            (refreshes every 30 seconds)
+            (refreshes every 60 seconds)
           </p>
         </>
       )}

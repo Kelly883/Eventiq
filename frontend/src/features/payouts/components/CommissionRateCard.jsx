@@ -88,7 +88,7 @@ const CommissionRateCard = () => {
         </div>
         <Link
           to="/admin/settings?category=payments"
-          className="shrink-0 text-sm font-semibold text-indigo-600 underline hover:text-indigo-700"
+          className="min-h-[44px] inline-flex items-center justify-center shrink-0 text-sm font-semibold text-indigo-600 underline hover:text-indigo-700"
         >
           Admin Settings
         </Link>

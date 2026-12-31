@@ -68,6 +68,10 @@ class AuditLogController extends Controller
 
         $filters = $this->mapFilters($request->validated());
         $viewer = $request->user();
+        // Audit-of-audit-view, like show/export already do.
+        $this->auditLogService->log('compliance.audit_logs.listed', 'audit_log', null, [
+            'filters' => $filters,
+        ], $viewer?->id);
         $results = $this->auditLogService->filter($filters, $viewer);
         $summary = $this->auditLogService->summary($filters, $viewer);
 

@@ -205,6 +205,8 @@ export interface DashboardMetrics {
   readonly revenueTrend: TrendDirection;
   readonly eventsTrend: TrendDirection;
   readonly transactionsTrend: TrendDirection;
+  /** Payment count in the period (the volume behind the trend). */
+  readonly paymentVolume?: number;
 }
 
 export interface DashboardAlert {

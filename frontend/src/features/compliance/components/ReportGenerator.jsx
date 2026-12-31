@@ -30,7 +30,7 @@ const ReportGenerator = ({ loading, generating = false, definitions = [], report
 
   const validate = (codeOverride) => {
     if (!codeOverride && mode === 'type' && (!createdFrom || !createdTo)) return 'Start and end dates are required.';
-    if (createdFrom && createdTo && createdTo <= createdFrom) return 'End date must be after the start date.';
+    if (createdFrom && createdTo && createdTo < createdFrom) return 'End date must be on or after the start date.';
     if (createdTo && createdTo > today) return 'Dates cannot be in the future.';
     if (createdFrom && createdFrom > today) return 'Dates cannot be in the future.';
     return null;
@@ -72,13 +72,13 @@ const ReportGenerator = ({ loading, generating = false, definitions = [], report
               <div className="mt-2 flex flex-wrap gap-2">
                 <button type="button" disabled={generating}
                   onClick={() => { setMode('definition'); onSelect?.(d.code); void handleGenerate(d.code); }}
-                  className="min-h-[44px] rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50 sm:min-h-0">
+                  className="min-h-[44px] rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">
                   Generate
                 </button>
                 {onSchedule && (
                   <button type="button" disabled={generating}
                     onClick={() => onSchedule(d.code)}
-                    className="min-h-[44px] rounded border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 disabled:opacity-50 sm:min-h-0">
+                    className="min-h-[44px] rounded border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 disabled:opacity-50">
                     Schedule
                   </button>
                 )}

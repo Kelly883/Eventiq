@@ -131,19 +131,25 @@ class AdminFraudController extends Controller
 
     public function stats()
     {
-        $counts = [];
-        foreach (FraudEvent::STATUSES as $status) {
-            $counts[$status] = FraudEvent::whereIn('status', FraudEvent::storedStatusesFor($status))->count();
+        // One grouped query per dimension (was ~15 count queries).
+        $counts = array_fill_keys(FraudEvent::STATUSES, 0);
+        $total = 0;
+        foreach (FraudEvent::query()->selectRaw('status, COUNT(*) as c')->groupBy('status')->get() as $row) {
+            $canonical = FraudEvent::canonicalStatus($row->status);
+            if (array_key_exists($canonical, $counts)) {
+                $counts[$canonical] += (int) $row->c;
+            }
+            $total += (int) $row->c;
         }
-
-        $total = FraudEvent::count();
         // Flagged = checks that raised or sustained a hold, over all checks.
         $flagged = $counts['pending'] + $counts['escalated'] + $counts['auto_blocked'] + $counts['rejected'];
 
-        $byRiskLevel = [];
-        foreach (['low', 'medium', 'high', 'critical'] as $level) {
-            [$min, $max] = FraudEvent::scoreRangeForRiskLevel($level);
-            $byRiskLevel[$level] = FraudEvent::whereBetween('risk_score', [$min, $max])->count();
+        $byRiskLevel = ['low' => 0, 'medium' => 0, 'high' => 0, 'critical' => 0];
+        $riskRows = FraudEvent::query()
+            ->selectRaw('risk_score, COUNT(*) as c')
+            ->groupBy('risk_score')->get();
+        foreach ($riskRows as $row) {
+            $byRiskLevel[FraudEvent::riskLevelForScore((int) round((float) $row->risk_score))] += (int) $row->c;
         }
 
         return response()->json([
@@ -227,6 +233,23 @@ class AdminFraudController extends Controller
                 $event = FraudEvent::whereKey($id)->first();
                 if (! $event) {
                     return response()->json(['message' => 'Fraud alert not found.'], 404);
+                }
+
+                // Maker-checker / self-dealing: approve/dismiss
+                // CLEAR the holds blocking check-in, delivery,
+                // payout and refund — an admin must never clear a
+                // fraud alert on their own account/order (by user
+                // id or buyer email). Reject/escalate sustain the
+                // hold and stay allowed.
+                if (in_array($action, ['approve', 'dismiss'], true)) {
+                    $own = ($event->user_id !== null && (string) $event->user_id === (string) $admin->id)
+                        || ($event->user_email !== null && $admin->email !== null
+                            && strcasecmp(trim($event->user_email), trim($admin->email)) === 0);
+                    if ($own) {
+                        return response()->json([
+                            'message' => 'Cannot clear a fraud alert on your own account — a second admin must review it.',
+                        ], 403);
+                    }
                 }
 
                 $from = $event->canonicalStatusValue();

@@ -53,15 +53,15 @@ const AccessDeniedPage = ({ title = 'Access Denied', message = 'You do not have 
         </h1>
         <p className="text-slate-600 mb-6">{message}</p>
         <div className="flex flex-wrap gap-3 justify-center">
-          <button
+          <button type="button"
             onClick={handleGoBack}
-            className="px-4 py-2 rounded-lg border border-slate-200 text-slate-700 font-semibold hover:bg-slate-50 transition-colors"
+            className="min-h-[44px] inline-flex items-center justify-center px-4 py-2 rounded-lg border border-slate-200 text-slate-700 font-semibold hover:bg-slate-50 transition-colors"
           >
             ← Go Back
           </button>
-          <button
+          <button type="button"
             onClick={() => navigate(getRoleBasedFallback(), { replace: true })}
-            className="px-4 py-2 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700 transition-colors"
+            className="min-h-[44px] inline-flex items-center justify-center px-4 py-2 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700 transition-colors"
           >
             Dashboard
           </button>

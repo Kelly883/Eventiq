@@ -84,7 +84,7 @@ const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowE
     const btn = (action, label, cls, disabled = false, title) => (
       <button key={action} type="button" disabled={disabled || actingId === payout.id} title={title}
         onClick={(e) => { e.stopPropagation(); onAction(action, payout); }}
-        className={`min-h-[44px] rounded px-2 py-1 text-xs font-medium disabled:opacity-50 sm:min-h-0 ${cls}`}>
+        className={`min-h-[44px] rounded px-2 py-1 text-xs font-medium disabled:opacity-50 ${cls}`}>
         {actingId === payout.id ? 'Working…' : label}</button>);
     const allowed = (action) => !allowedActions || allowedActions.includes(action);
     return (
@@ -140,7 +140,7 @@ const PayoutTable = ({ payouts = [], columns, loading, isLoading, onSort, onRowE
             {cols.map((c) => (
               <th key={c.key} aria-sort={sort.key === c.key ? (sort.dir === 1 ? 'ascending' : 'descending') : undefined}
                 className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                <button type="button" onClick={() => toggleSort(c.key)} aria-label={`Sort by ${c.label}`} className="hover:text-gray-900">
+                <button type="button" onClick={() => toggleSort(c.key)} aria-label={`Sort by ${c.label}`} className="inline-flex min-h-[44px] items-center hover:text-gray-900">
                   {c.label}{sort.key === c.key ? (sort.dir === 1 ? ' ↑' : ' ↓') : ''}</button>
               </th>))}
             <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">Bank</th>

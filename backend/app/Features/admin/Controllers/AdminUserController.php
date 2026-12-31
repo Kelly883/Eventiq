@@ -127,6 +127,18 @@ class AdminUserController extends Controller
             }
         }
 
+        // Suspension metadata alone (no status) on an admin target
+        // is still an admin-target write: plain admins must not
+        // annotate/alter a superadmin's suspension fields.
+        if ($user->isAdmin() && ! $actor->isSuperAdmin()
+            && (array_key_exists('suspensionReason', $validated)
+                || array_key_exists('suspensionDate', $validated)
+                || array_key_exists('suspendedUntil', $validated))) {
+            return response()->json([
+                'message' => 'Only a superadmin can modify suspension fields of an admin account.',
+            ], 403);
+        }
+
         $roleChange = isset($validated['role']) && $validated['role'] !== $user->role;
         if ($roleChange) {
             if ($user->id === $actor->id) {
@@ -162,6 +174,14 @@ class AdminUserController extends Controller
             }
 
             if ($grantingPrivilege || $demotingPrivilege) {
+                // The 202 path applies nothing else; a combined
+                // status change would be silently dropped while the
+                // caller believes both landed.
+                if (isset($validated['status'])) {
+                    return response()->json([
+                        'message' => 'Submit the privileged role change and the status change separately.',
+                    ], 422);
+                }
                 if (! $actor->isSuperAdmin()) {
                     return response()->json([
                         'message' => 'Only a superadmin can grant or remove admin/superadmin access.',

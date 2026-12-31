@@ -50,7 +50,7 @@ class AdminPaymentController extends Controller
         $defaultCurrency = PlatformSettings::defaultCurrency();
 
         $statusRows = $this->filteredQuery($request)
-            ->selectRaw('status, currency, count(*) as count, COALESCE(sum(amount),0) as gross, COALESCE(sum(net_amount),0) as net, COALESCE(sum(fees),0) as fees, COALESCE(sum(refunded_amount),0) as refunded')
+            ->selectRaw('status, currency, count(*) as count, COALESCE(sum(amount),0) as gross, COALESCE(sum(COALESCE(net_amount, CASE WHEN fees IS NOT NULL THEN amount - fees END)),0) as net, COALESCE(sum(fees),0) as fees, COALESCE(sum(refunded_amount),0) as refunded')
             ->groupBy('status', 'currency')
             ->get();
 
@@ -85,8 +85,8 @@ class AdminPaymentController extends Controller
         // collected) with the refunded sum shown alongside.
         $byMethod = $this->filteredQuery($request)
             ->whereIn('status', self::SUCCESS_STATES)
-            ->selectRaw('payment_method, currency, count(*) as count, COALESCE(sum(amount),0) as gross, COALESCE(sum(refunded_amount),0) as refunded')
-            ->groupBy('payment_method', 'currency')
+            ->selectRaw('COALESCE(payment_method, payment_channel, gateway) as payment_method, currency, count(*) as count, COALESCE(sum(amount),0) as gross, COALESCE(sum(refunded_amount),0) as refunded')
+            ->groupByRaw('COALESCE(payment_method, payment_channel, gateway), currency')
             ->get()
             ->map(fn ($row) => [
                 'paymentMethod' => $row->payment_method,
@@ -101,8 +101,14 @@ class AdminPaymentController extends Controller
             ->whereIn('status', self::SUCCESS_STATES)
             ->selectRaw('DATE(created_at) as day, status, currency, count(*) as count, COALESCE(sum(amount),0) as gross, COALESCE(sum(refunded_amount),0) as refunded')
             ->groupBy('day', 'status', 'currency')
-            ->orderBy('day')
+            // Bounded: an unfiltered chart grouped by day over all
+            // history grows without limit. Latest 366 days of
+            // buckets (filters still apply inside that window).
+            ->orderByDesc('day')
+            ->limit(366 * 10)
             ->get()
+            ->sortBy('day')
+            ->values()
             ->map(fn ($row) => [
                 'day' => (string) $row->day,
                 'status' => $row->status instanceof PaymentStatus ? $row->status->value : (string) $row->status,
@@ -204,7 +210,9 @@ class AdminPaymentController extends Controller
         $sortBy = $request->input('sort_by', 'created_at');
         $sortOrder = $request->input('sort_order', 'desc');
 
-        return $this->filteredQuery($request)->orderBy($sortBy, $sortOrder)->orderBy('id', $sortOrder);
+        return $this->filteredQuery($request)
+            ->with(['order:id,billing_email,user_id', 'order.user:id,email', 'user:id,email'])
+            ->orderBy($sortBy, $sortOrder)->orderBy('id', $sortOrder);
     }
 
     private function filteredQuery(Request $request)

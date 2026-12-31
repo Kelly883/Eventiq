@@ -115,6 +115,10 @@ const AdminUserManagementPage = () => {
     passwordConfirmation: '',
   });
   const [adminFormLoading, setAdminFormLoading] = React.useState(false);
+  const adminFormValid = adminForm.name.trim().length >= 2
+    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminForm.email.trim())
+    && adminForm.password.length >= 8
+    && adminForm.password === adminForm.passwordConfirmation;
   const [adminFormError, setAdminFormError] = React.useState('');
   const [adminFormSuccess, setAdminFormSuccess] = React.useState('');
 
@@ -225,7 +229,7 @@ const AdminUserManagementPage = () => {
             </div>
             {adminFormError && <p className="spa-alert spa-alert--error" role="alert">{adminFormError}</p>}
             {adminFormSuccess && <p className="spa-alert spa-alert--success" role="status">{adminFormSuccess}</p>}
-            <button type="submit" className="spa-btn spa-btn--primary" disabled={adminFormLoading}>
+            <button type="submit" className="spa-btn spa-btn--primary" disabled={adminFormLoading || !adminFormValid}>
               {adminFormLoading ? 'Creating account…' : 'Create administrator'}
             </button>
           </form>

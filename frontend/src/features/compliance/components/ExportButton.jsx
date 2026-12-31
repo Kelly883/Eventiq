@@ -25,11 +25,11 @@ const ExportButton = ({ filters, onExport, onExportStart, onExportComplete, load
       <span className="inline-flex items-stretch gap-1">
         <label className="sr-only" htmlFor="audit-export-format">Export format</label>
         <select id="audit-export-format" value={format} onChange={(e) => setFormat(e.target.value)} disabled={busy}
-          className="min-h-[44px] rounded border px-2 py-2 text-sm sm:min-h-0">
+          className="min-h-[44px] rounded border px-2 py-2 text-sm">
           <option value="csv">CSV</option><option value="json">JSON</option>
         </select>
         <button type="button" onClick={handle} disabled={busy} aria-busy={loading ?? exporting} title={disabled ? disabledReason : undefined}
-          className="min-h-[44px] rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 hover:bg-gray-50 disabled:opacity-50 sm:min-h-0">
+          className="min-h-[44px] rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 hover:bg-gray-50 disabled:opacity-50">
           {busy ? 'Exporting…' : (label ?? `Export ${format.toUpperCase()}`)}
         </button>
       </span>

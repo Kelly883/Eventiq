@@ -24,7 +24,7 @@ const VariablesSidebar = ({ variables = EMAIL_TEMPLATE_VARIABLES, onInsert }) =>
           {items.map((item) => (
             <button key={item.variable} type="button" title={item.description} aria-label={`Insert variable ${item.variable}: ${item.description}`}
               onClick={() => onInsert?.(item.variable)}
-              className="min-h-[36px] rounded-lg border border-slate-200 bg-white px-2 py-1 text-left hover:border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              className="min-h-[44px] flex items-center rounded-lg border border-slate-200 bg-white px-2 py-1 text-left hover:border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500">
               <code className="text-xs font-mono text-indigo-700">{item.variable}</code>
             </button>))}
         </div>

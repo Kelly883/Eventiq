@@ -20,6 +20,10 @@ class Role extends Model
     public const RESERVED_NAMES = [
         'admin', 'administrator', 'superadmin', 'super_admin', 'super-admin',
         'super administrator', 'root', 'system', 'owner',
+        // Functional system roles: a custom role with one of these
+        // names confers organizer/venue capabilities by name
+        // (hasRole('organizer') checks) without onboarding/KYC.
+        'organizer', 'venue_staff', 'attendee',
     ];
 
     /** Names that actually grant admin/superadmin privilege. */

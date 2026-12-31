@@ -74,7 +74,7 @@ export const AdminTable = ({
                   {c.sortable === false ? (c.label ?? c.header) : (
                     <button type="button" aria-label={`Sort by ${c.label ?? c.header}`}
                       onClick={() => setSort((s) => ({ key: c.key, dir: s.key === c.key ? -s.dir : 1 }))}
-                      className="hover:text-slate-900">
+                      className="inline-flex min-h-[44px] items-center hover:text-slate-900">
                       {c.label ?? c.header}{sort.key === c.key ? (sort.dir === 1 ? ' ↑' : ' ↓') : ''}</button>)}
                 </th>))}
             </tr></thead>
@@ -92,7 +92,7 @@ export const AdminTable = ({
                       <td className="p-3">
                         <button type="button" aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} row ${id}`}
                           onClick={() => { setExpanded(open ? null : id); onRowExpand?.(row, !open); }}
-                          className="min-h-[44px] min-w-[44px] rounded bg-slate-100 px-2 text-xs sm:min-h-0 sm:min-w-0">{open ? '−' : '+'}</button>
+                          className="min-h-[44px] min-w-[44px] rounded bg-slate-100 px-2 text-xs">{open ? '−' : '+'}</button>
                       </td>
                       {columns.map((c) => (
                         <td key={c.key} className="p-3 text-sm text-slate-900">
@@ -109,10 +109,10 @@ export const AdminTable = ({
       {totalPages > 1 && (
         <nav className="flex items-center gap-2 text-sm" aria-label="Table pagination">
           <button type="button" disabled={page <= 1} onClick={() => goPage(page - 1)}
-            className="min-h-[44px] rounded-lg border px-3 py-1.5 disabled:opacity-50 sm:min-h-0">Previous</button>
+            className="min-h-[44px] rounded-lg border px-3 py-1.5 disabled:opacity-50">Previous</button>
           <span aria-live="polite">Page {page} of {totalPages}</span>
           <button type="button" disabled={page >= totalPages} onClick={() => goPage(page + 1)}
-            className="min-h-[44px] rounded-lg border px-3 py-1.5 disabled:opacity-50 sm:min-h-0">Next</button>
+            className="min-h-[44px] rounded-lg border px-3 py-1.5 disabled:opacity-50">Next</button>
         </nav>)}
       <BulkActionBar selectedCount={selected.size} actions={bulkActions ?? []}
         onClear={() => setSelected(new Set())}

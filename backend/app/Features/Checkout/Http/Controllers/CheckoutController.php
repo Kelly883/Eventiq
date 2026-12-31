@@ -582,6 +582,11 @@ class CheckoutController extends Controller
                 'currency' => $order->currency,
                 'status' => 'pending',
                 'gateway' => $order->payment_gateway,
+                // Buyer email on the payment row itself: admin
+                // payments/reconciliation read it from here, and
+                // only the webhook-created fallback row set it —
+                // the normal checkout row showed Buyer blank.
+                'customer_email' => $user->email,
                 'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($gatewayData),
             ]
         );

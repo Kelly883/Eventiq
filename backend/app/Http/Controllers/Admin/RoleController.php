@@ -24,13 +24,31 @@ class RoleController extends Controller
             'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
+        // Canonical system roles must exist even where seeders never
+        // ran (superadmin was missing from this list in production
+        // while users.role='superadmin' still granted access).
+        foreach (['superadmin' => 'Super Administrator', 'admin' => 'Administrator',
+            'organizer' => 'Organizer', 'attendee' => 'Attendee',
+            'venue_staff' => 'Venue door staff (check-in for assigned events)'] as $name => $desc) {
+            Role::ensureByName($name, $desc);
+        }
+
         $roles = Role::query()
             ->with('permissions')
-            ->withCount('users')
             ->orderBy('name')
             ->limit($validated['limit'] ?? 100)
             ->get()
             ->map(function ($role) {
+                // Count every representation of holding the role —
+                // pivot, users.role_id, legacy users.role string
+                // (incl. superadmin spellings) — not just the pivot,
+                // which undercounted seeded/legacy admins as 0.
+                $names = Role::isSuperAdminName($role->name) ? Role::SUPERADMIN_NAMES : [$role->name];
+                $usersCount = User::query()
+                    ->where(fn ($q) => $q->whereIn('role', $names)
+                        ->orWhere('role_id', $role->id)
+                        ->orWhereHas('roles', fn ($r) => $r->where('roles.id', $role->id)))
+                    ->count();
                 $permissions = $role->getRelation('permissions') ?? collect();
                 return [
                     'id' => $role->id,
@@ -38,7 +56,7 @@ class RoleController extends Controller
                     'description' => $role->description,
                     'isSystemRole' => $role->isSystemRole,
                     'permissions' => $permissions->pluck('name'),
-                    'users_count' => $role->users_count,
+                    'users_count' => $usersCount,
                     'created_at' => $role->created_at,
                 ];
             });
@@ -53,6 +71,11 @@ class RoleController extends Controller
             'description' => ['nullable', 'string', 'max:1000'],
         ]);
         $this->guardReservedName($validated['name']);
+        // Unique rule saw the untrimmed name; 'x ' would pass it and
+        // then collide with existing 'x' at insert (500).
+        if (Role::where('name', trim($validated['name']))->exists()) {
+            throw ValidationException::withMessages(['name' => ['The name has already been taken.']]);
+        }
 
         $role = Role::create([
             'name' => trim($validated['name']),
@@ -111,6 +134,9 @@ class RoleController extends Controller
             // Renaming a custom role to 'superadmin' was a mint.
             $this->guardReservedName($validated['name']);
             $validated['name'] = trim($validated['name']);
+            if (Role::where('name', $validated['name'])->whereKeyNot($role->id)->exists()) {
+                throw ValidationException::withMessages(['name' => ['The name has already been taken.']]);
+            }
         }
 
         $oldName = $role->name;
@@ -178,6 +204,12 @@ class RoleController extends Controller
         if ((string) $user->id === (string) $request->user()->id) {
             return response()->json(['message' => 'Cannot modify your own roles — requires second admin'], 403);
         }
+        // Plain admins must not add roles to (or revoke the sessions
+        // of) admin/superadmin accounts — peer endpoints all gate
+        // admin targets behind superadmin.
+        if ($user->isAdmin() && ! $request->user()->isSuperAdmin()) {
+            return response()->json(['message' => 'Only a superadmin can modify roles of an admin account.'], 403);
+        }
 
         // Audit 2026-12-30 #18: a non-system custom role can carry
         // high-risk permissions; assigning it is an indirect grant
@@ -234,6 +266,9 @@ class RoleController extends Controller
         $user = User::findOrFail($validated['userId']);
         if ((string) $user->id === (string) $request->user()->id) {
             return response()->json(['message' => 'Cannot modify your own roles — requires second admin'], 403);
+        }
+        if ($user->isAdmin() && ! $request->user()->isSuperAdmin()) {
+            return response()->json(['message' => 'Only a superadmin can modify roles of an admin account.'], 403);
         }
         $user->roles()->detach($role->id);
         $user->revokeAllCredentials();

@@ -104,6 +104,11 @@ const AdminRefundDashboardPage = () => {
   const runBulk = async (kind) => {
     const targets = refunds.filter((r) => selectedIds.has(r.refundRequestId) && r.status === 'pending');
     if (!targets.length || bulkBusy) return;
+    // Single reject requires a reason; bulk reject must not bypass it.
+    if (kind === 'reject' && !adminNotes.trim()) {
+      setActionError('Enter admin notes above — a reason is required to reject refunds.');
+      return;
+    }
     if (!window.confirm(`${kind === 'approve' ? 'Approve' : 'Reject'} ${targets.length} refund(s)? Each is processed individually; money movement cannot be undone.`)) return;
     setBulkBusy(true); setBulkResult(''); setActionError('');
     let ok = 0; const failures = [];
@@ -130,7 +135,7 @@ const AdminRefundDashboardPage = () => {
   };
 
   const confirmAction = async (reason) => {
-    if (!pendingAction) return;
+    if (!pendingAction || actionBusy) return;
     const { kind, refund } = pendingAction;
     const notes = reason || adminNotes;
     setActionBusy(true);
@@ -225,7 +230,7 @@ const AdminRefundDashboardPage = () => {
         <input id="refund-admin-notes" type="text" maxLength={1000} value={adminNotes}
           onChange={(e) => setAdminNotes(e.target.value)}
           placeholder="Optional note for the buyer / audit trail"
-          className="w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          className="min-h-[44px] w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
       </div>
 
       {loading && refunds.length === 0 ? (
@@ -234,7 +239,7 @@ const AdminRefundDashboardPage = () => {
         <div className="rounded-lg border border-red-200 bg-red-50 p-5" role="alert">
           <p className="text-sm font-medium text-red-800">{error}</p>
           <button type="button" onClick={refetch}
-            className="mt-3 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700">
+            className="min-h-[44px] inline-flex items-center justify-center mt-3 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700">
             Try again
           </button>
         </div>
@@ -247,16 +252,16 @@ const AdminRefundDashboardPage = () => {
           )}
           <div className="mb-4 flex flex-wrap items-center gap-2">
             <button type="button" onClick={handleExport} disabled={exporting}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+              className="min-h-[44px] inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
               {exporting ? 'Exporting…' : 'Export as CSV'}
             </button>
             <span className="text-xs text-slate-500">{selectedIds.size} selected (pending only)</span>
             <button type="button" disabled={!selectedIds.size || bulkBusy} onClick={() => runBulk('approve')}
-              className="rounded-lg bg-green-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-green-700 disabled:opacity-50">
+              className="min-h-[44px] inline-flex items-center justify-center rounded-lg bg-green-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-green-700 disabled:opacity-50">
               {bulkBusy ? 'Working…' : 'Bulk approve'}
             </button>
             <button type="button" disabled={!selectedIds.size || bulkBusy} onClick={() => runBulk('reject')}
-              className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50">
+              className="min-h-[44px] inline-flex items-center justify-center rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50">
               Bulk reject
             </button>
             {metrics.byMethod && Object.keys(metrics.byMethod).length > 0 && (
@@ -289,7 +294,7 @@ const AdminRefundDashboardPage = () => {
                   Refund {selected.referenceNumber || selected.refundRequestId}
                 </h2>
                 <button type="button" onClick={() => setSelected(null)}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50">
+                  className="min-h-[44px] inline-flex items-center justify-center rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50">
                   Close
                 </button>
               </div>
@@ -325,7 +330,7 @@ const AdminRefundDashboardPage = () => {
             </span>
             {hasMore && (
               <button type="button" disabled={isLoadingMore || isRefetching} onClick={loadMore}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                className="min-h-[44px] inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
                 {isLoadingMore ? 'Loading more…' : 'Load more'}
               </button>
             )}

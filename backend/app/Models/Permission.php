@@ -32,9 +32,13 @@ class Permission extends Model
         return $this->belongsToMany(User::class);
     }
 
+    /** Names that are high-risk even if riskLevel was never classified. */
+    public const HIGH_RISK_NAMES = ['audit.view_restricted', 'admin-access'];
+
     public function isHighRisk(): bool
     {
-        return $this->riskLevel === 'high';
+        return $this->riskLevel === 'high'
+            || in_array(strtolower((string) $this->name), self::HIGH_RISK_NAMES, true);
     }
 
     public function getCategory(): ?string

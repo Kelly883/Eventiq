@@ -20,8 +20,14 @@ export const PaginationControls = ({
   if (!total && lastPage <= 1) return null;
   const from = total === 0 ? 0 : (page - 1) * perPage + 1;
   const to = Math.min(total, page * perPage);
+  // Current-page colours must REPLACE, not append to, the base
+  // bg-white/text-gray-900: Tailwind resolves same-specificity
+  // conflicts by stylesheet order, so appended bg-gray-900 lost to
+  // bg-white while text-white won — white-on-white, invisible "1".
   const btn =
-    'min-w-9 px-2.5 py-1.5 rounded border border-gray-300 bg-white text-sm text-gray-900 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed';
+    'min-h-[44px] inline-flex items-center justify-center min-w-9 px-2.5 py-1.5 rounded border text-sm disabled:opacity-50 disabled:cursor-not-allowed';
+  const btnIdle = `${btn} border-gray-300 bg-white text-gray-900 hover:bg-gray-50`;
+  const btnCurrent = `${btn} border-gray-900 bg-gray-900 font-semibold text-white hover:bg-gray-900`;
   return (
     <nav aria-label={label} className="flex flex-wrap items-center gap-3 py-3 text-sm text-gray-600">
       <span aria-live="polite">
@@ -30,7 +36,7 @@ export const PaginationControls = ({
       <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
-          className={btn}
+          className={btnIdle}
           disabled={disabled || page <= 1}
           onClick={() => onPageChange?.(page - 1)}
           aria-label="Previous page"
@@ -46,7 +52,7 @@ export const PaginationControls = ({
             <button
               key={p}
               type="button"
-              className={`${btn} ${p === page ? 'bg-gray-900 text-white border-gray-900 hover:bg-gray-900' : ''}`}
+              className={p === page ? btnCurrent : btnIdle}
               disabled={disabled}
               aria-current={p === page ? 'page' : undefined}
               aria-label={`Page ${p}`}
@@ -58,7 +64,7 @@ export const PaginationControls = ({
         )}
         <button
           type="button"
-          className={btn}
+          className={btnIdle}
           disabled={disabled || page >= lastPage}
           onClick={() => onPageChange?.(page + 1)}
           aria-label="Next page"
@@ -70,7 +76,7 @@ export const PaginationControls = ({
         <label className="flex items-center gap-2">
           Per page
           <select
-            className="border border-gray-300 rounded px-2 py-1.5 text-sm bg-white"
+            className="min-h-[44px] border border-gray-300 rounded px-2 py-1.5 text-sm bg-white"
             value={perPage}
             disabled={disabled}
             onChange={(e) => onPerPageChange(Number(e.target.value))}

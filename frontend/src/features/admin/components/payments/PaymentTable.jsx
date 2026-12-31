@@ -24,14 +24,14 @@ export const PaymentTable = ({ loading, payments, onRowClick, sortBy = '', sortO
               aria-sort={col.sortKey && sortBy === col.sortKey ? (sortOrder === 'asc' ? 'ascending' : 'descending') : undefined}>
               {col.sortKey && onSort ? (
                 <button type="button" aria-label={`Sort by ${col.label}`}
-                  className="min-h-[44px] hover:text-slate-900 sm:min-h-0"
-                  onClick={() => onSort(col.sortKey, sortBy === col.sortKey && sortOrder !== 'asc' ? 'asc' : 'desc')}>
+                  className="min-h-[44px] hover:text-slate-900"
+                  onClick={() => onSort(col.sortKey, sortBy === col.sortKey && sortOrder === 'asc' ? 'desc' : 'asc')}>
                   {col.label}{sortBy === col.sortKey ? (sortOrder === 'asc' ? ' ↑' : ' ↓') : ''}
                 </button>
               ) : col.label}
             </th>
           ))}
-          <th scope="col" className="py-2 px-2"><span className="sr-only">Actions</span></th>
+          <th scope="col" className="sticky right-0 bg-white py-2 px-2 shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.25)]"><span className="sr-only">Actions</span></th>
         </tr>
       </thead>
       <tbody>
@@ -67,14 +67,14 @@ export const PaymentTable = ({ loading, payments, onRowClick, sortBy = '', sortO
                   </span>
                 )}
               </td>
-              <td className="py-2 px-2 text-slate-600">{p.buyerEmail ? maskEmail(p.buyerEmail) : '—'}</td>
+              <td className="py-2 px-2 text-slate-600">{(p.buyerEmail ?? p.customerEmail ?? p.email) ? maskEmail(p.buyerEmail ?? p.customerEmail ?? p.email) : '—'}</td>
               <td className="py-2 px-2 font-semibold tabular-nums text-slate-900">
                 {formatMoney(p.amount, p.currency)}
                 {Number(p.refundedAmount) > 0 && (
                   <span className="block text-xs font-medium text-blue-700">refunded {formatMoney(p.refundedAmount, p.currency)}</span>
                 )}
               </td>
-              <td className="hidden py-2 px-2 text-slate-600 md:table-cell">{humanMethod(p.paymentMethod)}</td>
+              <td className="hidden py-2 px-2 text-slate-600 md:table-cell">{humanMethod(p.paymentMethod ?? p.paymentChannel ?? p.channel)}</td>
               <td className="hidden py-2 px-2 text-slate-600 md:table-cell">{humanGateway(p.gateway)}</td>
               <td className="py-2 px-2"><StatusBadge status={p.status} label={humanStatus(p.status)} /></td>
               <td className="py-2 px-2 text-slate-600">
@@ -85,8 +85,8 @@ export const PaymentTable = ({ loading, payments, onRowClick, sortBy = '', sortO
                   </time>
                 ) : '—'}
               </td>
-            <td className="py-2 px-2">
-              <div className="flex flex-wrap items-center gap-1">
+            <td className="sticky right-0 bg-white py-2 px-2 shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.25)]">
+              <div className="flex flex-nowrap items-center gap-1">
               <button type="button" aria-label={`View order for payment ${p.gatewayReference ?? p.id}`} className="min-h-[44px] rounded-xl px-2 font-semibold text-indigo-700 hover:bg-indigo-50" onClick={(e) => { e.stopPropagation(); onRowClick?.(p); }}>View Order</button>
               {p.pendingRefundRequestId && onRefund && (
                 <button type="button" disabled={refundingId === p.id}

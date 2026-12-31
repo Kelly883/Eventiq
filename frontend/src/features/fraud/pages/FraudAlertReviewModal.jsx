@@ -200,7 +200,7 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
             onClick={requestClose}
             disabled={submitting}
             aria-label="Close fraud alert review"
-            className="shrink-0 rounded px-2 py-1 text-sm text-slate-500 transition-colors hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
+            className="min-h-[44px] inline-flex items-center justify-center shrink-0 rounded px-2 py-1 text-sm text-slate-500 transition-colors hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
           >
             ✕
           </button>
@@ -221,14 +221,14 @@ const FraudAlertReviewModal = ({ alertId, initialAlert = null, onClose, onReview
             <button
               type="button"
               onClick={loadAlert}
-              className="mt-3 rounded border border-red-300 bg-white px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-400"
+              className="min-h-[44px] inline-flex items-center justify-center mt-3 rounded border border-red-300 bg-white px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-400"
             >
               Retry
             </button>
             <button
               type="button"
               onClick={requestClose}
-              className="ml-2 mt-3 rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="min-h-[44px] inline-flex items-center justify-center ml-2 mt-3 rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             >
               Close
             </button>

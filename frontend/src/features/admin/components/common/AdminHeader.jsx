@@ -12,7 +12,7 @@ import { getUserRoles } from '../../../../lib/authRoles';
  * compact toolbar row, not inside a gradient band.
  * onDateRangeChange(startDate, endDate) per PRD.
  */
-export const AdminHeader = ({ onSearch, onDateRangeChange, user, onLogout, searchValue, sectionLabel, mobileMenu, children }) => {
+export const AdminHeader = ({ onSearch, onDateRangeChange, user, onLogout, searchValue, sectionLabel, mobileMenu, children, showDateRange = true }) => {
   const [query, setQuery] = useState(searchValue ?? '');
   const [range, setRange] = useState({ start: '', end: '' });
   const [menuOpen, setMenuOpen] = useState(false);
@@ -90,6 +90,7 @@ export const AdminHeader = ({ onSearch, onDateRangeChange, user, onLogout, searc
               onChange={(e) => { setQuery(e.target.value); }}
               className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:text-sm" />
           </form>
+          {showDateRange && (
           <div className="flex min-w-0 flex-1 flex-wrap items-end gap-2 md:flex-none">
             <span aria-hidden className="w-full text-xs font-bold uppercase tracking-wider text-slate-500 sm:w-auto sm:pb-3">Date range</span>
             <div className="min-w-0 flex-1 sm:flex-none">
@@ -107,6 +108,12 @@ export const AdminHeader = ({ onSearch, onDateRangeChange, user, onLogout, searc
                 className="min-h-[44px] w-full min-w-0 max-w-full rounded-xl border border-slate-300 bg-white px-2 py-2 text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:w-auto sm:text-sm" />
             </div>
           </div>
+          {range.start && range.end && range.end < range.start && (
+            <p role="alert" className="w-full text-sm font-medium text-red-700">
+              End date must be on or after the start date.
+            </p>
+          )}
+          )}
         </div>
       </div>
     </>);

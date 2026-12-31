@@ -33,7 +33,7 @@ export function ActionButtons({ status, actions, onApprove, onReject, onAction, 
       {list.map((action) => (
         <button key={action} type="button" onClick={() => fire(action)} disabled={blocked}
           aria-label={FRAUD_ACTION_LABELS[action]}
-          className={`min-w-0 break-words rounded-lg px-3 py-2 sm:px-4 text-sm font-medium transition-colors focus:outline-none focus:ring-2 disabled:pointer-events-none disabled:opacity-50 ${CLASSES[action]}`}>
+          className={`min-h-[44px] inline-flex items-center justify-center min-w-0 break-words rounded-lg px-3 py-2 sm:px-4 text-sm font-medium transition-colors focus:outline-none focus:ring-2 disabled:pointer-events-none disabled:opacity-50 ${CLASSES[action]}`}>
           <span className="block">{submittingAction === action ? `${FRAUD_ACTION_LABELS[action]}…` : FRAUD_ACTION_LABELS[action]}</span>
           <span className="block text-xs font-normal opacity-80">{FRAUD_ACTION_DESCRIPTIONS[action]}</span>
         </button>

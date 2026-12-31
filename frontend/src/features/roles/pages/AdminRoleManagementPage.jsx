@@ -31,6 +31,7 @@ const AdminRoleManagementPage = () => {
   const isSuperAdmin = isSuperAdminUser(user);
   const [roles, setRoles] = useState([]);
   const [permissions, setPermissions] = useState([]);
+  const [permissionsError, setPermissionsError] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -53,12 +54,24 @@ const AdminRoleManagementPage = () => {
         new Promise((_, reject) => setTimeout(
           () => reject(new Error('Request timed out. Check your connection and retry.')), 15000)),
       ]);
-      const [rolesData, permissionsData] = await Promise.all([
+      // A permissions load failure must not look like "no permissions
+      // defined": editing a role then would save an empty permission
+      // set and wipe the role. Surface it and block role editing.
+      const [rolesData, permissionsResult] = await Promise.all([
         withTimeout(roleService.getRoles()),
-        withTimeout(roleService.getPermissions()).catch(() => []),
+        withTimeout(roleService.getPermissions()).then(
+          (data) => ({ data }),
+          (err) => ({ err }),
+        ),
       ]);
       setRoles(rolesData);
-      setPermissions(permissionsData);
+      if (permissionsResult.err) {
+        setPermissions([]);
+        setPermissionsError(errText(permissionsResult.err, 'Could not load permissions. Role editing is disabled until they load.'));
+      } else {
+        setPermissions(permissionsResult.data);
+        setPermissionsError('');
+      }
       setError(null);
       loadedOnceRef.current = true;
     } catch (err) {
@@ -98,10 +111,13 @@ const AdminRoleManagementPage = () => {
     setActionError('');
   };
 
+  const [searchedUsers, setSearchedUsers] = useState(false);
   const searchUsers = async () => {
+    if (searching || !assign.search.trim()) return;
     setSearching(true);
     try {
       setUserResults(await roleService.searchUsers(assign.search.trim()));
+      setSearchedUsers(true);
     } catch (e) {
       showToast('Search failed', errText(e, 'Could not search users.'), 'error');
     } finally {
@@ -189,7 +205,7 @@ const AdminRoleManagementPage = () => {
               Something went wrong
             </h2>
             <p style={{ color: '#b91c1c' }}>{error}</p>
-            <button onClick={() => void load()} className="spa-btn" style={{ background: '#dc2626', color: '#fff', marginTop: '16px' }}>
+            <button type="button" onClick={() => void load()} className="spa-btn" style={{ background: '#dc2626', color: '#fff', marginTop: '16px' }}>
               Retry
             </button>
           </div>
@@ -262,6 +278,12 @@ const AdminRoleManagementPage = () => {
           </div>
         )}
         {notice && <div className="spa-alert spa-alert--success" role="status" style={{ marginBottom: '16px' }}>{notice}</div>}
+        {permissionsError && (
+          <div className="spa-alert spa-alert--error" role="alert" style={{ marginBottom: '16px' }}>
+            {permissionsError}{' '}
+            <button type="button" className="min-h-[44px] inline-flex items-center justify-center font-semibold underline" onClick={() => void load()}>Retry</button>
+          </div>
+        )}
         {error && <div className="spa-alert spa-alert--error" role="alert" style={{ marginBottom: '16px' }}>{error}</div>}
 
         {roles.length === 0 ? (
@@ -302,16 +324,16 @@ const AdminRoleManagementPage = () => {
                         <div className="flex flex-wrap gap-2">
                           <button
                             type="button"
-                            className="px-2.5 py-1 rounded bg-white border text-sm text-gray-900 hover:bg-gray-50 disabled:opacity-50"
-                            disabled={Boolean(role.isSystemRole)}
-                            title={role.isSystemRole ? 'System roles cannot be modified' : ''}
+                            className="min-h-[44px] inline-flex items-center justify-center px-2.5 py-1 rounded bg-white border text-sm text-gray-900 hover:bg-gray-50 disabled:opacity-50"
+                            disabled={Boolean(role.isSystemRole) || Boolean(permissionsError)}
+                            title={role.isSystemRole ? 'System roles cannot be modified' : permissionsError ? 'Permissions failed to load — retry before editing roles' : ''}
                             onClick={() => startEdit(role)}
                           >
                             Edit
                           </button>
                           <button
                             type="button"
-                            className="px-2.5 py-1 rounded bg-white border border-red-300 text-sm text-red-700 hover:bg-red-50 disabled:opacity-50"
+                            className="min-h-[44px] inline-flex items-center justify-center px-2.5 py-1 rounded bg-white border border-red-300 text-sm text-red-700 hover:bg-red-50 disabled:opacity-50"
                             disabled={Boolean(role.isSystemRole)}
                             title={role.isSystemRole ? 'System roles cannot be deleted' : ''}
                             onClick={() => { setActionError(''); setConfirm({ kind: 'delete', role }); }}
@@ -338,7 +360,7 @@ const AdminRoleManagementPage = () => {
               <label className="text-sm text-gray-700">
                 Name
                 <input
-                  className="mt-1 w-full border rounded px-3 py-2 text-sm"
+                  className="min-h-[44px] mt-1 w-full border rounded px-3 py-2 text-sm"
                   value={editForm.name}
                   onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
                 />
@@ -346,7 +368,7 @@ const AdminRoleManagementPage = () => {
               <label className="text-sm text-gray-700">
                 Description
                 <input
-                  className="mt-1 w-full border rounded px-3 py-2 text-sm"
+                  className="min-h-[44px] mt-1 w-full border rounded px-3 py-2 text-sm"
                   value={editForm.description}
                   onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
                 />
@@ -386,15 +408,15 @@ const AdminRoleManagementPage = () => {
             <div className="mt-4 flex gap-2">
               <button
                 type="button"
-                className="px-3 py-1.5 rounded bg-gray-900 text-white text-sm disabled:opacity-50"
-                disabled={!ROLE_NAME_RE.test(editForm.name)}
+                className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-gray-900 text-white text-sm disabled:opacity-50"
+                disabled={!ROLE_NAME_RE.test(editForm.name) || Boolean(permissionsError)}
                 onClick={() => { setActionError(''); setConfirm({ kind: 'edit' }); }}
               >
                 Save role
               </button>
               <button
                 type="button"
-                className="px-3 py-1.5 rounded bg-white border text-sm text-gray-900"
+                className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-white border text-sm text-gray-900"
                 onClick={() => setEditing(null)}
               >
                 Cancel editing
@@ -410,7 +432,7 @@ const AdminRoleManagementPage = () => {
               <label className="mt-3 block text-sm text-gray-700">
                 Name (lowercase letters, numbers, - and _)
                 <input
-                  className="mt-1 w-full border rounded px-3 py-2 text-sm"
+                  className="min-h-[44px] mt-1 w-full border rounded px-3 py-2 text-sm"
                   value={newRole.name}
                   placeholder="e.g. moderator"
                   aria-invalid={newRoleNameInvalid}
@@ -425,14 +447,14 @@ const AdminRoleManagementPage = () => {
               <label className="mt-3 block text-sm text-gray-700">
                 Description
                 <input
-                  className="mt-1 w-full border rounded px-3 py-2 text-sm"
+                  className="min-h-[44px] mt-1 w-full border rounded px-3 py-2 text-sm"
                   value={newRole.description}
                   onChange={(e) => setNewRole({ ...newRole, description: e.target.value })}
                 />
               </label>
               <button
                 type="button"
-                className="mt-4 px-3 py-1.5 rounded bg-gray-900 text-white text-sm disabled:opacity-50"
+                className="min-h-[44px] inline-flex items-center justify-center mt-4 px-3 py-1.5 rounded bg-gray-900 text-white text-sm disabled:opacity-50"
                 disabled={!ROLE_NAME_RE.test(newRole.name)}
                 onClick={() => { setActionError(''); setConfirm({ kind: 'create' }); }}
               >
@@ -444,7 +466,7 @@ const AdminRoleManagementPage = () => {
               <h2 id="assign-role-heading" className="text-lg font-semibold text-gray-900">Assign role to user</h2>
               <div className="mt-3 flex gap-2">
                 <input
-                  className="min-w-0 flex-1 border rounded px-3 py-2 text-sm"
+                  className="min-h-[44px] min-w-0 flex-1 border rounded px-3 py-2 text-sm"
                   placeholder="Search user by name or email"
                   aria-label="Search user by name or email"
                   value={assign.search}
@@ -453,13 +475,16 @@ const AdminRoleManagementPage = () => {
                 />
                 <button
                   type="button"
-                  className="px-3 py-1.5 rounded bg-white border text-sm text-gray-900 disabled:opacity-50"
-                  disabled={searching}
+                  className="min-h-[44px] inline-flex items-center justify-center px-3 py-1.5 rounded bg-white border text-sm text-gray-900 disabled:opacity-50"
+                  disabled={searching || !assign.search.trim()}
                   onClick={() => void searchUsers()}
                 >
                   {searching ? 'Searching…' : 'Search'}
                 </button>
               </div>
+              {searchedUsers && userResults.length === 0 && !searching && (
+                <p className="mt-2 text-sm text-gray-500" role="status">No users match that search.</p>
+              )}
               {userResults.length > 0 && (
                 <ul className="mt-2 divide-y divide-gray-100 border border-gray-200 rounded">
                   {userResults.map((candidate) => (
@@ -482,7 +507,7 @@ const AdminRoleManagementPage = () => {
               <label className="mt-3 block text-sm text-gray-700">
                 New role
                 <select
-                  className="mt-1 w-full border rounded px-3 py-2 text-sm bg-white"
+                  className="min-h-[44px] mt-1 w-full border rounded px-3 py-2 text-sm bg-white"
                   value={assign.roleId}
                   onChange={(e) => setAssign({ ...assign, roleId: e.target.value })}
                 >
@@ -496,7 +521,7 @@ const AdminRoleManagementPage = () => {
               </label>
               <button
                 type="button"
-                className="mt-4 px-3 py-1.5 rounded bg-gray-900 text-white text-sm disabled:opacity-50"
+                className="min-h-[44px] inline-flex items-center justify-center mt-4 px-3 py-1.5 rounded bg-gray-900 text-white text-sm disabled:opacity-50"
                 disabled={!assign.user || !assign.roleId || assign.user.id === user?.id}
                 onClick={() => { setActionError(''); setConfirm({ kind: 'assign' }); }}
               >
