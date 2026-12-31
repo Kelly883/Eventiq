@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTrendingEvents } from '../hooks/useHomepageData';
 import { formatEventPrice } from './eventPrice';
@@ -15,19 +15,20 @@ const EVENT_TIME_FORMATTER = new Intl.DateTimeFormat('en-US', {
   hour12: true,
 });
 
-const formatDate = (dateString) => {
+// Event-zone wall time: a Lagos 6 PM show must read 6:00 PM wherever the
+// visitor is, matching the event page. Falls back to viewer zone only
+// when the event carries no timezone.
+const zoned = (formatter, dateString, timeZone) => {
   if (!dateString) return '';
   const date = new Date(dateString);
   if (Number.isNaN(date.getTime())) return '';
-  return EVENT_DATE_FORMATTER.format(date);
+  if (!timeZone) return formatter.format(date);
+  try {
+    return new Intl.DateTimeFormat('en-US', { ...formatter.resolvedOptions(), timeZone }).format(date);
+  } catch { return formatter.format(date); }
 };
-
-const formatTime = (dateString) => {
-  if (!dateString) return '';
-  const date = new Date(dateString);
-  if (Number.isNaN(date.getTime())) return '';
-  return EVENT_TIME_FORMATTER.format(date);
-};
+const formatDate = (d, tz) => zoned(EVENT_DATE_FORMATTER, d, tz);
+const formatTime = (d, tz) => zoned(EVENT_TIME_FORMATTER, d, tz);
 
 // Branded placeholder for events without imagery: category-tinted brand
 // gradient + category label, never a stock photo passed off as the event.
@@ -76,6 +77,7 @@ const isLiveThisWeek = (events) => {
 };
 
 const EventCard = ({ event }) => {
+  const [imageFailed, setImageFailed] = useState(false);
   const ticketsRemaining = event.tickets_remaining ?? event.ticketsRemaining ?? null;
 
   // Real imagery only: a stock photo on a real listing misleads, so a
@@ -88,8 +90,8 @@ const EventCard = ({ event }) => {
   const rawPrice = event.ticket_price ?? event.min_price ?? null;
   const price = rawPrice != null && Number.isFinite(Number(rawPrice)) ? Number(rawPrice) : null;
   const isFree = event.is_free === true || price === 0;
-  const dateLabel = formatDate(start);
-  const timeLabel = formatTime(start);
+  const dateLabel = formatDate(start, event.timezone);
+  const timeLabel = formatTime(start, event.timezone);
 
   const badge = ticketsRemaining === 0
     ? { text: 'Sold Out', className: 'sold-out' }
@@ -110,8 +112,8 @@ const EventCard = ({ event }) => {
     <article className="event-card">
       <Link to={eventPath(event)} className="event-card-link">
         <div className="event-image-container">
-          {imageUrl ? (
-            <div className="event-image" aria-hidden="true" style={{ backgroundImage: `url(${imageUrl})` }} />
+          {imageUrl && !imageFailed ? (
+            <img className="event-image" src={imageUrl} alt="" loading="lazy" onError={() => setImageFailed(true)} />
           ) : (
             <CategoryPlaceholder event={event} />
           )}

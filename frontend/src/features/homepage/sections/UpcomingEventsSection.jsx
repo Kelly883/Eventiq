@@ -16,6 +16,11 @@ const TIME_FORMATTER = new Intl.DateTimeFormat('en-US', {
 const MONTH_FORMATTER = new Intl.DateTimeFormat('en-US', { month: 'short' });
 const DAY_FORMATTER = new Intl.DateTimeFormat('en-US', { day: '2-digit' });
 
+const zonedFormat = (formatter, date, timeZone) => {
+  if (!timeZone) return formatter.format(date);
+  try { return new Intl.DateTimeFormat('en-US', { ...formatter.resolvedOptions(), timeZone }).format(date); }
+  catch { return formatter.format(date); }
+};
 const getAvailabilityClass = (tickets) => {
   if (tickets == null) return 'unknown';
   if (tickets === 0) return 'sold-out';
@@ -119,8 +124,8 @@ const UpcomingEventsSection = () => {
                   <time className="event-list-date" dateTime={isValidDate ? start : undefined}>
                     {isValidDate ? (
                       <>
-                        <span className="event-list-date-month">{MONTH_FORMATTER.format(startDate)}</span>
-                        <span className="event-list-date-day">{DAY_FORMATTER.format(startDate)}</span>
+                        <span className="event-list-date-month">{zonedFormat(MONTH_FORMATTER, startDate, event.timezone)}</span>
+                        <span className="event-list-date-day">{zonedFormat(DAY_FORMATTER, startDate, event.timezone)}</span>
                       </>
                     ) : (
                       <span className="event-list-date-day tba">TBA</span>
@@ -132,7 +137,7 @@ const UpcomingEventsSection = () => {
                   </div>
                   <div className="event-list-meta">
                     <span className="event-list-time">
-                      {isValidDate ? TIME_FORMATTER.format(startDate) : 'Time TBA'}
+                      {isValidDate ? zonedFormat(TIME_FORMATTER, startDate, event.timezone) : 'Time TBA'}
                     </span>
                     <span className="event-list-price">
                       {isFree ? 'Free' : price != null ? `From ${formatEventPrice(event, price)}` : 'See tickets'}

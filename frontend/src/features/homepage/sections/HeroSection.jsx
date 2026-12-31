@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import DiscoverySection from './DiscoverySection';
 
 const ArrowIcon = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
@@ -10,7 +11,7 @@ const ArrowIcon = () => (
 // catalogueEmpty: no events are listed yet, so the hero leads with the
 // organizer invitation instead of promising events that do not exist,
 // and renders in the compact height variant.
-const HeroSection = ({ catalogueEmpty = false, catalogueLoading = false }) => {
+const HeroSection = ({ catalogueEmpty = false, catalogueLoading = false, categoryNames = [] }) => {
   if (catalogueLoading) {
     return (
       <section className="hero hero--compact hero--loading" aria-busy="true" aria-label="Loading events">
@@ -65,17 +66,15 @@ const HeroSection = ({ catalogueEmpty = false, catalogueLoading = false }) => {
           Make plans worth remembering.
         </h1>
         <p className="hero-subheadline">
-          Discover concerts, festivals, comedy, sports, conferences and experiences happening around you.
+          {categoryNames.length
+            ? `Discover ${categoryNames.slice(0, 4).join(', ').toLowerCase()} and more happening around you.`
+            : 'Discover events happening around you.'}
         </p>
-        <div className="hero-actions">
-          <Link to="/events" className="btn-hero-primary">
-            Explore events
-            <ArrowIcon />
-          </Link>
-          <Link to="/dashboard/become-organizer?intent=create" className="btn-hero-secondary">
-            Host an event
-          </Link>
-        </div>
+        <DiscoverySection />
+        <p className="hero-host-link">
+          Organizing something?{' '}
+          <Link to="/dashboard/become-organizer?intent=create">Host an event</Link>
+        </p>
       </div>
     </section>
   );

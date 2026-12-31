@@ -3,7 +3,6 @@ import { useLocation } from 'react-router-dom';
 import Header from './Header';
 import Footer from './Footer';
 import HeroSection from './sections/HeroSection';
-import DiscoverySection from './sections/DiscoverySection';
 import TrendingSection from './sections/TrendingSection';
 import CategorySection from './sections/CategorySection';
 import UpcomingEventsSection from './sections/UpcomingEventsSection';
@@ -68,7 +67,7 @@ const Homepage = () => {
       <a className="skip-link" href="#homepage-main">Skip to content</a>
       <Header hasCategories={Boolean(categories.data?.length)} />
       <main id="homepage-main">
-        <HeroSection catalogueEmpty={catalogueEmpty} catalogueLoading={catalogueLoading} />
+        <HeroSection catalogueEmpty={catalogueEmpty} catalogueLoading={catalogueLoading} categoryNames={(categories.data || []).map((c) => c.name || c).filter(Boolean)} />
         {catalogueLoading ? (
           <section className="section-container homepage-loading" aria-busy="true" aria-label="Loading events">
             <div className="skeleton-text" />
@@ -80,7 +79,6 @@ const Homepage = () => {
           <>
             {!catalogueEmpty && (
               <>
-                <DiscoverySection />
                 <TrendingSection />
               </>
             )}
