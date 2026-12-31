@@ -33,7 +33,33 @@ const MAX_BUFFERED = 20;
 // runs at capture time (sanitized error + context) AND in the SDK's
 // beforeSend/beforeBreadcrumb hooks, which also cover breadcrumbs
 // and request data the SDK attaches itself.
-const SENSITIVE_KEY = /(authorization|cookie|token|password|passwd|secret|api[-_]?key|email|phone|query_string|dsn|credential|session)/i;
+// Key segments (camelCase/snake_case split) that mark a value as
+// sensitive. Segment matching avoids redacting e.g. "author" for
+// "auth" or "status_code" for "code", while catching otp/pin/cvv/
+// account_number/bvn/nin/dob/address-style keys the old substring
+// regex missed (audit #94 residual: scrub keys).
+const SENSITIVE_SEGMENTS = new Set([
+  'authorization', 'auth', 'cookie', 'token', 'password', 'passwd',
+  'secret', 'email', 'phone', 'mobile', 'credential', 'credentials',
+  'session', 'otp', 'pin', 'cvv', 'cvc', 'bvn', 'nin', 'dob',
+  'address', 'bearer', 'jwt', 'private', 'dsn', 'account', 'card',
+  'birth', 'ssn', 'signature',
+]);
+const SENSITIVE_JOINED = [
+  'apikey', 'querystring', 'verificationcode', 'resetcode',
+  'accesstoken', 'refreshtoken', 'securitycode', 'recoverycode',
+];
+
+function isSensitiveKey(key: string): boolean {
+  const segments = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  if (segments.some((seg) => SENSITIVE_SEGMENTS.has(seg))) return true;
+  const joined = segments.join('');
+  return SENSITIVE_JOINED.some((needle) => joined.includes(needle));
+}
 
 export function scrubMonitoringString(value: string): string {
   return value
@@ -50,20 +76,36 @@ export function scrubMonitoringString(value: string): string {
       }
     })
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
+    .replace(/\bBasic\s+[A-Za-z0-9+/=]+/gi, 'Basic [redacted]')
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[redacted-jwt]')
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[redacted-email]')
-    .replace(/\b(token|password|secret|api[_-]?key|authorization|cookie)=([^\s&;]+)/gi, '$1=[redacted]');
+    // key=value / key: value / "key": "value" for sensitive keys.
+    .replace(
+      /("?(?:token|password|passwd|secret|api[_-]?key|authorization|cookie|otp|pin|cvv|bvn|nin|account[_-]?number|verification[_-]?code|reset[_-]?code)"?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s&,;}\]]+)/gi,
+      '$1[redacted]',
+    );
 }
+
+const MAX_SCRUB_DEPTH = 6;
+const MAX_SCRUB_ENTRIES = 50;
 
 export function scrubMonitoringValue(value: unknown, depth = 0): unknown {
   if (typeof value === 'string') return scrubMonitoringString(value);
-  if (depth > 6 || value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.slice(0, 50).map((v) => scrubMonitoringValue(v, depth + 1));
+  if (value === null || typeof value !== 'object') return value;
+  // Audit #94 residual: beyond the depth cap the old code returned
+  // the RAW object, so deeply nested secrets (and circular
+  // structures) reached Sentry unscrubbed. Truncate instead.
+  if (depth > MAX_SCRUB_DEPTH) return '[redacted-depth]';
+  if (Array.isArray(value)) {
+    return value.slice(0, MAX_SCRUB_ENTRIES).map((v) => scrubMonitoringValue(v, depth + 1));
+  }
   return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>).map(([k, v]) => [
-      k,
-      SENSITIVE_KEY.test(k) ? '[redacted]' : scrubMonitoringValue(v, depth + 1),
-    ]),
+    Object.entries(value as Record<string, unknown>)
+      .slice(0, MAX_SCRUB_ENTRIES)
+      .map(([k, v]) => [
+        k,
+        isSensitiveKey(k) ? '[redacted]' : scrubMonitoringValue(v, depth + 1),
+      ]),
   );
 }
 

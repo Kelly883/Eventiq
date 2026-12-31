@@ -153,6 +153,32 @@ class TicketTier extends Model
             });
     }
 
+    /**
+     * Audit #60 legacy eager loads: publicly visible tiers,
+     * ranked per event and capped at 100 (the single-event
+     * pricing endpoints' limit) via a correlated count, so a
+     * legacy event with thousands of tiers cannot hydrate all of
+     * them on every public list/detail request. An eager-load
+     * LIMIT would truncate across events instead of per event.
+     */
+    public function scopePublicEager($query)
+    {
+        return $query->publiclyVisible()
+            ->whereNull('ticket_tiers.deleted_at')
+            ->whereRaw(
+                '(SELECT COUNT(*) FROM ticket_tiers tt2 '
+                .'WHERE tt2.event_id = ticket_tiers.event_id '
+                ."AND tt2.status = 'published' AND tt2.is_active "
+                .'AND (tt2.is_visible IS NULL OR tt2.is_visible) '
+                .'AND tt2.deleted_at IS NULL '
+                .'AND (COALESCE(tt2.tier_order, 0) < COALESCE(ticket_tiers.tier_order, 0) '
+                .'OR (COALESCE(tt2.tier_order, 0) = COALESCE(ticket_tiers.tier_order, 0) '
+                .'AND tt2.id < ticket_tiers.id))) < 100'
+            )
+            ->orderBy('ticket_tiers.tier_order')
+            ->orderBy('ticket_tiers.id');
+    }
+
     public function scopeAvailable($query, ?\Carbon\Carbon $now = null)
     {
         $now = $now ?: now();

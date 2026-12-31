@@ -40,7 +40,7 @@ class OrderItem extends Model
         // Pricing-window snapshot: which window priced this line (null for
         // early-bird/base) and whether it currently holds a quantity
         // reservation against that window.
-        'pricing_window_id', 'pricing_window_reserved',
+        'pricing_window_id', 'pricing_window_reserved', 'pricing_window_claim_token',
         // Tier-inventory reservation: sold_count was atomically
         // incremented at order creation and is released exactly once
         // on terminal non-paid / full-refund transitions.

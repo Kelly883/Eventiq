@@ -160,13 +160,22 @@ class EventCalendarService
         $utcStart = Carbon::createFromFormat('Y-m-d', $startDate, $tz)->startOfDay()->setTimezone('UTC');
         $utcEnd = Carbon::createFromFormat('Y-m-d', $endDate, $tz)->endOfDay()->setTimezone('UTC');
 
+        // Audit #46 residual: the inventory aggregate was unscoped --
+        // it grouped EVERY ticket_inventory row platform-wide on each
+        // cache-miss summary. Scope it to the same publicly visible
+        // events starting in the requested range the summary counts.
         $inventoryAgg = DB::table('ticket_inventory')
+            ->join('events as inv_events', 'inv_events.id', '=', 'ticket_inventory.event_id')
+            ->where('inv_events.status', 'published')
+            ->where('inv_events.is_public', true)
+            ->whereBetween('inv_events.start_datetime', [$utcStart->toDateTimeString(), $utcEnd->toDateTimeString()])
+            ->whereExists($this->publicOrganizerExists('inv_events.organizer_id'))
             ->select([
-                'event_id',
-                DB::raw('SUM(total_allocated) as allocated_sum'),
-                DB::raw('SUM(total_allocated - total_sold) as available_sum'),
+                'ticket_inventory.event_id',
+                DB::raw('SUM(ticket_inventory.total_allocated) as allocated_sum'),
+                DB::raw('SUM(ticket_inventory.total_allocated - ticket_inventory.total_sold) as available_sum'),
             ])
-            ->groupBy('event_id');
+            ->groupBy('ticket_inventory.event_id');
 
         $query = Event::query()
             ->where('events.status', 'published')
@@ -175,7 +184,7 @@ class EventCalendarService
             ->whereExists($this->publicOrganizerExists())
             ->leftJoinSub($inventoryAgg, 'inv', fn ($join) => $join->on('inv.event_id', '=', 'events.id'));
 
-        $this->applySummaryFilters($query, $filters);
+        $this->applySummaryFilters($query, $filters, $utcStart, $utcEnd);
 
         // Aggregate in SQL, never materialize every matching event
         // row in PHP (audit #46: cache-busting filter variations on
@@ -234,7 +243,7 @@ class EventCalendarService
         ])->values()->all();
     }
 
-    private function applySummaryFilters($query, array $filters): void
+    private function applySummaryFilters($query, array $filters, ?Carbon $utcStart = null, ?Carbon $utcEnd = null): void
     {
         if (! empty($filters['category'])) {
             $query->whereRaw('LOWER(events.category) = LOWER(?)', [trim((string) $filters['category'])]);
@@ -264,7 +273,7 @@ class EventCalendarService
         // aggregate as the events query); previously the summary
         // counted events the price filter had excluded.
         if (isset($filters['min_price']) || isset($filters['max_price'])) {
-            $query->leftJoinSub($this->pricingAggregate(), 'pw', fn ($join) => $join->on('pw.event_id', '=', 'events.id'));
+            $query->leftJoinSub($this->pricingAggregate($this->visibleEventScope($utcStart, $utcEnd, true)), 'pw', fn ($join) => $join->on('pw.event_id', '=', 'events.id'));
             if (isset($filters['min_price'])) {
                 $query->whereRaw('CAST(pw.min_price AS DECIMAL(12,2)) >= ?', [(float) $filters['min_price']]);
             }
@@ -313,10 +322,19 @@ class EventCalendarService
      * Candidate-price aggregate shared by the events query and the
      * summary price filter.
      */
-    private function pricingAggregate()
+    /**
+     * $eventScope, when given, is applied to each branch as a
+     * whereExists over publicly visible events (audit #46: the
+     * candidate-price aggregate previously scanned every tier/window
+     * platform-wide per calendar request).
+     */
+    private function pricingAggregate(?\Closure $eventScope = null)
     {
         $now = Carbon::now();
         $tierPrices = DB::table('ticket_tiers')
+            ->when($eventScope !== null, fn ($q) => $q->whereExists(
+                fn ($exists) => $eventScope($exists, 'ticket_tiers.event_id')
+            ))
             ->select(['event_id', DB::raw('CAST(price AS DECIMAL(12,2)) as price')])
             ->where('status', 'published')
             ->where('is_active', true)
@@ -325,6 +343,9 @@ class EventCalendarService
             })
             ->whereNull('deleted_at');
         $windowPrices = DB::table('pricing_windows')
+            ->when($eventScope !== null, fn ($q) => $q->whereExists(
+                fn ($exists) => $eventScope($exists, 'pricing_windows.event_id')
+            ))
             ->select(['event_id', DB::raw('CAST(price AS DECIMAL(12,2)) as price')])
             ->where('is_active', true)
             ->whereNull('deleted_at')
@@ -375,9 +396,10 @@ class EventCalendarService
         }
 
         $events->load([
-            'ticketTiers' => fn ($q) => $q->publiclyVisible()->orderBy('tier_order')->orderBy('id'),
-            'ticketTiers.pricingWindows',
-            'pricingWindows',
+            'ticketTiers' => fn ($q) => $q->publicEager(),
+            // Bounded legacy eager loads (#60).
+            'ticketTiers.pricingWindows' => fn ($q) => $q->publicEager(),
+            'pricingWindows' => fn ($q) => $q->publicEager(),
         ]);
 
         $now = Carbon::now();
@@ -424,25 +446,41 @@ class EventCalendarService
      */
     private function buildEventsQuery(array $filters, string $userTimezone = 'UTC')
     {
+        // Audit #46 residual: inventory/pricing/popularity aggregates
+        // were unscoped (grouped every row platform-wide per public
+        // calendar request). Scope all three to publicly visible
+        // events overlapping the requested range.
+        $utcStart = ! empty($filters['start_date'])
+            ? Carbon::createFromFormat('Y-m-d', $filters['start_date'], $userTimezone)
+                ->startOfDay()->setTimezone('UTC')
+            : null;
+        $utcEnd = ! empty($filters['end_date'])
+            ? Carbon::createFromFormat('Y-m-d', $filters['end_date'], $userTimezone)
+                ->endOfDay()->setTimezone('UTC')
+            : null;
+        $eventScope = $this->visibleEventScope($utcStart, $utcEnd, false);
+
         $inventoryAgg = DB::table('ticket_inventory')
+            ->whereExists(fn ($exists) => $eventScope($exists, 'ticket_inventory.event_id'))
             ->select([
-                'event_id',
-                DB::raw('SUM(total_allocated - total_sold) as total_available_sum'),
-                DB::raw('SUM(total_sold) as total_sold_sum'),
-                DB::raw('MAX(low_stock_threshold) as low_stock_threshold'),
+                'ticket_inventory.event_id',
+                DB::raw('SUM(ticket_inventory.total_allocated - ticket_inventory.total_sold) as total_available_sum'),
+                DB::raw('SUM(ticket_inventory.total_sold) as total_sold_sum'),
+                DB::raw('MAX(ticket_inventory.low_stock_threshold) as low_stock_threshold'),
             ])
-            ->groupBy('event_id');
+            ->groupBy('ticket_inventory.event_id');
 
         // Price aggregate for filtering/sorting (see
         // pricingAggregate() for the validity rules).
-        $pricingAgg = $this->pricingAggregate();
+        $pricingAgg = $this->pricingAggregate($eventScope);
 
         $popularityAgg = DB::table('tickets')
+            ->whereExists(fn ($exists) => $eventScope($exists, 'tickets.event_id'))
             ->select([
-                'event_id',
+                'tickets.event_id',
                 DB::raw('COUNT(*) as tickets_sold'),
             ])
-            ->groupBy('event_id');
+            ->groupBy('tickets.event_id');
 
         $query = Event::query()
             ->with('organizer')
@@ -546,14 +584,49 @@ class EventCalendarService
         return $query;
     }
 
-    private function publicOrganizerExists(): \Closure
+    private function publicOrganizerExists(string $organizerColumn = 'events.organizer_id'): \Closure
     {
-        return function ($q) {
+        return function ($q) use ($organizerColumn) {
             $q->selectRaw('1')
                 ->from('organizers')
-                ->whereRaw('organizers.id = events.organizer_id')
+                ->whereRaw("organizers.id = {$organizerColumn}")
                 ->where('organizers.isPublic', true)
                 ->where('organizers.verificationStatus', 'verified');
+        };
+    }
+
+    /**
+     * EXISTS scope: the referenced event is publicly visible
+     * (published + public + public verified organizer) and, when
+     * bounds are given, starts within them ($startWithin, summary)
+     * or overlaps them (events list). Used to scope the calendar
+     * aggregates instead of grouping whole tables (audit #46).
+     * Column/bounds are internal literals/Carbon only.
+     */
+    private function visibleEventScope(?Carbon $utcStart, ?Carbon $utcEnd, bool $startWithin): \Closure
+    {
+        return function ($q, string $eventIdColumn) use ($utcStart, $utcEnd, $startWithin) {
+            $q->selectRaw('1')
+                ->from('events as scope_events')
+                ->whereRaw("scope_events.id = {$eventIdColumn}")
+                ->where('scope_events.status', 'published')
+                ->where('scope_events.is_public', true)
+                ->whereExists($this->publicOrganizerExists('scope_events.organizer_id'));
+            if ($startWithin) {
+                if ($utcStart !== null) {
+                    $q->where('scope_events.start_datetime', '>=', $utcStart->toDateTimeString());
+                }
+                if ($utcEnd !== null) {
+                    $q->where('scope_events.start_datetime', '<=', $utcEnd->toDateTimeString());
+                }
+            } else {
+                if ($utcStart !== null) {
+                    $q->where('scope_events.end_datetime', '>=', $utcStart->toDateTimeString());
+                }
+                if ($utcEnd !== null) {
+                    $q->where('scope_events.start_datetime', '<=', $utcEnd->toDateTimeString());
+                }
+            }
         };
     }
 

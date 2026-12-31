@@ -89,6 +89,62 @@ class AdminApprovalService
             throw new \RuntimeException('Request has expired; submit it again', 409);
         }
 
+        // Audit #69: event cancellation processes tickets in
+        // autocommit chunks; wrapping it in this approval
+        // transaction nested every chunk as a savepoint in one
+        // multi-statement transaction (locks held throughout,
+        // 25P02 on the Neon pooler). For that type the approval
+        // is claimed by one conditional UPDATE first — the
+        // checker decision is durable before money moves — and
+        // execution runs outside any transaction. A crash during
+        // execution leaves an approved request and a cancelled
+        // event whose remaining tickets a re-run of
+        // EventCancellationService::cancel(approvalExecuted: true)
+        // finishes idempotently.
+        if ($approval->type === AdminApprovalRequest::TYPE_EVENT_CANCEL) {
+            $approval = AdminApprovalRequest::whereKey($approval->id)->firstOrFail();
+            if (! $approval->isPending()) {
+                throw new \RuntimeException('Request already resolved', 409);
+            }
+            if ($approval->isExpired()) {
+                throw new \RuntimeException('Request has expired; submit it again', 409);
+            }
+            if ((string) $approval->requester_id === (string) $approver->id) {
+                throw new \RuntimeException('Cannot approve your own request — a second admin must approve', 403);
+            }
+            if ($approval->requiresSuperAdminApprover() && ! $approver->isSuperAdmin()) {
+                throw new \RuntimeException('Only a superadmin can approve this request', 403);
+            }
+
+            $claimed = DB::table('admin_approval_requests')
+                ->where('id', $approval->id)
+                ->where('status', AdminApprovalRequest::STATUS_PENDING)
+                ->where(function ($q) {
+                    $q->whereNull('expires_at')->orWhere('expires_at', '>', now());
+                })
+                ->update([
+                    'status' => AdminApprovalRequest::STATUS_APPROVED,
+                    'approved_by' => $approver->id,
+                    'resolved_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            if ($claimed !== 1) {
+                throw new \RuntimeException('Request already resolved', 409);
+            }
+            $approval->refresh();
+
+            $result = $this->execute($approval, $approver);
+
+            $this->auditLogService->log('admin_approval_approved', $approval->target_type ?? 'admin_approval', $approval->target_id, [
+                'approval_id' => $approval->id,
+                'type' => $approval->type,
+                'requester_id' => $approval->requester_id,
+                'result' => $result,
+            ], $approver->id, classification: 'restricted');
+
+            return ['approval' => $approval, 'result' => $result];
+        }
+
         return DB::transaction(function () use ($approval, $approver) {
             $approval = AdminApprovalRequest::whereKey($approval->id)->lockForUpdate()->firstOrFail();
 
@@ -402,9 +458,8 @@ class AdminApprovalService
         if (! $event) {
             throw new \RuntimeException('Event not found', 404);
         }
-        if ($event->status === 'cancelled') {
-            throw new \RuntimeException('Event is already cancelled', 409);
-        }
+        // Already cancelled = resume an interrupted execution;
+        // cancel() is idempotent per ticket (#69).
 
         return app(EventCancellationService::class)->cancel(
             $event,

@@ -19,12 +19,12 @@ class GenerateSettlements extends Command
 
     public function handle(SettlementService $settlements): int
     {
-        $organizers = Organizer::query()
+        $created = $skipped = 0;
+        // Chunked (audit #59): never load every organizer at once.
+        Organizer::query()
             ->when($this->option('organizer'), fn ($q) => $q->where('id', $this->option('organizer')))
             ->orderBy('id')
-            ->get();
-
-        $created = $skipped = 0;
+            ->chunkById(100, function ($organizers) use ($settlements, &$created, &$skipped) {
         foreach ($organizers as $organizer) {
             if ($this->option('period')) {
                 [$start, $end] = array_pad(explode(':', $this->option('period'), 2), 2, null);
@@ -55,6 +55,7 @@ class GenerateSettlements extends Command
                 $this->line("Organizer {$organizer->id}: skipped ({$result['skipped_reason']})");
             }
         }
+            });
 
         $this->info("Done. Created {$created}, skipped {$skipped}.");
         return self::SUCCESS;

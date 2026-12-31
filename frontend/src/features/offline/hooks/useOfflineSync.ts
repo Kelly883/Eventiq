@@ -5,6 +5,7 @@ import { offlineTicketStore } from '../services/offlineTicketStore';
 import { getDeviceSecret } from '../services/deviceToken';
 import { friendlyErrorMessage } from '../../../lib/friendlyError';
 import { withSyncRetry } from '../services/syncRetry';
+import { OFFLINE_PURGED_EVENT } from '../services/clearOfflineData';
 
 /**
  * PRD 322: plain-language offline-sync errors. Server bodies and raw
@@ -66,8 +67,31 @@ export const CORRUPTED_CACHE_MESSAGE =
 export function useOfflineSync() {
   const [state, setState] = useState<OfflineSyncState>(initialState);
   const inFlightRef = useRef<Promise<boolean> | null>(null);
+  // Audit #90 residual: purge generation. Turning offline mode off
+  // (or logout) clears IndexedDB, but this hook's in-memory tickets
+  // (QR data) survived on screen, and an in-flight sync/load could
+  // repopulate state + cache after the purge. On purge: abort the
+  // in-flight sync, bump the generation so late completions are
+  // dropped, and reset to the empty initial state immediately.
+  const purgeGenerationRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const onPurged = () => {
+      purgeGenerationRef.current += 1;
+      abortRef.current?.abort();
+      inFlightRef.current = null;
+      autoSyncTriedRef.current = false;
+      setCacheLoaded(true);
+      setState({ ...initialState });
+    };
+    window.addEventListener(OFFLINE_PURGED_EVENT, onPurged);
+    return () => window.removeEventListener(OFFLINE_PURGED_EVENT, onPurged);
+  }, []);
 
+  const autoSyncTriedRef = useRef(false);
+  const [cacheLoaded, setCacheLoaded] = useState(false);
   const loadCached = useCallback(async () => {
+    const generation = purgeGenerationRef.current;
     const [tickets, events, tiers, lastSyncedAt, syncVersion, isStale] = await Promise.all([
       offlineTicketStore.getTickets(),
       offlineTicketStore.getEvents(),
@@ -76,6 +100,7 @@ export function useOfflineSync() {
       offlineTicketStore.getMetadata<number>('syncVersion'),
       offlineTicketStore.isCacheStale(),
     ]);
+    if (generation !== purgeGenerationRef.current) return; // purged mid-load
     const corruption = offlineTicketStore.getCorruptionReport();
     setState((prev) => ({
       ...prev,
@@ -89,8 +114,6 @@ export function useOfflineSync() {
     }));
   }, []);
 
-  const autoSyncTriedRef = useRef(false);
-  const [cacheLoaded, setCacheLoaded] = useState(false);
   useEffect(() => {
     void loadCached()
       .catch(() => undefined)
@@ -106,6 +129,8 @@ export function useOfflineSync() {
     // Overall abort so a wedged sync cannot leave isSyncing stuck;
     // per-request axios timeout (30s) bounds each page.
     const controller = new AbortController();
+    abortRef.current = controller;
+    const generation = purgeGenerationRef.current;
     const abortTimer = setTimeout(() => controller.abort(), 5 * 60_000);
     try {
       const lastSyncAt = await offlineTicketStore.getMetadata<string>('lastSyncedAt');
@@ -120,6 +145,8 @@ export function useOfflineSync() {
         let synced: string | null = null;
         for (;;) {
           const payload = await syncOfflineTickets({ lastSyncAt, cursor, signal: controller.signal });
+          // Purged mid-sync: never re-cache tickets after revoke.
+          if (generation !== purgeGenerationRef.current) throw Object.assign(new Error('Offline data purged'), { name: 'AbortError' });
           await offlineTicketStore.applySyncPayload(payload);
           deleted = [...deleted, ...payload.deletedTicketIds];
           server = payload.serverTime;
@@ -131,6 +158,9 @@ export function useOfflineSync() {
         return { deletedTicketIds: deleted, serverTime: server, syncVersion: version, syncedAt: synced };
       }, {
         onRetry: (attempt) => setState((prev) => ({ ...prev, syncRetryAttempt: attempt })),
+        // Never retry after a purge: the device secret is gone and
+        // a retry must not re-register/re-cache (audit #90).
+        shouldContinue: () => generation === purgeGenerationRef.current,
       });
 
       const [tickets, events, tiers] = await Promise.all([
@@ -139,6 +169,7 @@ export function useOfflineSync() {
         offlineTicketStore.getTiers(),
       ]);
 
+      if (generation !== purgeGenerationRef.current) return false;
       setState({
         tickets: tickets as OfflineTicket[],
         events: events as OfflineEvent[],
@@ -158,6 +189,7 @@ export function useOfflineSync() {
       offlineTicketStore.clearCorruptionReport();
       return true;
     } catch (error) {
+      if (generation !== purgeGenerationRef.current) return false; // purged: stay empty
       setState((prev) => ({
         ...prev,
         isSyncing: false,
@@ -167,6 +199,7 @@ export function useOfflineSync() {
       return false;
     } finally {
       clearTimeout(abortTimer);
+      if (abortRef.current === controller) abortRef.current = null;
     }
     })();
     inFlightRef.current = run;

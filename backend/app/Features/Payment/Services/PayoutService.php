@@ -215,7 +215,9 @@ class PayoutService
                     : ($failed ? PaymentStatus::FAILED : PaymentStatus::PROCESSING),
                 'gateway_transfer_id' => $result['id'] ?? $result['reference'] ?? $result['transfer_code'] ?? $payout->reference,
                 'paid_at' => $succeeded ? now() : null,
-                'failure_reason' => $failed ? ($result['message'] ?? 'Gateway transfer failed') : null,
+                'failure_reason' => $failed ? self::sanitizeFailureReason(
+                    $result['message'] ?? 'Gateway transfer failed',
+                    array_merge([$bankDetails['account_name'] ?? null], self::recipientNames($result))) : null,
                 'metadata' => array_merge($payout->metadata ?? [], [
                     'gateway_result' => $this->redactGatewayResult($result),
                     'gateway_reference' => $payout->reference,
@@ -231,15 +233,21 @@ class PayoutService
                 'status' => $payout->status->value,
             ]);
         } catch (\Throwable $e) {
+            // Audit #57 residual: never persist/log the raw exception
+            // text -- gateway messages can echo the recipient name
+            // and full account number. Sanitized copy only; the
+            // original exception still propagates to the caller.
+            $safeReason = self::sanitizeFailureReason(
+                $e->getMessage(), [$bankDetails['account_name'] ?? null]);
             $payout->forceFill([
                 'status' => PaymentStatus::FAILED,
-                'failure_reason' => $e->getMessage(),
+                'failure_reason' => $safeReason,
             ])->save();
             Log::error('Payout gateway initiation failed', [
                 'payout_id' => $payout->id,
                 'organizer_id' => $organizer->id,
                 'reference' => $payout->reference,
-                'error' => $e->getMessage(),
+                'error' => $safeReason,
             ]);
             throw $e;
         }
@@ -355,7 +363,7 @@ class PayoutService
                 // Flutterwave not-found by transfer ID is not proof
                 // the money never moved (wrong/rotated ID, list lag).
                 Log::warning('Payout reconcile ambiguous; failing closed (no retry transfer)', [
-                    'payout_id' => $payout->id, 'error' => $e->getMessage(),
+                    'payout_id' => $payout->id, 'error' => self::sanitizeFailureReason($e->getMessage()),
                 ]);
                 $payout->forceFill(['status' => PaymentStatus::PENDING])->save();
                 return $payout;
@@ -397,7 +405,7 @@ class PayoutService
             $result = $this->paymentGatewayService->checkTransferStatus($gateway, $lookup);
         } catch (\Throwable $e) {
             Log::warning('Payout status refresh failed; keeping processing', [
-                'payout_id' => $payout->id, 'error' => $e->getMessage(),
+                'payout_id' => $payout->id, 'error' => self::sanitizeFailureReason($e->getMessage()),
             ]);
 
             return $payout;
@@ -437,7 +445,8 @@ class PayoutService
         } elseif (in_array($status, ['failed', 'failure', 'reversed', 'cancelled'], true)) {
             $payout->forceFill([
                 'status' => PaymentStatus::FAILED,
-                'failure_reason' => $result['message'] ?? 'Gateway transfer failed',
+                'failure_reason' => self::sanitizeFailureReason(
+                    $result['message'] ?? 'Gateway transfer failed', self::recipientNames($result)),
                 'metadata' => array_merge($payout->metadata ?? [], [
                     'gateway_result' => $this->redactGatewayResult($result),
                 ]),
@@ -450,17 +459,37 @@ class PayoutService
         return $payout->fresh();
     }
 
-    /** Strip bank details from stored gateway payloads (last4 only). */
+    /**
+     * Strip bank/recipient details from stored gateway payloads
+     * (audit #57 residual): account numbers to last4, holder/
+     * recipient names and contact details redacted at any depth,
+     * chargeable secrets via GatewayResponseRedactor. Previously
+     * only account_number keys were masked, so data.recipient.name
+     * / details.account_name persisted verbatim in metadata.
+     */
     private function redactGatewayResult(array $result): array
     {
-        $walk = function ($value) use (&$walk) {
+        $names = self::recipientNames($result);
+        $result = \App\Features\Payment\Support\GatewayResponseRedactor::redact($result);
+        $walk = function ($value) use (&$walk, $names) {
+            if (is_string($value)) {
+                // Free-text leaves (gateway 'message' above all) can
+                // embed the recipient name / account number even
+                // when the structured name fields are redacted.
+                return trim($value) === '' ? $value
+                    : self::sanitizeFailureReason($value, $names);
+            }
             if (! is_array($value)) {
                 return $value;
             }
             foreach ($value as $key => $item) {
-                if (in_array(strtolower((string) $key), ['account_number', 'bank_account_number'], true)) {
+                $normalized = strtolower((string) $key);
+                if (in_array($normalized, ['account_number', 'bank_account_number'], true)) {
                     $digits = preg_replace('/\D/', '', (string) $item);
                     $value[$key] = $digits ? '••••'.substr($digits, -4) : null;
+                } elseif (self::isRecipientNameKey($normalized)
+                    || in_array($normalized, ['email', 'phone', 'phone_number', 'mobile'], true)) {
+                    $value[$key] = $item === null ? null : '[redacted]';
                 } else {
                     $value[$key] = $walk($item);
                 }
@@ -470,5 +499,64 @@ class PayoutService
         };
 
         return $walk($result);
+    }
+
+    /** Keys carrying a person/holder name in gateway payloads. */
+    private static function isRecipientNameKey(string $normalizedKey): bool
+    {
+        if ($normalizedKey === 'bank_name') {
+            return false; // institution, not a person
+        }
+
+        return $normalizedKey === 'name'
+            || str_ends_with($normalizedKey, '_name');
+    }
+
+    /** Holder/recipient name values anywhere in a gateway result. */
+    private static function recipientNames(array $result): array
+    {
+        $names = [];
+        $walk = function ($value) use (&$walk, &$names) {
+            if (! is_array($value)) {
+                return;
+            }
+            foreach ($value as $key => $item) {
+                if (is_string($item) && trim($item) !== ''
+                    && self::isRecipientNameKey(strtolower((string) $key))) {
+                    $names[] = trim($item);
+                } else {
+                    $walk($item);
+                }
+            }
+        };
+        $walk($result);
+
+        return $names;
+    }
+
+    /**
+     * Failure text safe to persist/log: known recipient names
+     * removed, long digit runs (account numbers) masked to last4,
+     * emails/IPs/SQL masked via AuditSanitizer, length capped.
+     */
+    public static function sanitizeFailureReason(?string $message, array $knownNames = []): string
+    {
+        $message = trim((string) $message);
+        if ($message === '') {
+            return 'Gateway transfer failed';
+        }
+        foreach ($knownNames as $name) {
+            if (is_string($name) && trim($name) !== '') {
+                $message = str_ireplace(trim($name), '[redacted]', $message);
+            }
+        }
+        $message = \App\Support\AuditSanitizer::sanitizeString($message);
+        $message = preg_replace_callback('/\d[\d\s-]{5,}\d/', function ($m) {
+            $digits = preg_replace('/\D/', '', $m[0]);
+
+            return '***'.substr($digits, -4);
+        }, $message) ?? $message;
+
+        return substr($message, 0, 300);
     }
 }

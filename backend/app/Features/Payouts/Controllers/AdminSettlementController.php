@@ -219,10 +219,11 @@ class AdminSettlementController extends Controller
         $baseline = $settlements->baselineFor($organizer, $periodStart, $request->user()?->id);
         $currency = strtoupper((string) ($validated['currency'] ?? $organizer->currency ?? 'NGN'));
 
-        // Audit #59: anti-join exclusion, not a platform-wide
-        // settled-id list; the organizer-scoped list below is only
-        // for scoping gateway deductions to already-settled orders.
-        $settledOrderIds = $settlements->settledIds('order_id', 'order', (int) $organizer->id);
+        // Audit #59: anti-join exclusion, not a settled-id list.
+        // Gateway deductions scope to this settlement's orders plus
+        // already-settled orders via SQL EXISTS (includeSettledOrders
+        // below) -- the organizer's whole settled history is no
+        // longer materialized into memory per manual settlement.
         $ordersQuery = DB::table('orders')
             ->join('events', 'events.id', '=', 'orders.event_id')
             ->where('events.organizer_id', $organizer->id)
@@ -265,7 +266,8 @@ class AdminSettlementController extends Controller
         // gross this settlement consumes or already consumed.
         $deductions = $settlements->gatewayDeductions(
             $organizer, $baseline, $periodEnd, null,
-            array_values(array_unique(array_merge($orders->pluck('id')->map(fn ($id) => (string) $id)->all(), $settledOrderIds)))
+            $orders->pluck('id')->map(fn ($id) => (string) $id)->all(),
+            includeSettledOrders: true,
         );
 
         // One currency per settlement: paying NGN amounts computed
@@ -628,15 +630,23 @@ class AdminSettlementController extends Controller
             ]);
         }
 
+        // Audit #59: generate-for-all queues one job per organizer
+        // instead of running every settlement in this request.
+        $queued = $settlements->generateForAll(
+            $start, $end, (bool) ($validated['force'] ?? false),
+            calculatedBy: 'admin:' . $request->user()?->id,
+            calculatedByUserId: $request->user()?->id,
+        );
+
         return response()->json([
             'period_start' => $start->toISO8601String(),
             'period_end' => $end->toISO8601String(),
-            'results' => $settlements->generateForAll(
-                $start, $end, (bool) ($validated['force'] ?? false),
-                calculatedBy: 'admin:' . $request->user()?->id,
-                calculatedByUserId: $request->user()?->id,
-            ),
-        ]);
+            'queued' => true,
+            'queued_count' => $queued['queued_count'],
+            // Back-compat: per-organizer results are no longer
+            // computed synchronously; settlements appear as jobs run.
+            'results' => [],
+        ], 202);
     }
 
     public function settlementPolicies(Request $request)

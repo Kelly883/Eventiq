@@ -22,7 +22,7 @@ class TicketTierResource extends JsonResource
             'description' => $this->description ?? $this->benefits_description ?? null,
             'min_purchase' => $this->min_purchase ?? 1,
             'max_purchase' => $this->max_purchase ?? null,
-            'tier_image_url' => $this->tier_image_url,
+            'tier_image_url' => \App\Support\TierImageUrl::sanitize($this->tier_image_url),
             'early_bird_price' => $this->early_bird_price !== null ? (float) $this->early_bird_price : null,
             'early_bird_end_date' => $this->early_bird_end_date,
             'max_per_customer' => $this->max_per_customer,

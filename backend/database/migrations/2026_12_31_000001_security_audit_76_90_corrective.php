@@ -184,113 +184,51 @@ return new class extends Migration
 
     private function ensurePaymentMethodUnique(): void
     {
-        if (! Schema::hasTable('payment_methods')
-            || ! Schema::hasColumn('payment_methods', 'gateway_payment_method_id')) {
-            return;
-        }
+        // Delegate to the guarded historical migration (#80
+        // residual): it nullifies legacy '' tokens, de-duplicates
+        // active rows, verifies the index DEFINITION (not just a
+        // name), uses a generated active-token column on
+        // MySQL/MariaDB instead of the same-second-colliding
+        // (..., deleted_at) variant, and throws if the verified
+        // constraint cannot be created. The previous version of
+        // this corrective returned early when any similarly named
+        // index existed, however it was defined.
+        $migration = require __DIR__.'/2026_08_21_082350_add_unique_payment_method_constraint_step108.php';
+        $migration->up();
 
+        // With the verified constraint in place, drop the older
+        // alternate uniques: on MySQL they are the flawed
+        // (..., deleted_at) variant, elsewhere a redundant or
+        // non-partial duplicate that blocks re-adding a deleted
+        // method.
         foreach ([
             'idx_pm_user_gateway_token_active',
-            'idx_payment_methods_user_gateway_token',
             'payment_methods_user_id_gateway_gateway_payment_method_id_unique',
-        ] as $existing) {
-            if (Schema::hasIndex('payment_methods', $existing)) {
-                return;
+        ] as $alternate) {
+            if (! Schema::hasTable('payment_methods')
+                || ! Schema::hasIndex('payment_methods', $alternate)) {
+                continue;
             }
-        }
-
-        if (Schema::hasColumn('payment_methods', 'deleted_at')) {
-            $groups = DB::table('payment_methods')
-                ->whereNull('deleted_at')
-                ->whereNotNull('gateway_payment_method_id')
-                ->select('user_id', 'gateway', 'gateway_payment_method_id')
-                ->groupBy('user_id', 'gateway', 'gateway_payment_method_id')
-                ->havingRaw('COUNT(*) > 1')
-                ->get();
-            foreach ($groups as $group) {
-                $keep = DB::table('payment_methods')
-                    ->where('user_id', $group->user_id)
-                    ->where('gateway', $group->gateway)
-                    ->where('gateway_payment_method_id', $group->gateway_payment_method_id)
-                    ->whereNull('deleted_at')
-                    ->orderByDesc('updated_at')
-                    ->orderByDesc('created_at')
-                    ->value('id');
-                DB::table('payment_methods')
-                    ->where('user_id', $group->user_id)
-                    ->where('gateway', $group->gateway)
-                    ->where('gateway_payment_method_id', $group->gateway_payment_method_id)
-                    ->whereNull('deleted_at')
-                    ->where('id', '!=', $keep)
-                    ->update(['deleted_at' => now(), 'is_default' => false, 'updated_at' => now()]);
+            if (DB::getDriverName() === 'mysql') {
+                DB::statement("DROP INDEX {$alternate} ON payment_methods");
+            } else {
+                DB::statement("DROP INDEX IF EXISTS {$alternate}");
             }
-        }
-
-        $index = 'idx_payment_methods_user_gateway_token';
-        if (DB::getDriverName() === 'mysql') {
-            DB::statement(
-                "CREATE UNIQUE INDEX {$index} ON payment_methods "
-                .'(user_id, gateway, gateway_payment_method_id, deleted_at)'
-            );
-        } else {
-            DB::statement(
-                "CREATE UNIQUE INDEX IF NOT EXISTS {$index} ON payment_methods "
-                .'(user_id, gateway, gateway_payment_method_id) WHERE deleted_at IS NULL'
-            );
-        }
-
-        if (! Schema::hasIndex('payment_methods', $index)) {
-            throw new RuntimeException(
-                "payment_methods unique index {$index} could not be created (finding #80)."
-            );
         }
     }
 
     private function ensureTicketTierUnique(): void
     {
-        if (! Schema::hasTable('ticket_tiers')) {
-            return;
-        }
-        $index = 'ticket_tiers_event_name_deleted_at_unique';
-        if (Schema::hasIndex('ticket_tiers', $index)) {
-            return;
-        }
-        if (! Schema::hasColumn('ticket_tiers', 'deleted_at')) {
-            Schema::table('ticket_tiers', function (Blueprint $table) {
-                $table->softDeletes();
-            });
-        }
-
-        $duplicates = DB::table('ticket_tiers')
-            ->whereNull('deleted_at')
-            ->select('event_id', 'name')
-            ->groupBy('event_id', 'name')
-            ->havingRaw('COUNT(*) > 1')
-            ->count();
-        if ($duplicates > 0) {
-            throw new RuntimeException(
-                "ticket_tiers unique index refused: {$duplicates} duplicate active "
-                .'(event_id, name) group(s) exist (finding #81). De-duplicate tier '
-                .'names, then re-run; no constraint was dropped.'
-            );
-        }
-
-        if (DB::getDriverName() === 'mysql') {
-            Schema::table('ticket_tiers', function (Blueprint $table) use ($index) {
-                $table->unique(['event_id', 'name', 'deleted_at'], $index);
-            });
-        } else {
-            DB::statement(
-                "CREATE UNIQUE INDEX {$index} ON ticket_tiers (event_id, name) "
-                .'WHERE deleted_at IS NULL'
-            );
-        }
-
-        if (! Schema::hasIndex('ticket_tiers', $index)) {
-            throw new RuntimeException(
-                "ticket_tiers unique index {$index} could not be created (finding #81)."
-            );
-        }
+        // Delegate to the guarded historical migration (#81
+        // residual): duplicate active names abort with a bounded
+        // sample before anything is dropped, the replacement is
+        // created and definition-verified before the old unique
+        // is dropped, MySQL/MariaDB use a generated active_name
+        // column instead of the same-second-colliding
+        // (..., deleted_at) variant, and re-runs converge from
+        // any partial state.
+        $migration = require __DIR__.'/2026_09_16_000004_fix_ticket_tiers_unique_for_soft_deletes.php';
+        $migration->up();
     }
 
     private function ensureDeviceTokenColumns(): void

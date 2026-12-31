@@ -196,10 +196,15 @@ class OrderFulfilmentService
                 }
 
                 if (! empty($item->pricing_window_id) && ! $item->pricing_window_reserved) {
-                    $window = \App\Features\Pricing\Models\PricingWindow::withTrashed()
-                        ->find($item->pricing_window_id);
-                    if ($window && $window->incrementSold((int) $item->quantity)) {
-                        $item->update(['pricing_window_reserved' => true]);
+                    // Audit #99: claim-then-increment via the
+                    // pricing service (ownership token, lost-claim
+                    // wait, conditional compensation). The old
+                    // increment-then-unconditional-flag double
+                    // counted against a concurrent re-reserve.
+                    $reserved = app(\App\Features\Pricing\Services\EffectivePricingService::class)
+                        ->reserveReleasedItem($item);
+                    if ($reserved) {
+                        $item->pricing_window_reserved = true;
                     } else {
                         Log::warning(
                             'OrderFulfilmentService: pricing window quantity exhausted for paid order item',

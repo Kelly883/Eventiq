@@ -94,25 +94,42 @@ class AdminRefundController extends Controller
         // PRD 209 real aggregates over the whole filtered set (not the
         // page): pending count/amount, approval rate among decided
         // requests, average days to completion, method breakdown.
-        $agg = $this->filteredQuery($validated);
-        $byStatus = (clone $agg)->selectRaw('status, COUNT(*) as c')->groupBy('status')->get()
-            ->mapWithKeys(fn ($r) => [($r->status?->value ?? $r->status) => (int) $r->c])->all();
+        // Audit #63 residual: this was 4+ separate full-set aggregate
+        // queries (by-status, avg, by-method, pending sum), each
+        // carrying the page query's eager loads. One grouped query
+        // (status x method, no eager loads) derives all of them;
+        // avg days is duration-sum / completed-count in SQL.
+        $driver = \Illuminate\Support\Facades\DB::connection()->getDriverName();
+        $durationExpr = match ($driver) {
+            'pgsql' => 'EXTRACT(EPOCH FROM (completed_at - created_at)) / 86400',
+            'mysql', 'mariadb' => 'TIMESTAMPDIFF(SECOND, created_at, completed_at) / 86400',
+            default => 'julianday(completed_at) - julianday(created_at)',
+        };
+        $aggRows = $this->filteredQuery($validated)->setEagerLoads([])
+            ->selectRaw('status, refund_method, COUNT(*) as c')
+            ->selectRaw("COALESCE(SUM(CASE WHEN status = 'pending' THEN refund_amount ELSE 0 END), 0) as pending_amount")
+            ->selectRaw("COALESCE(SUM(CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN ({$durationExpr}) ELSE 0 END), 0) as duration_days_sum")
+            ->selectRaw("SUM(CASE WHEN status = 'completed' AND completed_at IS NOT NULL THEN 1 ELSE 0 END) as completed_count")
+            ->groupBy('status', 'refund_method')
+            ->get();
+        $byStatus = [];
+        $byMethod = [];
+        $pendingAmount = 0.0;
+        $durationSum = 0.0;
+        $completedCount = 0;
+        foreach ($aggRows as $row) {
+            $status = $row->status?->value ?? $row->status;
+            $method = $row->refund_method?->value ?? $row->refund_method;
+            $byStatus[$status] = ($byStatus[$status] ?? 0) + (int) $row->c;
+            $byMethod[$method] = ($byMethod[$method] ?? 0) + (int) $row->c;
+            $pendingAmount += (float) $row->pending_amount;
+            $durationSum += (float) $row->duration_days_sum;
+            $completedCount += (int) $row->completed_count;
+        }
         $decided = array_sum(array_intersect_key($byStatus,
             array_flip(['approved', 'processing', 'completed', 'failed', 'rejected'])));
         $approvedish = $decided - ($byStatus['rejected'] ?? 0);
-        // #63: average in SQL, not by loading every completed row.
-        $driver = \Illuminate\Support\Facades\DB::connection()->getDriverName();
-        $avgExpr = match ($driver) {
-            'pgsql' => 'AVG(EXTRACT(EPOCH FROM (completed_at - created_at)) / 86400)',
-            'mysql', 'mariadb' => 'AVG(TIMESTAMPDIFF(SECOND, created_at, completed_at) / 86400)',
-            default => 'AVG(julianday(completed_at) - julianday(created_at))',
-        };
-        $avgRaw = (clone $agg)->where('status', 'completed')
-            ->whereNotNull('completed_at')
-            ->selectRaw($avgExpr.' as avg_days')->value('avg_days');
-        $avgDays = $avgRaw === null ? null : round((float) $avgRaw, 2);
-        $byMethod = (clone $agg)->selectRaw('refund_method, COUNT(*) as c')->groupBy('refund_method')->get()
-            ->mapWithKeys(fn ($r) => [($r->refund_method?->value ?? $r->refund_method) => (int) $r->c])->all();
+        $avgDays = $completedCount > 0 ? round($durationSum / $completedCount, 2) : null;
 
         $collection = $paginated
             ? RefundRequestResource::collection($paginated)
@@ -122,7 +139,7 @@ class AdminRefundController extends Controller
             'meta' => $cursorMeta,
             'summary' => [
                 'pending_count' => $byStatus['pending'] ?? 0,
-                'pending_amount' => number_format((float) (clone $agg)->where('status', 'pending')->sum('refund_amount'), 2, '.', ''),
+                'pending_amount' => number_format($pendingAmount, 2, '.', ''),
                 'failed_count' => $byStatus['failed'] ?? 0,
                 'approval_rate' => $decided > 0 ? round($approvedish / $decided * 100, 1) : null,
                 'avg_processing_days' => $avgDays,
@@ -132,9 +149,17 @@ class AdminRefundController extends Controller
         ], fn ($v) => $v !== null));
     }
 
-    private function filteredQuery(array $validated)
+    private function filteredQuery(array $validated, bool $forExport = false)
     {
-        $query = RefundRequest::with(['ticket.event', 'user', 'appeals']);
+        // Export only needs the buyer email (audit #63): slim eager
+        // load + column list instead of ticket/event/appeals per row.
+        $query = $forExport
+            ? RefundRequest::with(['user:id,email'])->select([
+                'id', 'reference_number', 'ticket_id', 'event_id', 'user_id',
+                'guest_email', 'refund_amount', 'currency', 'reason',
+                'refund_method', 'status', 'created_at', 'completed_at',
+            ])
+            : RefundRequest::with(['ticket.event', 'user', 'appeals']);
         if (! empty($validated['status'])) {
             $query->where('status', $validated['status']);
         }
@@ -188,54 +213,54 @@ class AdminRefundController extends Controller
             'amount_max' => ['nullable', 'numeric', 'min:0', 'gte:amount_min'],
         ]);
 
-        // #63: stream the capped export in chunks instead of loading
-        // 5000 eager-loaded rows at once.
-        $csv = "reference,ticket_id,event_id,buyer_email,amount,currency,reason,method,status,submitted_at,completed_at\n";
-        $exported = 0;
-        $this->filteredQuery($validated)->latest()->limit(5000)
-            ->chunk(500, function ($rows) use (&$csv, &$exported) {
-        foreach ($rows as $r) {
-            if ($exported >= 5000) {
-                return false; // chunk() overrides limit(); enforce cap here
-            }
-            $exported++;
-            $cells = [
-                $r->reference_number, $r->ticket_id, $r->event_id,
-                $r->user?->email ?? $r->guest_email,
-                number_format((float) $r->refund_amount, 2, '.', ''), $r->currency,
-                $r->reason?->value ?? $r->reason, $r->refund_method?->value ?? $r->refund_method,
-                $r->status?->value ?? $r->status,
-                $r->created_at?->toIso8601String(), $r->completed_at?->toIso8601String(),
-            ];
-            $csv .= implode(',', array_map(function ($c) {
-                $text = (string) ($c ?? '');
-                // Spreadsheet formula-injection guard (PRD 291): a
-                // buyer email/reference starting =,+,-,@ must not
-                // execute when the export is opened.
-                if (preg_match('/^\s*[=+\-@|]/', $text)) {
-                    $text = "'".$text;
-                }
-
-                return '"'.str_replace('"', '""', $text).'"';
-            }, $cells))."\n";
-        }
-            });
-
-        // PRD 291: exports of buyer PII are audit-logged (who/when/
-        // filters/row count), never the exported rows themselves.
+        // #63 residual: chunking alone still built the whole CSV as
+        // one in-memory string. Stream it: rows are written per
+        // chunk and never accumulated. Audit-log first with the
+        // capped row count (who/when/filters/count, never rows).
+        $rowCount = min(5000, $this->filteredQuery($validated, forExport: true)->count());
         try {
             app(\App\Features\Compliance\Services\AuditLogService::class)->log(
                 'refund.export', 'refund_request', null,
-                ['filters' => $validated, 'row_count' => $exported],
+                ['filters' => $validated, 'row_count' => $rowCount],
                 $request->user()?->id,
             );
         } catch (\Throwable) {
         }
 
-        return response($csv, 200, [
-            'Content-Type' => 'text/csv',
-            'Content-Disposition' => 'attachment; filename="refunds-export.csv"',
-        ]);
+        return response()->streamDownload(function () use ($validated) {
+            $out = fopen('php://output', 'w');
+            fwrite($out, "reference,ticket_id,event_id,buyer_email,amount,currency,reason,method,status,submitted_at,completed_at\n");
+            $exported = 0;
+            $this->filteredQuery($validated, forExport: true)->latest()->limit(5000)
+                ->chunk(500, function ($rows) use ($out, &$exported) {
+                    foreach ($rows as $r) {
+                        if ($exported >= 5000) {
+                            return false; // chunk() overrides limit(); enforce cap here
+                        }
+                        $exported++;
+                        $cells = [
+                            $r->reference_number, $r->ticket_id, $r->event_id,
+                            $r->user?->email ?? $r->guest_email,
+                            number_format((float) $r->refund_amount, 2, '.', ''), $r->currency,
+                            $r->reason?->value ?? $r->reason, $r->refund_method?->value ?? $r->refund_method,
+                            $r->status?->value ?? $r->status,
+                            $r->created_at?->toIso8601String(), $r->completed_at?->toIso8601String(),
+                        ];
+                        fwrite($out, implode(',', array_map(function ($c) {
+                            $text = (string) ($c ?? '');
+                            // Spreadsheet formula-injection guard (PRD
+                            // 291): a buyer email/reference starting
+                            // =,+,-,@ must not execute when opened.
+                            if (preg_match('/^\s*[=+\-@|]/', $text)) {
+                                $text = "'".$text;
+                            }
+
+                            return '"'.str_replace('"', '""', $text).'"';
+                        }, $cells))."\n");
+                    }
+                });
+            fclose($out);
+        }, 'refunds-export.csv', ['Content-Type' => 'text/csv']);
     }
 
     /** GET /api/admin/refunds/{id} — detail incl. user/event/ticket. */

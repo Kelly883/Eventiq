@@ -285,8 +285,9 @@ class OfflineSyncService
     {
         // Fetch one extra from each source to detect overflow
         // without loading the whole set.
+        [$tombstoneIds, $scanCursor] = $this->tombstoneIds($user, $eventIds, $since, $cursor, $perPage + 1);
         $merged = array_values(array_unique(array_merge(
-            $this->tombstoneIds($user, $eventIds, $since, $cursor, $perPage + 1),
+            $tombstoneIds,
             $this->invalidTicketIds($eventIds, $since, $cursor, $perPage + 1),
         )));
         sort($merged, SORT_STRING);
@@ -294,6 +295,15 @@ class OfflineSyncService
             $page = array_slice($merged, 0, $perPage);
 
             return [$page, (string) end($page)];
+        }
+        if ($scanCursor !== null) {
+            // Tombstone scan hit its per-request bound with more rows
+            // beyond it (audit #49 residual): signal overflow at the
+            // last scanned id so the client pages on from there.
+            // Invalid ids are already exhausted in this branch (else
+            // merged would overflow), and any id past $scanCursor that
+            // was returned now is simply repeated next page.
+            return [$merged, $scanCursor];
         }
 
         return [$merged, null];
@@ -331,16 +341,29 @@ class OfflineSyncService
         return $query->orderBy('id')->limit(1000)->get();
     }
 
+    /**
+     * @return array{0: string[], 1: ?string} [ids, scanCursor] --
+     * scanCursor is the last scanned ticket_id when the per-request
+     * scan bound stopped the walk with more tombstones beyond it,
+     * else null.
+     */
     private function tombstoneIds(User $user, array $eventIds, ?Carbon $since, ?string $cursor = null, ?int $limit = null): array
     {
         if (!Schema::hasTable('offline_ticket_tombstones')) {
-            return [];
+            return [[], null];
         }
 
         // Fetch in bounded batches until $limit unsuppressed ids
         // are collected or the set is exhausted: suppressed
         // transfer tombstones must not make a page look final
         // while more tombstones remain beyond it (audit #49).
+        // Residual bound: the batch walk itself was unbounded -- a
+        // long run of suppressed transfer tombstones made one sync
+        // request scan (and live-ticket-check) every tombstone.
+        // Cap rows scanned per request (~2 pages, 100..1000) and
+        // report the scan cursor so paging resumes there.
+        $scanCap = min(1000, max(100, 2 * ($limit ?? 500)));
+        $scanned = 0;
         $ids = [];
         $batchCursor = $cursor;
         do {
@@ -356,10 +379,15 @@ class OfflineSyncService
                 $query->where('ticket_id', '>', $batchCursor);
             }
             $batchSize = $limit === null ? 500 : max(1, min(500, $limit - count($ids) + 50));
+            $batchSize = min($batchSize, $scanCap - $scanned);
+            if ($batchSize < 1) {
+                break;
+            }
             $tombstones = $query->orderBy('ticket_id')->limit($batchSize)->get();
             if ($tombstones->isEmpty()) {
                 break;
             }
+            $scanned += $tombstones->count();
             $batchCursor = (string) $tombstones->last()->ticket_id;
 
             // Suppress transfer tombstones whose replacement row is
@@ -387,9 +415,28 @@ class OfflineSyncService
             }
             $ids = array_values(array_unique($ids));
         } while ($tombstones->count() === $batchSize
+            && $scanned < $scanCap
             && ($limit === null || count($ids) < $limit));
 
-        return $limit === null ? $ids : array_slice($ids, 0, $limit);
+        $ids = $limit === null ? $ids : array_slice($ids, 0, $limit);
+        if ($scanned >= $scanCap && $batchCursor !== null
+            && ($limit === null || count($ids) < $limit)) {
+            // Stopped on the scan bound, not exhaustion: overflow
+            // only if tombstones actually remain beyond the cursor.
+            $more = OfflineTicketTombstone::query()
+                ->where(function ($q) use ($user, $eventIds) {
+                    $q->where('organizer_user_id', (string) $user->id)
+                        ->orWhereIn('event_id', $eventIds);
+                })
+                ->when($since !== null, fn ($q) => $q->where('deleted_at', '>', $since->format('Y-m-d H:i:s')))
+                ->where('ticket_id', '>', $batchCursor)
+                ->exists();
+            if ($more) {
+                return [$ids, $batchCursor];
+            }
+        }
+
+        return [$ids, null];
     }
 
     /**

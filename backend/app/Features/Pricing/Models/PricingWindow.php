@@ -14,6 +14,10 @@ class PricingWindow extends Model
 {
     use HasFactory, SoftDeletes;
 
+    /** Audit #60: creation caps for non-trashed windows. */
+    public const MAX_PER_EVENT = 200;
+    public const MAX_PER_TIER = 50;
+
     public $incrementing = false;
     protected $keyType = 'string';
 
@@ -214,6 +218,145 @@ class PricingWindow extends Model
         }
 
         return max(0, $this->quantity_limit - ($this->quantity_sold ?? 0));
+    }
+
+    /**
+     * Audit #60 residual (legacy eager loads): public surfaces
+     * eager-loaded ticketTiers.pricingWindows unconstrained, so a
+     * legacy event with thousands of expired/inactive/future
+     * windows hydrated all of them per public request despite the
+     * creation cap. This constraint keeps only windows that can
+     * still price or be the next price (active, price > 0, not
+     * yet expired), ranked per (event, tier) in resolver
+     * precedence order and capped at MAX_PER_TIER per tier via a
+     * correlated count — an eager-load LIMIT would truncate
+     * across tiers/events instead of per tier.
+     */
+    public function scopePublicEager($query)
+    {
+        $now = now();
+        $nullSafeTier = \Illuminate\Support\Facades\DB::getDriverName() === 'mysql'
+            ? 'pw2.ticket_category_id <=> pricing_windows.ticket_category_id'
+            : 'pw2.ticket_category_id IS NOT DISTINCT FROM pricing_windows.ticket_category_id';
+
+        return $query
+            ->where('pricing_windows.is_active', true)
+            ->where('pricing_windows.price', '>', 0)
+            ->where('pricing_windows.end_date_time', '>=', $now)
+            ->whereNull('pricing_windows.deleted_at')
+            ->whereRaw(
+                '(SELECT COUNT(*) FROM pricing_windows pw2 '
+                .'WHERE pw2.event_id = pricing_windows.event_id '
+                ."AND {$nullSafeTier} "
+                .'AND pw2.is_active AND pw2.price > 0 '
+                .'AND pw2.end_date_time >= ? AND pw2.deleted_at IS NULL '
+                .'AND (COALESCE(pw2.priority, 0) > COALESCE(pricing_windows.priority, 0) '
+                .'OR (COALESCE(pw2.priority, 0) = COALESCE(pricing_windows.priority, 0) '
+                .'AND (pw2.start_date_time < pricing_windows.start_date_time '
+                .'OR (pw2.start_date_time = pricing_windows.start_date_time '
+                .'AND pw2.id < pricing_windows.id))))) < ?',
+                [$now, self::MAX_PER_TIER]
+            )
+            ->orderBy('pricing_windows.start_date_time')
+            ->orderBy('pricing_windows.id');
+    }
+
+    /**
+     * Audit #60 residual: the creation cap was count-then-create
+     * (concurrent creates both passed) and restore() bypassed it
+     * entirely. Create/restore are single conditional statements
+     * (autocommit-safe on the Neon pooler; derived-table counts
+     * avoid MySQL error 1093). Null/false means a cap is reached.
+     */
+    public static function createWithinCap(array $attributes): ?static
+    {
+        $window = new static;
+        $window->forceFill($attributes);
+        if ($window->quantity_sold < 0 || $window->price < 0 || $window->priority < 0) {
+            throw new \InvalidArgumentException('Pricing window price, priority and quantity_sold cannot be negative.');
+        }
+        if (empty($window->id)) {
+            $window->id = (string) Str::uuid();
+        }
+        $now = now();
+        $window->forceFill([
+            'created_at' => $now,
+            'updated_at' => $now,
+            'deleted_at' => null,
+        ]);
+
+        $raw = $window->getAttributes();
+        $columns = array_keys($raw);
+        $placeholders = implode(', ', array_map(
+            fn ($column) => '? as '.$column,
+            $columns
+        ));
+
+        $tierCount = $window->ticket_category_id === null
+            ? '(SELECT COUNT(*) FROM (SELECT 1 FROM pricing_windows '
+                .'WHERE event_id = ? AND ticket_category_id IS NULL '
+                .'AND deleted_at IS NULL) pw_tier) < ?'
+            : '(SELECT COUNT(*) FROM (SELECT 1 FROM pricing_windows '
+                .'WHERE event_id = ? AND ticket_category_id = ? '
+                .'AND deleted_at IS NULL) pw_tier) < ?';
+        $tierBindings = $window->ticket_category_id === null
+            ? [$window->event_id, self::MAX_PER_TIER]
+            : [$window->event_id, $window->ticket_category_id, self::MAX_PER_TIER];
+
+        $inserted = \Illuminate\Support\Facades\DB::table('pricing_windows')
+            ->insertUsing($columns, \Illuminate\Support\Facades\DB::query()
+                ->selectRaw($placeholders, array_values($raw))
+                ->whereRaw(
+                    '(SELECT COUNT(*) FROM (SELECT 1 FROM pricing_windows '
+                    .'WHERE event_id = ? AND deleted_at IS NULL) pw_event) < ?',
+                    [$window->event_id, self::MAX_PER_EVENT]
+                )
+                ->whereRaw($tierCount, $tierBindings));
+
+        if ($inserted !== 1) {
+            return null;
+        }
+
+        $window->exists = true;
+        $window->syncOriginal();
+
+        return $window->fresh() ?? $window;
+    }
+
+    public function restoreWithinCap(): bool
+    {
+        if (! $this->trashed()) {
+            return true;
+        }
+
+        $query = \Illuminate\Support\Facades\DB::table('pricing_windows')
+            ->where('id', $this->id)
+            ->whereNotNull('deleted_at')
+            ->whereRaw(
+                '(SELECT COUNT(*) FROM (SELECT 1 FROM pricing_windows '
+                .'WHERE event_id = ? AND deleted_at IS NULL) pw_event) < ?',
+                [$this->event_id, self::MAX_PER_EVENT]
+            );
+        if ($this->ticket_category_id === null) {
+            $query->whereRaw(
+                '(SELECT COUNT(*) FROM (SELECT 1 FROM pricing_windows '
+                .'WHERE event_id = ? AND ticket_category_id IS NULL '
+                .'AND deleted_at IS NULL) pw_tier) < ?',
+                [$this->event_id, self::MAX_PER_TIER]
+            );
+        } else {
+            $query->whereRaw(
+                '(SELECT COUNT(*) FROM (SELECT 1 FROM pricing_windows '
+                .'WHERE event_id = ? AND ticket_category_id = ? '
+                .'AND deleted_at IS NULL) pw_tier) < ?',
+                [$this->event_id, $this->ticket_category_id, self::MAX_PER_TIER]
+            );
+        }
+
+        $restored = $query->update(['deleted_at' => null, 'updated_at' => now()]);
+        $this->refresh();
+
+        return $restored === 1 || ! $this->trashed();
     }
 
     public static function newFactory()

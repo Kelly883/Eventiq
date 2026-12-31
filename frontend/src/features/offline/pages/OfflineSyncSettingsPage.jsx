@@ -5,6 +5,7 @@ import { useOfflineSync } from '../hooks/useOfflineSync';
 import { getDeviceSecret } from '../services/deviceToken';
 import { DeviceOfflineToggle } from '../components/DeviceOfflineToggle';
 import { OfflineSyncStatus } from '../components/OfflineSyncStatus';
+import { OFFLINE_PURGED_EVENT } from '../services/clearOfflineData';
 
 // Registered devices + device token live here too (formerly the
 // separate Device Sync settings page, which duplicated this sync UI).
@@ -22,6 +23,12 @@ const OfflineSyncSettingsPage = () => {
   const { tickets, lastSyncedAt, isSyncing, syncError, cacheError, syncRetryAttempt, sync, clearCached, clearSyncError } = useOfflineSync();
   const [clearing, setClearing] = useState(false);
   const [enabled, setEnabled] = useState(() => Boolean(getDeviceSecret()));
+  // Audit #90: purge (toggle off / logout) clears in-memory state.
+  useEffect(() => {
+    const onPurged = () => setEnabled(false);
+    window.addEventListener(OFFLINE_PURGED_EVENT, onPurged);
+    return () => window.removeEventListener(OFFLINE_PURGED_EVENT, onPurged);
+  }, []);
   const [searchParams] = useSearchParams();
   const handleSync = async () => {
     const ok = await sync();

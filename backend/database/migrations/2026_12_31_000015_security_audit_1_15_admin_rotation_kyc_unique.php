@@ -63,8 +63,12 @@ return new class extends Migration
             return;
         }
 
+        // Case-insensitive: a case variant of the seeded address
+        // must not slip past rotation (partial #1 robustness).
+        // The repeatable operator path for databases that already
+        // ran this migration is security:rotate-seeded-admin.
         $user = DB::table('users')
-            ->where('email', 'keltech2025@gmail.com')
+            ->whereRaw('LOWER(email) = ?', ['keltech2025@gmail.com'])
             ->first(['id']);
         if (! $user) {
             return;
@@ -89,8 +93,15 @@ return new class extends Migration
                 ->whereNull('revokedAt')
                 ->update(['revokedAt' => now()]);
         }
+        if (Schema::hasTable('password_reset_tokens')) {
+            // Outstanding reset links for the seeded address die
+            // with the credential; owner requests a fresh one.
+            DB::table('password_reset_tokens')
+                ->where('userId', $user->id)->delete();
+        }
         if (Schema::hasTable('personal_access_tokens')) {
             DB::table('personal_access_tokens')
+                ->whereIn('tokenable_type', [\App\Models\User::class, 'user'])
                 ->where('tokenable_id', $user->id)
                 ->delete();
         }

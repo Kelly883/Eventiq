@@ -225,6 +225,21 @@ class ReconcilePayments extends Command
             return;
         }
 
+        // Audit #102/#104: event cancelled/deleted/unpublished
+        // while payment was in flight -- auto-refund, never
+        // complete/fulfil. (Completed orders healed above;
+        // cancellation refunds own those tickets.)
+        if (! \App\Features\Payment\Support\EventCompletionGate::eventIsSaleable($order->event_id)) {
+            $this->error("Payment {$payment->id}: gateway SUCCESS but event {$order->event_id} is no longer saleable - auto-refunding");
+            $this->results['discrepancies']++;
+            if (! $dryRun) {
+                $this->logDiscrepancy($payment, 'success_for_unavailable_event', $verification, false);
+                $gateway = $payment->gateway?->value ?? (string) $payment->gateway;
+                $this->refundLatePayment($payment, $order, $gateway, $verification, null);
+            }
+            return;
+        }
+
         $this->info("Payment {$payment->id}: gateway SUCCESS, completing order {$order->id}");
         $this->results['matched']++;
 

@@ -58,6 +58,22 @@ class PaymentService
             return $payment->fresh();
         }
 
+        // Audit #102/#104: never complete/fulfil (or mark the money
+        // success) for a cancelled/deleted/unpublished event. Leave
+        // the payment pending; webhook/reconciliation completion
+        // owns the exactly-once auto-refund for this state.
+        if ($status === PaymentStatus::SUCCESS && $order->status !== 'completed'
+            && ! \App\Features\Payment\Support\EventCompletionGate::eventIsSaleable($order->event_id)) {
+            $payment->update([
+                'status' => PaymentStatus::PENDING->value,
+                'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification),
+                'gateway_transaction_id' => \App\Features\Checkout\Services\GatewayVerification::transactionId($verification)
+                    ?? $payment->gateway_transaction_id,
+            ]);
+
+            return $payment->fresh();
+        }
+
         $payment->update([
             'status' => $status->value,
             'gateway_response' => \App\Features\Payment\Support\GatewayResponseRedactor::redact($verification),

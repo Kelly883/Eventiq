@@ -34,14 +34,34 @@ const RESIDUE_STORAGE_KEYS = [
  * inferred from secret presence, so removing the secret is what
  * actually revokes offline access on this device. Never throws.
  */
+/** Audit #90 residual: in-memory copies (useOfflineSync hook state
+ * holding ticket QR data, panel enabled flags) are not in
+ * IndexedDB/localStorage, so purging stores alone left them on
+ * screen until navigation. Every purge broadcasts this event;
+ * hooks/components drop their in-memory state on receipt. */
+export const OFFLINE_PURGED_EVENT = 'eventiq:offline-purged';
+
+function broadcastOfflinePurged(): void {
+  try {
+    window.dispatchEvent(new CustomEvent(OFFLINE_PURGED_EVENT));
+  } catch {
+    // non-browser environment — no in-memory UI state to purge
+  }
+}
+
 export async function clearOfflineTicketData(): Promise<void> {
   useOfflineSyncStore.getState().resetOfflineState();
+  // Immediately, so on-screen QR tickets vanish before the async
+  // store wipe finishes; and again after, for anything that mounted
+  // (and loaded cache) while the wipe was in flight.
+  broadcastOfflinePurged();
   await Promise.allSettled([
     offlineTicketStore.clearAllStores(),
     indexedDbStore.clearAll(),
   ]);
   await Promise.allSettled([clearStoredDeviceToken()]);
   await Promise.allSettled([deleteOfflineDeviceKey()]);
+  broadcastOfflinePurged();
 }
 
 export async function clearOfflineData(): Promise<void> {

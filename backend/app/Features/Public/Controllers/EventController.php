@@ -335,10 +335,7 @@ class EventController extends Controller
 
         $tiers = $event->ticketTiers()
             ->publiclyVisible()
-            ->with(['pricingWindows' => fn ($q) => $q
-                ->where('is_active', true)
-                ->where('end_date_time', '>=', now())
-                ->orderBy('start_date_time')])
+            ->with(['pricingWindows' => fn ($q) => $q->publicEager()])
             ->orderBy('tier_order')->orderBy('id')
             ->limit(100)
             ->get()
@@ -519,10 +516,7 @@ class EventController extends Controller
 
         $tiers = $event->ticketTiers()
             ->publiclyVisible()
-            ->with(['pricingWindows' => fn ($q) => $q
-                ->where('is_active', true)
-                ->where('end_date_time', '>=', now())
-                ->orderBy('start_date_time')])
+            ->with(['pricingWindows' => fn ($q) => $q->publicEager()])
             ->orderBy('tier_order')->orderBy('id')
             ->limit(100)
             ->get()
@@ -636,8 +630,10 @@ class EventController extends Controller
     {
         return [
             'organizer',
-            'ticketTiers' => fn ($q) => $q->publiclyVisible()->orderBy('tier_order')->orderBy('id'),
-            'ticketTiers.pricingWindows',
+            'ticketTiers' => fn ($q) => $q->publicEager(),
+            // Bounded legacy eager load (#60): active/not-expired,
+            // ranked and capped per tier.
+            'ticketTiers.pricingWindows' => fn ($q) => $q->publicEager(),
         ];
     }
 

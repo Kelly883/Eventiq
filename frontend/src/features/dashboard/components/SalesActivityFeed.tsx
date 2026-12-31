@@ -557,9 +557,6 @@ export const SalesActivityFeed = ({
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-slate-800" id="activity-feed-title">
               Sales Activity Feed
-              {import.meta.env.VITE_ACTIVITY_STREAM_URL && (
-                <span className="bg-indigo-100 text-indigo-800 text-xs px-2 py-1 rounded ml-2">Live</span>
-              )}
             </h2>
             {lastRefresh && (
               <p className="text-xs text-slate-400 mt-0.5 flex items-center gap-1">

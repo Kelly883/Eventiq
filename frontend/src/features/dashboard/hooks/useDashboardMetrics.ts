@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useRef, useEffect } from 'react';
+import { useRef } from 'react';
 import {
   fetchDashboardActivityFeed,
   fetchDashboardMetrics,
@@ -20,28 +20,23 @@ const debounce = (func: Function, wait: number) => {
 };
 
 /**
- * The optional activity SSE stream carries buyer emails/sales data.
- * EventSource cannot send an Authorization header, so the only safe
- * configuration is a SAME-ORIGIN endpoint that cookie-authenticates
- * and scopes activities to the signed-in organizer server-side. A
- * cross-origin (or protocol-relative) VITE_ACTIVITY_STREAM_URL is
- * refused outright — polling remains the transport — rather than
- * opening an unauthenticated, unscoped stream.
+ * Activity SSE is DISABLED on the client (audit 2026-12-30 #109).
+ *
+ * The backend ships no SSE endpoint, and EventSource cannot send
+ * an Authorization header, so any VITE_ACTIVITY_STREAM_URL an
+ * operator might configure would be an unauthenticated, unscoped
+ * stream carrying buyer emails/sales data. Same-origin checks
+ * alone cannot prove the endpoint cookie-authenticates and scopes
+ * per organizer. Until a backend endpoint exists that does both
+ * (signed short-lived token or same-origin cookie auth with a
+ * server-side organizer filter), the env var is ignored entirely
+ * and the 30s authenticated poll is the only transport.
  */
 export function allowedActivityStreamUrl(
-  streamUrl: string | undefined | null,
-  origin: string | undefined =
-    typeof window !== 'undefined' ? window.location.origin : undefined,
+  _streamUrl?: string | null,
+  _origin?: string,
 ): string | null {
-  if (!streamUrl || !origin) return null;
-  try {
-    const url = new URL(streamUrl, origin);
-    if (url.origin !== origin) return null;
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
-    return url.toString();
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 export type TrendDirection = 'up' | 'down' | 'neutral';
@@ -331,15 +326,11 @@ const SSE_MAX_CONSECUTIVE_FAILURES = 5;
 const SSE_MAX_BACKOFF_MS = 30_000;
 
 /**
- * Optional real-time upgrade over the 30s poll.
- *
- * The backend does not ship an SSE endpoint yet, so the stream is opt-in via
- * `VITE_ACTIVITY_STREAM_URL` and must be same-origin (see
- * allowedActivityStreamUrl): a cross-origin URL is ignored, never
- * connected to unauthenticated. Without an allowed stream we never open
- * a connection (and never log a stream error); polling keeps the feed
- * current. When a stream IS configured we still fall back to polling if
- * it keeps failing.
+ * Disabled (audit #109, see allowedActivityStreamUrl): no
+ * EventSource is ever opened. Kept as a no-op so callers do not
+ * change; polling in useSalesActivity keeps the feed current.
+ * Re-enable only together with a backend endpoint that
+ * authenticates and scopes activities to the signed-in organizer.
  */
 export interface SalesActivitySseError {
   message: string;
@@ -348,161 +339,8 @@ export interface SalesActivitySseError {
 }
 
 export function useSalesActivitySSE(
-  onMessage: (activities: SalesActivityItem[]) => void,
-  onSseError?: (error: SalesActivitySseError) => void,
+  _onMessage: (activities: SalesActivityItem[]) => void,
+  _onSseError?: (error: SalesActivitySseError) => void,
 ) {
-  const eventSourceRef = useRef<EventSource | null>(null);
-  const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const onMessageRef = useRef(onMessage);
-  const onSseErrorRef = useRef(onSseError);
-  const isOnlineRef = useRef(true);
-
-  // Keep callback ref current without triggering effect re-run
-  useEffect(() => {
-    onMessageRef.current = onMessage;
-  }, [onMessage]);
-
-  useEffect(() => {
-    onSseErrorRef.current = onSseError;
-  }, [onSseError]);
-
-  // Handle online/offline events to trigger reconnection on network recovery
-  useEffect(() => {
-    const handleOnline = () => {
-      isOnlineRef.current = true;
-      // Trigger immediate reconnect if we have a stream URL and no active connection
-      const streamUrl = allowedActivityStreamUrl(
-        (import.meta as unknown as { env?: Record<string, string> }).env
-          ?.VITE_ACTIVITY_STREAM_URL,
-      );
-      if (streamUrl && !eventSourceRef.current) {
-        // The main effect will handle reconnection since disposed will be false
-        // Force a re-run by using a state change or just let the existing logic handle it
-        // We'll use a custom event to signal the main effect
-        window.dispatchEvent(new CustomEvent('network-recovered'));
-      }
-    };
-
-    const handleOffline = () => {
-      isOnlineRef.current = false;
-    };
-
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-
-
-    // Also listen for visibility change to prevent unnecessary connections when tab is hidden
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
-        // Tab is hidden - close the connection to save resources
-        if (eventSourceRef.current) {
-          eventSourceRef.current.close();
-          eventSourceRef.current = null;
-        }
-      } else {
-        // Tab is visible again - ask the main effect to reconnect if the
-        // connection was closed while hidden (it owns connect()).
-        const streamUrl = allowedActivityStreamUrl(
-          (import.meta as unknown as { env?: Record<string, string> }).env
-            ?.VITE_ACTIVITY_STREAM_URL,
-        );
-        if (streamUrl && !eventSourceRef.current) {
-          window.dispatchEvent(new CustomEvent('network-recovered'));
-        }
-      }
-    };
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof EventSource === 'undefined') return;
-
-    const streamUrl = allowedActivityStreamUrl(
-      (import.meta as unknown as { env?: Record<string, string> }).env
-        ?.VITE_ACTIVITY_STREAM_URL,
-    );
-    if (!streamUrl) return;
-
-    let disposed = false;
-    let consecutiveFailures = 0;
-
-    const scheduleReconnect = () => {
-      if (disposed) return;
-      const delay = Math.min(SSE_MAX_BACKOFF_MS, 1000 * 2 ** consecutiveFailures);
-      reconnectTimeoutRef.current = setTimeout(connect, delay);
-    };
-
-    const connect = () => {
-      if (disposed) return;
-      // Don't attempt connection if offline
-      if (!isOnlineRef.current) {
-        scheduleReconnect();
-        return;
-      }
-      // withCredentials: same-origin cookie auth is what lets the
-      // server scope the stream to the signed-in organizer.
-      const eventSource = new EventSource(streamUrl, { withCredentials: true });
-      eventSourceRef.current = eventSource;
-
-      eventSource.onopen = () => {
-        consecutiveFailures = 0;
-      };
-
-      eventSource.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        if (data.activities) {
-          debounce(onMessageRef.current, 100)((data.activities as any[]).map(normalizeActivity));
-        }
-      } catch {
-        console.error('[activity-stream] ignoring malformed SSE payload');
-      }
-    };
-
-      eventSource.onerror = () => {
-        eventSource.close();
-        if (disposed) return;
-
-        consecutiveFailures += 1;
-        onSseErrorRef.current?.({
-          message: '[activity-stream] stream unavailable',
-          consecutiveFailures,
-          totalFailures: consecutiveFailures,
-        });
-        if (consecutiveFailures > SSE_MAX_CONSECUTIVE_FAILURES) {
-          console.warn('[activity-stream] stream unavailable; relying on 30s polling');
-          return;
-        }
-        scheduleReconnect();
-      };
-    };
-
-    // Also listen for network recovery to trigger immediate reconnect
-    const handleNetworkRecovered = () => {
-      if (disposed) return;
-      consecutiveFailures = 0;
-      connect();
-    };
-
-    window.addEventListener('network-recovered', handleNetworkRecovered);
-
-    connect();
-
-    return () => {
-      disposed = true;
-      eventSourceRef.current?.close();
-      if (reconnectTimeoutRef.current) {
-        clearTimeout(reconnectTimeoutRef.current);
-      }
-      window.removeEventListener('network-recovered', handleNetworkRecovered);
-    };
-  }, []);
-
-  return eventSourceRef;
+  return useRef<null>(null);
 }

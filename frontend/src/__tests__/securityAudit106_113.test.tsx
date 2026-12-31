@@ -49,12 +49,10 @@ describe('security audit findings 108-112', () => {
     expect(detectorOptions.caches).toEqual([]);
   });
 
-  it('109: activity SSE only allows same-origin URLs', () => {
+  it('109: activity SSE client is disabled until a scoped backend endpoint exists', () => {
     const origin = 'https://eventiq.example';
-    expect(allowedActivityStreamUrl('/api/activity/stream', origin))
-      .toBe('https://eventiq.example/api/activity/stream');
-    expect(allowedActivityStreamUrl('https://eventiq.example/stream', origin))
-      .toBe('https://eventiq.example/stream');
+    expect(allowedActivityStreamUrl('/api/activity/stream', origin)).toBeNull();
+    expect(allowedActivityStreamUrl('https://eventiq.example/stream', origin)).toBeNull();
     expect(allowedActivityStreamUrl('https://evil.example/stream', origin)).toBeNull();
     expect(allowedActivityStreamUrl('//evil.example/stream', origin)).toBeNull();
     expect(allowedActivityStreamUrl(undefined, origin)).toBeNull();

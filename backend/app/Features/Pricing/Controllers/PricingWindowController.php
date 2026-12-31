@@ -175,19 +175,9 @@ class PricingWindowController extends Controller
 
         $data = $request->validated();
 
-        // Audit #60: per-event/per-tier creation caps so a
-        // pathological event cannot make every public pricing
-        // request hydrate thousands of windows.
-        if (PricingWindow::where('event_id', $event)->count() >= 200
-            || PricingWindow::where('event_id', $event)
-                ->where('ticket_category_id', $data['ticket_category_id'] ?? null)
-                ->count() >= 50) {
-            return response()->json([
-                'message' => 'This event has reached the maximum number of pricing windows.',
-                'errors' => ['event_id' => ['Pricing window limit reached for this event or ticket tier.']],
-            ], 422);
-        }
-
+        // Audit #60: per-event/per-tier caps are enforced
+        // atomically inside createWithinCap() below (the old
+        // count-then-create check raced concurrent creates).
         if ($error = $this->windowEndExceedsEvent($event, $data['end_date_time'])) {
             return $error;
         }
@@ -225,7 +215,13 @@ class PricingWindowController extends Controller
             }
         }
 
-        $window = PricingWindow::create($data);
+        $window = PricingWindow::createWithinCap($data);
+        if ($window === null) {
+            return response()->json([
+                'message' => 'This event has reached the maximum number of pricing windows.',
+                'errors' => ['event_id' => ['Pricing window limit reached for this event or ticket tier.']],
+            ], 422);
+        }
 
         return response()->json([
             'message' => 'Pricing window created successfully.',
@@ -325,7 +321,63 @@ class PricingWindowController extends Controller
         }
 
         $oldValues = $window->toArray();
-        $window->update($validated);
+
+        // Audit #60: moving a live window to another tier must not
+        // push that tier past its cap; the move is one conditional
+        // UPDATE (target-tier count excluding self), not a
+        // count-then-update race. Trashed windows re-enter via
+        // restoreWithinCap() instead.
+        $movesTier = array_key_exists('ticket_category_id', $validated)
+            && (string) ($validated['ticket_category_id'] ?? '') !== (string) ($window->ticket_category_id ?? '')
+            && ! $window->trashed();
+        if ($movesTier) {
+            $clone = clone $window;
+            $clone->fill($validated);
+            $attrs = $clone->getDirty();
+            $attrs['updated_at'] = now();
+            $targetTier = $validated['ticket_category_id'];
+            $query = \Illuminate\Support\Facades\DB::table('pricing_windows')
+                ->where('id', $window->id)
+                ->whereNull('deleted_at');
+            if ($window->ticket_category_id === null) {
+                $query->whereNull('ticket_category_id');
+            } else {
+                $query->where('ticket_category_id', $window->ticket_category_id);
+            }
+            if ($targetTier === null) {
+                $query->whereRaw(
+                    '(SELECT COUNT(*) FROM (SELECT 1 FROM pricing_windows '
+                    .'WHERE event_id = ? AND ticket_category_id IS NULL '
+                    .'AND deleted_at IS NULL AND id != ?) pw_tier) < ?',
+                    [$event, $window->id, PricingWindow::MAX_PER_TIER]
+                );
+            } else {
+                $query->whereRaw(
+                    '(SELECT COUNT(*) FROM (SELECT 1 FROM pricing_windows '
+                    .'WHERE event_id = ? AND ticket_category_id = ? '
+                    .'AND deleted_at IS NULL AND id != ?) pw_tier) < ?',
+                    [$event, $targetTier, $window->id, PricingWindow::MAX_PER_TIER]
+                );
+            }
+            if ($query->update($attrs) !== 1) {
+                $atCap = PricingWindow::where('event_id', $event)
+                    ->where('ticket_category_id', $targetTier)
+                    ->whereKeyNot($window->id)
+                    ->count() >= PricingWindow::MAX_PER_TIER;
+
+                return response()->json([
+                    'message' => $atCap
+                        ? 'This event has reached the maximum number of pricing windows.'
+                        : 'The pricing window changed concurrently; retry the update.',
+                    'errors' => ['ticket_category_id' => [$atCap
+                        ? 'Pricing window limit reached for this ticket tier.'
+                        : 'Concurrent modification.']],
+                ], $atCap ? 422 : 409);
+            }
+            $window->refresh();
+        } else {
+            $window->update($validated);
+        }
 
         return response()->json([
             'message' => 'Pricing window updated successfully.',
@@ -386,7 +438,14 @@ class PricingWindowController extends Controller
             }
         }
 
-        $window->restore();
+        // Audit #60: restore re-enters the capped set, so it goes
+        // through the same atomic cap as creation.
+        if (! $window->restoreWithinCap()) {
+            return response()->json([
+                'message' => 'This event has reached the maximum number of pricing windows.',
+                'errors' => ['event_id' => ['Pricing window limit reached for this event or ticket tier.']],
+            ], 422);
+        }
 
         return response()->json([
             'message' => 'Pricing window restored successfully.',

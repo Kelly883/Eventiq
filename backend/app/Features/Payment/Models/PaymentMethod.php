@@ -343,6 +343,122 @@ class PaymentMethod extends Model
         return $this;
     }
 
+    /**
+     * Audit #54/#55 residual: the cap was check-then-act, so two
+     * concurrent adds at MAX-1 both passed the count and both
+     * inserted (and the unique-race winner branch restored a
+     * trashed row with no cap check at all). Creation and restore
+     * are now single conditional statements — INSERT ... SELECT /
+     * UPDATE ... WHERE (active count) < MAX — which are atomic
+     * under autocommit on the Neon pooler (no multi-statement
+     * transaction) and on SQLite/MySQL. The derived-table count
+     * avoids MySQL's same-table UPDATE restriction (error 1093).
+     * Returns null when the cap is reached; a unique-index race
+     * still throws QueryException for the caller to adopt the
+     * winner. Model events do not fire: callers must not rely on
+     * the saved() default-clearing hook here (is_default is set
+     * afterwards via setDefault(), or only for a first method).
+     */
+    public static function createWithinCap(array $attributes): ?static
+    {
+        $method = new static;
+        $method->forceFill($attributes);
+        $method->validateModel();
+        if (empty($method->id)) {
+            $method->id = (string) Str::uuid();
+        }
+        $now = now();
+        $method->forceFill([
+            'created_at' => $now,
+            'updated_at' => $now,
+            'deleted_at' => null,
+        ]);
+
+        $raw = $method->getAttributes();
+        $columns = array_keys($raw);
+        $placeholders = implode(', ', array_map(
+            // Column names are model attribute keys (safe identifiers);
+            // unquoted aliases parse on Postgres, SQLite and MySQL.
+            fn ($column) => '? as '.$column,
+            $columns
+        ));
+
+        $inserted = \Illuminate\Support\Facades\DB::table('payment_methods')
+            ->insertUsing($columns, \Illuminate\Support\Facades\DB::query()
+                ->selectRaw($placeholders, array_values($raw))
+                ->whereRaw(
+                    '(SELECT COUNT(*) FROM (SELECT 1 FROM payment_methods '
+                    .'WHERE user_id = ? AND deleted_at IS NULL) pm_active) < ?',
+                    [$method->user_id, self::MAX_PER_USER]
+                ));
+
+        if ($inserted !== 1) {
+            return null;
+        }
+
+        $method->exists = true;
+        $method->syncOriginal();
+        static::pruneTrashedForUser((string) $method->user_id);
+
+        return $method->fresh() ?? $method;
+    }
+
+    /**
+     * Restore a trashed method only while the active cap allows
+     * it, in one conditional UPDATE. True when the row is active
+     * afterwards (restored here or by a concurrent re-add);
+     * false when the cap blocks the restore.
+     */
+    public function restoreWithinCap(): bool
+    {
+        if (! $this->trashed()) {
+            return true;
+        }
+
+        $now = now();
+        $restored = \Illuminate\Support\Facades\DB::table('payment_methods')
+            ->where('id', $this->id)
+            ->whereNotNull('deleted_at')
+            ->whereRaw(
+                '(SELECT COUNT(*) FROM (SELECT 1 FROM payment_methods '
+                .'WHERE user_id = ? AND deleted_at IS NULL) pm_active) < ?',
+                [$this->user_id, self::MAX_PER_USER]
+            )
+            ->update(['deleted_at' => null, 'updated_at' => $now]);
+
+        $this->refresh();
+
+        return $restored === 1 || ! $this->trashed();
+    }
+
+    /**
+     * Bound trashed-row accumulation (audit #54/#55): deleting
+     * frees an active slot, so create/delete cycles with distinct
+     * tokens otherwise grow soft-deleted rows (with encrypted
+     * authorization tokens) without limit. Keep the newest
+     * MAX_PER_USER trashed rows per user — enough for the
+     * re-add/restore and capture-replay guards — and hard-delete
+     * older ones in bounded batches. FKs referencing
+     * payment_methods are ON DELETE SET NULL.
+     */
+    public static function pruneTrashedForUser(string $userId): void
+    {
+        $staleIds = static::onlyTrashed()
+            ->where('user_id', $userId)
+            ->orderByDesc('deleted_at')
+            ->orderByDesc('id')
+            ->offset(self::MAX_PER_USER)
+            ->limit(500)
+            ->pluck('id');
+
+        if ($staleIds->isNotEmpty()) {
+            \Illuminate\Support\Facades\DB::table('payment_methods')
+                ->whereIn('id', $staleIds->all())
+                ->whereNotNull('deleted_at')
+                ->delete();
+        }
+    }
+
     public function getProviderCustomerReference(): ?string
     {
         return match ($this->gateway) {

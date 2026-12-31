@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useOfflineSync } from '../hooks/useOfflineSync';
 import { getDeviceSecret } from '../services/deviceToken';
 import { OfflineTicketCard } from './OfflineTicketCard';
 import { DeviceOfflineToggle } from './DeviceOfflineToggle';
 import { OfflineSyncStatus } from './OfflineSyncStatus';
+import { OFFLINE_PURGED_EVENT } from '../services/clearOfflineData';
 
 /**
  * My Tickets offline section: device toggle + sync status + cached
@@ -12,6 +13,13 @@ import { OfflineSyncStatus } from './OfflineSyncStatus';
 export const OfflineTicketsPanel: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const { tickets, events, tiers, lastSyncedAt, isSyncing, syncError, cacheError, syncRetryAttempt, sync, clearSyncError } = useOfflineSync();
   const [enabled, setEnabled] = useState<boolean>(() => Boolean(getDeviceSecret()));
+  // Audit #90: a purge elsewhere (toggle off / logout) revokes the
+  // in-memory enabled flag too, not just the stored secret.
+  useEffect(() => {
+    const onPurged = () => setEnabled(false);
+    window.addEventListener(OFFLINE_PURGED_EVENT, onPurged);
+    return () => window.removeEventListener(OFFLINE_PURGED_EVENT, onPurged);
+  }, []);
   const eventById = useMemo(() => new Map(events.map((e) => [String(e.id), e])), [events]);
   const tierById = useMemo(() => new Map(tiers.map((t) => [String(t.id), t])), [tiers]);
   return (

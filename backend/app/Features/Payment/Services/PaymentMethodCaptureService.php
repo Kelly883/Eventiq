@@ -146,11 +146,6 @@ class PaymentMethodCaptureService
                         || \Illuminate\Support\Carbon::parse($orderCreatedAt)->lte($method->deleted_at)) {
                         return null;
                     }
-                    // Audit #54/#55 cap: capture is best-effort, so
-                    // at the cap the card simply is not re-saved.
-                    if (PaymentMethod::where('user_id', $user->id)->count() >= PaymentMethod::MAX_PER_USER) {
-                        return null;
-                    }
                     // A restored former default must not collide
                     // with the partial one-default unique index:
                     // clear the flag BEFORE restore, not after.
@@ -161,7 +156,13 @@ class PaymentMethodCaptureService
                             ->update(['is_default' => false]);
                         $method->is_default = false;
                     }
-                    $method->restore();
+                    // Audit #54/#55: atomic cap on restore (the old
+                    // count-then-restore raced); capture is
+                    // best-effort, so at the cap the card simply is
+                    // not re-saved.
+                    if (! $method->restoreWithinCap()) {
+                        return null;
+                    }
                 }
                 $method->fill(array_filter($attributes, fn ($v) => $v !== null));
                 if ($method->is_default && PaymentMethod::where('user_id', $user->id)
@@ -174,21 +175,27 @@ class PaymentMethodCaptureService
                 return $method;
             }
 
-            if (PaymentMethod::where('user_id', $user->id)->count() >= PaymentMethod::MAX_PER_USER) {
-                return null;
-            }
-            $method = new PaymentMethod($attributes);
-            $method->user_id = $user->id;
-            $method->gateway = $gateway;
-            $method->gateway_payment_method_id = $identifier;
             // First saved method on a gateway becomes its default.
             // A concurrent first capture may claim default first;
             // the partial unique index then rejects this insert and
             // the catch below adopts the winner (retry heals ours
             // as a non-default fill on the next capture).
-            $method->is_default = ! PaymentMethod::where('user_id', $user->id)
-                ->where('gateway', $gateway->value)->exists();
-            $method->save();
+            // Audit #54/#55: createWithinCap enforces the cap in
+            // the INSERT itself; null means the cap was reached
+            // (adopt a concurrent identical capture if one landed).
+            $method = PaymentMethod::createWithinCap(array_merge($attributes, [
+                'user_id' => $user->id,
+                'gateway' => $gateway,
+                'gateway_payment_method_id' => $identifier,
+                'is_default' => ! PaymentMethod::where('user_id', $user->id)
+                    ->where('gateway', $gateway->value)->exists(),
+            ]));
+            if ($method === null) {
+                return PaymentMethod::where('user_id', $user->id)
+                    ->where('gateway', $gateway->value)
+                    ->where('gateway_payment_method_id', $identifier)
+                    ->first();
+            }
 
             return $method;
         } catch (\Illuminate\Database\QueryException) {

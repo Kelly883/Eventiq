@@ -125,6 +125,12 @@ trait CompletesVerifiedPayment
                 }
 
                 if ($fresh->status !== 'completed') {
+                    // Audit #102/#104: event cancelled/deleted (or
+                    // unpublished) while payment was in flight --
+                    // do not issue tickets; auto-refund below.
+                    if (! \App\Features\Payment\Support\EventCompletionGate::eventIsSaleable($fresh->event_id)) {
+                        throw new \RuntimeException('event_no_longer_available');
+                    }
                     if (in_array($fresh->status, ['expired', 'failed', 'abandoned', 'cancelled'], true)) {
                         // A late auto-refund in flight must win over
                         // fulfilment (tickets AND money).
@@ -160,7 +166,7 @@ trait CompletesVerifiedPayment
 
                 return true;
             } catch (\RuntimeException $e) {
-                if (! in_array($e->getMessage(), ['inventory_no_longer_available', 'late_refund_in_flight'], true)) {
+                if (! in_array($e->getMessage(), ['inventory_no_longer_available', 'late_refund_in_flight', 'event_no_longer_available'], true)) {
                     throw $e;
                 }
                 Log::warning('Webhook job: late payment cannot be fulfilled, auto-refunding', [
@@ -178,7 +184,9 @@ trait CompletesVerifiedPayment
                         ?? $payment->gateway_transaction_id
                         ?? ($gateway === 'paystack' ? $reference : '')),
                     (float) $payment->amount,
-                    'Order expired before payment completed - automatic full refund',
+                    $e->getMessage() === 'event_no_longer_available'
+                        ? 'Event cancelled or removed before payment completed - automatic full refund'
+                        : 'Order expired before payment completed - automatic full refund',
                     $verification,
                     $webhookEventId !== '' ? $webhookEventId : null,
                     $client,

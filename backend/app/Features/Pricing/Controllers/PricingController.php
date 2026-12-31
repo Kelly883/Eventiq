@@ -74,11 +74,9 @@ class PricingController extends Controller
         // eager-loaded (audit #60); creation caps keep the total
         // per event bounded as well.
         $effectivePricing = $event->ticketTiers()->publiclyVisible()
-            ->with(['pricingWindows' => fn ($q) => $q
-                ->where('is_active', true)
-                ->where('price', '>', 0)
-                ->where('end_date_time', '>=', now())
-                ->orderBy('start_date_time')])
+            // publicEager also ranks/caps per tier for legacy
+            // events created before the creation cap (#60).
+            ->with(['pricingWindows' => fn ($q) => $q->publicEager()])
             ->orderBy('tier_order')->orderBy('id')
             ->limit(100)
             ->get()->mapWithKeys(function ($tier) use ($pricing) {

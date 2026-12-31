@@ -21,11 +21,29 @@ return new class extends Migration
      * duplicate active tier names ended with no uniqueness at all and
      * the migration marked run.
      *
-     * Now duplicate active (event_id, name) rows abort the migration
-     * BEFORE the old constraint is dropped (operator de-duplicates,
-     * then re-runs), and the migration throws if the replacement
-     * index does not exist afterwards. Tier names are public, so
-     * duplicates are never silently renamed here.
+     * Residuals fixed here:
+     *  - Deploy-block handling: duplicate active (event_id, name)
+     *    rows abort BEFORE anything is dropped, with a bounded
+     *    sample of the offending groups in the message so the
+     *    operator can de-duplicate and re-run. Tier names are
+     *    public, so duplicates are never silently renamed or
+     *    soft-deleted here. NULL event/name rows are distinct
+     *    under a unique index and no longer false-block the deploy.
+     *  - The replacement index is created and verified BEFORE the
+     *    old unique is dropped (they can coexist), so a creation
+     *    failure never leaves the table with no constraint; a
+     *    re-run after de-duplication converges from any partial
+     *    state (old only, both, or replacement only).
+     *  - An existing index with the right NAME but the wrong
+     *    definition (non-unique, wrong columns, non-partial)
+     *    previously satisfied hasIndex() and short-circuited the
+     *    migration. The definition is verified; a wrong index is
+     *    dropped and recreated.
+     *  - The MySQL variant unique(event_id, name, deleted_at)
+     *    collided when two soft-deletes of the same name landed in
+     *    the same second. MySQL/MariaDB now get a generated
+     *    active_name column (name while active, NULL while
+     *    trashed), mirroring the Postgres/SQLite partial index.
      */
     public function up(): void
     {
@@ -34,53 +52,61 @@ return new class extends Migration
         }
 
         $index = 'ticket_tiers_event_name_deleted_at_unique';
-        if (Schema::hasIndex('ticket_tiers', $index)) {
-            return;
-        }
+        $driver = DB::getDriverName();
+
         if (! Schema::hasColumn('ticket_tiers', 'deleted_at')) {
             Schema::table('ticket_tiers', function (Blueprint $table) {
                 $table->softDeletes();
             });
         }
 
-        $duplicates = DB::table('ticket_tiers')
-            ->whereNull('deleted_at')
-            ->select('event_id', 'name')
-            ->groupBy('event_id', 'name')
-            ->havingRaw('COUNT(*) > 1')
-            ->count();
-        if ($duplicates > 0) {
+        if ($driver === 'mysql') {
+            $this->ensureGeneratedActiveNameColumn();
+        }
+
+        $replacementCorrect = $this->indexDefinitionIsCorrect($index, $driver);
+
+        if (! $replacementCorrect) {
+            $this->assertNoDuplicateActiveNames($index);
+
+            if (Schema::hasIndex('ticket_tiers', $index)) {
+                $this->dropIndex($index, $driver);
+            }
+
+            if ($driver === 'mysql') {
+                DB::statement(
+                    "CREATE UNIQUE INDEX {$index} ON ticket_tiers (event_id, active_name)"
+                );
+            } else {
+                DB::statement(
+                    "CREATE UNIQUE INDEX {$index} ON ticket_tiers (event_id, name) "
+                    .'WHERE deleted_at IS NULL'
+                );
+            }
+
+            if (! $this->indexDefinitionIsCorrect($index, $driver)) {
+                throw new RuntimeException(
+                    "ticket_tiers unique index {$index} could not be created; "
+                    .'refusing to mark this migration run without the constraint. '
+                    .'The previous unique constraint was left in place.'
+                );
+            }
+        }
+
+        // Replacement verified: now drop every old-style unique on
+        // exactly (event_id, name), whatever it is named, so a
+        // soft-deleted tier's name can be reused.
+        foreach (Schema::getIndexes('ticket_tiers') as $candidate) {
+            if (! empty($candidate['unique'])
+                && ($candidate['name'] ?? null) !== $index
+                && array_values($candidate['columns'] ?? []) === ['event_id', 'name']) {
+                $this->dropIndex($candidate['name'], $driver);
+            }
+        }
+
+        if (! $this->indexDefinitionIsCorrect($index, $driver)) {
             throw new RuntimeException(
-                "ticket_tiers unique replacement refused: {$duplicates} duplicate active "
-                .'(event_id, name) group(s) exist. De-duplicate tier names, then re-run; '
-                .'the existing unique constraint was left in place.'
-            );
-        }
-
-        // Drop the old unique that doesn't consider soft deletes.
-        if (Schema::hasIndex('ticket_tiers', 'ticket_tiers_event_id_name_unique')) {
-            Schema::table('ticket_tiers', function (Blueprint $table) {
-                $table->dropUnique(['event_id', 'name']);
-            });
-        }
-
-        // Replacement: same name allowed when one row is soft-deleted.
-        // PostgreSQL/SQLite use a partial unique index; MySQL has no
-        // partial indexes, so deleted_at joins the key.
-        if (DB::getDriverName() === 'mysql') {
-            Schema::table('ticket_tiers', function (Blueprint $table) use ($index) {
-                $table->unique(['event_id', 'name', 'deleted_at'], $index);
-            });
-        } else {
-            DB::statement(
-                "CREATE UNIQUE INDEX {$index} ON ticket_tiers (event_id, name) "
-                .'WHERE deleted_at IS NULL'
-            );
-        }
-
-        if (! Schema::hasIndex('ticket_tiers', $index)) {
-            throw new RuntimeException(
-                "ticket_tiers unique index {$index} could not be created; "
+                "ticket_tiers unique index {$index} is missing after the swap; "
                 .'refusing to mark this migration run without the constraint.'
             );
         }
@@ -93,13 +119,23 @@ return new class extends Migration
         }
 
         $index = 'ticket_tiers_event_name_deleted_at_unique';
+        $driver = DB::getDriverName();
+
         if (Schema::hasIndex('ticket_tiers', $index)) {
-            Schema::table('ticket_tiers', function (Blueprint $table) use ($index) {
-                $table->dropUnique($index);
-            });
+            $this->dropIndex($index, $driver);
+        }
+        if ($driver === 'mysql' && Schema::hasColumn('ticket_tiers', 'active_name')) {
+            DB::statement('ALTER TABLE ticket_tiers DROP COLUMN active_name');
         }
 
-        if (! Schema::hasIndex('ticket_tiers', 'ticket_tiers_event_id_name_unique')) {
+        $hasOldUnique = false;
+        foreach (Schema::getIndexes('ticket_tiers') as $candidate) {
+            if (! empty($candidate['unique'])
+                && array_values($candidate['columns'] ?? []) === ['event_id', 'name']) {
+                $hasOldUnique = true;
+            }
+        }
+        if (! $hasOldUnique) {
             // Restoring the non-soft-delete-aware unique can fail when a
             // soft-deleted tier shares a name with an active one; fail
             // loudly instead of silently leaving no constraint.
@@ -107,5 +143,137 @@ return new class extends Migration
                 $table->unique(['event_id', 'name']);
             });
         }
+    }
+
+    /**
+     * Fail the deploy before touching any constraint when active
+     * duplicate names exist, naming a bounded sample so the
+     * operator can fix exactly those tiers and re-run.
+     */
+    private function assertNoDuplicateActiveNames(string $index): void
+    {
+        $groups = DB::table('ticket_tiers')
+            ->whereNull('deleted_at')
+            ->whereNotNull('event_id')
+            ->whereNotNull('name')
+            ->select('event_id', 'name')
+            ->selectRaw('COUNT(*) as duplicates')
+            ->groupBy('event_id', 'name')
+            ->havingRaw('COUNT(*) > 1')
+            ->orderBy('event_id')
+            ->orderBy('name')
+            ->limit(6)
+            ->get();
+
+        if ($groups->isEmpty()) {
+            return;
+        }
+
+        $sample = $groups->take(5)
+            ->map(fn ($g) => "event {$g->event_id} name '{$g->name}' x{$g->duplicates}")
+            ->implode('; ');
+        $more = $groups->count() > 5 ? '; and more' : '';
+        $oldUniquePresent = collect(Schema::getIndexes('ticket_tiers'))
+            ->contains(fn ($candidate) => ! empty($candidate['unique'])
+                && ($candidate['name'] ?? null) !== $index
+                && array_values($candidate['columns'] ?? []) === ['event_id', 'name']);
+
+        throw new RuntimeException(
+            'ticket_tiers unique replacement refused: duplicate active '
+            ."(event_id, name) group(s) exist ({$sample}{$more}). "
+            .'De-duplicate tier names, then re-run; '
+            .($oldUniquePresent
+                ? 'the existing unique constraint was left in place.'
+                : 'no unique constraint is currently in place, so re-running after de-duplication is required.')
+        );
+    }
+
+    private function dropIndex(string $index, string $driver): void
+    {
+        if ($driver === 'mysql') {
+            DB::statement("DROP INDEX {$index} ON ticket_tiers");
+        } else {
+            DB::statement("DROP INDEX IF EXISTS {$index}");
+        }
+    }
+
+    /**
+     * MySQL/MariaDB have no partial indexes: a stored generated
+     * column carries the name only while the row is active, so
+     * the unique index ignores trashed rows exactly like the
+     * Postgres/SQLite partial index.
+     */
+    private function ensureGeneratedActiveNameColumn(): void
+    {
+        if (Schema::hasColumn('ticket_tiers', 'active_name')) {
+            $generated = DB::selectOne(
+                'SELECT EXTRA FROM information_schema.COLUMNS '
+                .'WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+                ['ticket_tiers', 'active_name']
+            );
+            if (! $generated || ! str_contains(strtoupper((string) $generated->EXTRA), 'GENERATED')) {
+                throw new RuntimeException(
+                    'ticket_tiers.active_name exists but is not a generated '
+                    .'column; refusing to build the unique index on a writable column.'
+                );
+            }
+
+            return;
+        }
+
+        $length = 255;
+        foreach (Schema::getColumns('ticket_tiers') as $column) {
+            if (($column['name'] ?? null) === 'name' && ! empty($column['length'])) {
+                $length = (int) $column['length'];
+            }
+        }
+
+        DB::statement(
+            "ALTER TABLE ticket_tiers ADD COLUMN active_name VARCHAR({$length}) "
+            .'GENERATED ALWAYS AS (IF(deleted_at IS NULL, name, NULL)) STORED'
+        );
+    }
+
+    /**
+     * Verify uniqueness, columns and (on Postgres/SQLite) the
+     * partial predicate — name alone proves nothing.
+     */
+    private function indexDefinitionIsCorrect(string $index, string $driver): bool
+    {
+        $expected = $driver === 'mysql'
+            ? ['event_id', 'active_name']
+            : ['event_id', 'name'];
+
+        foreach (Schema::getIndexes('ticket_tiers') as $candidate) {
+            if (($candidate['name'] ?? null) !== $index) {
+                continue;
+            }
+            if (empty($candidate['unique'])
+                || array_values($candidate['columns'] ?? []) !== $expected) {
+                return false;
+            }
+            if ($driver === 'pgsql') {
+                $definition = DB::selectOne(
+                    'SELECT indexdef FROM pg_indexes WHERE tablename = ? AND indexname = ?',
+                    ['ticket_tiers', $index]
+                );
+
+                return $definition
+                    && str_contains(strtolower((string) $definition->indexdef), 'deleted_at is null');
+            }
+            if ($driver === 'sqlite') {
+                $definition = DB::selectOne(
+                    "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?",
+                    [$index]
+                );
+
+                return $definition
+                    && str_contains(strtolower((string) $definition->sql), 'deleted_at is null');
+            }
+
+            return true;
+        }
+
+        return false;
     }
 };

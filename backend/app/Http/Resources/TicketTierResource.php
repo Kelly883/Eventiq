@@ -10,6 +10,11 @@ class TicketTierResource extends JsonResource
     public function toArray(Request $request): array
     {
         $data = parent::toArray($request);
+        // Partial #73: never serve a legacy tier image URL that
+        // fails the current policy (localhost/plain-http/off-host).
+        if (array_key_exists('tier_image_url', $data)) {
+            $data['tier_image_url'] = \App\Support\TierImageUrl::sanitize($data['tier_image_url']);
+        }
 
         // Calculated fields (parity with Feature TicketTierResource)
         $isEarlyBirdActive = false;

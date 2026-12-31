@@ -632,8 +632,9 @@ class AttendeeAccountController extends Controller
      *    + anonymized with its API keys revoked and webhooks
      *    disabled, newsletter subscription and follows deleted,
      *    analytics buyer_email anonymized (audit 2026-12-30
-     *    #20/#21). two_factor_* retention is the owner's pending
-     *    decision and is deliberately not cleared here.
+     *    #20/#21). two_factor_* retention is the owner Kelechi's
+     *    pending decision (partial #21) and is deliberately not
+     *    cleared here until he decides clear-vs-retain.
      *  - Orders, payments and tickets are PRESERVED for financial/
      *    tax records with their PII fields anonymized (billing and
      *    attendee name/email/phone, payment customer email).

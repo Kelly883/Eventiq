@@ -217,25 +217,57 @@ class TicketTierService
                         })->forceDelete();
                 }
                 foreach ($syncWrites as $id => $fields) {
-                    $row = TicketTier::withTrashed()->find($id);
-                    if (! $row || ! isset($snapshot[$id])) {
+                    if (! isset($snapshot[$id])) {
                         continue;
                     }
+                    // Audit #101 residual: compensation previously
+                    // read the row, compared fields in PHP, then
+                    // saveQuietly() wrote them back — a concurrent
+                    // edit landing between the read and the write
+                    // was still overwritten. Restore is now a
+                    // conditional UPDATE: a field is only put back
+                    // while it still holds the exact value this
+                    // sync set, checked by the database in the
+                    // same statement. sold_count is checkout-owned
+                    // and never restored; quantity is only restored
+                    // while it still covers the current sold_count.
                     $restore = [];
+                    $conditions = [];
                     foreach ($fields as $field => $setValue) {
                         if (in_array($field, ['sold_count', 'updated_at'], true)) {
                             continue;
                         }
-                        // Restore only if the field still holds the
-                        // value this sync set — a concurrent change
-                        // (checkout counter, another edit) wins.
-                        $current = $row->getAttributes()[$field] ?? null;
-                        if (self::compensationValueEquals($current, $setValue)) {
-                            $restore[$field] = $snapshot[$id][$field] ?? null;
-                        }
+                        $conditions[$field] = $setValue;
+                        $restore[$field] = $snapshot[$id][$field] ?? null;
                     }
-                    if ($restore !== []) {
-                        $row->forceFill($restore)->saveQuietly();
+                    if ($restore === []) {
+                        continue;
+                    }
+
+                    try {
+                        if ($this->conditionalTierRestore($id, $conditions, $restore) === 1) {
+                            continue;
+                        }
+                        // Some field moved concurrently: restore
+                        // the still-unchanged fields one by one,
+                        // each under its own conditional write.
+                        foreach ($conditions as $field => $setValue) {
+                            $this->conditionalTierRestore(
+                                $id,
+                                [$field => $setValue],
+                                [$field => $restore[$field]]
+                            );
+                        }
+                    } catch (\Throwable $tierError) {
+                        // e.g. restoring a name/deleted_at now
+                        // collides with the active-name unique
+                        // index: log and keep compensating the
+                        // remaining tiers instead of aborting.
+                        Log::error('ticket_tier_sync.compensation_tier_failed', [
+                            'event_id' => $eventId,
+                            'tier_id' => $id,
+                            'error' => $tierError->getMessage(),
+                        ]);
                     }
                 }
             } catch (\Throwable $ce) {
@@ -245,20 +277,28 @@ class TicketTierService
         }
     }
 
-    /** Loose equality for compensation guards (DB raw vs payload types). */
-    private static function compensationValueEquals(mixed $a, mixed $b): bool
+    /**
+     * One conditional compensation write (#101): set $restore
+     * only while every field in $conditions still holds the
+     * value this sync set. Returns affected rows.
+     */
+    private function conditionalTierRestore($id, array $conditions, array $restore): int
     {
-        if ($a === null || $b === null) {
-            return $a === $b;
+        $query = DB::table('ticket_tiers')->where('id', $id);
+        foreach ($conditions as $field => $setValue) {
+            if ($setValue === null) {
+                $query->whereNull($field);
+            } else {
+                $query->where($field, $setValue);
+            }
         }
-        if (is_bool($a) || is_bool($b)) {
-            return (bool) $a === (bool) $b;
-        }
-        if (is_numeric($a) && is_numeric($b)) {
-            return (float) $a === (float) $b;
+        if (array_key_exists('quantity', $restore) && $restore['quantity'] !== null) {
+            // Never restore a quantity below what checkout has
+            // since sold into the sync's raised quantity.
+            $query->whereRaw('? >= COALESCE(sold_count, 0)', [(int) $restore['quantity']]);
         }
 
-        return (string) $a === (string) $b;
+        return $query->update($restore + ['updated_at' => now()]);
     }
 
     private function logTierAudit(string $action, \App\Models\User $user, $eventId, TicketTier $tier, ?array $oldValues, ?array $newValues, ?\Illuminate\Http\Request $request): void

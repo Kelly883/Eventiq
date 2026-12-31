@@ -24,6 +24,10 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // Audit #74/#75: explicit prod env must not re-open the
+        // log-mailer/debug-log defaults (see ProductionConfigGuard).
+        \App\Support\ProductionConfigGuard::enforce();
+
         // Broadcast channel authorization under the same bearer-token auth
         // as the rest of the API (default web-session auth would reject the
         // SPA's token). Frontend Echo posts to /api/broadcasting/auth.

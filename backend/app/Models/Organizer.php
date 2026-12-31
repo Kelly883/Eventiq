@@ -318,8 +318,17 @@ class Organizer extends Model
             $profile['socialLinks'] = $this->socialLinks;
         }
 
-        if ($this->emailPublic) {
-            $profile['email'] = $this->email;
+        if ($this->emailPublic && $this->email) {
+            // Partial #53: a legacy planted profile email (differs
+            // from the account email, never ownership-verified)
+            // must not be published even before the scrub command
+            // (organizers:scrub-legacy-emails) has run.
+            $accountEmail = $this->relationLoaded('user')
+                ? $this->user?->email
+                : User::whereKey($this->user_id ?? $this->userId)->value('email');
+            if ($accountEmail && strcasecmp((string) $this->email, (string) $accountEmail) === 0) {
+                $profile['email'] = $this->email;
+            }
         }
 
         if ($this->phonePublic) {

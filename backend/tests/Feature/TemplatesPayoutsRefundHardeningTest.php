@@ -417,16 +417,14 @@ class TemplatesPayoutsRefundHardeningTest extends TestCase
         $event = Event::factory()->create(['organizer_id' => $organizer->id]);
         $this->order($event, '10000.00', '2026-12-03 10:00:00');
 
-        // Generate-for-all (no organizer_id): the running admin is
-        // the maker, not null.
-        $generated = $this->postJson('/api/admin/settlements/generate', [
+        // Generate-for-all (no organizer_id) queues one job per
+        // organizer (audit #59; sync queue in tests runs it inline):
+        // the running admin is still the maker, not null.
+        $this->postJson('/api/admin/settlements/generate', [
             'period_start' => '2026-12-01',
             'period_end' => '2026-12-07',
-        ], $this->bearer($admin))->assertOk();
-        $result = collect($generated->json('results'))
-            ->firstWhere('organizer_id', $organizer->id);
-        $this->assertTrue($result['created']);
-        $payout = Payout::findOrFail($result['payout_id']);
+        ], $this->bearer($admin))->assertStatus(202)->assertJsonPath('queued', true);
+        $payout = Payout::where('organizer_id', $organizer->id)->firstOrFail();
         $this->assertSame((string) $admin->id, (string) $payout->initiated_by);
         $this->assertSame((string) $admin->id, (string) $payout->calculation->calculated_by_user_id);
         $this->assertSame((string) $admin->id, $payout->makerId());
@@ -731,8 +729,9 @@ class TemplatesPayoutsRefundHardeningTest extends TestCase
             ->assertJsonPath('summary.by_status.pending', 1);
         $export = $this->get('/api/admin/refunds/export?search=REF-SEARCH', $this->bearer($admin));
         $export->assertOk();
-        $this->assertStringContainsString('REF-SEARCH1', $export->getContent());
-        $this->assertStringContainsString('ada-buyer@example.com', $export->getContent());
+        // Audit #63: export streams; read the streamed body.
+        $this->assertStringContainsString('REF-SEARCH1', $export->streamedContent());
+        $this->assertStringContainsString('ada-buyer@example.com', $export->streamedContent());
         $this->getJson('/api/admin/refunds?search=ada-buyer@example.com', $this->bearer($admin))
             ->assertOk()->assertJsonPath('meta.total', 1);
         $this->getJson('/api/admin/refunds?status=bogus', $this->bearer($admin))->assertStatus(422);

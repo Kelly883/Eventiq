@@ -106,6 +106,14 @@ const generateId = () =>
 
 let syncTicketsInFlight: Promise<void> | null = null;
 
+// Audit #90 residual: purge generation. resetOfflineState empties
+// queue/history (ticket codes) in memory, but an in-flight
+// syncQueue/syncTickets completing afterwards re-added them (and
+// re-cached synced tickets). Reset bumps the generation and aborts
+// the ticket sync; stale completions drop their writes.
+let purgeGeneration = 0;
+let syncTicketsAbort: AbortController | null = null;
+
 // PRD 322: queue auto-retry timer. One timer at a time; cleared on
 // success, manual/online sync, and reset. Attempts cap at
 // SYNC_MAX_RETRIES, after which the queue waits for reconnect/manual.
@@ -334,6 +342,7 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
 
       syncQueue: async () => {
         const outcomes: Record<string, SyncOutcome> = {};
+        const generation = purgeGeneration;
         const { queue, isSyncing, isOnline } = get();
         if (isSyncing || queue.length === 0 || !isOnline) return outcomes;
 
@@ -345,6 +354,7 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
         );
 
         for (const item of itemsToProcess) {
+          if (generation !== purgeGeneration) return outcomes; // purged mid-sync
           // Update item status in store to syncing
           set((state) => ({
             queue: state.queue.map((q) =>
@@ -371,6 +381,7 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
               },
             });
             const applied = await applyDueOfflineOperations(50);
+            if (generation !== purgeGeneration) return outcomes; // purged: don't re-add codes
             // Attribute by client_mutation_id (fallback: inbox id), NOT
             // results[0] — apply-due processes the device's whole due
             // queue, so the first result may belong to an older scan.
@@ -445,6 +456,7 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
               history: [completedItem, ...state.history].slice(0, 100), // keep last 100 scans in history
             }));
           } catch (err: any) {
+            if (generation !== purgeGeneration) return outcomes; // purged mid-sync
             // Audit #91: the ticket code is a bearer credential —
             // never write it (or the raw error, which can echo it)
             // to the console/log pipeline. Scan id + status only.
@@ -541,6 +553,9 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
         if (!get().isOnline) return;
         // Concurrent guard (auto online-event + manual refresh).
         if (syncTicketsInFlight) return syncTicketsInFlight;
+        const generation = purgeGeneration;
+        const controller = new AbortController();
+        syncTicketsAbort = controller;
         syncTicketsInFlight = (async () => {
 
         const previousSyncAt = get().lastSyncAt;
@@ -555,7 +570,8 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
             let syncedAt: string | null = previousSyncAt;
             let version = get().syncVersion;
             for (;;) {
-              const payload = await syncOfflineTickets({ lastSyncAt: previousSyncAt, cursor });
+              const payload = await syncOfflineTickets({ lastSyncAt: previousSyncAt, cursor, signal: controller.signal });
+              if (generation !== purgeGeneration) throw Object.assign(new Error('Offline data purged'), { name: 'AbortError' });
               await offlineTicketStore.applySyncPayload(payload);
               syncedAt = payload.lastSyncedAt;
               version = payload.syncVersion;
@@ -566,10 +582,13 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
               cursor = payload.nextCursor;
             }
             return { lastSyncedAt: syncedAt, syncVersion: version };
-          }, { shouldContinue: () => get().isOnline });
+          }, { shouldContinue: () => get().isOnline && generation === purgeGeneration });
 
-          set({ lastSyncAt: lastSyncedAt, syncVersion, isSyncing: false, isStale: false });
+          if (generation === purgeGeneration) {
+            set({ lastSyncAt: lastSyncedAt, syncVersion, isSyncing: false, isStale: false });
+          }
         } catch (err) {
+          if (generation !== purgeGeneration) return; // purged: stay reset
           console.error('Failed to sync tickets:', err);
           const reason = (err as { response?: { data?: { reason?: string; message?: string } } })
             ?.response?.data;
@@ -592,10 +611,13 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
           await syncTicketsInFlight;
         } finally {
           syncTicketsInFlight = null;
+          if (syncTicketsAbort === controller) syncTicketsAbort = null;
         }
       },
 
       resetOfflineState: () => {
+        purgeGeneration += 1;
+        syncTicketsAbort?.abort();
         cancelScheduledSyncRetry();
         set({
           queue: [],

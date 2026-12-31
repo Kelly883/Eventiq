@@ -56,15 +56,32 @@ class CartController extends Controller
             'cart.*.tierName' => ['sometimes', 'nullable', 'string', 'max:255'],
             'cart.*.eventDate' => ['sometimes', 'nullable', 'string', 'max:64'],
             'cart.*.eventVenue' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'cart.*.eventTimezone' => ['sometimes', 'nullable', 'string', 'max:64'],
             'cart.*.quantity' => ['sometimes', 'integer', 'min:1', 'max:1000'],
             'cart.*.unitPrice' => ['sometimes', 'numeric', 'min:0', 'max:100000000'],
         ]);
 
+        // Audit #36 residual: 'cart.*' => array let unvalidated extra
+        // keys (arbitrarily large/nested) ride into the session and
+        // back out in the response. Persist/echo only the allowlisted
+        // line fields buildCartItem/TicketTierCard actually send --
+        // every one is length/value bounded above, so the stored
+        // payload is bounded by 50 lines x those caps.
+        $allowed = array_flip([
+            'ticketTierId', 'ticket_tier_id', 'event_id', 'eventId', 'id',
+            'currency', 'eventTitle', 'title', 'name', 'tierName',
+            'eventDate', 'eventTimezone', 'eventVenue', 'quantity', 'unitPrice',
+        ]);
+        $cart = array_map(
+            fn ($item) => array_intersect_key(is_array($item) ? $item : [], $allowed),
+            $validated['cart'],
+        );
+
         if ($request->hasSession()) {
-            $request->session()->put(self::CART_SESSION_KEY, $validated['cart']);
+            $request->session()->put(self::CART_SESSION_KEY, $cart);
         }
 
-        return response()->json(['data' => $validated['cart'], 'message' => 'Cart saved.']);
+        return response()->json(['data' => $cart, 'message' => 'Cart saved.']);
     }
 
     /**

@@ -6,7 +6,7 @@ import { getUserRoles } from '../../../lib/authRoles';
 import SearchBar from '../components/SearchBar';
 import FilterSidebar from '../components/FilterSidebar';
 import { useEventStore } from '../store/useEventStore';
-import { useEventFilters } from '../hooks/useDiscovery';
+import { useEventFilters, MAX_DISCOVERY_PAGES } from '../hooks/useDiscovery';
 import EventGrid from '../components/EventGrid';
 import WishlistSignInModal from '../components/WishlistSignInModal';
 import {
@@ -29,7 +29,12 @@ const PER_PAGE = 12;
 // tab. 100 pages x 12 = 1200 events is far beyond real browsing;
 // once pagination meta loads, page is also clamped to lastPage.
 const MAX_BROWSE_PAGE = 100;
-const REFRESH_CONCURRENCY = 5;
+// Audit #89 residual: this page bypassed the fixed useDiscovery
+// append list -- it retained up to MAX_BROWSE_PAGE pages and its
+// 30s poll re-fetched every loaded page. Retained pages now cap at
+// the same bound as the hook, and the poll refreshes only the
+// first loaded page (see below).
+const MAX_RETAINED_PAGES = MAX_DISCOVERY_PAGES;
 // Backend contract (Public EventController): filter in today|week|month|popular.
 const VALID_FILTERS = ['today', 'week', 'month', 'popular'];
 const RATE_LIMIT_COOLDOWN_MS = 60000; // PRD step 301: 60s 429 cooldown
@@ -87,6 +92,8 @@ const EventBrowsePage = () => {
   // Pages actually fetched for the current filter set — the 30s
   // refresh refetches only these, never every page up to ?page=.
   const loadedPagesRef = useRef(new Set([1]));
+  const [retainedPages, setRetainedPages] = useState(1);
+  const refreshInFlightRef = useRef(false);
   const refreshCooldownUntilRef = useRef(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const isOrganizer = getUserRoles(user).includes('organizer');
@@ -188,7 +195,14 @@ const EventBrowsePage = () => {
         const rows = extractRows(eventsRes.data);
         // PRD 217: Load-more appends (deduped); a filter change replaces.
         const filterKey = JSON.stringify({ ...params, page: undefined });
-        if (page > 1 && loadedFilterKeyRef.current === filterKey) {
+        const sameFilters = loadedFilterKeyRef.current === filterKey;
+        // Retained-page cap (#89): past the cap a further page
+        // replaces the retained set instead of growing it without
+        // bound (deep-link ?page= still works as a single page).
+        const atRetainedCap = sameFilters
+          && !loadedPagesRef.current.has(page)
+          && loadedPagesRef.current.size >= MAX_RETAINED_PAGES;
+        if (page > 1 && sameFilters && !atRetainedCap) {
           setEvents((prev) => {
             const seen = new Set(prev.map((e) => e.id));
             return [...prev, ...rows.filter((r) => !seen.has(r.id))];
@@ -196,11 +210,12 @@ const EventBrowsePage = () => {
         } else {
           setEvents(rows);
         }
-        if (loadedFilterKeyRef.current !== filterKey) {
+        if (!sameFilters || atRetainedCap) {
           loadedPagesRef.current = new Set([page]);
         } else {
           loadedPagesRef.current.add(page);
         }
+        setRetainedPages(loadedPagesRef.current.size);
         loadedFilterKeyRef.current = filterKey;
         const nextMeta = parsePaginationMeta(eventsRes.data, rows.length);
         setMeta(nextMeta);
@@ -273,46 +288,51 @@ const EventBrowsePage = () => {
     return () => { isActive = false; };
   }, []);
 
-  // Step 199/217: silent availability refresh every 30s. Refetches every
-  // loaded page and merges, so appended results are refreshed in place
-  // rather than replaced by a single page. Skips hidden tabs; transient
-  // failure keeps current results.
+  // Step 199/217 + audit #89: silent availability refresh every
+  // 30s. Refreshes ONLY the first loaded page and merges it over
+  // the retained rows -- re-fetching every loaded page made
+  // request volume proportional to pages loaded x open tabs (up to
+  // 100 pages here). Later pages keep last-good rows; a tick is
+  // skipped while a refresh is in flight or the tab is hidden;
+  // transient failure keeps current results.
   useEffect(() => {
     const timer = setInterval(async () => {
-      if (document.hidden || !lastParamsRef.current) return;
+      if (document.hidden || !lastParamsRef.current || refreshInFlightRef.current) return;
       if (Date.now() < refreshCooldownUntilRef.current) return;
       const paramsAtDispatch = lastParamsRef.current;
-      // Only pages actually loaded for this filter set, hard-capped
-      // — never Array.from({length: page}) from the URL parameter.
-      const pagesToRefresh = [...loadedPagesRef.current]
-        .filter((p) => Number.isInteger(p) && p >= 1 && p <= MAX_BROWSE_PAGE)
-        .sort((a, b) => a - b)
-        .slice(0, MAX_BROWSE_PAGE);
-      if (pagesToRefresh.length === 0) return;
+      const firstLoadedPage = Math.min(
+        ...[...loadedPagesRef.current].filter(
+          (p) => Number.isInteger(p) && p >= 1 && p <= MAX_BROWSE_PAGE,
+        ),
+      );
+      if (!Number.isFinite(firstLoadedPage)) return;
+      refreshInFlightRef.current = true;
       try {
-        const responses = [];
-        for (let i = 0; i < pagesToRefresh.length; i += REFRESH_CONCURRENCY) {
-          const batch = pagesToRefresh.slice(i, i + REFRESH_CONCURRENCY);
-          // Sequential batches cap concurrent refresh requests.
-          responses.push(...await Promise.all(
-            batch.map((p) => api.get('/events', { params: { ...paramsAtDispatch, page: p } })),
-          ));
-          if (lastParamsRef.current !== paramsAtDispatch) return;
-        }
-        const seen = new Set(); const rows = [];
-        for (const res of responses) {
-          for (const row of extractRows(res.data)) {
-            if (!seen.has(row.id)) { seen.add(row.id); rows.push(row); }
-          }
-        }
-        setEvents(rows);
-        setMeta(parsePaginationMeta(responses[responses.length - 1].data, rows.length));
+        const res = await api.get('/events', {
+          params: { ...paramsAtDispatch, page: firstLoadedPage },
+        });
+        if (lastParamsRef.current !== paramsAtDispatch) return;
+        const fresh = extractRows(res.data);
+        setEvents((prev) => {
+          if (loadedPagesRef.current.size <= 1) return fresh;
+          const freshIds = new Set(fresh.map((r) => r.id));
+          return [...fresh, ...prev.filter((r) => !freshIds.has(r.id))];
+        });
+        const freshMeta = parsePaginationMeta(res.data, fresh.length);
+        setMeta((prev) => ({
+          ...prev,
+          total: freshMeta.total,
+          lastPage: freshMeta.lastPage,
+          perPage: freshMeta.perPage,
+        }));
         setError(false);
       } catch (err) {
         // Stop refreshing into a rate limit; keep last good results.
         if (err?.response?.status === 429) {
           refreshCooldownUntilRef.current = Date.now() + RATE_LIMIT_COOLDOWN_MS;
         }
+      } finally {
+        refreshInFlightRef.current = false;
       }
     }, 30000);
     return () => clearInterval(timer);
@@ -587,7 +607,7 @@ const EventBrowsePage = () => {
             )}
           />
         )}
-        {!error && events.length > 0 && meta.currentPage < meta.lastPage && (
+        {!error && events.length > 0 && meta.currentPage < meta.lastPage && retainedPages < MAX_RETAINED_PAGES && (
           <div className="mt-8 text-center">
             <button type="button" disabled={loadingMore || loading}
               onClick={() => { setLoadingMore(true); updateParams({ page: meta.currentPage + 1 }); }}
@@ -595,6 +615,11 @@ const EventBrowsePage = () => {
               {loadingMore ? 'Loading…' : `Load more events (${events.length} of ${meta.total})`}
             </button>
           </div>
+        )}
+        {!error && events.length > 0 && meta.currentPage < meta.lastPage && retainedPages >= MAX_RETAINED_PAGES && (
+          <p className="mt-8 text-center text-sm text-slate-500">
+            Showing {events.length} of {meta.total} events — refine your search or filters to see more.
+          </p>
         )}
           </div>
         </div>

@@ -168,9 +168,12 @@ class SettlementService
         $ordersQuery->chunk(500, function ($rows) use (&$orderIds, &$orderEventIds, &$orderCurrencies, &$gross) {
             foreach ($rows as $row) {
                 $orderIds[] = $row->id;
-                $orderEventIds[] = $row->event_id;
+                // Sets, not per-row lists (audit #59): event ids and
+                // currencies repeat per row and only their distinct
+                // values are ever used.
+                $orderEventIds[$row->event_id] = true;
                 if ($row->currency) {
-                    $orderCurrencies[] = $row->currency;
+                    $orderCurrencies[strtoupper((string) $row->currency)] = true;
                 }
                 $gross = Money::add($gross, (string) $row->total_amount);
             }
@@ -200,9 +203,9 @@ class SettlementService
         $refundsQuery->chunk(500, function ($rows) use (&$refundIds, &$refundEventIds, &$refundCurrencies, &$refundDeductions) {
             foreach ($rows as $row) {
                 $refundIds[] = $row->id;
-                $refundEventIds[] = $row->event_id;
+                $refundEventIds[$row->event_id] = true;
                 if ($row->currency) {
-                    $refundCurrencies[] = $row->currency;
+                    $refundCurrencies[strtoupper((string) $row->currency)] = true;
                 }
                 $refundDeductions = Money::add($refundDeductions, (string) ($row->approved_amount ?? $row->refund_amount));
             }
@@ -214,8 +217,10 @@ class SettlementService
             return ['payout' => null, 'created' => false, 'skipped_reason' => 'no_earnings', 'historical_excluded' => $historicalExcluded];
         }
 
-        $currencies = collect($orderCurrencies)->merge($refundCurrencies)
-            ->merge(collect($deductions)->pluck('currency'))
+        $currencies = collect(array_keys($orderCurrencies))->merge(array_keys($refundCurrencies))
+            ->merge(collect($deductions)->pluck('currency')->map(
+                fn ($c) => $c ? strtoupper((string) $c) : $c
+            ))
             ->filter()->unique()->values();
         if ($currencies->count() > 1) {
             return ['payout' => null, 'created' => false, 'skipped_reason' => 'mixed_currencies', 'historical_excluded' => $historicalExcluded];
@@ -294,7 +299,7 @@ class SettlementService
                     'organizer_id' => $organizer->id,
                     'settlement_period_start_date' => $periodStart,
                     'settlement_period_end_date' => $periodEnd,
-                    'event_ids' => collect($orderEventIds)->merge($refundEventIds)
+                    'event_ids' => collect(array_keys($orderEventIds))->merge(array_keys($refundEventIds))
                         ->merge(collect($deductions)->pluck('event_id'))
                         ->unique()->values()->all(),
                     'order_ids' => $orderIds,
@@ -421,7 +426,7 @@ class SettlementService
      *
      * @return array<int, array{kind:string, payment_id:string, order_id:string, event_id:int, amount:string, currency:?string, consumption_key:string}>
      */
-    public function gatewayDeductions(Organizer $organizer, Carbon $baseline, Carbon $periodEnd, ?Carbon $notBefore, ?array $onlyOrderIds = null): array
+    public function gatewayDeductions(Organizer $organizer, Carbon $baseline, Carbon $periodEnd, ?Carbon $notBefore, ?array $onlyOrderIds = null, bool $includeSettledOrders = false): array
     {
         if (! Schema::hasTable('payments') || ! Schema::hasColumn('payments', 'refunded_amount')) {
             return [];
@@ -441,12 +446,39 @@ class SettlementService
                 $q->where('payments.status', 'charged_back')
                     ->orWhere('payments.refunded_amount', '>', 0);
             })
-            ->when($onlyOrderIds !== null, function ($q) use ($onlyOrderIds) {
-                $q->where(function ($sub) use ($onlyOrderIds) {
-                    foreach (array_chunk(array_values($onlyOrderIds), 500) as $idChunk) {
+            ->when($onlyOrderIds !== null || $includeSettledOrders, function ($q) use ($onlyOrderIds, $includeSettledOrders, $organizer) {
+                $q->where(function ($sub) use ($onlyOrderIds, $includeSettledOrders, $organizer) {
+                    foreach (array_chunk(array_values($onlyOrderIds ?? []), 500) as $idChunk) {
                         $sub->orWhereIn('payments.order_id', $idChunk);
                     }
-                    if ($onlyOrderIds === []) {
+                    if ($includeSettledOrders) {
+                        // Audit #59 residual: "or already settled"
+                        // was an in-memory list of every settled
+                        // order id in the organizer's history
+                        // (settledIds) bound into chunked whereIn.
+                        // Same scope as a SQL EXISTS over the
+                        // consumption ledger / legacy items.
+                        if (Schema::hasTable('settlement_consumptions')) {
+                            $sub->orWhereExists(function ($exists) use ($organizer) {
+                                $exists->selectRaw('1')->from('settlement_consumptions')
+                                    ->where('settlement_consumptions.kind', 'order')
+                                    ->where('settlement_consumptions.organizer_id', $organizer->id)
+                                    ->whereNull('settlement_consumptions.released_at')
+                                    ->whereRaw('settlement_consumptions.order_id = CAST(payments.order_id AS TEXT)');
+                            });
+                        }
+                        $sub->orWhereExists(function ($exists) use ($organizer) {
+                            $exists->selectRaw('1')->from('payout_calculation_items')
+                                ->join('payout_calculations', 'payout_calculations.id', '=', 'payout_calculation_items.payout_calculation_id')
+                                ->join('payouts', 'payouts.id', '=', 'payout_calculations.payout_id')
+                                ->where('payout_calculations.organizer_id', $organizer->id)
+                                ->whereNull('payouts.deleted_at')
+                                ->where('payouts.status', '!=', PayoutStatus::Cancelled->value)
+                                ->whereNull('payout_calculation_items.refund_request_id')
+                                ->whereRaw('payout_calculation_items.order_id = CAST(payments.order_id AS TEXT)');
+                        });
+                    }
+                    if (($onlyOrderIds ?? []) === [] && ! $includeSettledOrders) {
                         $sub->whereRaw('1 = 0');
                     }
                 });
@@ -598,8 +630,14 @@ class SettlementService
     }
 
     /**
-     * Generate settlements for every organizer for the period.
-     * @return array<int, array{organizer_id:int, created:bool, skipped_reason:?string, payout_id:?string, historical_excluded:int}>
+     * Queue settlement generation for every organizer for the
+     * period (audit #59): one unique queued job per organizer,
+     * dispatched in id chunks -- the caller no longer runs every
+     * organizer's settlement synchronously in one request, holding
+     * each organizer lock in sequence. Maker attribution threads
+     * through the job so generate-for-all cannot launder the maker.
+     *
+     * @return array{queued: bool, queued_count: int}
      */
     public function generateForAll(
         Carbon $periodStart,
@@ -608,27 +646,24 @@ class SettlementService
         ?string $calculatedBy = null,
         ?string $calculatedByUserId = null,
     ): array {
-        $results = [];
-        Organizer::query()->orderBy('id')->each(function (Organizer $organizer) use ($periodStart, $periodEnd, $force, $calculatedBy, $calculatedByUserId, &$results) {
-            // Thread maker attribution through: without it an admin
-            // running generate-for-all left maker null and could then
-            // approve (and process) their own settlements.
-            $result = $this->generateForOrganizer(
-                $organizer, $periodStart, $periodEnd,
-                force: $force,
-                calculatedBy: $calculatedBy,
-                calculatedByUserId: $calculatedByUserId,
-            );
-            $results[] = [
-                'organizer_id' => $organizer->id,
-                'created' => $result['created'],
-                'skipped_reason' => $result['skipped_reason'],
-                'payout_id' => $result['payout']?->id,
-                'historical_excluded' => $result['historical_excluded'],
-            ];
-        }, 100);
+        $queued = 0;
+        Organizer::query()->orderBy('id')->chunkById(100, function ($organizers) use (
+            $periodStart, $periodEnd, $force, $calculatedBy, $calculatedByUserId, &$queued
+        ) {
+            foreach ($organizers as $organizer) {
+                \App\Features\Payouts\Jobs\GenerateSettlementForOrganizerJob::dispatch(
+                    (int) $organizer->id,
+                    $periodStart->toDateTimeString(),
+                    $periodEnd->toDateTimeString(),
+                    $force,
+                    $calculatedBy,
+                    $calculatedByUserId,
+                );
+                $queued++;
+            }
+        });
 
-        return $results;
+        return ['queued' => true, 'queued_count' => $queued];
     }
 
     /** Most recent completed calendar period for a frequency. */
@@ -708,6 +743,12 @@ class SettlementService
      */
     public function settledIds(string $column, string $kind, ?int $organizerId = null): array
     {
+        // Audit #59: never materialize the platform-wide settled set.
+        // Generation paths use excludeSettled()/the gateway EXISTS
+        // scope; this remains only as an organizer-scoped lookup.
+        if ($organizerId === null) {
+            throw new \InvalidArgumentException('settledIds requires an organizer id.');
+        }
         $ids = [];
         if (Schema::hasTable('settlement_consumptions')) {
             $ids = DB::table('settlement_consumptions')

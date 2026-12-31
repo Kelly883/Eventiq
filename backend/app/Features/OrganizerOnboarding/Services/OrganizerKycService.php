@@ -188,7 +188,7 @@ class OrganizerKycService
             // never as verified.
             $this->compensate($organizer, $snapshot, $check);
             $check = $this->recordDuplicateRace($organizer, 'identity_'.$type, $number, $hash,
-                'duplicate_identity', $actorUserId, 'kyc_status');
+                'duplicate_identity', $actorUserId, 'kyc_status', $snapshot);
 
             return ['check' => $check, 'status' => 'manual_review'];
         } catch (\Throwable $e) {
@@ -304,7 +304,7 @@ class OrganizerKycService
             // (audit 2026-12-30 #8): manual_review, never verified.
             $this->compensate($organizer, $snapshot, $check);
             $check = $this->recordDuplicateRace($organizer, 'business_kyb', $data['cacNumber'], $cacHash,
-                'duplicate_business', $actorUserId, 'kyb_status');
+                'duplicate_business', $actorUserId, 'kyb_status', $snapshot);
 
             return ['check' => $check, 'status' => 'manual_review'];
         } catch (\Throwable $e) {
@@ -405,6 +405,26 @@ class OrganizerKycService
         if ($newerExists) {
             throw ValidationException::withMessages([
                 'check' => ['This check has been superseded by a newer verification check and can no longer be decided.'],
+            ]);
+        }
+        // Audit #51 residual: an admin revoke writes no newer check
+        // row, so the superseded-check guard above cannot see it.
+        // Approving a pre-revoke manual_review check would resurrect
+        // the revoked identity/KYB (and rejecting would overwrite
+        // 'revoked'). A fresh attempt after revocation moves the
+        // status to manual_review/failed/verified, so 'revoked' here
+        // means this check predates the revocation: refuse both
+        // decisions; the organizer must re-verify from scratch.
+        if (str_starts_with($check->type, 'identity_')
+            && ($organizer->kyc_status ?? null) === 'revoked') {
+            throw ValidationException::withMessages([
+                'check' => ['Identity verification was revoked after this check was created; it can no longer be decided. The organizer must re-verify.'],
+            ]);
+        }
+        if ($check->type === 'business_kyb'
+            && ($organizer->kyb_status ?? null) === 'revoked') {
+            throw ValidationException::withMessages([
+                'check' => ['Business verification was revoked after this check was created; it can no longer be decided. The organizer must re-verify.'],
             ]);
         }
         if (str_starts_with($check->type, 'identity_')
@@ -623,14 +643,22 @@ class OrganizerKycService
      * unique index stays satisfied by the winner alone.
      */
     private function recordDuplicateRace(Organizer $organizer, string $type, ?string $number,
-        string $hash, string $resultCode, ?string $actorUserId, string $statusField): OrganizerVerificationCheck
+        string $hash, string $resultCode, ?string $actorUserId, string $statusField,
+        array $snapshot = []): OrganizerVerificationCheck
     {
         $check = $this->record($organizer, $type, [
             'status' => 'manual_review', 'reference' => null,
             'name_match' => null, 'dob_match' => null, 'risk_level' => 'high',
             'result_code' => $resultCode,
         ], $number, $hash, ['duplicate_race' => true]);
-        $organizer->forceFill([$statusField => 'manual_review'])->save();
+        // Audit #50 residual: losing the duplicate race is a failed
+        // attempt, so it must not downgrade an existing unexpired
+        // verified identity/KYB (compensate() already restored the
+        // snapshot). Only the check row records the attempt then.
+        $expiryField = $statusField === 'kyc_status' ? 'identity_expires_at' : 'kyb_expires_at';
+        if (! $this->hasUnexpiredVerified($snapshot, $statusField, $expiryField)) {
+            $organizer->forceFill([$statusField => 'manual_review'])->save();
+        }
         $this->audit('organizer.'.($statusField === 'kyc_status' ? 'kyc' : 'kyb').'_manual_review',
             $organizer, $actorUserId, ['type' => $type, 'result_code' => $resultCode]);
 

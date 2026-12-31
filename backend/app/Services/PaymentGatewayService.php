@@ -600,9 +600,25 @@ class PaymentGatewayService
      */
     private function adoptableGatewayRefund(string $gateway, array $existing, float $amount, string $reference): ?array
     {
-        $status = strtolower((string) ($existing['status'] ?? ''));
+        $status = strtolower(trim((string) ($existing['status'] ?? '')));
         if (in_array($status, ['failed', 'cancelled', 'canceled', 'reversed'], true)) {
             return null;
+        }
+        // Audit #98 residual: this was a denylist -- any status not
+        // listed above (unknown/empty/error/declined) was adopted
+        // as a completed refund, suppressing the real one.
+        // Allowlist known states only: completed, plus pending/
+        // processing (refund committed at the gateway; adopting it
+        // is what prevents a double refund on crash-retry).
+        // Anything else fails closed (neither adopt nor re-issue)
+        // so a later reconciliation can decide on settled state.
+        if (! in_array($status, ['success', 'successful', 'completed', 'processed',
+            'pending', 'processing'], true)) {
+            throw new \RuntimeException(
+                "Gateway refund for intent {$reference} has unrecognized status '"
+                .($status === '' ? '(missing)' : $status)
+                ."'; refusing to adopt or re-issue until it settles."
+            );
         }
 
         $gatewayAmount = $gateway === 'paystack'

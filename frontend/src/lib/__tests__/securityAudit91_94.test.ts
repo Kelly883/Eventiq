@@ -104,6 +104,48 @@ describe('audit #94 monitoring scrubbing', () => {
     expect(clean.headers['X-Request-Id']).toBe('r1');
   });
 
+  it('truncates beyond depth cap instead of returning raw nested secrets', () => {
+    let deep: Record<string, unknown> = { token: 'deep-secret', note: 'x' };
+    for (let i = 0; i < 10; i += 1) deep = { nested: deep };
+    const clean = JSON.stringify(scrubMonitoringValue(deep));
+    expect(clean).not.toContain('deep-secret');
+    expect(clean).toContain('[redacted-depth]');
+    // Circular structures terminate and never pass through raw.
+    const circular: Record<string, unknown> = { password: 'pw-secret' };
+    circular.self = circular;
+    const cleanCircular = JSON.stringify(scrubMonitoringValue(circular));
+    expect(cleanCircular).not.toContain('pw-secret');
+  });
+
+  it('redacts otp/pin/account/bvn/dob/address keys, keeps diagnostics', () => {
+    const clean = scrubMonitoringValue({
+      otp: '123456', pin: '9876', account_number: '0123456789',
+      bvn: '12345678901', dateOfBirth: '1990-05-01',
+      home_address: '1 Secret Street', verification_code: 'abc',
+      status_code: 500, author: 'ops', area: 'checkout',
+    }) as Record<string, any>;
+    expect(clean.otp).toBe('[redacted]');
+    expect(clean.pin).toBe('[redacted]');
+    expect(clean.account_number).toBe('[redacted]');
+    expect(clean.bvn).toBe('[redacted]');
+    expect(clean.dateOfBirth).toBe('[redacted]');
+    expect(clean.home_address).toBe('[redacted]');
+    expect(clean.verification_code).toBe('[redacted]');
+    expect(clean.status_code).toBe(500);
+    expect(clean.author).toBe('ops');
+    expect(clean.area).toBe('checkout');
+  });
+
+  it('scrubs Basic auth and quoted sensitive assignments in strings', () => {
+    const clean = scrubMonitoringString(
+      'Authorization: Basic dXNlcjpwYXNz {"token": "abc123", "otp": "456789"} pin=1111',
+    );
+    expect(clean).not.toContain('dXNlcjpwYXNz');
+    expect(clean).not.toContain('abc123');
+    expect(clean).not.toContain('456789');
+    expect(clean).not.toContain('1111');
+  });
+
   it('init wires beforeSend/beforeBreadcrumb and disables default PII', () => {
     const source = readFileSync(resolve(process.cwd(), 'src/lib/monitoring.ts'), 'utf8');
     expect(source).toContain('beforeSend:');

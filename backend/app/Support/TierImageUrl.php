@@ -64,6 +64,22 @@ class TierImageUrl
         return null;
     }
 
+    /**
+     * Read-path revalidation (partial #73): a stored URL that
+     * fails today's policy — e.g. a legacy http://127.0.0.1 or
+     * plain-http value written before the policy — is served as
+     * null, never rendered to visitors. The stored row itself is
+     * cleaned by ticketing:scrub-legacy-tier-images.
+     */
+    public static function sanitize(mixed $value): ?string
+    {
+        if (! is_string($value) || $value === '') {
+            return null;
+        }
+
+        return self::error($value) === null ? $value : null;
+    }
+
     private static function isLocalEnv(): bool
     {
         return in_array((string) config('app.env', 'production'), ['local', 'testing'], true);

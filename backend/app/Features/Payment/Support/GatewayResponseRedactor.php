@@ -31,6 +31,11 @@ final class GatewayResponseRedactor
         'cvv', 'cvc', 'cardnumber', 'pan', 'password', 'secret',
         'secretkey', 'apikey', 'privatekey', 'encryptionkey',
         'webhooksecret', 'verifhash', 'signature',
+        // Audit #57 residual: gateway transfer/recipient payloads
+        // echo the holder name; persisted copies must not carry it
+        // (the verified name lives only in the payout-method store).
+        'accountname', 'recipientname', 'fullname', 'beneficiaryname',
+        'holdername',
     ];
 
     /** Keys that look sensitive but are safe/needed verbatim. */

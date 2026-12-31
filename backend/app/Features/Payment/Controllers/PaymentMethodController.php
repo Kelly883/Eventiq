@@ -50,17 +50,11 @@ class PaymentMethodController
 
         $method = $this->findByToken($user->id, $data, withTrashed: true);
 
-        // Audit #54/#55: cap active saved methods per user.
-        // Idempotent re-add of an already-active method is always
-        // allowed; a new (or restored) row beyond the cap is 422.
-        if ((! $method || $method->trashed())
-            && PaymentMethod::forUser($user->id)->count() >= PaymentMethod::MAX_PER_USER) {
-            return response()->json([
-                'message' => 'You have reached the maximum of '.PaymentMethod::MAX_PER_USER.' saved payment methods. Delete one before adding another.',
-                'errors' => ['gateway_payment_method_id' => ['Saved payment method limit reached.']],
-            ], 422);
-        }
-
+        // Audit #54/#55: the per-user cap is enforced atomically
+        // by createWithinCap()/restoreWithinCap() (single
+        // conditional statements); a count-then-insert check here
+        // raced. Idempotent re-add of an already-active method is
+        // always allowed; a new/restored row beyond the cap is 422.
         if ($method && $method->trashed()) {
             // Re-adding a previously deleted token restores it
             // instead of colliding with the partial unique index.
@@ -73,11 +67,8 @@ class PaymentMethodController
                     ->update(['is_default' => false]);
                 $method->is_default = false;
             }
-            try {
-                $method->restore();
-            } catch (QueryException) {
-                // Concurrent re-add restored/created it first.
-                $method = $this->findByToken($user->id, $data) ?? $method->fresh();
+            if (! $method->restoreWithinCap()) {
+                return $this->capReachedResponse();
             }
             $method->fill($fillData)->save();
         } elseif ($method) {
@@ -88,9 +79,10 @@ class PaymentMethodController
                 // Client-supplied identifiers are never chargeable:
                 // reusable tokens come only from server-side capture
                 // of a verified gateway payment.
-                $method = $user->paymentMethods()->create(
-                    array_merge($fillData, ['reusable' => false])
-                );
+                $method = PaymentMethod::createWithinCap(array_merge(
+                    $fillData,
+                    ['user_id' => $user->id, 'reusable' => false]
+                ));
             } catch (QueryException $e) {
                 // Concurrent identical add won the partial-unique
                 // race; fill and return the winner's row.
@@ -98,8 +90,21 @@ class PaymentMethodController
                 if (! $winner) {
                     throw $e;
                 }
-                if ($winner->trashed()) {
-                    $winner->restore();
+                // A trashed winner goes through the same atomic
+                // cap as any restore — never restored unchecked.
+                if ($winner->trashed() && ! $winner->restoreWithinCap()) {
+                    return $this->capReachedResponse();
+                }
+                $winner->fill($fillData)->save();
+                $method = $winner;
+            }
+            if ($method === null) {
+                // Cap reached — unless a concurrent identical add
+                // is the row that filled it, which is an idempotent
+                // re-add of this very token.
+                $winner = $this->findByToken($user->id, $data);
+                if (! $winner) {
+                    return $this->capReachedResponse();
                 }
                 $winner->fill($fillData)->save();
                 $method = $winner;
@@ -113,6 +118,14 @@ class PaymentMethodController
         return (new PaymentMethodResource($method->fresh()))
             ->response()
             ->setStatusCode(201);
+    }
+
+    private function capReachedResponse()
+    {
+        return response()->json([
+            'message' => 'You have reached the maximum of '.PaymentMethod::MAX_PER_USER.' saved payment methods. Delete one before adding another.',
+            'errors' => ['gateway_payment_method_id' => ['Saved payment method limit reached.']],
+        ], 422);
     }
 
     private function findByToken($userId, array $data, bool $withTrashed = false): ?PaymentMethod

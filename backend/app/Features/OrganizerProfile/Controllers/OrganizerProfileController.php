@@ -598,9 +598,15 @@ class OrganizerProfileController extends Controller
 
         // 'failed' included: a failed payout is retryable
         // (Failed -> Processing), so its money is still owed.
+        // Soft-deleted payouts/events are phantom blockers (#97
+        // residual): they can never be paid or held, yet the raw
+        // NOT EXISTS checks counted them, so deletion failed with
+        // a 409 that the advisory counts could not explain.
         $pendingPayouts = $db::table('payouts')
             ->where('organizer_id', $organizerId)
             ->whereIn('status', ['pending', 'calculated', 'approved', 'processing', 'failed'])
+            ->when($schema::hasColumn('payouts', 'deleted_at'),
+                fn ($q) => $q->whereNull('deleted_at'))
             ->count()
             + $db::table('organizer_payouts')
             ->where('organizer_id', $organizerId)
@@ -645,6 +651,8 @@ class OrganizerProfileController extends Controller
         $query = $db::table('orders')
             ->join('events', 'events.id', '=', 'orders.event_id')
             ->where('events.organizer_id', $organizerId)
+            ->when($schema::hasColumn('events', 'deleted_at'),
+                fn ($q) => $q->whereNull('events.deleted_at'))
             ->whereIn('orders.status', ['completed', 'paid', 'partially_refunded', 'refunded', 'chargeback'])
             ->where('orders.total_amount', '>', 0)
             ->whereNull('orders.deleted_at')
@@ -653,7 +661,7 @@ class OrganizerProfileController extends Controller
         if ($schema::hasTable('settlement_consumptions')) {
             $query->whereNotExists(function ($sub) {
                 $sub->selectRaw('1')->from('settlement_consumptions')
-                    ->whereColumn('settlement_consumptions.order_id', 'orders.id')
+                    ->whereRaw('settlement_consumptions.order_id = '.$this->castToText('orders.id'))
                     ->where('settlement_consumptions.kind', 'order')
                     ->whereNull('settlement_consumptions.released_at');
             });
@@ -663,7 +671,7 @@ class OrganizerProfileController extends Controller
                 $sub->selectRaw('1')->from('payout_calculation_items')
                     ->join('payout_calculations', 'payout_calculations.id', '=', 'payout_calculation_items.payout_calculation_id')
                     ->join('payouts', 'payouts.id', '=', 'payout_calculations.payout_id')
-                    ->whereColumn('payout_calculation_items.order_id', 'orders.id')
+                    ->whereRaw($this->castToText('payout_calculation_items.order_id').' = '.$this->castToText('orders.id'))
                     ->whereNull('payout_calculation_items.refund_request_id')
                     ->whereNull('payouts.deleted_at')
                     ->where('payouts.status', '!=', 'cancelled');
@@ -671,6 +679,14 @@ class OrganizerProfileController extends Controller
         }
 
         return $query;
+    }
+
+    /** Text cast for uuid/text id comparisons (MySQL has no TEXT cast). */
+    private function castToText(string $column): string
+    {
+        return \Illuminate\Support\Facades\DB::getDriverName() === 'mysql'
+            ? "CAST({$column} AS CHAR)"
+            : "CAST({$column} AS TEXT)";
     }
 
     /**
@@ -690,6 +706,7 @@ class OrganizerProfileController extends Controller
             ->whereNotExists(function ($sub) use ($now) {
                 $sub->selectRaw('1')->from('events')
                     ->whereColumn('events.organizer_id', 'organizers.id')
+                    ->whereNull('events.deleted_at')
                     ->where('events.status', 'published')
                     ->where(function ($q) use ($now) {
                         $q->where('events.end_datetime', '>=', $now)
@@ -702,6 +719,7 @@ class OrganizerProfileController extends Controller
             ->whereNotExists(function ($sub) {
                 $sub->selectRaw('1')->from('payouts')
                     ->whereColumn('payouts.organizer_id', 'organizers.id')
+                    ->whereNull('payouts.deleted_at')
                     ->whereIn('payouts.status', ['pending', 'calculated', 'approved', 'processing', 'failed']);
             })
             ->whereNotExists(function ($sub) {
@@ -721,6 +739,7 @@ class OrganizerProfileController extends Controller
             $sub->selectRaw('1')->from('orders')
                 ->join('events', 'events.id', '=', 'orders.event_id')
                 ->whereColumn('events.organizer_id', 'organizers.id')
+                ->whereNull('events.deleted_at')
                 ->whereIn('orders.status', ['completed', 'paid', 'partially_refunded', 'refunded', 'chargeback'])
                 ->where('orders.total_amount', '>', 0)
                 ->whereNull('orders.deleted_at')
@@ -728,7 +747,7 @@ class OrganizerProfileController extends Controller
             if ($hasConsumptions) {
                 $sub->whereNotExists(function ($inner) {
                     $inner->selectRaw('1')->from('settlement_consumptions')
-                        ->whereColumn('settlement_consumptions.order_id', 'orders.id')
+                        ->whereRaw('settlement_consumptions.order_id = '.$this->castToText('orders.id'))
                         ->where('settlement_consumptions.kind', 'order')
                         ->whereNull('settlement_consumptions.released_at');
                 });
@@ -738,7 +757,7 @@ class OrganizerProfileController extends Controller
                     $inner->selectRaw('1')->from('payout_calculation_items')
                         ->join('payout_calculations', 'payout_calculations.id', '=', 'payout_calculation_items.payout_calculation_id')
                         ->join('payouts', 'payouts.id', '=', 'payout_calculations.payout_id')
-                        ->whereColumn('payout_calculation_items.order_id', 'orders.id')
+                        ->whereRaw($this->castToText('payout_calculation_items.order_id').' = '.$this->castToText('orders.id'))
                         ->whereNull('payout_calculation_items.refund_request_id')
                         ->whereNull('payouts.deleted_at')
                         ->where('payouts.status', '!=', 'cancelled');

@@ -251,8 +251,9 @@ class EventController extends Controller
     {
         return [
             'organizer',
-            'ticketTiers' => fn ($q) => $q->publiclyVisible()->orderBy('tier_order')->orderBy('id'),
-            'ticketTiers.pricingWindows',
+            'ticketTiers' => fn ($q) => $q->publicEager(),
+            // Bounded legacy eager load (#60).
+            'ticketTiers.pricingWindows' => fn ($q) => $q->publicEager(),
         ];
     }
 

@@ -307,6 +307,14 @@ class SavedPaymentMethodChargeService
                 ? Order::whereKey($lockedPayment->order_id)->first()
                 : null;
 
+            // Audit #102/#104: event cancelled/deleted/unpublished
+            // since checkout -- refund via the catch below instead
+            // of completing the order and issuing tickets.
+            if ($order && $status === 'success' && $order->status !== 'completed'
+                && ! \App\Features\Payment\Support\EventCompletionGate::eventIsSaleable($order->event_id)) {
+                throw new \RuntimeException('event_no_longer_available');
+            }
+
             $reReserved = false;
             if ($order && $status === 'success'
                 && in_array($order->status, ['expired', 'failed', 'abandoned', 'cancelled'], true)) {
@@ -405,7 +413,7 @@ class SavedPaymentMethodChargeService
                 return $this->result($payment->fresh(), idempotent: true,
                     message: 'A refund is in progress for this payment.');
             }
-            if ($e->getMessage() !== 'inventory_no_longer_available') {
+            if (! in_array($e->getMessage(), ['inventory_no_longer_available', 'event_no_longer_available'], true)) {
                 throw $e;
             }
             // Money taken, tickets gone: refund through the
@@ -429,7 +437,9 @@ class SavedPaymentMethodChargeService
                             ? ($payment->gateway_reference ?? '')
                             : '')),
                     (float) $payment->amount,
-                    'Order expired before payment completed - automatic full refund',
+                    $e->getMessage() === 'event_no_longer_available'
+                        ? 'Event cancelled or removed before payment completed - automatic full refund'
+                        : 'Order expired before payment completed - automatic full refund',
                     $response,
                 );
             } catch (\Throwable $refundError) {
@@ -439,7 +449,9 @@ class SavedPaymentMethodChargeService
             }
 
             return $this->result($payment->fresh(),
-                message: 'Payment received but tickets sold out; a refund will be processed.');
+                message: $e->getMessage() === 'event_no_longer_available'
+                    ? 'Payment received but this event is no longer available; a refund will be processed.'
+                    : 'Payment received but tickets sold out; a refund will be processed.');
         }
 
         return $this->result($payment->fresh(), action: $action, message: $message, statusOverride: $status);

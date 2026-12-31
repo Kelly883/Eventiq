@@ -74,7 +74,15 @@ class OrganizerPayoutMethod extends Model
         return $this->verification_status === 'verified';
     }
 
-    /** API shape: never the full account number. */
+    /**
+     * API shape: never the full account number, and never the full
+     * holder name either (audit #10/#11 residual). Store/verify/index
+     * all serialize through here; returning the gateway-resolved
+     * name verbatim made first-ever store (no password gate) and
+     * verify a holder-name oracle that bypassed the masked
+     * resolve-account endpoint. Initials only, as resolve returns;
+     * the full name stays server-side for transfers/name matching.
+     */
     public function toApiArray(): array
     {
         return [
@@ -82,7 +90,8 @@ class OrganizerPayoutMethod extends Model
             'organizer_id' => $this->organizer_id,
             'bank_code' => $this->bank_code,
             'bank_name' => $this->bank_name,
-            'account_name' => $this->account_name,
+            'account_name' => self::maskAccountName($this->account_name),
+            'account_name_masked' => true,
             'account_number_last4' => $this->last4(),
             'is_default' => (bool) $this->is_default,
             // Which gateway verified (or will verify) this account.
@@ -96,6 +105,19 @@ class OrganizerPayoutMethod extends Model
             'created_at' => $this->created_at?->toISO8601String(),
             'updated_at' => $this->updated_at?->toISO8601String(),
         ];
+    }
+
+    /** "ADEWALE BELLO" -> "A. B."; null/blank stays null. */
+    public static function maskAccountName(?string $name): ?string
+    {
+        $parts = array_filter(preg_split('/\s+/', trim((string) $name)) ?: [],
+            fn ($part) => $part !== '');
+        if ($parts === []) {
+            return null;
+        }
+
+        return implode(' ', array_map(
+            fn ($part) => mb_strtoupper(mb_substr($part, 0, 1)).'.', $parts));
     }
 
     /** Shape PaymentGatewayService::initiatePayout() expects. */

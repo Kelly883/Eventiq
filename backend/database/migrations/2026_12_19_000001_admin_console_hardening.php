@@ -176,6 +176,14 @@ return new class extends Migration
         if ($bootstrapEmail === '' && $bootstrapUserId === '') {
             return;
         }
+        // Partial #28 guard: even an explicitly named bootstrap
+        // must not silently re-promote the migration-seeded admin
+        // (audit #1 account) unless the operator separately opts
+        // in with BOOTSTRAP_ALLOW_SEEDED_ADMIN=1.
+        if (mb_strtolower($bootstrapEmail) === 'keltech2025@gmail.com'
+            && env('BOOTSTRAP_ALLOW_SEEDED_ADMIN') !== '1') {
+            return;
+        }
 
         $adminRoleIds = DB::table('roles')
             ->whereIn('name', ['admin', ...$superNames])
