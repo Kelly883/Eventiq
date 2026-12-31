@@ -130,12 +130,60 @@ export const api = axios.create({
 /*                               Refresh State                                */
 /* -------------------------------------------------------------------------- */
 
-let isRefreshing = false;
-let refreshPromise: Promise<boolean> | null = null;
-let queuedRequests: Array<{
-  onSuccess: (response: any) => void;
-  onFailure: (error: AxiosError) => void;
-}> = [];
+// Single-flight CSRF refresh for the (rare) non-bearer 401 path:
+// concurrent requests share one refresh and each retries once.
+// There is deliberately no request queue — a queued request whose
+// callbacks are no-ops is a dead promise for its caller.
+let csrfRefreshPromise: Promise<boolean> | null = null;
+
+// Expiry is dispatched at most once per bearer token. Concurrent
+// 401s carrying the same dead token must not stack modals/redirects;
+// a successful response (session alive again, e.g. after re-login)
+// re-arms the guard.
+let expiryDispatchedForToken: string | null = null;
+
+type ApiRequestExtras = {
+  _retry?: boolean;
+  skipSessionExpired?: boolean;
+  /**
+   * Do not restore/mint/attach the device identity for this request.
+   * Logout sets this: minting a fresh device token on the logout
+   * request would resurrect the identity the offline wipe just
+   * cleared, leaking it to the next user on this browser.
+   */
+  skipDeviceToken?: boolean;
+};
+
+function dispatchSessionExpiredOnce(reason: string): void {
+  if (typeof window === 'undefined') return;
+  const token = getAuthToken();
+  // Suppress repeats for the same token, and also when a concurrent
+  // handler already cleared it (token now null, guard still armed).
+  if (expiryDispatchedForToken !== null
+    && (token === null || token === expiryDispatchedForToken)) return;
+  expiryDispatchedForToken = token ?? '';
+  // Clear the stored Bearer token from both stores — it is no longer
+  // valid, and the next login must not resend it.
+  clearAuthToken();
+  window.dispatchEvent(new CustomEvent('session-expired', { detail: { reason } }));
+}
+
+function bearerTokenFromConfig(
+  config: { headers?: unknown } | undefined | null,
+): string | null {
+  const headers = config?.headers as
+    | { get?: (name: string) => unknown; [key: string]: unknown }
+    | undefined;
+  if (!headers) return null;
+  let value: unknown;
+  if (typeof headers.get === 'function') {
+    try { value = headers.get('Authorization'); } catch { value = undefined; }
+  }
+  if (value == null) value = headers.Authorization ?? headers.authorization;
+  if (typeof value !== 'string') return null;
+  const match = /^Bearer\s+(.+)$/i.exec(value.trim());
+  return match ? match[1] : null;
+}
 
 /* -------------------------------------------------------------------------- */
 /*                       Refresh CSRF Cookie (Sanctum)                        */
@@ -150,6 +198,15 @@ export async function refreshCsrf(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+function refreshCsrfSingleFlight(): Promise<boolean> {
+  if (!csrfRefreshPromise) {
+    csrfRefreshPromise = refreshCsrf().finally(() => {
+      csrfRefreshPromise = null;
+    });
+  }
+  return csrfRefreshPromise;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -176,22 +233,25 @@ api.interceptors.request.use(async (config) => {
     } catch {
       return config;
     }
-    // Await the IDB→localStorage recovery BEFORE minting a token: the request
-    // header must carry the persisted device identity, not a fresh one, when
-    // localStorage was evicted but IndexedDB still holds the token.
-    await restoreDeviceToken();
-    // Minting fails closed without WebCrypto (insecure context): omit
-    // the header rather than breaking every request; offline sync
-    // registration will surface the failure when actually used.
-    let deviceToken: string | null = null;
-    try {
-      deviceToken = getDeviceToken();
-    } catch {
-      deviceToken = null;
-    }
-    if (deviceToken) {
-      config.headers = config.headers ?? {};
-      config.headers['X-Device-Token'] = deviceToken;
+    const extras = config as InternalAxiosRequestConfig & ApiRequestExtras;
+    if (!extras.skipDeviceToken) {
+      // Await the IDB→localStorage recovery BEFORE minting a token: the request
+      // header must carry the persisted device identity, not a fresh one, when
+      // localStorage was evicted but IndexedDB still holds the token.
+      await restoreDeviceToken();
+      // Minting fails closed without WebCrypto (insecure context): omit
+      // the header rather than breaking every request; offline sync
+      // registration will surface the failure when actually used.
+      let deviceToken: string | null = null;
+      try {
+        deviceToken = getDeviceToken();
+      } catch {
+        deviceToken = null;
+      }
+      if (deviceToken) {
+        config.headers = config.headers ?? {};
+        config.headers['X-Device-Token'] = deviceToken;
+      }
     }
 
     // Attach the Bearer token issued by POST /api/auth/login. Storage mode
@@ -211,104 +271,70 @@ api.interceptors.request.use(async (config) => {
 /* -------------------------------------------------------------------------- */
 
 api.interceptors.response.use(
-  (response: AxiosResponse) => response,
+  (response: AxiosResponse) => {
+    // A live session re-arms the once-per-token expiry guard.
+    expiryDispatchedForToken = null;
+    return response;
+  },
 
   async (error: AxiosError) => {
-    const originalConfig = error.config as InternalAxiosRequestConfig & {
-      _retry?: boolean;
-      skipSessionExpired?: boolean;
-    };
+    const originalConfig = error.config as
+      | (InternalAxiosRequestConfig & ApiRequestExtras)
+      | undefined;
+    const status = error.response?.status;
+
+    // PRD 267: a 403 from an admin endpoint may mean the admin role was
+    // revoked mid-session. Notify the admin shell to re-check auth
+    // immediately instead of waiting for the 60s role poll. (A mere
+    // permission-scoped 403 keeps the admin in place after re-check.)
+    if (status === 403 && typeof window !== 'undefined'
+      && String(originalConfig?.url ?? '').includes('/admin/')) {
+      window.dispatchEvent(new CustomEvent('eventiq:forbidden', {
+        detail: { url: originalConfig?.url },
+      }));
+    }
+
+    if (status !== 401 || !originalConfig) {
+      return Promise.reject(error);
+    }
 
     // Authentication endpoints deliberately return 401 for guests and invalid
     // credentials. Treating those expected responses as a session expiry makes
     // the login page flash a misleading toast on every fresh visit. The same
     // applies to any guest request (no token — nothing to expire, e.g. guest
     // cart verify) and to requests that explicitly opt out.
-    if (
-      error.response?.status === 401 &&
-      !shouldDispatchSessionExpired(originalConfig, Boolean(getAuthToken()))
-    ) {
+    const storedToken = getAuthToken();
+    if (!shouldDispatchSessionExpired(originalConfig, Boolean(storedToken))) {
       return Promise.reject(error);
     }
 
-    // The CSRF refresh cannot renew an expired Sanctum session. A second 401
-    // therefore confirms expiration and must notify the router.
-    if (error.response?.status === 401 && originalConfig._retry) {
-      if (typeof window !== 'undefined') {
-        // Clear the stored Bearer token from both stores — it is no longer
-        // valid, and the next login must not resend it.
-        clearAuthToken();
-        window.dispatchEvent(new CustomEvent('session-expired', {
-          detail: { reason: 'authenticated-request-rejected' }
-        }));
-      }
+    // A bearer 401 cannot be renewed by refreshing the CSRF cookie:
+    // the token itself is dead (expired/revoked/idle-timed-out).
+    // Retrying would replay the same dead bearer, delay the expiry
+    // redirect, and — for non-idempotent requests — risk a duplicate
+    // submission if the first attempt actually landed. Expire now,
+    // exactly once however many concurrent requests 401 together.
+    const bearer = bearerTokenFromConfig(originalConfig);
+    if (bearer && storedToken && bearer !== storedToken) {
+      // Stale request from a previous session resolving after a
+      // re-login: its 401 says nothing about the current session.
+      return Promise.reject(error);
+    }
+    if (bearer || originalConfig._retry) {
+      dispatchSessionExpiredOnce('authenticated-request-rejected');
       return Promise.reject(error);
     }
 
-    // PRD 267: a 403 from an admin endpoint may mean the admin role was
-    // revoked mid-session. Notify the admin shell to re-check auth
-    // immediately instead of waiting for the 60s role poll. (A mere
-    // permission-scoped 403 keeps the admin in place after re-check.)
-    if (error.response?.status === 403 && typeof window !== 'undefined'
-      && String(originalConfig?.url ?? '').includes('/admin/')) {
-      window.dispatchEvent(new CustomEvent('eventiq:forbidden', {
-        detail: { url: originalConfig?.url },
-      }));
-    }
-    // If it's not a 401, just reject
-    if (error.response?.status !== 401) {
-      return Promise.reject(error);
-    }
-
-    // Mark this as a retry attempt
-    const isFirstRetry = !originalConfig?._retry;
+    // Non-bearer (cookie-session) 401 with a stored token: a stale
+    // CSRF cookie is the one recoverable cause, so refresh it
+    // single-flight and retry this request exactly once. Concurrent
+    // requests share the refresh; none is parked in a dead queue.
     originalConfig._retry = true;
-
-    // If refreshing is already in progress, queue this request
-    if (isRefreshing) {
-      queuedRequests.push({
-        onSuccess: (response: any) => {
-          // Re-run the original request via the caller
-          // This is handled by the caller checking queuedRequests
-        },
-        onFailure: (error: AxiosError) => {
-          // Handle failure
-        },
-      });
-      return Promise.reject(error);
-    }
-
-    // Start refresh process
-    isRefreshing = true;
-
-    // Try to refresh the CSRF cookie / session
-    const csrfRefreshed = await refreshCsrf();
-
-    isRefreshing = false;
-
-    // Clear queued requests
-    queuedRequests.forEach(q => {
-      // No-op: queued requests will be honest failure
-    });
-    queuedRequests = [];
-
+    const csrfRefreshed = await refreshCsrfSingleFlight();
     if (csrfRefreshed) {
-      // CSRF refreshed successfully - retry the original request
-      // Keep _retry = true so repeated 401s are properly guarded
       return api(originalConfig);
     }
-
-    // CSRF refresh failed - session is truly expired
-    // Clear the dead token from both stores and notify AuthContext/router.
-    if (
-      typeof window !== 'undefined' &&
-      shouldDispatchSessionExpired(originalConfig, Boolean(getAuthToken()))
-    ) {
-      clearAuthToken();
-      window.dispatchEvent(new CustomEvent('session-expired', {
-        detail: { reason: 'csrf-refresh-failed' }
-      }));
-    }
+    dispatchSessionExpiredOnce('csrf-refresh-failed');
     return Promise.reject(error);
   }
 );

@@ -19,6 +19,20 @@ class OptionalBearer
                 $sanctumUser = null; // suspended/must-change = guest, same as custom path
             }
             if ($sanctumUser) {
+                // Same credential-freshness gate as BearerTokenAuth:
+                // a scoped PAT, or one predating password_changed_at,
+                // is a guest on public routes, never authenticated.
+                $header = (string) $request->header('Authorization', '');
+                if (str_starts_with($header, 'Bearer ') && str_contains(substr($header, 7), '|')) {
+                    $accessToken = \Laravel\Sanctum\PersonalAccessToken::findToken(substr($header, 7));
+                    $abilities = $accessToken?->abilities ?? ['*'];
+                    if (! $accessToken
+                        || ! is_array($abilities) || ! in_array('*', $abilities, true)
+                        || ($sanctumUser->password_changed_at && $accessToken->created_at
+                            && $accessToken->created_at->lt($sanctumUser->password_changed_at))) {
+                        return $next($request);
+                    }
+                }
                 // Same account-state gate as the custom-session path
                 // below (and BearerTokenAuth): a suspended/pending or
                 // must-rotate-password account must not be treated as
@@ -64,10 +78,8 @@ class OptionalBearer
                 if (! $this->accountEligible($user)) {
                     return $next($request);
                 }
-                if ($user && $user->password_changed_at && $session->createdAt) {
-                    if ($session->createdAt->lt($user->password_changed_at)) {
-                        return $next($request);
-                    }
+                if ($session->isCredentialStale($user)) {
+                    return $next($request);
                 }
                 if ($user) {
                     $request->setUserResolver(fn () => $user);

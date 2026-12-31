@@ -22,7 +22,14 @@ export const queryClient = new QueryClient({
       // Longer tiered profiles remain opt-in per query/key below.
       staleTime: queryCacheProfiles.critical.staleTime,
       gcTime: 5 * 60 * 1000, // 5 minutes
-      retry: 3,
+      // Never retry auth failures: a 401 means the session is gone
+      // (retrying just replays a dead bearer and delays the expiry
+      // redirect), and a 403 will not become permitted by retrying.
+      retry: (failureCount, error) => {
+        const status = (error as { response?: { status?: number } } | null)?.response?.status;
+        if (status === 401 || status === 403) return false;
+        return failureCount < 3;
+      },
       retryDelay: (attemptIndex) => Math.min(1000 * Math.pow(2, attemptIndex), 30000), // Exponential backoff starting at 1s, maxing out at 30s
       refetchOnWindowFocus: queryCacheProfiles.standard.refetchOnWindowFocus,
     },

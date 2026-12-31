@@ -30,6 +30,7 @@ class Session extends Model
         'ip_address',
         'user_agent',
         'device_name',
+        'credential_validated_at',
     ];
 
     protected $casts = [
@@ -38,6 +39,7 @@ class Session extends Model
         'revokedAt' => 'datetime',
         'lastActivityAt' => 'datetime',
         'rememberMe' => 'boolean',
+        'credential_validated_at' => 'datetime',
     ];
 
     protected $hidden = [
@@ -84,6 +86,30 @@ class Session extends Model
             && $this->expiresAt !== null
             && $this->expiresAt->isFuture()
             && !$this->isIdleExpired();
+    }
+
+    /**
+     * True when the user's password was changed after this session
+     * was created AND after this session last validated the current
+     * credential. A session that itself performs a password change
+     * stamps credential_validated_at with the new
+     * password_changed_at, so it stays valid WITHOUT moving
+     * createdAt — createdAt anchors the absolute-lifetime cap in
+     * recordActivity() and must never be refreshed (2026-12-30).
+     * Legacy sessions (null stamp) fall back to createdAt.
+     */
+    public function isCredentialStale($user): bool
+    {
+        if (! $user || empty($user->password_changed_at)) {
+            return false;
+        }
+        $effective = $this->createdAt;
+        if ($this->credential_validated_at
+            && (! $effective || $this->credential_validated_at->gt($effective))) {
+            $effective = $this->credential_validated_at;
+        }
+
+        return $effective !== null && $effective->lt($user->password_changed_at);
     }
 
     /**

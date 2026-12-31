@@ -57,6 +57,11 @@ export const useEventStore = create(persist((set, get) => ({
     return !has;
   },
   clearWishlist: () => set({ wishlistIds: [] }),
+  // Session end (logout/expiry/cross-tab): the wishlist belongs to the
+  // signed-in user and the persisted copy must not rehydrate for the
+  // next user. Resetting through set() also rewrites the persisted
+  // state to the empty defaults instead of leaving the old copy.
+  resetStore: () => set({ ...initialFilters, wishlistIds: [] }),
 }), {
   name: 'event-discovery-filters',
   storage: createJSONStorage(() => localStorage),

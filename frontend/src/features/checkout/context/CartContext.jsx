@@ -3,6 +3,7 @@ import { checkoutService } from '../services/checkoutService';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { hasAuthToken } from '../../auth/services/authTokenStorage';
 import { CART_STORAGE_KEY, clearIdempotencyKey } from '../utils/checkoutFlow';
+import { cartBelongsToOtherUser, clearCartOwnerId, setCartOwnerId } from '../utils/cartOwnership';
 
 const CartContext = createContext({
   cart: [],
@@ -41,6 +42,15 @@ const readCartWithStatus = () => {
   }
 };
 
+/** Guarded cart persistence: throwing storage must not crash the cart. */
+const persistCart = (nextCart) => {
+  try {
+    localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(nextCart));
+  } catch {
+    // In-memory cart remains usable for this tab.
+  }
+};
+
 /** Same event + tier lines merge into one line with summed quantity. */
 const mergeCartItem = (cart, item) => {
   const tierId = item.ticket_tier_id ?? item.ticketTierId;
@@ -76,7 +86,7 @@ export const CartProvider = ({ children }) => {
   // guest add tickets, sign in (checkout is auth-gated), and land back on
   // /checkout with the same cart.
   useEffect(() => {
-    localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
+    persistCart(cart);
   }, [cart]);
 
   const persistToServer = useCallback(async (nextCart) => {
@@ -99,7 +109,7 @@ export const CartProvider = ({ children }) => {
       setCartCorrupted(false);
       cartRef.current = nextCart;
       setCart(nextCart);
-      localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(nextCart));
+      persistCart(nextCart);
       // Sync the cart we just computed, not the stale pre-update state.
       void persistToServer(nextCart);
     },
@@ -120,7 +130,7 @@ export const CartProvider = ({ children }) => {
       } else if (Array.isArray(rows) && rows.length > 0) {
         cartRef.current = rows;
         setCart(rows);
-        localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(rows));
+        persistCart(rows);
       }
     } catch {
       // Fall back to localStorage cart if the server is unreachable.
@@ -134,12 +144,22 @@ export const CartProvider = ({ children }) => {
 
   // Guest -> login: preserve the local cart and reconcile with the
   // server copy. (Logout clears the cart via 'eventiq:cart-cleared'
-  // from AuthContext; session expiry deliberately does not.)
+  // from AuthContext; session expiry deliberately does not, but binds
+  // the preserved cart to the expiring user — a different user signing
+  // in next must not inherit it or push it to their server cart.)
   useEffect(() => {
     const userId = user?.id ?? null;
     const prevUserId = prevUserIdRef.current;
     prevUserIdRef.current = userId;
     if (userId && userId !== prevUserId) {
+      if (cartBelongsToOtherUser(userId)) {
+        cartRef.current = [];
+        setCart([]);
+        persistCart([]);
+        clearIdempotencyKey();
+      }
+      // Guest/same-user cart is now this user's cart.
+      setCartOwnerId(userId);
       void loadCartFromServer();
     }
   }, [user?.id, loadCartFromServer]);
@@ -151,11 +171,8 @@ export const CartProvider = ({ children }) => {
     const handleCartCleared = () => {
       cartRef.current = [];
       setCart([]);
-      try {
-        localStorage.setItem(CART_STORAGE_KEY, '[]');
-      } catch {
-        // ignore
-      }
+      clearCartOwnerId();
+      persistCart([]);
     };
     window.addEventListener('eventiq:cart-cleared', handleCartCleared);
     return () => window.removeEventListener('eventiq:cart-cleared', handleCartCleared);

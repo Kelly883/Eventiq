@@ -18,6 +18,7 @@ export interface DashboardPreferencesState {
   setActivityFeedVisible: (visible: boolean) => void;
   setAutoRefreshEnabled: (enabled: boolean) => void;
   toggleAutoRefresh: () => void;
+  resetStore: () => void;
 }
 
 export declare const useDashboardPreferences: {

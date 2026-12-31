@@ -16,6 +16,11 @@ const loadStartupPreferences = () => Promise.allSettled([
   useLocalizationPreferencesStore.getState().loadLocalizationPreferences(),
 ]);
 import { resetAuthScopedStores } from '../services/resetAuthScopedStores';
+import {
+  cartBelongsToOtherUser,
+  clearCartOwnerId,
+  setCartOwnerId,
+} from '../../checkout/utils/cartOwnership';
 import { queryClient } from '../../../lib/queryClient';
 
 const AuthContext = createContext(null);
@@ -58,9 +63,40 @@ export function clearCartStorage() {
   } catch {
     // storage unavailable — nothing to clear
   }
+  clearCartOwnerId();
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('eventiq:cart-cleared'));
   }
+}
+
+/** Guarded remember-me flag removal: throwing storage must not break logout/expiry. */
+function clearRememberMeFlag() {
+  try {
+    localStorage.removeItem(REMEMBER_ME_KEY);
+  } catch {
+    // The token itself is cleared/denylisted separately; a surviving
+    // flag alone cannot resurrect a session.
+  }
+}
+
+/**
+ * A cart preserved across session expiry is bound to the expiring
+ * user. When a (possibly different) user becomes authenticated, a
+ * cart owned by someone else is dropped before it can be shown or
+ * pushed to the new user's server cart; a guest/same-user cart is
+ * adopted by binding it to this user.
+ */
+function reconcileCartForUser(userId) {
+  if (userId == null || userId === '') return;
+  if (cartBelongsToOtherUser(userId)) {
+    clearCartStorage();
+  }
+  setCartOwnerId(userId);
+}
+
+function bindPreservedCartToUser(userId) {
+  if (userId == null || userId === '') return;
+  setCartOwnerId(userId);
 }
 
 /**
@@ -77,8 +113,9 @@ async function clearOfflineDataSafe() {
   }
 }
 
-function broadcastAuthEvent(type) {
-  const payload = JSON.stringify({ type, tabId: TAB_ID, ts: Date.now() });
+function broadcastAuthEvent(type, extra = {}) {
+  const ts = Date.now();
+  const payload = JSON.stringify({ ...extra, type, tabId: TAB_ID, ts });
 
   // BroadcastChannel API — works across tabs and windows.
   // NOTE: the originating tab's own listener (handleBroadcastMessage) ALSO
@@ -87,7 +124,7 @@ function broadcastAuthEvent(type) {
   if ('BroadcastChannel' in window) {
     try {
       const channel = new BroadcastChannel('auth-sync');
-      channel.postMessage({ type, tabId: TAB_ID, ts: Date.now() });
+      channel.postMessage({ ...extra, type, tabId: TAB_ID, ts });
       channel.close();
     } catch {
       // Fallback to storage event
@@ -99,7 +136,13 @@ function broadcastAuthEvent(type) {
   try {
     localStorage.setItem(SESSION_EVENT_KEY, payload);
     setTimeout(() => {
-      try { localStorage.removeItem(SESSION_EVENT_KEY); } catch { /* ignore */ }
+      try {
+        // Only remove our own payload — a newer broadcast within the
+        // window must not be deleted by this timer.
+        if (localStorage.getItem(SESSION_EVENT_KEY) === payload) {
+          localStorage.removeItem(SESSION_EVENT_KEY);
+        }
+      } catch { /* ignore */ }
     }, 1000);
   } catch {
     // Storage unavailable (private mode): BroadcastChannel above is the
@@ -117,6 +160,13 @@ export const AuthProvider = ({ children }) => {
   userRef.current = user;
   // Re-entrancy guard: handling an expiry must never trigger another.
   const handlingExpiryRef = useRef(false);
+  // Real user activity only (input events / tab return). The 60s
+  // /auth/me poll replacing the user object must never move this:
+  // idle logout is measured from here, not from effect re-runs.
+  const lastActivityRef = useRef(Date.now());
+  // BroadcastChannel + storage fallback deliver the same cross-tab
+  // event twice; dedupe on the shared tabId+ts.
+  const seenBroadcastsRef = useRef(new Set());
 
   // The organizer row id (bigint) is NOT the user id (UUID) — resolving it
   // via GET /organizers/{userId} 404s / finds the wrong row, which left
@@ -145,21 +195,32 @@ export const AuthProvider = ({ children }) => {
     const hadTokenAtDispatch = Boolean(tokenAtDispatch);
     try {
       const res = await api.get('/auth/me');
+      // NOTE: a successful poll is NOT user activity — it must not
+      // move lastActivityRef or the idle timeout can never fire.
+      reconcileCartForUser(res.data?.id);
       setUser(res.data);
       setSessionExpired(false);
       await resolveOrganizerId();
     } catch (e) {
       const status = e?.response?.status;
-      const hasTokenNow = hasAuthToken();
-      if (status === 401 && (!hasTokenNow || hadTokenAtDispatch)) {
+      if (status === 401) {
         // Only a confirmed 401 means the session is truly expired/invalid.
-        // Guard against a stale race: a /auth/me dispatched BEFORE login
-        // (no token) that resolves AFTER login stored the token is not a
-        // session expiry — ignore it.
-        if (tokenAtDispatch && getAuthToken() === tokenAtDispatch) clearAuthToken();
-        setUser(null);
-        setOrganizerId(null);
-        setSessionExpired(true);
+        // Guard against stale races: a /auth/me dispatched before a
+        // login/logout that resolves after the stored token changed
+        // says nothing about the current session — ignore it.
+        const tokenNow = getAuthToken();
+        const sessionChanged = hadTokenAtDispatch
+          ? tokenNow !== tokenAtDispatch
+          : Boolean(tokenNow);
+        if (!sessionChanged && typeof window !== 'undefined') {
+          // Full expiry cleanup (remember-me, prefs, stores, offline,
+          // cart binding, cross-tab broadcast, modal + redirect)
+          // lives in the session-expired handler — one path for
+          // every expiry source, no partial poll-only cleanup.
+          window.dispatchEvent(new CustomEvent('session-expired', {
+            detail: { reason: 'auth-me-poll-rejected' },
+          }));
+        }
       }
       // Any other error (network, timeout, 5xx) is transient — keep the
       // user logged in. The next poll or the next focus/visibility check
@@ -179,6 +240,7 @@ export const AuthProvider = ({ children }) => {
     try {
       const res = await api.get('/auth/me');
       const fetchedUser = res.data;
+      reconcileCartForUser(fetchedUser?.id);
       setUser((prev) => {
         const prevRoles = prev?.roles?.map((r) => r.name).sort().join(',') || '';
         const newRoles = (fetchedUser?.roles || []).map((r) => r.name).sort().join(',') || '';
@@ -198,22 +260,31 @@ export const AuthProvider = ({ children }) => {
     } catch (err) {
       const status = err?.response?.status;
       if (status === 401) {
-        // Session invalid: drop the dead token (only if it is still the
-        // stored one — a fresh login during this request must not be
-        // cleared) so reloads don't retry it and later guest requests
-        // aren't mistaken for an expired session. No logout broadcast:
-        // other tabs may hold a newer session.
-        if (getAuthToken() === tokenAtDispatch) clearAuthToken();
-        setUser(null);
-        setOrganizerId(null);
+        // A fresh login during this request must not be expired by a
+        // stale 401 for the previous token.
+        if (getAuthToken() !== tokenAtDispatch) return;
         // If we HAD a session (focus/visibility/role-change re-check),
-        // surface expiry through the usual modal+redirect path. At boot
-        // userRef is null, so a dead stored token clears silently.
+        // surface expiry through the usual full-cleanup modal+redirect
+        // path (which also broadcasts to other tabs).
         if (userRef.current && typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('session-expired', {
             detail: { reason: 'auth-me-rejected' },
           }));
+          return;
         }
+        // Boot with a dead stored token: clear silently (no modal /
+        // redirect for a guest landing), but with the same cleanup
+        // parity — remember-me flag, cached prefs, auth-scoped
+        // stores and offline data must not leak to the next user.
+        // The cart is preserved; its owner binding (set at expiry /
+        // login) decides whether the next user may inherit it.
+        clearAuthToken();
+        clearRememberMeFlag();
+        clearUserPreferencesCache();
+        void resetAuthScopedStores();
+        void clearOfflineDataSafe();
+        setUser(null);
+        setOrganizerId(null);
         return;
       }
       // Non-401 errors: propagate so UI can handle (e.g., network issues).
@@ -249,18 +320,27 @@ export const AuthProvider = ({ children }) => {
       // logout must not fail because device-token cleanup did
     }
 
-    // Cached tickets/queue/device identity must not leak to the next
-    // user on this browser (includes clearing the device token).
-    await clearOfflineDataSafe();
-
+    // Server logout BEFORE the offline wipe, and with device-token
+    // minting suppressed: previously the wipe cleared the device
+    // identity and then the logout request's interceptor minted a
+    // fresh one (localStorage + IndexedDB), resurrecting it for the
+    // next user on this browser. Either ordering or suppression
+    // alone would fix it; both together also cover a logout request
+    // issued after any future wipe.
     try {
-      await api.post('/auth/logout');
+      await api.post('/auth/logout', null, { skipDeviceToken: true });
     } catch {
       // Offline / 5xx: the server session may survive until expiry, but the
       // local token MUST still be cleared — otherwise the user stays logged
       // in locally with a live token after clicking Sign Out.
+    }
+
+    // Cached tickets/queue/device identity must not leak to the next
+    // user on this browser (includes clearing the device token).
+    try {
+      await clearOfflineDataSafe();
     } finally {
-      localStorage.removeItem(REMEMBER_ME_KEY);
+      clearRememberMeFlag();
       clearAuthToken();
       // Next user on this browser must not inherit this cart.
       clearCartStorage();
@@ -289,12 +369,41 @@ export const AuthProvider = ({ children }) => {
       .finally(() => setLoading(false));
   }, [fetchCurrentUser]);
 
+  // IDLE TIMEOUT + activity tracking.
+  //
+  // The deadline is computed from lastActivityRef, which ONLY real
+  // user activity moves (input events, tab return). This effect is
+  // keyed on the authenticated user's id — NOT the user object — so
+  // the 60s /auth/me poll replacing the user object cannot reset
+  // the idle clock (previously every poll re-ran this effect and
+  // rescheduled the logout, so idle logout never fired while the
+  // tab stayed open). Backend poll activity is the backend slice's
+  // concern; the frontend deadline here is independent of it.
+  const authSessionKey = user ? (user.id ?? 'authenticated') : null;
   useEffect(() => {
-    let idleTimer;
+    if (!authSessionKey) return undefined;
+
+    // A new authenticated session (login/restore/user switch) starts
+    // its idle clock now. Same-user poll refreshes do not re-run
+    // this effect, so they cannot move the deadline.
+    lastActivityRef.current = Date.now();
+    let warnedForDeadline = null;
+    let refreshTimer;
+    let idleWarningTimer;
+    let idleLogoutTimer;
+    let disposed = false;
+    let idleExpiryFired = false;
+
+    // Matches backend idle limits: 30 minutes normally, 7 days for
+    // remember-me sessions (SESSION_REMEMBER_IDLE_TIMEOUT_MINUTES).
+    const idleTimeoutMs = () => (isRememberedSession()
+      ? 7 * 24 * 60 * 60 * 1000
+      : 30 * 60 * 1000);
+    const idleDeadline = () => lastActivityRef.current + idleTimeoutMs();
 
     const scheduleRefresh = () => {
-      clearTimeout(idleTimer);
-      idleTimer = setTimeout(async () => {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(async () => {
         if (!document.hidden) {
           try {
             await fetchCurrentUser();
@@ -305,156 +414,233 @@ export const AuthProvider = ({ children }) => {
       }, 300000);
     };
 
-    // IDLE TIMEOUT: Check if user has been inactive for too long.
-    // This is a UX convenience — the backend enforces the actual timeout.
-    // We clear local state so the user doesn't see stale data.
-    let idleLogoutTimer;
-    // Matches backend idle limits: 30 minutes normally, 7 days for
-    // remember-me sessions (SESSION_REMEMBER_IDLE_TIMEOUT_MINUTES).
-    const IDLE_TIMEOUT_MS = isRememberedSession()
-      ? 7 * 24 * 60 * 60 * 1000
-      : 30 * 60 * 1000;
+    const expireIdleSession = () => {
+      // focus + visibilitychange both fire on tab return.
+      if (disposed || idleExpiryFired) return;
+      idleExpiryFired = true;
+      showToast('Session expired', 'You were logged out due to inactivity.', 'warning');
+      void logout();
+    };
 
-    let idleWarningTimer;
-    const resetIdleTimer = () => {
-      if (!user) return;
-      clearTimeout(idleLogoutTimer);
+    const showIdleWarning = (deadline) => {
+      if (document.hidden || warnedForDeadline === deadline) return;
+      warnedForDeadline = deadline;
+      showToast(
+        'Session expiring soon',
+        'You will be logged out in 2 minutes due to inactivity. Interact with the page to stay signed in.',
+        'warning',
+      );
+    };
+
+    // Schedule warning + logout from the activity-based deadline,
+    // however far in the future/past that deadline now is.
+    const scheduleIdleTimers = () => {
       clearTimeout(idleWarningTimer);
-      // PRD step 293: warn before the idle logout fires so work is not
-      // lost silently; any activity reschedules both timers.
-      idleWarningTimer = setTimeout(() => {
-        if (!document.hidden) {
-          showToast(
-            'Session expiring soon',
-            'You will be logged out in 2 minutes due to inactivity. Interact with the page to stay signed in.',
-            'warning',
-          );
-        }
-      }, Math.max(IDLE_TIMEOUT_MS - 2 * 60 * 1000, 0));
+      clearTimeout(idleLogoutTimer);
+      const deadline = idleDeadline();
+      const now = Date.now();
+      if (now >= deadline) {
+        // Past the deadline: a visible tab logs out now; a hidden
+        // tab defers to visibility return (below) instead of
+        // silently dropping the expiry, which is what the old
+        // `if (!document.hidden)` timer callback did.
+        if (!document.hidden) expireIdleSession();
+        return;
+      }
+      const warningAt = deadline - 2 * 60 * 1000;
+      if (now >= warningAt) {
+        showIdleWarning(deadline);
+      } else {
+        idleWarningTimer = setTimeout(() => showIdleWarning(deadline), warningAt - now);
+      }
       idleLogoutTimer = setTimeout(() => {
         if (!document.hidden) {
-          showToast('Session expired', 'You were logged out due to inactivity.', 'warning');
-          logout();
+          expireIdleSession();
         }
-      }, IDLE_TIMEOUT_MS);
+        // Hidden: do nothing now — handleVisibility enforces the
+        // deadline the moment the tab returns, even if this timer
+        // was throttled and never fired while hidden.
+      }, deadline - now);
     };
 
-    // Track user activity to reset idle timer
     const handleUserActivity = () => {
-      resetIdleTimer();
+      // First interaction AFTER the deadline must not resurrect the
+      // session (e.g. timers throttled in a hidden/background tab).
+      if (Date.now() >= idleDeadline()) {
+        if (!document.hidden) expireIdleSession();
+        return;
+      }
+      lastActivityRef.current = Date.now();
+      warnedForDeadline = null;
+      scheduleIdleTimers();
     };
 
-    // Immediate session check when tab gains focus — catches expired sessions
-    // from logout in another tab or server-side session expiry.
-    // Guard: only fire the toast if we actually HAD a session. Otherwise a
-    // guest landing on /login gets spammed on every tab switch.
-    const handleFocus = async () => {
-      if (!user) return;
+    // Returning to the tab: enforce a deadline that passed while
+    // hidden BEFORE any session re-check or activity reset, then
+    // treat the return itself as activity and re-check the session
+    // (catches logout/expiry in another tab or server-side).
+    const handleReturnToTab = async () => {
+      if (document.hidden) return;
+      if (Date.now() >= idleDeadline()) {
+        expireIdleSession();
+        return;
+      }
+      lastActivityRef.current = Date.now();
+      warnedForDeadline = null;
+      scheduleIdleTimers();
       try {
         await fetchCurrentUser();
       } catch (err) {
         const status = err?.response?.status;
-        if (status === 401) {
+        if (status === 401 && typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('session-expired'));
         }
       }
     };
-
-    const handleVisibility = async () => {
-      if (!user || document.hidden) return;
-      try {
-        await fetchCurrentUser();
-      } catch (err) {
-        const status = err?.response?.status;
-        if (status === 401) {
-          window.dispatchEvent(new CustomEvent('session-expired'));
-        }
-      }
+    const handleVisibility = () => { void handleReturnToTab(); };
+    const handleFocus = () => { void handleReturnToTab(); };
+    const handleMouseMove = () => {
+      scheduleRefresh();
+      handleUserActivity();
     };
 
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('focus', handleFocus);
-    window.addEventListener('mousemove', scheduleRefresh);
-    // Idle timeout: track user activity to reset the idle timer
-    window.addEventListener('mousemove', handleUserActivity);
+    window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('keydown', handleUserActivity);
     window.addEventListener('click', handleUserActivity);
     window.addEventListener('scroll', handleUserActivity, true);
     window.addEventListener('touchstart', handleUserActivity);
 
     scheduleRefresh();
-    resetIdleTimer();
+    scheduleIdleTimers();
 
     return () => {
-      clearTimeout(idleTimer);
-      clearTimeout(idleLogoutTimer);
+      disposed = true;
+      clearTimeout(refreshTimer);
       clearTimeout(idleWarningTimer);
+      clearTimeout(idleLogoutTimer);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('focus', handleFocus);
-      window.removeEventListener('mousemove', scheduleRefresh);
-      window.removeEventListener('mousemove', handleUserActivity);
+      window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('keydown', handleUserActivity);
       window.removeEventListener('click', handleUserActivity);
       window.removeEventListener('scroll', handleUserActivity, true);
       window.removeEventListener('touchstart', handleUserActivity);
     };
-  }, [fetchCurrentUser, user, logout]);
+  }, [fetchCurrentUser, authSessionKey, logout]);
 
   // Listen for session/role changes across tabs (full cross-tab sync)
   useEffect(() => {
-    const handleBroadcastMessage = (event) => {
-      const fromOtherTab = event?.data?.tabId !== TAB_ID;
-      if (event?.data?.type === 'role-change') {
+    /**
+     * THE session-expiry cleanup path, identical whichever source
+     * detected the expiry (api 401, /auth/me poll/focus re-check, or
+     * another tab's broadcast): token, remember-me flag, cached
+     * user preferences, auth-scoped stores (incl. wishlist/dashboard),
+     * offline data, cart bound to the expiring user (preserved, not
+     * cleared), modal + redirect, and — for a locally detected
+     * expiry — a cross-tab broadcast so other tabs clean up too
+     * instead of sitting on a dead session until their next poll.
+     */
+    const handleExpiry = ({ source, expiringUserId = null, broadcast = false }) => {
+      if (handlingExpiryRef.current) return;
+      // Guests (never signed in, no token) have no session to expire —
+      // ignore entirely so guest cart/checkout browsing is never
+      // interrupted. This also dedupes the BroadcastChannel+storage
+      // double delivery: the second copy finds no user and no token.
+      if (!userRef.current && !hasAuthToken()) return;
+      handlingExpiryRef.current = true;
+      try {
+        const userId = expiringUserId ?? userRef.current?.id ?? null;
+        // Preserve the cart for the login return, bound to this user
+        // so a different next user does not inherit it.
+        bindPreservedCartToUser(userId);
+        clearAuthToken();
+        clearRememberMeFlag();
+        clearUserPreferencesCache();
+        setUser(null);
+        setOrganizerId(null);
+        setSessionExpired(true);
+        void resetAuthScopedStores();
+        void clearOfflineDataSafe();
+        if (broadcast) {
+          broadcastAuthEvent('session-expired', { userId });
+        }
+        if (source === 'cross-tab') {
+          // App.jsx shows the expiry modal off the window event;
+          // dispatch it so this tab gets the same modal as the tab
+          // that detected the expiry. Safe from recursion: the
+          // handlingExpiryRef guard above is still held, so our own
+          // listener ignores this dispatch.
+          window.dispatchEvent(new CustomEvent('session-expired', {
+            detail: { reason: 'cross-tab-session-expired' },
+          }));
+        }
+        emitRedirectToLogin({ source });
+      } finally {
+        // Release on the next tick so a burst of concurrent 401s is
+        // handled once, but a later genuine expiry still works.
+        setTimeout(() => { handlingExpiryRef.current = false; }, 0);
+      }
+    };
+
+    const handleSessionEndedCrossTab = (source) => {
+      if (!userRef.current && !hasAuthToken()) return;
+      // Explicit logout elsewhere: full cleanup including the cart
+      // (unlike expiry, which preserves it bound to its owner).
+      clearAuthToken();
+      clearRememberMeFlag();
+      clearCartStorage();
+      clearUserPreferencesCache();
+      void resetAuthScopedStores();
+      void clearOfflineDataSafe();
+      setUser(null);
+      setOrganizerId(null);
+      setSessionExpired(false);
+      showToast('Session ended', 'Your session was terminated in another tab.', 'info');
+      emitRedirectToLogin({ source });
+    };
+
+    const handleCrossTabEvent = (eventData, source) => {
+      if (!eventData?.type) return;
+      // Only react to events from ANOTHER tab. Self-broadcasts must
+      // not trigger a redirect (prevents an infinite reload loop).
+      if (eventData.tabId === TAB_ID) return;
+      // BroadcastChannel and the storage fallback both deliver the
+      // same event; handle each broadcast once.
+      const dedupeKey = `${eventData.tabId}:${eventData.ts}:${eventData.type}`;
+      if (seenBroadcastsRef.current.has(dedupeKey)) return;
+      seenBroadcastsRef.current.add(dedupeKey);
+      if (seenBroadcastsRef.current.size > 50) {
+        seenBroadcastsRef.current.delete(seenBroadcastsRef.current.values().next().value);
+      }
+
+      if (eventData.type === 'role-change' || eventData.type === 'session-established') {
         fetchCurrentUser().catch(() => {
           // Background sync failure is non-critical; user will see updated
           // roles on next focus/visibility check or manual refresh.
         });
-      } else if (event?.data?.type === 'session-ended') {
-        // Only react to sessions ended in ANOTHER tab. The current tab's own
-        // /auth/me 401 already handled local session clearing; self-broadcasts
-        // must not trigger a redirect (prevents an infinite reload loop).
-        if (!fromOtherTab) return;
-        clearAuthToken();
-        clearCartStorage();
-        clearUserPreferencesCache();
-        void resetAuthScopedStores();
-        void clearOfflineDataSafe();
-        setUser(null);
-        setOrganizerId(null);
-        showToast('Session ended', 'Your session was terminated in another tab.', 'info');
-        emitRedirectToLogin({ source: 'broadcast-session-ended' });
-      } else if (event?.data?.type === 'session-established') {
-        fetchCurrentUser().catch(() => {
-          // Background sync failure is non-critical.
+      } else if (eventData.type === 'session-ended') {
+        handleSessionEndedCrossTab(source);
+      } else if (eventData.type === 'session-expired') {
+        handleExpiry({
+          source: 'cross-tab',
+          expiringUserId: eventData.userId ?? null,
+          broadcast: false,
         });
       }
+    };
+
+    const handleBroadcastMessage = (event) => {
+      handleCrossTabEvent(event?.data, 'broadcast-session-ended');
     };
 
     const handleStorageEvent = (e) => {
       if (e.key === SESSION_EVENT_KEY && e.newValue) {
         try {
-          const eventData = JSON.parse(e.newValue);
-          // storage events never fire in the tab that wrote them, so this is
-          // always from another tab.
-          if (eventData.type === 'role-change') {
-            fetchCurrentUser().catch(() => {
-              // Background sync failure is non-critical.
-            });
-          } else if (eventData.type === 'session-ended') {
-            clearAuthToken();
-            clearCartStorage();
-            clearUserPreferencesCache();
-            void resetAuthScopedStores();
-            void clearOfflineDataSafe();
-            setUser(null);
-            setOrganizerId(null);
-            showToast('Session ended', 'Your session was terminated in another tab.', 'info');
-            emitRedirectToLogin({ source: 'storage-session-ended' });
-          } else if (eventData.type === 'session-established') {
-            fetchCurrentUser().catch(() => {
-              // Background sync failure is non-critical.
-            });
-          }
+          // storage events never fire in the tab that wrote them, so
+          // this is always from another tab.
+          handleCrossTabEvent(JSON.parse(e.newValue), 'storage-session-ended');
         } catch {
           // ignore parse errors
         }
@@ -478,34 +664,14 @@ export const AuthProvider = ({ children }) => {
     };
 
     const handleSessionExpired = () => {
-      // Fired by api.ts when an authenticated 401 survives the CSRF
-      // refresh. NEVER re-dispatch 'session-expired' from here: this
-      // handler is itself a listener for that event, so re-dispatching
+      // Fired by api.ts on an authenticated bearer 401, and by the
+      // /auth/me poll/focus re-checks above. NEVER re-dispatch
+      // 'session-expired' from here for a local expiry: this handler
+      // is itself a listener for that event, so re-dispatching
       // recursed synchronously until the tab crashed (the guest-cart
-      // verify crash). App.jsx listens for the original event to show
-      // the modal; here we only clear auth state and route to login.
-      // Guests (never signed in, no token) have no session to expire —
-      // ignore the event entirely so guest cart/checkout browsing is
-      // never interrupted. The cart is deliberately preserved so a
-      // mid-checkout expiry returns to /checkout after login.
-      if (handlingExpiryRef.current) return;
-      if (!userRef.current && !hasAuthToken()) return;
-      handlingExpiryRef.current = true;
-      try {
-        clearAuthToken();
-        setUser(null);
-        setOrganizerId(null);
-        setSessionExpired(true);
-        // Auth-scoped stores belong to the expired session's user too.
-        void resetAuthScopedStores();
-        // Offline cache/queue belong to the expired session's user.
-        void clearOfflineDataSafe();
-        emitRedirectToLogin({ source: 'session-expired' });
-      } finally {
-        // Release on the next tick so a burst of concurrent 401s is
-        // handled once, but a later genuine expiry still works.
-        setTimeout(() => { handlingExpiryRef.current = false; }, 0);
-      }
+      // verify crash). App.jsx listens for the original event to
+      // show the modal.
+      handleExpiry({ source: 'session-expired', broadcast: true });
     };
 
     window.addEventListener('role-change', handleRoleChange);
@@ -531,6 +697,20 @@ export const AuthProvider = ({ children }) => {
   }, [fetchCurrentUser]);
 
   const login = useCallback(async (email, password, rememberMe = false, captchaToken = null, twoFactorCode = null) => {
+    // Clear any previous session BEFORE the attempt: the login
+    // request must not carry a stale bearer, and the token-missing
+    // fallback below must not resurrect the previous user via
+    // /auth/me if this login does not itself establish a session.
+    // clearAuthToken denylists a token whose removal throws, so it
+    // cannot be attached again even then.
+    clearAuthToken();
+    clearRememberMeFlag();
+    setUser(null);
+    setOrganizerId(null);
+    setSessionExpired(false);
+    // Never carry a previous user's cached queries into this session.
+    queryClient.clear();
+
     await refreshCsrf();
     const payload = { email, password, remember_me: rememberMe };
     if (captchaToken) payload.captcha_token = captchaToken;
@@ -538,18 +718,28 @@ export const AuthProvider = ({ children }) => {
     if (twoFactorCode) payload.two_factor_code = twoFactorCode;
     const response = await api.post('/auth/login', payload);
 
-    localStorage.setItem(REMEMBER_ME_KEY, rememberMe ? 'true' : '');
-
     const user = response.data?.user;
     const token = response.data?.token;
-    // Never carry a previous user's cached queries into this session.
-    queryClient.clear();
     if (user && token) {
-      // Store the Bearer token so api.ts can attach it to protected requests.
+      // Store the Bearer token FIRST (throws a clean error and
+      // leaves no usable token if storage rejects it), and only
+      // then the remember-me flag: a throwing store must produce a
+      // clean login error with no partial state — no flag without
+      // a token, no signed-in user without a stored session.
       // Remember-me: localStorage (survives tabs/restarts; server caps at
       // 30d absolute / 7d idle). Otherwise sessionStorage (tab-scoped;
       // 7d absolute / 30min idle). See authTokenStorage for the tradeoff.
       setAuthToken(token, Boolean(rememberMe));
+      try {
+        localStorage.setItem(REMEMBER_ME_KEY, rememberMe ? 'true' : '');
+      } catch {
+        clearAuthToken();
+        throw new Error(
+          'Unable to store your session securely in this browser. Enable site storage/cookies and try signing in again.',
+        );
+      }
+      reconcileCartForUser(user.id);
+      lastActivityRef.current = Date.now();
       setUser(user);
       setSessionExpired(false);
       setOrganizerId(null);
@@ -560,14 +750,23 @@ export const AuthProvider = ({ children }) => {
       return { user, remember_me: response.data?.remember_me ?? false, token };
     }
 
-    // Fallback: token missing (should not happen with current backend contract)
-    // — fall back to /auth/me which may still work if backend sets a session cookie.
+    // Fallback: token missing (should not happen with current backend
+    // contract) — /auth/me may still work if the backend set a session
+    // cookie for THIS login. The previous token was cleared above, so
+    // this can only ever return the newly authenticated user, never
+    // a resurrected stale session. No token means no remember-me flag.
     const res = await api.get('/auth/me');
+    if (!res.data || (res.data.id == null && !res.data.email)) {
+      throw new Error('Sign-in did not establish a session. Please try again.');
+    }
+    reconcileCartForUser(res.data.id);
+    lastActivityRef.current = Date.now();
     setUser(res.data);
     setSessionExpired(false);
     setOrganizerId(null);
     await resolveOrganizerId();
     broadcastAuthEvent('session-established');
+    void loadStartupPreferences();
     return { user: res.data, remember_me: response.data?.remember_me ?? false };
   }, [resolveOrganizerId]);
 
@@ -584,7 +783,7 @@ export const AuthProvider = ({ children }) => {
     // Register now returns generic 200 to avoid email enumeration (same
     // response whether email existed or was created). Do not auto-login;
     // caller should redirect to /login with the generic message.
-    localStorage.removeItem(REMEMBER_ME_KEY);
+    clearRememberMeFlag();
     return res.data;
   }, []);
 
@@ -616,7 +815,7 @@ export const AuthProvider = ({ children }) => {
       token,
       newPassword: password,
     });
-    localStorage.removeItem(REMEMBER_ME_KEY);
+    clearRememberMeFlag();
     clearAuthToken();
     void resetAuthScopedStores();
     setUser(null);

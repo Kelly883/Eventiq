@@ -25,5 +25,9 @@ return [
     // Enrolled admins are always challenged at login; unenrolled
     // admins are NOT locked out by this flag alone, so enabling it
     // cannot brick the only admin account before enrolment.
-    'require_admin_2fa' => env('REQUIRE_ADMIN_2FA', false),
+    // Legacy alias of config/security.php require_admin_2fa (same
+    // env var). Readers must use
+    // BearerTokenAuth::requireAdminTwoFactor(), which ORs both keys
+    // so they can never disagree into a fail-open.
+    'require_admin_2fa' => (bool) env('REQUIRE_ADMIN_2FA', false),
 ];

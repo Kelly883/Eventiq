@@ -37,6 +37,17 @@ export async function resetAuthScopedStores(): Promise<void> {
       m.useLocalizationPreferencesStore.getState().resetStore();
       m.useDeviceSyncStore.getState().resetStore();
     }),
+    // Persisted wishlist/discovery store: clearing only the
+    // localStorage key (clearOfflineData) left the in-memory copy
+    // alive to re-persist the previous user's wishlist hearts.
+    import('../../events/store/useEventStore').then((m) => {
+      m.useEventStore.getState().resetStore();
+    }),
+    // Persisted dashboard UI store: expanded event/filters/events
+    // are the previous user's, in memory and in localStorage.
+    import('../../dashboard/hooks/useDashboardPreferences').then((m) => {
+      m.useDashboardPreferences.getState().resetStore();
+    }),
   ];
   await Promise.allSettled(resets);
 }

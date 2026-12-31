@@ -69,7 +69,7 @@ class TwoFactorController extends Controller
         return response()->json([
             'enabled' => $user->hasTwoFactorEnabled(),
             'pending' => $user->hasPendingTwoFactor(),
-            'required' => (bool) config('setup.require_admin_2fa', false),
+            'required' => \App\Http\Middleware\BearerTokenAuth::requireAdminTwoFactor(),
             'recovery_codes_remaining' => $user->hasTwoFactorEnabled()
                 ? count($user->getTwoFactorRecoveryCodes()) : 0,
         ]);

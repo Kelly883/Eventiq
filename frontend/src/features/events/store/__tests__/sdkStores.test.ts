@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-// @ts-expect-error JS store without types
 import { useEventStore } from '../useEventStore';
 import { useDashboardPreferences } from '../../../dashboard/hooks/useDashboardPreferences';
 import { queryClient, queryCacheProfiles } from '../../../../lib/queryClient';

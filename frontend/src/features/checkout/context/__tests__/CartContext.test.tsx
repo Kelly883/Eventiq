@@ -92,6 +92,39 @@ describe('CartContext', () => {
     await waitFor(() => expect(ctx.cart).toEqual([ITEM]));
   });
 
+  it('preserved cart bound to another user is dropped on login, not pushed to their server cart', async () => {
+    localStorage.setItem('cart', JSON.stringify([ITEM]));
+    localStorage.setItem('eventiq-cart-owner', 'u-previous');
+    sessionStorage.setItem('eventiq-checkout-idempotency', JSON.stringify({ key: 'k', fingerprint: 'f' }));
+    mockedService.getCart.mockResolvedValue({ data: [] });
+    const { rerender } = render(<CartProvider><Capture /></CartProvider>);
+    expect(ctx.cart).toHaveLength(1);
+
+    mockUser = { id: 'u-next' };
+    mockedHasToken.mockReturnValue(true);
+    rerender(<CartProvider><Capture /></CartProvider>);
+
+    await waitFor(() => expect(ctx.cart).toEqual([]));
+    expect(JSON.parse(localStorage.getItem('cart') || '[]')).toEqual([]);
+    expect(localStorage.getItem('eventiq-cart-owner')).toBe('u-next');
+    expect(sessionStorage.getItem('eventiq-checkout-idempotency')).toBeNull();
+    expect(mockedService.saveCart).not.toHaveBeenCalledWith([ITEM]);
+  });
+
+  it('preserved cart bound to the same user survives login and syncs', async () => {
+    localStorage.setItem('cart', JSON.stringify([ITEM]));
+    localStorage.setItem('eventiq-cart-owner', 'u-1');
+    mockedService.getCart.mockResolvedValue({ data: [] });
+    const { rerender } = render(<CartProvider><Capture /></CartProvider>);
+
+    mockUser = { id: 'u-1' };
+    mockedHasToken.mockReturnValue(true);
+    rerender(<CartProvider><Capture /></CartProvider>);
+
+    await waitFor(() => expect(mockedService.saveCart).toHaveBeenCalledWith([ITEM]));
+    expect(ctx.cart).toEqual([ITEM]);
+  });
+
   it('clearCart also clears the idempotency key', async () => {
     localStorage.setItem('cart', JSON.stringify([ITEM]));
     sessionStorage.setItem('eventiq-checkout-idempotency', JSON.stringify({ key: 'k', fingerprint: 'f' }));

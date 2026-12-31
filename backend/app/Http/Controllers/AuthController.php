@@ -109,6 +109,16 @@ class AuthController extends Controller
             return response()->json(['message' => 'Invalid email or password'], 401);
         }
 
+        // Snapshot the verified credential state. Immediately before
+        // the session is issued the user row is re-fetched and
+        // compared: a password/status change landing between
+        // verification and issuance (concurrent reset, admin
+        // suspension, CLI rotation) must not mint a session under
+        // the old credential (2026-12-30).
+        $verifiedHash = (string) $user->passwordHash;
+        $verifiedPasswordChangedAt = $user->password_changed_at?->toDateTimeString();
+        $verifiedStatus = (string) ($user->status ?? 'active');
+
         // Prevent suspended/disabled accounts from obtaining new sessions.
         // Keep the same generic 401 message to avoid revealing account status,
         // but distinguish with 403 if caller is auditing; we choose 403 with
@@ -150,6 +160,22 @@ class AuthController extends Controller
         CaptchaService::clearFailures($ip, $emailForCaptcha);
         RateLimiter::clear(array_key_last($loginKeys));
 
+        // Re-fetch immediately before issuing: abort (401, no
+        // session) if the credential or status changed since
+        // verification.
+        $freshUser = User::find($user->id);
+        if (! $freshUser
+            || ! hash_equals($verifiedHash, (string) $freshUser->passwordHash)
+            || $verifiedPasswordChangedAt !== $freshUser->password_changed_at?->toDateTimeString()
+            || $verifiedStatus !== (string) ($freshUser->status ?? 'active')
+            || ($freshUser->status ?? 'active') !== 'active') {
+            self::auditAuth($request, 'auth.login_failed', $freshUser ?? $user, 'failure',
+                ['email_hash' => hash('sha256', $email), 'reason' => 'credential_changed_during_login']);
+
+            return response()->json(['message' => 'Invalid email or password'], 401);
+        }
+        $user = $freshUser;
+
         $plainToken = Str::random(64);
 
         // Cap active sessions per user to prevent unbounded growth / DoS.
@@ -176,6 +202,7 @@ class AuthController extends Controller
             'token' => hash('sha256', $plainToken),
             'expiresAt' => now()->addMinutes($lifetimeMinutes),
             'lastActivityAt' => now(),
+            'credential_validated_at' => now(),
             'rememberMe' => $rememberMe,
             'ip_address' => $request->ip(),
             'user_agent' => substr((string) $request->userAgent(), 0, 512),
@@ -194,9 +221,9 @@ class AuthController extends Controller
         return response()->json([
             'token' => $plainToken,
             'must_change_password' => (bool) ($user->must_change_password ?? false),
-            'two_factor_enrollment_required' => (bool) config('setup.require_admin_2fa', false)
+            'two_factor_enrollment_required' => \App\Http\Middleware\BearerTokenAuth::requireAdminTwoFactor()
                 && $user->isAdmin() && ! $user->hasTwoFactorEnabled(),
-            'two_factor_setup_required' => $user->isAdmin() && !($user->two_factor_confirmed_at ?? null) && (bool) config('security.require_admin_2fa', false),
+            'two_factor_setup_required' => $user->isAdmin() && !($user->two_factor_confirmed_at ?? null) && \App\Http\Middleware\BearerTokenAuth::requireAdminTwoFactor(),
             'remember_me' => $rememberMe,
             'expires_at' => $session->expiresAt->toIso8601String(),
             'user' => [
@@ -631,6 +658,19 @@ class AuthController extends Controller
                     && ! ($accessToken instanceof \Laravel\Sanctum\TransientToken)) {
                     $accessToken->delete();
                 }
+                // Also delete the PAT actually presented in the
+                // header, scoped to this user: currentAccessToken
+                // can be absent/stale (guard caching, scoped or
+                // credential-stale PAT allowed through only for
+                // logout), and logout must always revoke it.
+                $authHeader = (string) $request->header('Authorization', '');
+                if (str_starts_with($authHeader, 'Bearer ')
+                    && str_contains(substr($authHeader, 7), '|')) {
+                    $presented = \Laravel\Sanctum\PersonalAccessToken::findToken(substr($authHeader, 7));
+                    if ($presented && (string) $presented->tokenable_id === (string) $user->id) {
+                        $presented->delete();
+                    }
+                }
             } catch (\Throwable) {
                 // personal_access_tokens may not exist in partial schemas.
             }
@@ -641,6 +681,7 @@ class AuthController extends Controller
                 $plainToken = substr($header, 7);
                 if ($plainToken !== '' && strlen($plainToken) >= 32) {
                     $session = Session::where('token', hash('sha256', $plainToken))
+                        ->where('userId', $user->id)
                         ->whereNull('revokedAt')
                         ->first();
                     if ($session) {

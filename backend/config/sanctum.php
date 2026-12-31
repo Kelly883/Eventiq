@@ -41,15 +41,21 @@ return [
     |--------------------------------------------------------------------------
     */
 
-         'expiration' => env('SANCTUM_TOKEN_EXPIRATION', 10080), // Fix #6: 7 days default token expiration (was null = never expires)
+    // Lifetimes are clamped to sane minimums (2026-12-30): a 0 /
+    // negative / non-numeric env value must never disable expiry or
+    // the idle timeout (idle 0 previously meant "never idle-expire"
+    // in Session::isIdleExpired()). Minimums: absolute lifetime
+    // 60 minutes, idle timeout 5 minutes; remember-me values are
+    // additionally at least the non-remember values.
+    'expiration' => max(60, (int) env('SANCTUM_TOKEN_EXPIRATION', 10080)),
     // Idle timeout: minutes of inactivity before a session is invalidated.
     // Works alongside the absolute expiration. Default 30 minutes.
-    'idle_timeout' => env('SESSION_IDLE_TIMEOUT_MINUTES', 30),
+    'idle_timeout' => max(5, (int) env('SESSION_IDLE_TIMEOUT_MINUTES', 30)),
     // Remember-me sessions (login with remember_me=true, token kept in
     // localStorage): longer absolute lifetime and idle window so a browser
     // restart next day stays logged in. Defaults: 30 days / 7 days.
-    'remember_expiration' => env('SESSION_REMEMBER_EXPIRATION_MINUTES', 43200),
-    'remember_idle_timeout' => env('SESSION_REMEMBER_IDLE_TIMEOUT_MINUTES', 10080),
+    'remember_expiration' => max(60, (int) env('SANCTUM_TOKEN_EXPIRATION', 10080), (int) env('SESSION_REMEMBER_EXPIRATION_MINUTES', 43200)),
+    'remember_idle_timeout' => max(5, (int) env('SESSION_IDLE_TIMEOUT_MINUTES', 30), (int) env('SESSION_REMEMBER_IDLE_TIMEOUT_MINUTES', 10080)),
 
     /*
     |--------------------------------------------------------------------------

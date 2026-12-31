@@ -62,7 +62,7 @@ describe('step 331 auth testing gaps', () => {
     await authService.forgotPassword('a@b.co');
     expect(apiPost).toHaveBeenCalledWith('/auth/forgot-password', { email: 'a@b.co' });
     await authService.logout();
-    expect(apiPost).toHaveBeenLastCalledWith('/auth/logout');
+    expect(apiPost).toHaveBeenLastCalledWith('/auth/logout', null, { skipDeviceToken: true });
     await expect(authService.me()).resolves.toEqual({ id: 1 });
     expect(apiGet).toHaveBeenCalledWith('/auth/me');
     expect(refreshCsrf).not.toHaveBeenCalled();

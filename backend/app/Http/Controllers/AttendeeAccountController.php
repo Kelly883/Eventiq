@@ -319,20 +319,24 @@ class AttendeeAccountController extends Controller
         // (2026_12_19_000001); no Schema probe in the submit path.
         // Autocommit save; the User updating hook invalidates
         // outstanding password-reset links in its own statement.
+        $changedAt = now();
         $user->forceFill([
             'passwordHash' => Hash::make($validated['password']),
-            'password_changed_at' => now(),
+            'password_changed_at' => $changedAt,
             'must_change_password' => false,
         ])->save();
 
         // Revoke every OTHER session; the current one stays logged in.
-        // Note: BearerTokenAuth also rejects sessions created before
-        // password_changed_at, so refresh the current session's
-        // createdAt to keep it valid after the change.
+        // BearerTokenAuth rejects sessions predating
+        // password_changed_at, so stamp the current session's
+        // credential_validated_at with the change instant. createdAt
+        // must NOT move: it anchors the absolute-lifetime cap in
+        // Session::recordActivity(), and refreshing it here extended
+        // the cap on every password change (2026-12-30).
         $others = $user->sessions()->whereNull('revokedAt');
         if ($currentSession) {
             $others->where('id', '!=', $currentSession->id);
-            $currentSession->forceFill(['createdAt' => now()])->saveQuietly();
+            $currentSession->forceFill(['credential_validated_at' => $changedAt])->saveQuietly();
         }
         $others->update(['revokedAt' => now()]);
 

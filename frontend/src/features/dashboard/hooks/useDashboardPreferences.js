@@ -27,7 +27,17 @@ export const useDashboardPreferences = create(
       setActivityFeedVisible: (visible) => set({ isActivityFeedVisible: visible }),
       setAutoRefreshEnabled: (enabled) => set({ autoRefreshEnabled: Boolean(enabled) }),
       toggleAutoRefresh: () => set((state) => ({ autoRefreshEnabled: !state.autoRefreshEnabled })),
-      
+      // Session end (logout/expiry/cross-tab): expanded event, filters
+      // and in-memory events belong to the previous user. Resetting
+      // through set() rewrites the persisted copy to defaults too.
+      resetStore: () => set({
+        expandedEventId: null,
+        events: [],
+        filters: { dateRange: 'all', status: 'all', category: 'all', search: '' },
+        isActivityFeedVisible: true,
+        autoRefreshEnabled: true,
+      }),
+
     }),
     {
       name: 'dashboard-ui-preferences',

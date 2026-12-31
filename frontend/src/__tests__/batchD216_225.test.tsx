@@ -26,7 +26,6 @@ const eventSvc = vi.hoisted(() => ({ getList: vi.fn(), getById: vi.fn() }));
 vi.mock('../features/events/services/eventService.js', () => ({ eventService: eventSvc }));
 
 import PaymentMethodsPage from '../features/payment/pages/PaymentMethodsPage';
-// @ts-expect-error plain JS store
 import { useEventStore } from '../features/events/store/useEventStore';
 import { useEventList, useEventSearch, useEventFilters } from '../features/events/hooks/useDiscovery';
 // @ts-expect-error plain JS hooks

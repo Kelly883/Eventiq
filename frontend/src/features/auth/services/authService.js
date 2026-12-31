@@ -1,4 +1,5 @@
 import { api, refreshCsrf } from '../../../lib/api';
+import { clearAuthToken } from './authTokenStorage';
 
 /**
  * Auth API calls (PRD step 1 structure). Transport only: session/token
@@ -8,6 +9,10 @@ import { api, refreshCsrf } from '../../../lib/api';
  */
 export const authService = {
   async login(email, password, rememberMe = false, captchaToken = null, twoFactorCode = null) {
+    // Never send a previous session's bearer on a login attempt, and
+    // never let a fallback /auth/me resurrect it if this login does
+    // not itself establish a session.
+    clearAuthToken();
     await refreshCsrf();
     const payload = { email, password, remember_me: rememberMe };
     if (captchaToken) payload.captcha_token = captchaToken;
@@ -66,7 +71,9 @@ export const authService = {
   },
 
   async logout() {
-    const res = await api.post('/auth/logout');
+    // skipDeviceToken: minting a device identity on the logout
+    // request would resurrect what the offline wipe clears.
+    const res = await api.post('/auth/logout', null, { skipDeviceToken: true });
     return res.data;
   },
 

@@ -15,6 +15,8 @@ import {
   useLocalizationPreferencesStore,
   useDeviceSyncStore,
 } from '../../../accessibility-localization/store/preferencesStores';
+import { useEventStore } from '../../../events/store/useEventStore';
+import { useDashboardPreferences } from '../../../dashboard/hooks/useDashboardPreferences';
 
 describe('resetAuthScopedStores (step 249)', () => {
   it('clears developer/payment/preferences store data so it cannot leak to the next user', async () => {
@@ -48,6 +50,31 @@ describe('resetAuthScopedStores (step 249)', () => {
     expect(useAccessibilityPreferencesStore.getState().isDirty).toBe(false);
     expect(useLocalizationPreferencesStore.getState().loaded).toBe(false);
     expect(useDeviceSyncStore.getState().devices).toEqual([]);
+  });
+
+  it('resets wishlist + dashboard persisted stores (in-memory and persisted copies)', async () => {
+    useEventStore.setState({ wishlistIds: [11, 22], searchQuery: 'lagos' });
+    useDashboardPreferences.setState({
+      expandedEventId: 99,
+      events: [{ id: 99, title: 'Secret event' }] as never,
+      filters: { dateRange: '7d', status: 'upcoming', category: 'music', search: 'x' },
+      isActivityFeedVisible: false,
+      autoRefreshEnabled: false,
+    });
+    expect(localStorage.getItem('event-discovery-filters')).toContain('11');
+    expect(localStorage.getItem('dashboard-ui-preferences')).toContain('99');
+
+    await resetAuthScopedStores();
+
+    expect(useEventStore.getState().wishlistIds).toEqual([]);
+    expect(useEventStore.getState().searchQuery).toBe('');
+    expect(localStorage.getItem('event-discovery-filters') ?? '').not.toContain('11');
+    expect(useDashboardPreferences.getState().expandedEventId).toBeNull();
+    expect(useDashboardPreferences.getState().events).toEqual([]);
+    expect(useDashboardPreferences.getState().filters).toEqual({
+      dateRange: 'all', status: 'all', category: 'all', search: '',
+    });
+    expect(localStorage.getItem('dashboard-ui-preferences') ?? '').not.toContain('99');
   });
 
   it('clears the React Query cache so tickets/QR cannot leak to the next user', async () => {
