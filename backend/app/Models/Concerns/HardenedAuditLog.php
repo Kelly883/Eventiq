@@ -6,6 +6,7 @@ use App\Features\Compliance\Enums\AuditLogAction;
 use App\Features\Compliance\Enums\AuditLogTargetType;
 use App\Features\Compliance\Models\AuditLogTag;
 use App\Models\User;
+use App\Support\AuditClassification;
 use App\Support\AuditSanitizer;
 use App\Support\AuditTargetNameResolver;
 use Carbon\Carbon;
@@ -28,6 +29,22 @@ trait HardenedAuditLog
     protected static function bootHardenedAuditLog(): void
     {
         static::creating(function ($model) {
+            // Classification floor at write time for EVERY writer:
+            // direct AuditLog::create callers stamped credential /
+            // export / webhook actions 'internal', which plain admins
+            // can read. An explicit value may only raise the derived
+            // level, never lower it.
+            $actionValue = $model->action instanceof \BackedEnum
+                ? $model->action->value
+                : (string) ($model->action ?? '');
+            $explicit = $model->compliance_classification instanceof \BackedEnum
+                ? $model->compliance_classification->value
+                : $model->compliance_classification;
+            $model->compliance_classification = AuditClassification::resolve(
+                $actionValue,
+                is_string($explicit) ? $explicit : null
+            );
+
             foreach (['geolocation', 'request_data', 'response_data', 'changed_fields', 'metadata'] as $field) {
                 if (isset($model->{$field})) {
                     $model->{$field} = AuditSanitizer::sanitizeJsonField($model->{$field});

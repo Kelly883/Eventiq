@@ -445,11 +445,13 @@ class TicketCheckInController extends Controller
 
         $validated = $request->validate([
             'event_id' => ['required', 'integer', 'min:1'],
-            'per_page' => ['nullable', 'integer', 'min:1', 'max' => 500],
+            // Audit #100: 'max:500', not the malformed ['max' => 500]
+            // which enforced no maximum at all.
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:500'],
         ]);
 
         $eventId = $validated['event_id'];
-        $perPage = $validated['per_page'] ?? 100;
+        $perPage = max(1, min(500, (int) ($validated['per_page'] ?? 100)));
 
         $event = \App\Support\IdGuard::isBigintId($eventId) ? \App\Models\Event::find($eventId) : null;
         if (!$event) {
@@ -822,6 +824,16 @@ class TicketCheckInController extends Controller
 
             if ($localCheckedInAt->greaterThan($serverNow->copy()->addMinutes($clockSkewTolerance))) {
                 $results[] = $entry + ['status' => 'conflict', 'message' => 'Future check-in time rejected'];
+                $conflicts++;
+                continue;
+            }
+
+            // Bounded sync window (#62): offline scans must sync
+            // within 72h after the event ends; later submissions are
+            // not credible attendance records.
+            $syncDeadline = ($event->end_datetime ?? $event->start_datetime)?->copy()->addHours(72);
+            if ($syncDeadline && $serverNow->greaterThan($syncDeadline)) {
+                $results[] = $entry + ['status' => 'conflict', 'message' => 'Offline sync window has expired'];
                 $conflicts++;
                 continue;
             }

@@ -171,6 +171,25 @@ class QRVerificationController extends Controller
                 ]);
             }
 
+            // Status allowlist (audit 2026-12-30 #15/#16): only a
+            // valid ticket verifies as valid. Refunded/cancelled/
+            // purged/pending tickets previously fell through to the
+            // success response with hardcoded status 'valid'.
+            if ($ticket->status !== 'valid') {
+                $this->auditVerification('qr_verification_failed', $ticket->id, $user, [
+                    'event_id' => $payload['event_id'],
+                    'reason' => 'invalid_status',
+                    'status' => $ticket->status,
+                    'method' => 'venue_staff',
+                ]);
+                return response()->json([
+                    'success' => false,
+                    'message' => 'This ticket is not valid for entry.',
+                    'reason' => 'invalid_status',
+                    'data' => ['ticket_id' => $ticket->id, 'status' => $ticket->status],
+                ], 403);
+            }
+
             if ($ticket->isQrExpired()) {
                 $this->auditVerification('qr_verification_failed', $ticket->id, $user, [
                     'event_id' => $payload['event_id'],
@@ -259,7 +278,7 @@ class QRVerificationController extends Controller
                     'event_title' => $ticket->event?->title,
                     'attendee_name' => $ticket->attendee_name,
                     'tier_name' => $ticket->ticketTier?->name,
-                    'status' => 'valid',
+                    'status' => $ticket->status,
                     'generated_at' => $payload['generated_at'] ?? null,
                     'verified_at' => now()->toIso8601String(),
                 ],
@@ -382,16 +401,21 @@ class QRVerificationController extends Controller
                 ]);
             }
 
-            // Check ticket status
-            if ($ticket->status === 'void') {
+            // Status allowlist (audit 2026-12-30 #15/#16): void,
+            // refunded, cancelled, purged, pending — anything not
+            // valid (checked_in handled above) is not verified.
+            if ($ticket->status !== 'valid') {
                 $this->auditVerification('qr_verification_failed', $ticket->id, $user, [
                     'event_id' => $ticket->event_id,
-                    'reason' => 'ticket_void',
+                    'reason' => $ticket->status === 'void' ? 'ticket_void' : 'invalid_status',
+                    'status' => $ticket->status,
                     'method' => 'user',
                 ]);
                 return response()->json([
                     'success' => false,
                     'message' => 'This ticket is invalid',
+                    'reason' => 'invalid_status',
+                    'data' => ['ticket_id' => $ticket->id, 'status' => $ticket->status],
                 ], 403);
             }
 

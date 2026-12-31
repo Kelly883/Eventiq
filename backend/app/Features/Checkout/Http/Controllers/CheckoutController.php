@@ -324,6 +324,22 @@ class CheckoutController extends Controller
             ]);
             $order = $createdOrder;
 
+            // Audit #104: the event may have been deleted/cancelled
+            // after cart validation (organizer destroy races
+            // checkout). Re-check now that the order exists;
+            // throwing compensates the attempt (order removed,
+            // reservations released) instead of leaving a paid
+            // order on a deleted event. Destroy's conditional
+            // delete + post-delete recheck is the other half.
+            $eventNow = DB::table('events')
+                ->where('id', (int) $validated['event_id'])
+                ->first(['status', 'deleted_at']);
+            if (! $eventNow || $eventNow->deleted_at !== null || $eventNow->status !== 'published') {
+                throw ValidationException::withMessages([
+                    'items' => ['This event is no longer available for ticket sales.'],
+                ]);
+            }
+
             if ($verification && $eventOrganizer
                 && $verification->wouldExceedSalesCap($eventOrganizer, 0)) {
                 throw ValidationException::withMessages([
@@ -354,6 +370,19 @@ class CheckoutController extends Controller
                     'pricing_window_reserved' => $line['pricing_window_reserved'],
                     'inventory_reserved' => true,
                 ]);
+            }
+
+            // max_per_customer race recheck: validation counted
+            // owned+pending before this order existed, so concurrent
+            // checkouts could both pass. Now this order's items count
+            // (and so does a concurrent winner's); over-limit throws
+            // and compensation removes the order/reservations.
+            $limitError = $this->cartValidator->perCustomerLimitExceeded(
+                $user,
+                array_map(fn ($l) => $l['tier'], $lineItems)
+            );
+            if ($limitError !== null) {
+                throw ValidationException::withMessages(['items' => $limitError]);
             }
 
             DB::disableQueryLog();

@@ -129,20 +129,24 @@ class RefundController extends Controller
         $ticketEmail = $ticket?->attendee_email ?? $ticket?->order?->billing_email;
         if ($ticket && $ticket->user_id === null && $ticketEmail && strcasecmp($ticketEmail, $data['email']) === 0) {
             $token = app(GuestRefundTokenService::class)->issue($ticket->id, $ticketEmail, (int) config('refunds.guest_token_ttl_minutes', 60));
-            $link = rtrim((string) config('app.frontend_url'), '/') . '/refunds/request?ticket_id=' . $ticket->id . '&guest_token=' . urlencode($token);
+            // #64: token in the fragment (never sent to servers, not in
+            // access logs/Referer); the SPA reads + strips it on load.
+            $link = rtrim((string) config('app.frontend_url'), '/') . '/my-tickets/' . $ticket->id . '/refund-request#guest_token=' . urlencode($token);
             Mail::raw("Use this link within " . config('refunds.guest_token_ttl_minutes', 60) . " minutes to request or check your refund:\n\n{$link}\n\nIf you did not request this, ignore this email.", fn ($m) => $m->to($ticketEmail)->subject('Your EventIQ refund link'));
         }
         return response()->json(['message' => 'If that ticket and email match, a refund link has been emailed.'], 202);
     }
 
     /**
-     * Guest credential resolution: signed token (header X-Guest-Refund-Token,
-     * body/query guest_token) scoped to the ticket, or legacy guest_email
+     * Guest credential resolution: signed token (header X-Guest-Refund-Token
+     * or body guest_token only — never query string, #64) scoped to the
+     * ticket, or legacy guest_email
      * only when explicitly re-enabled by config (default off).
      */
     private function resolveGuestEmail(Request $request, string $ticketId, bool $consume = false): ?string
     {
-        $token = $request->header('X-Guest-Refund-Token') ?? $request->input('guest_token') ?? $request->query('guest_token');
+        // post() excludes the query string (input() would re-admit it).
+        $token = $request->header('X-Guest-Refund-Token') ?? $request->post('guest_token');
         if ($token && $ticketId) {
             $row = app(GuestRefundTokenService::class)->verify((string) $token, $ticketId, $consume);
             if ($row) {

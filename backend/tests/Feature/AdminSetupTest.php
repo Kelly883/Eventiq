@@ -12,6 +12,17 @@ class AdminSetupTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // Audit 2026-12-30 #19: bootstrap is fail-closed without a
+        // configured setup token in every environment, so the
+        // suite configures one and presents it by default. Tests
+        // for the gate itself override the config/header.
+        config(['setup.setup_token' => 'suite-setup-token']);
+        $this->withHeader('X-Admin-Setup-Token', 'suite-setup-token');
+    }
+
     public function test_admin_setup_creates_first_admin_when_none_exists(): void
     {
         $response = $this->postJson('/api/auth/admin-setup', [
@@ -278,6 +289,7 @@ class AdminSetupTest extends TestCase
     public function test_setup_token_accepted_in_body(): void
     {
         config(['setup.setup_token' => 'body-token-value']);
+        $this->defaultHeaders = [];
 
         $this->postJson('/api/auth/admin-setup', $this->payload() + ['setup_token' => 'body-token-value'])
             ->assertCreated();

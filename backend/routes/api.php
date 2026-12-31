@@ -205,6 +205,7 @@ Route::middleware('throttle:discovery')->group(function () {
     // remains as a legacy alias with the same published/upcoming rules).
     Route::get('/events/{event}/related', [PublicEventController::class, 'related'])->where('event', '[0-9]{1,18}');
     Route::post('/newsletter/subscribe', [NewsletterController::class, 'subscribe']);
+    Route::get('/newsletter/confirm/{token}', [NewsletterController::class, 'confirm'])->where('token', '[A-Za-z0-9]{32,128}');
 });
 
 // Public organizer profile is handled in OrganizerProfile Routes (with isPublic + rate limit)

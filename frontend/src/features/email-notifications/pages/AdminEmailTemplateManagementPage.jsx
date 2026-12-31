@@ -450,7 +450,7 @@ const AdminEmailTemplateManagementPage = () => {
   const [searchQuery, setSearchQuery] = React.useState('');
   const [typeFilter, setTypeFilter] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState('');
-  const { user } = useAuthContext();
+  const { user, logout } = useAuthContext();
   const editorRef = React.useRef(null);
   const dirtyRef = React.useRef(false);
   const lastSaveRef = React.useRef(null);
@@ -479,16 +479,28 @@ const AdminEmailTemplateManagementPage = () => {
       if (inactivityTimer) clearTimeout(inactivityTimer);
       if (sessionTimeoutTimer) clearTimeout(sessionTimeoutTimer);
       
+      // Findings #86/#87: actually end the session before navigating.
+      // Navigating to /login alone left the token/session valid, so
+      // the next person at the browser could walk straight back in.
+      const expireSession = async (title, message) => {
+        showToast(title, message, 'warning');
+        try {
+          await logout();
+        } catch {
+          // logout() clears local auth state even if the server call
+          // fails; navigation below must happen either way.
+        }
+        navigate('/login', { replace: true });
+      };
+
       // Set 30-minute inactivity timeout
       inactivityTimer = setTimeout(() => {
-        showToast('Session Timeout', 'You have been inactive for too long. Logging out...', 'warning');
-        navigate('/login', { replace: true });
+        void expireSession('Session Timeout', 'You have been inactive for too long. Logging out...');
       }, 30 * 60 * 1000); // 30 minutes
-      
+
       // Set 25-minute absolute session timeout
       sessionTimeoutTimer = setTimeout(() => {
-        showToast('Session Expired', 'Your session has expired due to inactivity. Please log in again.', 'warning');
-        navigate('/login', { replace: true });
+        void expireSession('Session Expired', 'Your session has expired due to inactivity. Please log in again.');
       }, 25 * 60 * 1000); // 25 minutes
     };
     
@@ -509,7 +521,7 @@ const AdminEmailTemplateManagementPage = () => {
         document.removeEventListener(event, handleActivity);
       });
     };
-  }, [navigate]);
+  }, [navigate, logout]);
 
   const saveMutation = useMutation({
     mutationFn: saveEmailTemplate,

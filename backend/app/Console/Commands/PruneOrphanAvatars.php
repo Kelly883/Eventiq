@@ -3,32 +3,40 @@
 namespace App\Console\Commands;
 
 use App\Models\Organizer;
+use App\Models\User;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Storage;
 
 class PruneOrphanAvatars extends Command
 {
     protected $signature = 'organizer:prune-orphan-avatars {--dry-run : List orphans without deleting} {--days=7 : Only prune files older than this many days}';
-    protected $description = 'Delete orphaned avatar files in avatars/* not referenced by any organizer.avatarUrl (S3 + public).';
+    protected $description = 'Delete orphaned avatar files in avatars/* not referenced by any organizer.avatarUrl or users.avatar_url (S3 + public).';
 
     public function handle(): int
     {
         $dryRun = (bool) $this->option('dry-run');
         $days = (int) $this->option('days');
+        if ($days < 1) {
+            $this->error('--days must be at least 1.');
+
+            return self::FAILURE;
+        }
         $cutoff = now()->subDays($days);
 
-        // Collect all referenced paths from DB
-        $urls = Organizer::whereNotNull('avatarUrl')->pluck('avatarUrl');
-        $referenced = collect($urls)->map(function ($url) {
-            if (!$url) return null;
-            if (str_starts_with($url, 'avatars/')) return $url;
-            $path = parse_url($url, PHP_URL_PATH);
-            if (!$path) return null;
-            $path = ltrim($path, '/');
-            if (str_starts_with($path, 'storage/')) $path = substr($path, 8);
-            $pos = strpos($path, 'avatars/');
-            return $pos !== false ? substr($path, $pos) : null;
-        })->filter()->unique()->flip(); // flip for O(1) lookup
+        // Collect all referenced paths from DB. Attendee avatars
+        // live in users.avatar_url under the same avatars/ prefix;
+        // omitting them deleted in-use profile photos (audit
+        // 2026-12-30 #4). Include soft-deleted organizers too:
+        // their avatar may be restored with the profile.
+        $urls = Organizer::withTrashed()->whereNotNull('avatarUrl')->pluck('avatarUrl')
+            ->merge(User::whereNotNull('avatar_url')->pluck('avatar_url'));
+        // Audit #95: referenced paths are normalized (URL-decoded,
+        // host/query stripped, segment-boundary avatars/ match) so
+        // an encoded or CDN-hosted avatarUrl still protects its
+        // file. The same normalization applies to disk listings.
+        $referenced = collect($urls)
+            ->map(fn ($url) => self::normalizeAvatarPath(is_string($url) ? $url : null))
+            ->filter()->unique()->flip(); // flip for O(1) lookup
 
         $disks = ['public'];
         try {
@@ -47,20 +55,29 @@ class PruneOrphanAvatars extends Command
                 continue;
             }
             foreach ($files as $file) {
-                if (isset($referenced[$file])) continue;
-                // Age check
+                $normalizedFile = self::normalizeAvatarPath($file);
+                if ($normalizedFile === null || isset($referenced[$normalizedFile])) continue;
+                // Age check, fail closed: an unreadable mtime must
+                // never make a file deletable.
                 try {
                     $lastModified = $disk->lastModified($file);
-                    if ($lastModified && \Carbon\Carbon::createFromTimestamp($lastModified)->greaterThan($cutoff)) {
+                    if (! $lastModified
+                        || \Carbon\Carbon::createFromTimestamp($lastModified)->greaterThan($cutoff)) {
                         continue;
                     }
-                } catch (\Throwable $e) {}
+                } catch (\Throwable $e) {
+                    $this->warn("Skipping {$diskName}:{$file} — age unknown: {$e->getMessage()}");
+                    continue;
+                }
                 $totalOrphans++;
                 if ($dryRun) {
                     $this->line("[dry-run] {$diskName}:{$file}");
                 } else {
                     try {
-                        $disk->delete($file);
+                        if (! $disk->delete($file)) {
+                            $this->error("Failed {$diskName}:{$file} — delete returned false");
+                            continue;
+                        }
                         $totalDeleted++;
                         $this->info("Deleted {$diskName}:{$file}");
                     } catch (\Throwable $e) {
@@ -76,5 +93,51 @@ class PruneOrphanAvatars extends Command
             $this->info("Pruned {$totalDeleted}/{$totalOrphans} orphan avatar(s) older than {$days}d.");
         }
         return self::SUCCESS;
+    }
+
+    /**
+     * Canonical `avatars/...` path for a stored avatarUrl or a disk
+     * listing entry, or null when it is not an avatar path. Decodes
+     * percent-encoding (bounded, for double-encoded values), strips
+     * scheme/host/query/fragment and any prefix before the avatars/
+     * segment, and collapses duplicate slashes — so the referenced
+     * set and the file list compare in the same space (audit #95).
+     */
+    public static function normalizeAvatarPath(?string $value): ?string
+    {
+        if ($value === null || trim($value) === '') {
+            return null;
+        }
+        $path = trim(str_replace('\\', '/', $value));
+        if (preg_match('#^[a-z][a-z0-9+.-]*://#i', $path) || str_starts_with($path, '//')) {
+            $path = parse_url($path, PHP_URL_PATH) ?: '';
+        } else {
+            $path = preg_split('/[?#]/', $path, 2)[0];
+        }
+        for ($i = 0; $i < 2 && str_contains($path, '%'); $i++) {
+            $decoded = rawurldecode($path);
+            if ($decoded === $path) {
+                break;
+            }
+            $path = $decoded;
+        }
+        $path = preg_replace('#/+#', '/', ltrim($path, '/'));
+        if (str_starts_with($path, 'storage/')) {
+            $path = substr($path, strlen('storage/'));
+        }
+        if (! str_starts_with($path, 'avatars/')) {
+            $pos = strpos($path, '/avatars/');
+            if ($pos === false) {
+                return null;
+            }
+            $path = substr($path, $pos + 1);
+        }
+        // A traversal segment can never be a real avatar key; treat
+        // it as unmatchable rather than letting it alias a file.
+        if (in_array('..', explode('/', $path), true)) {
+            return null;
+        }
+
+        return $path;
     }
 }

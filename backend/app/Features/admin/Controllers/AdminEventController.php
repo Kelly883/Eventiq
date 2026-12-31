@@ -259,7 +259,7 @@ class AdminEventController extends Controller
         }
 
         $cancellation = app(EventCancellationService::class);
-        if ($cancellation->hasPaidSales($event)) {
+        $requestApproval = function () use ($request, $event, $validated) {
             $approval = app(AdminApprovalService::class)->request(
                 AdminApprovalRequest::TYPE_EVENT_CANCEL,
                 $request->user(),
@@ -274,9 +274,19 @@ class AdminEventController extends Controller
                 'requires_second_approval' => true,
                 'approval' => $approval->toPublicArray(),
             ], 202);
+        };
+        if ($cancellation->hasPaidSales($event)) {
+            return $requestApproval();
         }
 
-        $result = $cancellation->cancel($event, $validated['reason'], $request->user());
+        try {
+            $result = $cancellation->cancel($event, $validated['reason'], $request->user());
+        } catch (\App\Features\admin\Support\EventCancellationRequiresApprovalException) {
+            // Audit #102: a paid sale landed between the unlocked
+            // check above and the service's locked re-check — route
+            // to maker-checker instead of executing.
+            return $requestApproval();
+        }
 
         $response = $this->show($request, $id);
         $payload = $response->getData(true);

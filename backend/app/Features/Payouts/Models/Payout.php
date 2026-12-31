@@ -476,7 +476,12 @@ class Payout extends Model
         $delayMinutes = (int) round(15 * ($backoff ** max(0, $retryCount - 1)));
 
         return $this->transitionTo(PayoutStatus::Failed, [
-            'failure_reason' => $reason,
+            // Audit #57 defense in depth: never persist a raw
+            // gateway body / long account number as failure_reason.
+            'failure_reason' => $reason === null ? null : substr(
+                preg_replace_callback('/\d[\d\s-]{5,}\d/', fn ($m) => '***'.substr(preg_replace('/\D/', '', $m[0]), -4), $reason) ?? $reason,
+                0, 500
+            ),
             'retry_count' => $retryCount,
             'next_retry_at' => $retryCount < $this->maxRetries()
                 ? now()->addMinutes($delayMinutes)

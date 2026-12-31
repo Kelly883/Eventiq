@@ -111,8 +111,10 @@ class OfflineSyncUnifiedTest extends TestCase
             ->assertJsonMissingPath('data.token_hash');
     }
 
-    public function test_duplicate_token_across_users_conflicts_unless_transfer(): void
+    public function test_duplicate_token_across_users_conflicts_even_with_transfer(): void
     {
+        // Audit 2026-12-30 #14: a self-asserted transfer flag must
+        // never reassign a live device; owner unregister is the path.
         [$user] = $this->organizerWithEvent();
         [$other] = $this->organizerWithEvent();
         [$token] = $this->registerDevice($user);
@@ -130,10 +132,22 @@ class OfflineSyncUnifiedTest extends TestCase
                 'token' => $token, 'provider' => 'offline', 'device_type' => 'web',
                 'offline_enabled' => true, 'transfer' => true,
             ])
-            ->assertCreated();
+            ->assertStatus(409)
+            ->assertJsonPath('reason', 'device_token_conflict');
 
         $device = PushNotificationDevice::where('token_hash', hash('sha256', $token))->first();
-        $this->assertSame($other->id, $device->user_id);
+        $this->assertSame($user->id, $device->user_id);
+
+        // After the owner unregisters, a new owner may register it.
+        $device->delete();
+        $this->actingAs($other, 'sanctum')
+            ->postJson('/api/notifications/device-tokens', [
+                'token' => $token, 'provider' => 'offline', 'device_type' => 'web',
+                'offline_enabled' => true,
+            ])
+            ->assertCreated();
+        $this->assertSame($other->id,
+            PushNotificationDevice::where('token_hash', hash('sha256', $token))->first()->user_id);
     }
 
     public function test_sync_envelope_shape_and_no_pii_leakage(): void

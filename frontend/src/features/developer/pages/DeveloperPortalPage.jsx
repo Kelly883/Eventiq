@@ -144,6 +144,16 @@ const DeveloperPortalPage = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab]);
 
+  // Finding #85: the one-time API key / webhook secret lives in the
+  // global store, so leaving the portal without closing the modal
+  // used to re-display it on return. Clear both on unmount; the
+  // secret is shown once, in the session that created it.
+  useEffect(() => () => {
+    clearNewKey();
+    clearNewSecret();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const submitCreateKey = async (payload) => {
     try {
       await createKey(payload);

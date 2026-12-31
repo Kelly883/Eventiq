@@ -25,6 +25,9 @@ class PushNotificationService
      */
     public ?string $lastSkipReason = null;
 
+    /** Finding #61: hard per-user device / fan-out cap. */
+    public const MAX_DEVICES_PER_USER = 10;
+
     public function __construct(private ?Messaging $messaging)
     {
     }
@@ -139,8 +142,12 @@ class PushNotificationService
         ?string $type = null,
         bool $bypassPreferences = false,
     ): array {
+        // Fan-out bound (#61): most-recently-used devices only, even
+        // for legacy accounts already over the registration cap.
         $devices = PushNotificationDevice::where('user_id', $userId)
             ->whereNull('deleted_at')
+            ->orderByDesc('last_used_at')->orderByDesc('created_at')
+            ->limit(self::MAX_DEVICES_PER_USER)
             ->get();
 
         $result = [
@@ -219,16 +226,22 @@ class PushNotificationService
      * $userId instead of inserting a duplicate. This keeps token
      * rotation (previous token soft-deleted, new token registered,
      * or the same token coming back) from colliding with the unique
-     * token_hash index.
+     * token_hash index. A LIVE row owned by another user always
+     * conflicts; $transfer is accepted for client compatibility
+     * and deliberately ignored (audit 2026-12-30 #14).
      */
     public function registerDevice(string $userId, string $token, string $provider, string $deviceType, ?string $previousToken = null, bool $transfer = false): PushNotificationDevice
     {
         if ($previousToken && $previousToken !== $token) {
-            // Only the owner's own previous token may be retired.
-            PushNotificationDevice::where('token_hash', hash('sha256', $previousToken))
+            // Only the owner's own previous token may be retired,
+            // and only then are its offline operations purged
+            // (audit 2026-12-30 #13).
+            $deleted = PushNotificationDevice::where('token_hash', hash('sha256', $previousToken))
                 ->where('user_id', $userId)
                 ->delete();
-            (new OfflineSyncEngine())->purgeDeviceOperations([strtolower($previousToken)]);
+            if ($deleted > 0) {
+                (new OfflineSyncEngine())->purgeDeviceOperations([strtolower($previousToken)]);
+            }
         }
 
         $tokenHash = hash('sha256', $token);
@@ -238,25 +251,29 @@ class PushNotificationService
             ->first();
 
         if ($existing) {
-            // A LIVE device belonging to someone else is never silently
-            // reassigned: explicit transfer required. Soft-deleted rows
-            // (unregistered / logged out) may be restored by a new owner.
-            if (!$existing->trashed() && (string) $existing->user_id !== $userId && !$transfer) {
+            // A LIVE device belonging to someone else is never
+            // reassigned on a self-asserted transfer flag (audit
+            // 2026-12-30 #14): token knowledge is not ownership.
+            // The owner must unregister first; soft-deleted rows
+            // (unregistered / logged out) may then be restored by
+            // a new owner, with secret/offline state cleared.
+            if (!$existing->trashed() && (string) $existing->user_id !== $userId) {
                 throw new \App\Features\PushNotifications\Exceptions\DeviceTokenConflictException(
                     'Device token is already registered to another user.'
                 );
             }
 
-            return $this->restoreAndReassign($existing, $userId, $provider, $deviceType, $token);
+            return $this->enforceDeviceCap($this->restoreAndReassign($existing, $userId, $provider, $deviceType, $token));
         }
 
         try {
-            return PushNotificationDevice::create([
+            return $this->enforceDeviceCap(PushNotificationDevice::create([
                 'user_id' => $userId,
                 'provider' => $provider,
                 'device_type' => $deviceType,
                 'token' => $token,
-            ]);
+                'last_used_at' => now(),
+            ]));
         } catch (UniqueConstraintViolationException|ValidationException $e) {
             // Lost a race with a concurrent registration of the same
             // token (DB unique index, or the model validator seeing
@@ -269,22 +286,46 @@ class PushNotificationService
                 throw $e;
             }
 
-            if (!$device->trashed() && (string) $device->user_id !== $userId && !$transfer) {
+            if (!$device->trashed() && (string) $device->user_id !== $userId) {
                 throw new \App\Features\PushNotifications\Exceptions\DeviceTokenConflictException(
                     'Device token is already registered to another user.'
                 );
             }
 
-            return $this->restoreAndReassign($device, $userId, $provider, $deviceType, $token);
+            return $this->enforceDeviceCap($this->restoreAndReassign($device, $userId, $provider, $deviceType, $token));
         }
+    }
+
+    /** Evict least-recently-used live devices beyond the cap (#61). */
+    private function enforceDeviceCap(PushNotificationDevice $keep): PushNotificationDevice
+    {
+        $excess = PushNotificationDevice::where('user_id', $keep->user_id)
+            ->whereNull('deleted_at')
+            ->orderByDesc('last_used_at')->orderByDesc('created_at')
+            ->pluck('id')
+            ->slice(self::MAX_DEVICES_PER_USER);
+        // The just-registered device is most-recent, so it is never
+        // in $excess; guard anyway against clock ties.
+        $excess = $excess->reject(fn ($id) => (string) $id === (string) $keep->id);
+        if ($excess->isNotEmpty()) {
+            PushNotificationDevice::whereIn('id', $excess)->delete();
+        }
+
+        return $keep;
     }
 
     public function unregisterDevice(string $token, ?string $userId = null): void
     {
-        PushNotificationDevice::where('token_hash', hash('sha256', $token))
+        $deleted = PushNotificationDevice::where('token_hash', hash('sha256', $token))
             ->when($userId !== null, fn ($q) => $q->where('user_id', $userId))
             ->delete();
-        (new OfflineSyncEngine())->purgeDeviceOperations([strtolower($token)]);
+        // Purge only if a row was actually removed: with a user
+        // scope, naming another user's token deletes nothing and
+        // must purge nothing (audit 2026-12-30 #13). Unscoped
+        // calls are internal/operator paths.
+        if ($deleted > 0) {
+            (new OfflineSyncEngine())->purgeDeviceOperations([strtolower($token)]);
+        }
     }
 
     private function restoreAndReassign(

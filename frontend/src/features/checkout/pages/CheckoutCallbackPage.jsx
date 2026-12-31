@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useCartContext } from '../context/CartContext';
 import { checkoutService } from '../services/checkoutService';
-import { normalizeOrder } from '../utils/checkoutFlow';
+import { normalizeOrder, claimCartClearForOrder } from '../utils/checkoutFlow';
 import {
   showPaymentMethodAddedToast, claimPaymentMethodToast,
 } from '../../payment/paymentMethodToast';
@@ -13,7 +13,7 @@ const POLL_TIMEOUT_MS = 120000;
 const CheckoutCallbackPage = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { clearCart } = useCartContext();
+  const { cart, loading: cartLoading, clearCart } = useCartContext();
   const orderId = searchParams.get('orderId');
   const [order, setOrder] = useState(null);
   const [error, setError] = useState('');
@@ -70,15 +70,19 @@ const CheckoutCallbackPage = () => {
   }, [fetchOrderStatus, order, pollTimedOut]);
 
   useEffect(() => {
-    if (order?.normalizedStatus !== 'success') return;
+    if (order?.normalizedStatus !== 'success' || cartLoading) return;
     // PRD 270: capture succeeded server-side -> added toast with
     // View Payment Methods action (once per order).
     if (order.paymentMethodSaved && claimPaymentMethodToast(order.id, order.savedPaymentMethodId)) {
       showPaymentMethodAddedToast(navigate, order.savedPaymentMethodId);
     }
-    void clearCart();
+    // Finding #84: only clear when this success belongs to the
+    // in-progress checkout attempt recorded for this cart.
+    if (claimCartClearForOrder(order.id, cart)) {
+      void clearCart();
+    }
     navigate(`/order/${encodeURIComponent(order.id)}/confirmation`, { replace: true });
-  }, [clearCart, navigate, order]);
+  }, [cart, cartLoading, clearCart, navigate, order]);
 
   const handleManualCheck = async () => {
     setChecking(true);

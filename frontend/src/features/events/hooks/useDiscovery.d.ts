@@ -7,10 +7,13 @@ export interface DiscoverySuggestion {
   [key: string]: unknown;
 }
 
+export declare const MAX_DISCOVERY_PAGES: number;
 export function useEventList(params?: Record<string, unknown>): {
   events: unknown[];
+  pages: unknown[];
   total: number;
   hasMore: boolean;
+  hasNextPage: boolean;
   loading: boolean;
   loadingMore: boolean;
   error: unknown;

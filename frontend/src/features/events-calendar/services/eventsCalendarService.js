@@ -10,6 +10,16 @@ import { calendarMonthParams, localDateKey, parseCalendarResponse } from '../uti
  * All return { success, data: { events: paginator } }; callers get the
  * unwrapped event rows. Errors propagate — no silent empty calendar.
  */
+/**
+ * Finding #88 (2026-12-30): aggregate bound on calendar fetches.
+ * Without it, a month with tens of thousands of events made every
+ * visitor download and hold the whole set, repeated every 30s.
+ * 10 pages x per_page 200 = at most 2,000 events retained; callers
+ * that need completeness beyond that must narrow filters/date range.
+ */
+export const MAX_CALENDAR_PAGES = 10;
+export const MAX_CALENDAR_EVENTS = 2000;
+
 async function fetchAllPages(path, params) {
   const collected = [];
   let page = 1;
@@ -21,8 +31,8 @@ async function fetchAllPages(path, params) {
     lastPage = parsed.lastPage;
     page += 1;
     if (parsed.events.length === 0) break;
-  } while (page <= lastPage);
-  return collected;
+  } while (page <= Math.min(lastPage, MAX_CALENDAR_PAGES) && collected.length < MAX_CALENDAR_EVENTS);
+  return collected.slice(0, MAX_CALENDAR_EVENTS);
 }
 
 const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';

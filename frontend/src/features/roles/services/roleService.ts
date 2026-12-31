@@ -98,7 +98,7 @@ export const roleService = {
    * message } — granting admin creates pending requests instead of
    * applying immediately (202).
    */
-  assignRole: async ({ userIds, roleId, reason }: { userIds: string[]; roleId: string | number; reason?: string }) => {
+  assignRole: async ({ userIds, roleId, reason, confirmHighRisk }: { userIds: string[]; roleId: string | number; reason?: string; confirmHighRisk?: boolean }) => {
     // Step 325: never send an empty assignment — the backend rejects
     // userIds min:1 / missing roleId, so fail fast with friendly copy
     // instead of a raw 400 (or a silent no-op in bulk UI state).
@@ -115,6 +115,11 @@ export const roleService = {
       userIds: ids,
       roleId,
       reason: reason || undefined,
+      // Audit 2026-12-30 #18: assigning a role carrying high-risk
+      // permissions requires explicit confirmation + reason
+      // server-side; callers pass this only from their confirm
+      // dialog (which also collects the reason).
+      confirmHighRisk: confirmHighRisk || undefined,
     });
     return {
       requiresSecondApproval: Boolean(res.data?.requires_second_approval ?? res.status === 202),

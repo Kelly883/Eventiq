@@ -87,20 +87,12 @@ class WebhookDispatcher
             'created_at' => now()->toIso8601String(),
             'data' => ['test' => true],
         ];
-        // Run the job inline regardless of webhook status being active-only:
-        // temporarily treat as active for the test attempt.
-        $wasStatus = $webhook->status;
-        if ($wasStatus !== 'active') {
-            $webhook->forceFill(['status' => 'active'])->saveQuietly();
-        }
-        try {
-            (new DeliverWebhookJob($webhook->id, $eventId, 'webhook.test', $payload, 1))
-                ->handle(app(WebhookHttpClient::class));
-        } finally {
-            if ($wasStatus !== 'active') {
-                $webhook->forceFill(['status' => $wasStatus])->saveQuietly();
-            }
-        }
+        // Run the job inline with an explicit test bypass instead of
+        // mutating the shared status row to active (which let
+        // concurrent real events deliver to a disabled endpoint and
+        // could leave it active on crash / undo an auto-disable).
+        (new DeliverWebhookJob($webhook->id, $eventId, 'webhook.test', $payload, 1, isTest: true))
+            ->handle(app(WebhookHttpClient::class));
         $log = WebhookDeliveryLog::where('webhook_id', $webhook->id)
             ->where('event_id', $eventId)->latest('created_at')->first();
 

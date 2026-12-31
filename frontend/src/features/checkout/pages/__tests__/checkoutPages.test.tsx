@@ -46,6 +46,8 @@ import CheckoutPage from '../CheckoutPage';
 import CartPage from '../CartPage';
 // @ts-ignore -- JS module without declarations
 import OrderConfirmationPage from '../OrderConfirmationPage';
+// @ts-ignore -- JS module without declarations
+import { recordPendingCheckout } from '../../utils/checkoutFlow';
 
 const svc = checkoutService as unknown as {
   verifyCart: ReturnType<typeof vi.fn>;
@@ -264,6 +266,8 @@ describe('OrderConfirmationPage', () => {
           tickets: [{ id: 't1', ticket_id: 'TKT-1', status: 'active', tier_name: 'GA' }],
         },
       });
+    // Finding #84: cart clear is bound to the recorded checkout attempt.
+    recordPendingCheckout('ord-1', [ITEM]);
     render(<OrderConfirmationPage />);
     expect(await screen.findByText(/Payment pending/)).toBeInTheDocument();
     expect(screen.getByText(/2x GA/)).toBeInTheDocument();

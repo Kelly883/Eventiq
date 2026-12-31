@@ -363,242 +363,22 @@ class InventoryController extends Controller
             // claim UPDATE keyed on the previous allocation, so a
             // concurrent adjust cannot be silently overwritten.
             \App\Support\AbortedConnectionGuard::clear('inventory.adjust', (string) $user->id);
-            $result = (function () use ($event, $eventId, $user, $tierIdOrWindowId, $newQuantity, $reason) {
-                $lockedEvent = Event::where('id', $eventId)->first();
-                $allInventories = TicketInventory::where('event_id', $eventId)->get();
-                
-                // Tier ids are bigint, pricing-window ids are UUIDs:
-                // route by shape. Comparing a UUID against the bigint
-                // ticket_tier_id (or vice versa) is a 22P02 on Postgres.
-                $isTierId = \App\Support\IdGuard::isBigintId($tierIdOrWindowId);
-                $inventory = $isTierId
-                    ? $allInventories->firstWhere('ticket_tier_id', (int) $tierIdOrWindowId)
-                    : null;
-                // Fallback to DB lookup if not in locked collection (for new tiers)
-                if (!$inventory && $isTierId) {
-                    $inventory = TicketInventory::where('event_id', $event->id)
-                        ->where('ticket_tier_id', $tierIdOrWindowId)
-                        ->first();
-                }
-
-                if ($inventory) {
-                    // Edge: deleted tier should be 404
-                    $tier = $inventory->ticketTier;
-                    if (!$tier || $tier->trashed()) {
-                        return null;
-                    }
-
-                    $previousQuantity = (int) $inventory->total_allocated;
-                    $quantityDelta = $newQuantity - $previousQuantity;
-
-                    // Check total capacity after adjustment using locked collection (race-safe)
-                    $currentTotal = $allInventories->sum('total_allocated');
-                    $newTotal = $currentTotal - $previousQuantity + $newQuantity;
-                    if ($lockedEvent?->capacity !== null && $newTotal > $lockedEvent->capacity) {
-                        throw new \Illuminate\Validation\ValidationException(
-                            \Illuminate\Support\Facades\Validator::make([], []),
-                            response()->json([
-                                'message' => 'Total inventory cannot exceed event capacity',
-                                'errors' => ['newQuantity' => ['Total inventory after adjustment would exceed event capacity']]
-                            ], 400)
-                        );
-                    }
-
-                    // Sold floor is the higher of both counters: inventory
-                    // total_sold (fulfilment) and tier sold_count (live
-                    // reservations + fulfilment). Either alone can lag.
-                    $soldFloor = max((int) $inventory->total_sold, (int) $tier->sold_count);
-                    if ($soldFloor > $newQuantity) {
-                        throw new \Illuminate\Validation\ValidationException(
-                            \Illuminate\Support\Facades\Validator::make([], []),
-                            response()->json([
-                                'message' => 'New quantity cannot be less than sold quantity',
-                                'errors' => ['newQuantity' => ['New quantity cannot be less than already sold (' . $soldFloor . ')']]
-                            ], 400)
-                        );
-                    }
-
-                    // Conditional claim: only lands if allocation is
-                    // still what we read and sold floor still fits.
-                    $claimed = TicketInventory::where('id', $inventory->id)
-                        ->where('total_allocated', $previousQuantity)
-                        ->where('total_sold', '<=', $newQuantity)
-                        ->update([
-                            'total_allocated' => $newQuantity,
-                            'last_updated_at' => now(),
-                        ]);
-                    if ($claimed !== 1) {
-                        throw new \Illuminate\Validation\ValidationException(
-                            \Illuminate\Support\Facades\Validator::make([], []),
-                            response()->json([
-                                'message' => 'Inventory changed concurrently. Reload and retry.',
-                                'errors' => ['newQuantity' => ['Inventory changed concurrently. Reload and retry.']]
-                            ], 409)
-                        );
-                    }
-                    // Checkout caps sales on ticket_tiers.quantity, so the
-                    // adjustment must land there too or it changes nothing
-                    // a buyer can purchase.
-                    TicketTier::where('id', $tier->id)
-                        ->update(['quantity' => $newQuantity]);
-
-                    // Ensure quantity consistency: if tier has pricing windows, warn if sum exceeds newQuantity
-                    // The inventory's total_allocated should ideally equal sum of pricing windows limits
-                    // We don't auto-correct here, but we log and ensure not to exceed
-
-                    $adjustmentType = $quantityDelta > 0 ? 'manual_increase' : ($quantityDelta < 0 ? 'manual_decrease' : 'system_correction');
-
-                    $adjustment = InventoryAdjustment::create([
-                        'event_id' => $eventId,
-                        'ticket_tier_id' => $inventory->ticket_tier_id,
-                        'pricing_window_id' => null,
-                        'organizer_id' => $user->id,
-                        'adjustment_type' => $adjustmentType,
-                        'quantity_before' => $previousQuantity,
-                        'quantity_after' => $newQuantity,
-                        'quantity_delta' => $quantityDelta,
-                        'reason' => $reason,
-                    ]);
-
-                    // Central audit log
-                    try {
-                        \App\Services\Audit\AuditLogger::log(
-                            action: 'inventory.adjust',
-                            user: $user,
-                            resourceType: 'ticket_inventory',
-                            resourceId: (string) $inventory->id,
-                            description: "Inventory for tier '{$tier?->name}' adjusted from {$previousQuantity} to {$newQuantity} (delta {$quantityDelta})",
-                            oldValues: ['quantity' => $previousQuantity],
-                            newValues: ['quantity' => $newQuantity, 'reason' => $reason],
-                            request: request()
-                        );
-                    } catch (\Throwable $e) {
-                        Log::warning('AuditLogger failed for inventory adjust', ['error' => $e->getMessage()]);
-                    }
-
-                    return [
-                        'tierId' => (string) $inventory->ticket_tier_id,
-                        'tierName' => $tier?->name ?? 'Unknown',
-                        'newQuantity' => $newQuantity,
-                        'previousQuantity' => $previousQuantity,
-                        'quantityDelta' => $quantityDelta,
-                    ];
-                }
-
-                // Try as PricingWindow - also lock all pricing windows for this event to prevent race
-                $window = \App\Support\IdGuard::isUuid($tierIdOrWindowId)
-                    ? PricingWindow::where('id', $tierIdOrWindowId)
-                        ->where('event_id', $event->id)
-                        ->first()
-                    : null;
-
-                if ($window) {
-                    // Verify the linked tier exists and is not deleted
-                    $linkedTier = $window->ticketTier;
-                    if ($window->ticket_category_id) {
-                        $tierExists = TicketTier::withTrashed()->where('id', $window->ticket_category_id)->where('event_id', $eventId)->first();
-                        if (!$tierExists || $tierExists->trashed()) {
-                            return null;
-                        }
-                    }
-
-                    $previousQuantity = $window->quantity_limit !== null ? (int) $window->quantity_limit : 0;
-                    $quantityDelta = $newQuantity - $previousQuantity;
-
-                    // PRD 273: a pricing window may not exceed its
-                    // tier's total allocation (409 conflict). The
-                    // locked inventory row is the allocation source.
-                    if ($window->ticket_category_id) {
-                        $tierInventory = $allInventories->firstWhere('ticket_tier_id', (int) $window->ticket_category_id);
-                        $allocation = $tierInventory !== null
-                            ? (int) $tierInventory->total_allocated
-                            : (TicketTier::where('id', $window->ticket_category_id)->value('quantity'));
-                        if ($allocation !== null && $newQuantity > (int) $allocation) {
-                            throw new \Illuminate\Validation\ValidationException(
-                                \Illuminate\Support\Facades\Validator::make([], []),
-                                response()->json([
-                                    'message' => 'Pricing window quantity cannot exceed tier allocation',
-                                    'errors' => ['newQuantity' => ['New quantity exceeds tier allocation of ' . (int) $allocation]],
-                                ], 409)
-                            );
-                        }
-                    }
-
-                    if ($window->quantity_sold > $newQuantity) {
-                        throw new \Illuminate\Validation\ValidationException(
-                            \Illuminate\Support\Facades\Validator::make([], []),
-                            response()->json([
-                                'message' => 'New quantity cannot be less than sold quantity',
-                                'errors' => ['newQuantity' => ['New quantity cannot be less than already sold (' . $window->quantity_sold . ')']]
-                            ], 400)
-                        );
-                    }
-
-                    $claimed = PricingWindow::where('id', $window->id)
-                        ->where('quantity_sold', '<=', $newQuantity)
-                        ->when($window->quantity_limit === null,
-                            fn ($q) => $q->whereNull('quantity_limit'),
-                            fn ($q) => $q->where('quantity_limit', $previousQuantity))
-                        ->update(['quantity_limit' => $newQuantity]);
-                    if ($claimed !== 1) {
-                        throw new \Illuminate\Validation\ValidationException(
-                            \Illuminate\Support\Facades\Validator::make([], []),
-                            response()->json([
-                                'message' => 'Pricing window changed concurrently. Reload and retry.',
-                                'errors' => ['newQuantity' => ['Pricing window changed concurrently. Reload and retry.']]
-                            ], 409)
-                        );
-                    }
-
-                    // Deliberately NOT updateFromPricingWindows(): a window
-                    // limit is a price-allocation cap, not the tier's total
-                    // allocation. Summing window limits into total_allocated
-                    // would shrink a 100-ticket tier to a 10-ticket window.
-
-                    $adjustmentType = $quantityDelta > 0 ? 'manual_increase' : ($quantityDelta < 0 ? 'manual_decrease' : 'system_correction');
-
-                    $adjustment = InventoryAdjustment::create([
-                        'event_id' => $eventId,
-                        'ticket_tier_id' => $window->ticket_category_id ?? $tierIdOrWindowId,
-                        'pricing_window_id' => $window->id,
-                        'organizer_id' => $user->id,
-                        'adjustment_type' => $adjustmentType,
-                        'quantity_before' => $previousQuantity,
-                        'quantity_after' => $newQuantity,
-                        'quantity_delta' => $quantityDelta,
-                        'reason' => $reason,
-                    ]);
-
-                    // Central audit log
-                    try {
-                        \App\Services\Audit\AuditLogger::log(
-                            action: 'inventory.adjust_window',
-                            user: $user,
-                            resourceType: 'pricing_window',
-                            resourceId: (string) $window->id,
-                            description: "Pricing window '{$window->window_name}' adjusted from {$previousQuantity} to {$newQuantity}",
-                            oldValues: ['quantity_limit' => $previousQuantity],
-                            newValues: ['quantity_limit' => $newQuantity, 'reason' => $reason],
-                            request: request()
-                        );
-                    } catch (\Throwable $e) {
-                        Log::warning('AuditLogger failed for window adjust', ['error' => $e->getMessage()]);
-                    }
-
-                    $tier = $window->ticketTier;
-
-                    return [
-                        'tierId' => (string) $window->id,
-                        'tierName' => $window->window_name ?? $tier?->name ?? 'Unknown',
-                        'newQuantity' => $newQuantity,
-                        'previousQuantity' => $previousQuantity,
-                        'quantityDelta' => $quantityDelta,
-                    ];
-                }
-
-                // Not found in either
-                return null;
-            })();
+            // Serialize adjusts per event (audit 2026-12-30 #6):
+            // the capacity total is a cross-tier invariant, so a
+            // per-row conditional claim cannot protect it — two
+            // concurrent adjusts on different tiers each passed
+            // against stale totals. The cache lock (database store
+            // in prod) makes read-check-claim atomic across
+            // containers without a DB transaction (25P02 shape).
+            try {
+                $result = \Illuminate\Support\Facades\Cache::lock('inventory-adjust:event:' . $eventId, 30)
+                    ->block(5, fn () => $this->adjustLocked($event, $eventId, $user, $tierIdOrWindowId, $newQuantity, $reason));
+            } catch (\Illuminate\Contracts\Cache\LockTimeoutException) {
+                return response()->json([
+                    'message' => 'Inventory is being adjusted concurrently. Reload and retry.',
+                    'errors' => ['newQuantity' => ['Inventory changed concurrently. Reload and retry.']],
+                ], 409);
+            }
 
             if ($result === null) {
                 return response()->json(['message' => 'Inventory tier or pricing window not found'], 404);
@@ -626,6 +406,269 @@ class InventoryController extends Controller
             Log::error('Inventory adjust failed', ['event_id' => $eventId, 'error' => $e->getMessage(), 'trace' => $e->getTraceAsString()]);
             return response()->json(['message' => 'Failed to adjust inventory'], 500);
         }
+    }
+
+    /**
+     * Adjust critical section; caller holds the per-event lock.
+     * Reads are fresh inside the lock, claims stay conditional so
+     * writers outside the lock (checkout sold_count reservations)
+     * still cannot be overwritten.
+     */
+    private function adjustLocked($event, $eventId, $user, $tierIdOrWindowId, $newQuantity, $reason)
+    {
+            $lockedEvent = Event::where('id', $eventId)->first();
+            $allInventories = TicketInventory::where('event_id', $eventId)->get();
+            
+            // Tier ids are bigint, pricing-window ids are UUIDs:
+            // route by shape. Comparing a UUID against the bigint
+            // ticket_tier_id (or vice versa) is a 22P02 on Postgres.
+            $isTierId = \App\Support\IdGuard::isBigintId($tierIdOrWindowId);
+            $inventory = $isTierId
+                ? $allInventories->firstWhere('ticket_tier_id', (int) $tierIdOrWindowId)
+                : null;
+            // Fallback to DB lookup if not in locked collection (for new tiers)
+            if (!$inventory && $isTierId) {
+                $inventory = TicketInventory::where('event_id', $event->id)
+                    ->where('ticket_tier_id', $tierIdOrWindowId)
+                    ->first();
+            }
+
+            if ($inventory) {
+                // Edge: deleted tier should be 404
+                $tier = $inventory->ticketTier;
+                if (!$tier || $tier->trashed()) {
+                    return null;
+                }
+
+                $previousQuantity = (int) $inventory->total_allocated;
+                $quantityDelta = $newQuantity - $previousQuantity;
+
+                // Check total capacity after adjustment using locked collection (race-safe)
+                $currentTotal = $allInventories->sum('total_allocated');
+                $newTotal = $currentTotal - $previousQuantity + $newQuantity;
+                if ($lockedEvent?->capacity !== null && $newTotal > $lockedEvent->capacity) {
+                    throw new \Illuminate\Validation\ValidationException(
+                        \Illuminate\Support\Facades\Validator::make([], []),
+                        response()->json([
+                            'message' => 'Total inventory cannot exceed event capacity',
+                            'errors' => ['newQuantity' => ['Total inventory after adjustment would exceed event capacity']]
+                        ], 400)
+                    );
+                }
+
+                // Sold floor is the higher of both counters: inventory
+                // total_sold (fulfilment) and tier sold_count (live
+                // reservations + fulfilment). Either alone can lag.
+                $soldFloor = max((int) $inventory->total_sold, (int) $tier->sold_count);
+                if ($soldFloor > $newQuantity) {
+                    throw new \Illuminate\Validation\ValidationException(
+                        \Illuminate\Support\Facades\Validator::make([], []),
+                        response()->json([
+                            'message' => 'New quantity cannot be less than sold quantity',
+                            'errors' => ['newQuantity' => ['New quantity cannot be less than already sold (' . $soldFloor . ')']]
+                        ], 400)
+                    );
+                }
+
+                // Conditional claim: only lands if allocation is
+                // still what we read and sold floor still fits.
+                $claimed = TicketInventory::where('id', $inventory->id)
+                    ->where('total_allocated', $previousQuantity)
+                    ->where('total_sold', '<=', $newQuantity)
+                    ->update([
+                        'total_allocated' => $newQuantity,
+                        'last_updated_at' => now(),
+                    ]);
+                if ($claimed !== 1) {
+                    throw new \Illuminate\Validation\ValidationException(
+                        \Illuminate\Support\Facades\Validator::make([], []),
+                        response()->json([
+                            'message' => 'Inventory changed concurrently. Reload and retry.',
+                            'errors' => ['newQuantity' => ['Inventory changed concurrently. Reload and retry.']]
+                        ], 409)
+                    );
+                }
+                // Checkout caps sales on ticket_tiers.quantity, so the
+                // adjustment must land there too or it changes nothing
+                // a buyer can purchase. Conditional on the live sold
+                // floor (audit 2026-12-30 #6): a reservation that landed
+                // after our read must not be stranded below quantity.
+                $tierClaimed = TicketTier::where('id', $tier->id)
+                    ->where(function ($q) use ($newQuantity) {
+                        $q->whereNull('sold_count')->orWhere('sold_count', '<=', $newQuantity);
+                    })
+                    ->update(['quantity' => $newQuantity]);
+                if ($tierClaimed !== 1) {
+                    // Compensate the inventory claim (conditional, so a
+                    // newer adjust is never clobbered) and report conflict.
+                    TicketInventory::where('id', $inventory->id)
+                        ->where('total_allocated', $newQuantity)
+                        ->update(['total_allocated' => $previousQuantity, 'last_updated_at' => now()]);
+                    throw new \Illuminate\Validation\ValidationException(
+                        \Illuminate\Support\Facades\Validator::make([], []),
+                        response()->json([
+                            'message' => 'Inventory changed concurrently. Reload and retry.',
+                            'errors' => ['newQuantity' => ['Inventory changed concurrently. Reload and retry.']]
+                        ], 409)
+                    );
+                }
+
+                // Ensure quantity consistency: if tier has pricing windows, warn if sum exceeds newQuantity
+                // The inventory's total_allocated should ideally equal sum of pricing windows limits
+                // We don't auto-correct here, but we log and ensure not to exceed
+
+                $adjustmentType = $quantityDelta > 0 ? 'manual_increase' : ($quantityDelta < 0 ? 'manual_decrease' : 'system_correction');
+
+                $adjustment = InventoryAdjustment::create([
+                    'event_id' => $eventId,
+                    'ticket_tier_id' => $inventory->ticket_tier_id,
+                    'pricing_window_id' => null,
+                    'organizer_id' => $user->id,
+                    'adjustment_type' => $adjustmentType,
+                    'quantity_before' => $previousQuantity,
+                    'quantity_after' => $newQuantity,
+                    'quantity_delta' => $quantityDelta,
+                    'reason' => $reason,
+                ]);
+
+                // Central audit log
+                try {
+                    \App\Services\Audit\AuditLogger::log(
+                        action: 'inventory.adjust',
+                        user: $user,
+                        resourceType: 'ticket_inventory',
+                        resourceId: (string) $inventory->id,
+                        description: "Inventory for tier '{$tier?->name}' adjusted from {$previousQuantity} to {$newQuantity} (delta {$quantityDelta})",
+                        oldValues: ['quantity' => $previousQuantity],
+                        newValues: ['quantity' => $newQuantity, 'reason' => $reason],
+                        request: request()
+                    );
+                } catch (\Throwable $e) {
+                    Log::warning('AuditLogger failed for inventory adjust', ['error' => $e->getMessage()]);
+                }
+
+                return [
+                    'tierId' => (string) $inventory->ticket_tier_id,
+                    'tierName' => $tier?->name ?? 'Unknown',
+                    'newQuantity' => $newQuantity,
+                    'previousQuantity' => $previousQuantity,
+                    'quantityDelta' => $quantityDelta,
+                ];
+            }
+
+            // Try as PricingWindow - also lock all pricing windows for this event to prevent race
+            $window = \App\Support\IdGuard::isUuid($tierIdOrWindowId)
+                ? PricingWindow::where('id', $tierIdOrWindowId)
+                    ->where('event_id', $event->id)
+                    ->first()
+                : null;
+
+            if ($window) {
+                // Verify the linked tier exists and is not deleted
+                $linkedTier = $window->ticketTier;
+                if ($window->ticket_category_id) {
+                    $tierExists = TicketTier::withTrashed()->where('id', $window->ticket_category_id)->where('event_id', $eventId)->first();
+                    if (!$tierExists || $tierExists->trashed()) {
+                        return null;
+                    }
+                }
+
+                $previousQuantity = $window->quantity_limit !== null ? (int) $window->quantity_limit : 0;
+                $quantityDelta = $newQuantity - $previousQuantity;
+
+                // PRD 273: a pricing window may not exceed its
+                // tier's total allocation (409 conflict). The
+                // locked inventory row is the allocation source.
+                if ($window->ticket_category_id) {
+                    $tierInventory = $allInventories->firstWhere('ticket_tier_id', (int) $window->ticket_category_id);
+                    $allocation = $tierInventory !== null
+                        ? (int) $tierInventory->total_allocated
+                        : (TicketTier::where('id', $window->ticket_category_id)->value('quantity'));
+                    if ($allocation !== null && $newQuantity > (int) $allocation) {
+                        throw new \Illuminate\Validation\ValidationException(
+                            \Illuminate\Support\Facades\Validator::make([], []),
+                            response()->json([
+                                'message' => 'Pricing window quantity cannot exceed tier allocation',
+                                'errors' => ['newQuantity' => ['New quantity exceeds tier allocation of ' . (int) $allocation]],
+                            ], 409)
+                        );
+                    }
+                }
+
+                if ($window->quantity_sold > $newQuantity) {
+                    throw new \Illuminate\Validation\ValidationException(
+                        \Illuminate\Support\Facades\Validator::make([], []),
+                        response()->json([
+                            'message' => 'New quantity cannot be less than sold quantity',
+                            'errors' => ['newQuantity' => ['New quantity cannot be less than already sold (' . $window->quantity_sold . ')']]
+                        ], 400)
+                    );
+                }
+
+                $claimed = PricingWindow::where('id', $window->id)
+                    ->where('quantity_sold', '<=', $newQuantity)
+                    ->when($window->quantity_limit === null,
+                        fn ($q) => $q->whereNull('quantity_limit'),
+                        fn ($q) => $q->where('quantity_limit', $previousQuantity))
+                    ->update(['quantity_limit' => $newQuantity]);
+                if ($claimed !== 1) {
+                    throw new \Illuminate\Validation\ValidationException(
+                        \Illuminate\Support\Facades\Validator::make([], []),
+                        response()->json([
+                            'message' => 'Pricing window changed concurrently. Reload and retry.',
+                            'errors' => ['newQuantity' => ['Pricing window changed concurrently. Reload and retry.']]
+                        ], 409)
+                    );
+                }
+
+                // Deliberately NOT updateFromPricingWindows(): a window
+                // limit is a price-allocation cap, not the tier's total
+                // allocation. Summing window limits into total_allocated
+                // would shrink a 100-ticket tier to a 10-ticket window.
+
+                $adjustmentType = $quantityDelta > 0 ? 'manual_increase' : ($quantityDelta < 0 ? 'manual_decrease' : 'system_correction');
+
+                $adjustment = InventoryAdjustment::create([
+                    'event_id' => $eventId,
+                    'ticket_tier_id' => $window->ticket_category_id ?? $tierIdOrWindowId,
+                    'pricing_window_id' => $window->id,
+                    'organizer_id' => $user->id,
+                    'adjustment_type' => $adjustmentType,
+                    'quantity_before' => $previousQuantity,
+                    'quantity_after' => $newQuantity,
+                    'quantity_delta' => $quantityDelta,
+                    'reason' => $reason,
+                ]);
+
+                // Central audit log
+                try {
+                    \App\Services\Audit\AuditLogger::log(
+                        action: 'inventory.adjust_window',
+                        user: $user,
+                        resourceType: 'pricing_window',
+                        resourceId: (string) $window->id,
+                        description: "Pricing window '{$window->window_name}' adjusted from {$previousQuantity} to {$newQuantity}",
+                        oldValues: ['quantity_limit' => $previousQuantity],
+                        newValues: ['quantity_limit' => $newQuantity, 'reason' => $reason],
+                        request: request()
+                    );
+                } catch (\Throwable $e) {
+                    Log::warning('AuditLogger failed for window adjust', ['error' => $e->getMessage()]);
+                }
+
+                $tier = $window->ticketTier;
+
+                return [
+                    'tierId' => (string) $window->id,
+                    'tierName' => $window->window_name ?? $tier?->name ?? 'Unknown',
+                    'newQuantity' => $newQuantity,
+                    'previousQuantity' => $previousQuantity,
+                    'quantityDelta' => $quantityDelta,
+                ];
+            }
+
+            // Not found in either
+            return null;
     }
 
     /**

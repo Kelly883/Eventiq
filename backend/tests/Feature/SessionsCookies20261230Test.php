@@ -107,10 +107,22 @@ class SessionsCookies20261230Test extends TestCase
         [$session] = $this->makeSession($user);
         $oldPat = $user->createToken('admin-cli')->plainTextToken;
 
-        $exit = Artisan::call('admin:create', [
-            'name' => 'Boss', 'email' => 'boss@example.test', 'password' => 'new-password-456',
+        // Audit 2026-12-30 #30: password via hidden prompt, never
+        // argv. Run the command directly with an input stream so
+        // the issued token can be captured from real output.
+        $command = app(\App\Console\Commands\CreateAdminUser::class);
+        $command->setLaravel(app());
+        $stream = fopen('php://temp', 'r+');
+        fwrite($stream, "new-password-456\nnew-password-456\n");
+        rewind($stream);
+        $input = new \Symfony\Component\Console\Input\ArrayInput([
+            'name' => 'Boss', 'email' => 'boss@example.test',
         ]);
-        $output = Artisan::output();
+        $input->setStream($stream);
+        $input->setInteractive(true);
+        $buffer = new \Symfony\Component\Console\Output\BufferedOutput();
+        $exit = $command->run($input, $buffer);
+        $output = $buffer->fetch();
         $this->assertSame(0, $exit, $output);
 
         $fresh = $user->fresh();
@@ -132,7 +144,7 @@ class SessionsCookies20261230Test extends TestCase
         $hashBefore = $user->passwordHash;
 
         $exit = Artisan::call('admin:create', [
-            'name' => 'Ghost', 'email' => 'gone@example.test', 'password' => 'new-password-456',
+            'name' => 'Ghost', 'email' => 'gone@example.test',
         ]);
 
         $this->assertNotSame(0, $exit);

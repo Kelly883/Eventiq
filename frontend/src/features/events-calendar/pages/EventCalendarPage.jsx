@@ -19,6 +19,7 @@ import {
   parseLocalDateKey,
   toCalendarGridEvents,
 } from '../utils/calendarEvents';
+import { MAX_CALENDAR_PAGES, MAX_CALENDAR_EVENTS } from '../services/eventsCalendarService';
 
 const VALID_VIEWS = ['month', 'week', 'day'];
 
@@ -101,6 +102,8 @@ const EventCalendarPage = () => {
   const eventsRef = useRef([]);
   const pendingFilterRef = useRef(null);
   const [modalError, setModalError] = useState(null);
+  const [eventsTruncated, setEventsTruncated] = useState(false);
+  const refreshInFlightRef = useRef(false);
 
   // Step 200: a selectedDate outside the visible month (pasted link
   // with mismatched ?month=, or clicking an adjacent-month day) must
@@ -271,7 +274,11 @@ const EventCalendarPage = () => {
           page += 1;
           // Stop on an empty page even if last_page disagrees (defensive).
           if (parsed.events.length === 0) break;
-        } while (page <= lastPage);
+          // Finding #88: aggregate cap — never page through an
+          // unbounded month into browser memory.
+        } while (page <= Math.min(lastPage, MAX_CALENDAR_PAGES) && collected.length < MAX_CALENDAR_EVENTS);
+        const truncated = lastPage > MAX_CALENDAR_PAGES || collected.length > MAX_CALENDAR_EVENTS;
+        if (collected.length > MAX_CALENDAR_EVENTS) collected.length = MAX_CALENDAR_EVENTS;
         if (!cancelled) {
           hasLoadedRef.current = true;
           setHasLoaded(true);
@@ -279,6 +286,7 @@ const EventCalendarPage = () => {
           setModalError(null);
           eventsRef.current = collected;
           setEvents(collected);
+          setEventsTruncated(truncated);
         }
       } catch (err) {
         if (!cancelled) {
@@ -327,7 +335,10 @@ const EventCalendarPage = () => {
   // failures keep the last good month instead of flashing empty/error.
   useEffect(() => {
     const timer = setInterval(async () => {
-      if (document.hidden || !lastFetchRef.current) return;
+      // Finding #88: skip a tick while a refresh is still running and
+      // cap the pages/events re-downloaded each tick.
+      if (document.hidden || !lastFetchRef.current || refreshInFlightRef.current) return;
+      refreshInFlightRef.current = true;
       try {
         const collected = [];
         let page = 1;
@@ -341,10 +352,13 @@ const EventCalendarPage = () => {
           lastPage = parsed.lastPage;
           page += 1;
           if (parsed.events.length === 0) break;
-        } while (page <= lastPage);
-        setEvents(collected);
+        } while (page <= Math.min(lastPage, MAX_CALENDAR_PAGES) && collected.length < MAX_CALENDAR_EVENTS);
+        setEventsTruncated(lastPage > MAX_CALENDAR_PAGES || collected.length > MAX_CALENDAR_EVENTS);
+        setEvents(collected.slice(0, MAX_CALENDAR_EVENTS));
       } catch {
         /* keep last good results */
+      } finally {
+        refreshInFlightRef.current = false;
       }
     }, 30000);
     return () => clearInterval(timer);
@@ -446,6 +460,15 @@ const EventCalendarPage = () => {
             ))}
           </dl>
         </section>
+
+        {eventsTruncated && (
+          <div role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
+            <p>
+              Showing the first {MAX_CALENDAR_EVENTS.toLocaleString()} events for this
+              period. Narrow the filters or date range to see the rest.
+            </p>
+          </div>
+        )}
 
         {invalidParams.length > 0 && (
           <div

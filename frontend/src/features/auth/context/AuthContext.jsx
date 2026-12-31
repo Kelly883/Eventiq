@@ -186,6 +186,26 @@ export const AuthProvider = ({ children }) => {
     }
   }, []);
 
+  // Audit 2026-12-30 #24/#29: identity transitions must reset
+  // auth-scoped state, not only logout/expiry. A second user
+  // signing in (same tab or another tab, via session-established)
+  // previously inherited the first user's Zustand stores
+  // (developer keys/webhooks, payment/payout, roles, wishlist,
+  // dashboard), React Query cache, offline data and cached prefs
+  // until refetches overwrote them. resetAuthScopedStores also
+  // clears the query cache. The cart is deliberately preserved
+  // here; reconcileCartForUser drops it if it belongs to someone
+  // else and adopts it otherwise.
+  const resetForIdentityChange = useCallback(async () => {
+    clearUserPreferencesCache();
+    await Promise.allSettled([resetAuthScopedStores(), clearOfflineDataSafe()]);
+  }, []);
+
+  const identityChanged = useCallback((nextUserId) => {
+    const prevId = userRef.current?.id;
+    return prevId != null && nextUserId != null && String(prevId) !== String(nextUserId);
+  }, []);
+
   const refreshAuth = useCallback(async () => {
     // NOTE: this is a background poll. It must NOT touch `loading` —
     // `loading` gates ProtectedRoute. Setting it true here would hide the
@@ -197,6 +217,10 @@ export const AuthProvider = ({ children }) => {
       const res = await api.get('/auth/me');
       // NOTE: a successful poll is NOT user activity — it must not
       // move lastActivityRef or the idle timeout can never fire.
+      if (identityChanged(res.data?.id)) {
+        await resetForIdentityChange();
+        setOrganizerId(null);
+      }
       reconcileCartForUser(res.data?.id);
       setUser(res.data);
       setSessionExpired(false);
@@ -226,7 +250,7 @@ export const AuthProvider = ({ children }) => {
       // user logged in. The next poll or the next focus/visibility check
       // will re-evaluate.
     }
-  }, [resolveOrganizerId]);
+  }, [resolveOrganizerId, identityChanged, resetForIdentityChange]);
 
   useEffect(() => {
     if (!user) return; // start polling only after authentication
@@ -236,10 +260,28 @@ export const AuthProvider = ({ children }) => {
 
   const fetchCurrentUser = useCallback(async () => {
     const tokenAtDispatch = getAuthToken();
-    if (!tokenAtDispatch) { setLoading(false); return; }
+    if (!tokenAtDispatch) {
+      // Audit 2026-12-30 #29: token removed in another tab must
+      // not leave a stale signed-in user (and their auth-scoped
+      // stores) in this tab.
+      if (userRef.current) {
+        setUser(null);
+        setOrganizerId(null);
+        void resetForIdentityChange();
+      }
+      setLoading(false);
+      return;
+    }
     try {
       const res = await api.get('/auth/me');
       const fetchedUser = res.data;
+      // Cross-tab session-established for a DIFFERENT user: wipe
+      // the previous identity's stores/cache/offline/prefs BEFORE
+      // the new user is set, so nothing of theirs renders.
+      if (identityChanged(fetchedUser?.id)) {
+        await resetForIdentityChange();
+        setOrganizerId(null);
+      }
       reconcileCartForUser(fetchedUser?.id);
       setUser((prev) => {
         const prevRoles = prev?.roles?.map((r) => r.name).sort().join(',') || '';
@@ -290,7 +332,7 @@ export const AuthProvider = ({ children }) => {
       // Non-401 errors: propagate so UI can handle (e.g., network issues).
       throw err;
     }
-  }, [resolveOrganizerId]);
+  }, [resolveOrganizerId, identityChanged, resetForIdentityChange]);
 
   const logout = useCallback(async () => {
     // Unregister this device's push token first (while still
@@ -710,6 +752,12 @@ export const AuthProvider = ({ children }) => {
     setSessionExpired(false);
     // Never carry a previous user's cached queries into this session.
     queryClient.clear();
+    // Audit 2026-12-30 #24/#29: nor their auth-scoped stores,
+    // offline data or cached preferences. Awaited before the
+    // attempt so a failed login cannot leave the previous
+    // identity's data on screen either; the cart is preserved
+    // and reconciled against the new user below.
+    await resetForIdentityChange();
 
     await refreshCsrf();
     const payload = { email, password, remember_me: rememberMe };
@@ -768,7 +816,7 @@ export const AuthProvider = ({ children }) => {
     broadcastAuthEvent('session-established');
     void loadStartupPreferences();
     return { user: res.data, remember_me: response.data?.remember_me ?? false };
-  }, [resolveOrganizerId]);
+  }, [resolveOrganizerId, resetForIdentityChange]);
 
   const register = useCallback(async (email, password, name, passwordConfirmation = null, options = {}) => {
     await refreshCsrf();
@@ -787,13 +835,18 @@ export const AuthProvider = ({ children }) => {
     return res.data;
   }, []);
 
-  const adminSetup = useCallback(async (name, email, password, passwordConfirmation) => {
+  const adminSetup = useCallback(async (name, email, password, passwordConfirmation, setupToken = '') => {
     await refreshCsrf();
+    // Audit 2026-12-30 #19: bootstrap requires the operator's
+    // ADMIN_SETUP_TOKEN in every environment; send it as a header
+    // (never persisted) so the fail-closed backend accepts setup.
     const res = await api.post('/auth/admin-setup', {
       name,
       email,
       password,
       password_confirmation: passwordConfirmation,
+    }, {
+      headers: setupToken ? { 'X-Admin-Setup-Token': setupToken } : {},
     });
     return res.data;
   }, []);

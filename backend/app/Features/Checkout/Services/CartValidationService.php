@@ -299,6 +299,37 @@ class CartValidationService
     }
 
     /**
+     * Post-creation max_per_customer recheck (checkout race guard).
+     * Validation counts owned + pending before the order exists, so
+     * two concurrent checkouts can both pass the limit before either
+     * pending order counts. Checkout calls this AFTER its order
+     * items are persisted (autocommit, no transaction to lock in —
+     * see CheckoutController): alreadyHeld() now includes this
+     * order and any concurrent winner, and an over-limit result
+     * makes checkout compensate (delete order/items, release
+     * reservations) instead of silently exceeding the purchase
+     * limit. Both racers may be refused; a retry then succeeds —
+     * the safe direction for a cap, same as the Tier 0 sales cap.
+     *
+     * @param  iterable<TicketTier>  $tiers
+     */
+    public function perCustomerLimitExceeded(User $user, iterable $tiers): ?string
+    {
+        foreach ($tiers as $tier) {
+            if ($tier->max_per_customer === null) {
+                continue;
+            }
+            $held = $this->alreadyHeld($user, $tier);
+            if ($held > (int) $tier->max_per_customer) {
+                return "You can purchase at most {$tier->max_per_customer} ticket(s) for {$tier->name}"
+                    . " (you already hold {$held}).";
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Tickets the user already holds for this tier: issued valid /
      * checked-in tickets plus quantities reserved on other pending
      * orders (a pending order holds inventory until it expires/fails).

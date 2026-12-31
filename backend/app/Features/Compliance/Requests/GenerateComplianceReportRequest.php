@@ -55,6 +55,8 @@ class GenerateComplianceReportRequest extends FormRequest
             'filters.user_id' => ['nullable', 'string', 'max:64'],
             'filters.created_from' => ['nullable', 'date'],
             'filters.created_to' => ['nullable', 'date', 'after_or_equal:filters.created_from'],
+            // Audit #96: bounded here and clamped again in the service.
+            'filters.batch_size' => ['nullable', 'integer', 'min:1', 'max:' . \App\Features\Compliance\Services\ComplianceReportService::maxBatchSize()],
         ];
     }
 }

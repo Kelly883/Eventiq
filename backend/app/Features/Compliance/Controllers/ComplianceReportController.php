@@ -248,6 +248,14 @@ class ComplianceReportController extends Controller
     public function destroy(Request $request, string $reportId)
     {
         $report = ComplianceReportGeneration::findOrFail($reportId);
+        // Same restricted-visibility gate as download/preview: a
+        // plain admin must not destroy a restricted access-audit
+        // report they could not even download.
+        if (! $this->canDownload($report, $request->user())) {
+            return response()->json([
+                'message' => 'This access audit report includes restricted entries and requires superadmin or audit.view_restricted permission.',
+            ], 403);
+        }
         if ($report->status === 'processing') {
             return response()->json([
                 'message' => 'Report is still generating; delete it once it finishes.',
@@ -268,11 +276,34 @@ class ComplianceReportController extends Controller
     /** POST /api/admin/compliance/reports/schedules (PRD 212) */
     public function storeSchedule(Request $request)
     {
+        // Audit #96: schedule filters get the same whitelist +
+        // bounds as an immediate generate — arbitrary filter arrays
+        // (incl. an unbounded batch_size) must not be persisted for
+        // the worker to execute later.
         $validated = $request->validate([
             'report_code' => ['required', 'string', 'max:64'],
             'frequency' => ['required', 'string', 'in:daily,weekly,monthly'],
             'filters' => ['nullable', 'array'],
+            'filters.status' => ['nullable', 'string', 'max:50'],
+            'filters.action' => ['nullable', 'string', 'max:100'],
+            'filters.action_prefix' => ['nullable', 'string', 'max:100'],
+            'filters.classification' => ['nullable', 'in:public,internal,confidential,restricted'],
+            'filters.user_id' => ['nullable', 'string', 'max:64'],
+            'filters.created_from' => ['nullable', 'date'],
+            'filters.created_to' => ['nullable', 'date', 'after_or_equal:filters.created_from'],
+            'filters.batch_size' => ['nullable', 'integer', 'min:1', 'max:' . ComplianceReportService::maxBatchSize()],
         ]);
+        // Raw input: validate() strips unknown keys from $validated,
+        // so checking there would never see them.
+        $unknownFilters = array_diff(
+            array_keys(is_array($request->input('filters')) ? $request->input('filters') : []),
+            ComplianceReportService::FILTER_KEYS
+        );
+        if ($unknownFilters !== []) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'filters' => ['Unsupported filter(s): ' . implode(', ', $unknownFilters) . '.'],
+            ]);
+        }
         if (! ComplianceReportService::isSupported($validated['report_code'])) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'report_code' => ['Unsupported compliance report code.'],
@@ -307,6 +338,17 @@ class ComplianceReportController extends Controller
     public function destroySchedule(Request $request, string $scheduleId)
     {
         $schedule = \App\Features\Compliance\Models\ComplianceReportSchedule::findOrFail($scheduleId);
+        // Only the schedule's owner or a superadmin may delete it;
+        // any plain admin could previously delete other admins'
+        // schedules.
+        $actor = $request->user();
+        $isOwner = $schedule->requested_by !== null && $actor !== null
+            && (string) $schedule->requested_by === (string) $actor->id;
+        if (! $isOwner && ! ($actor && method_exists($actor, 'isSuperAdmin') && $actor->isSuperAdmin())) {
+            return response()->json([
+                'message' => 'Only the schedule owner or a superadmin can delete this schedule.',
+            ], 403);
+        }
         $this->auditLogService->log('compliance_report.schedule_deleted', 'compliance_report_schedule', $schedule->id, [
             'report_code' => $schedule->report_code,
             'frequency' => $schedule->frequency,

@@ -36,7 +36,11 @@ class CartController extends Controller
     public function update(Request $request)
     {
         $validated = $request->validate([
-            'cart' => ['required', 'array'],
+            // Bounded like cart/verify (50 lines / 1000 per line): an
+            // unbounded array/quantity was stored in the session and
+            // echoed back, repeatable without a route throttle.
+            'cart' => ['required', 'array', 'max:50'],
+            'cart.*' => ['array'],
             // Tier ids are integers from the API (buildCartItem sends
             // tier.id as-is); requiring string 422'd every real cart
             // sync ("We could not update your cart").
@@ -52,8 +56,8 @@ class CartController extends Controller
             'cart.*.tierName' => ['sometimes', 'nullable', 'string', 'max:255'],
             'cart.*.eventDate' => ['sometimes', 'nullable', 'string', 'max:64'],
             'cart.*.eventVenue' => ['sometimes', 'nullable', 'string', 'max:255'],
-            'cart.*.quantity' => ['sometimes', 'integer', 'min:1'],
-            'cart.*.unitPrice' => ['sometimes', 'numeric'],
+            'cart.*.quantity' => ['sometimes', 'integer', 'min:1', 'max:1000'],
+            'cart.*.unitPrice' => ['sometimes', 'numeric', 'min:0', 'max:100000000'],
         ]);
 
         if ($request->hasSession()) {

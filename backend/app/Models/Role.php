@@ -144,4 +144,26 @@ class Role extends Model
     {
         return $this->permissions()->pluck('name')->toArray();
     }
+
+    /**
+     * High-risk permissions carried by this role (audit
+     * 2026-12-30 #18). Assigning such a role is an indirect grant
+     * of those permissions, so every assignment path must apply
+     * the same superadmin + confirmation + reason policy as a
+     * direct high-risk grant (UserManagementController::
+     * updatePermissions). audit.view_restricted / admin-access
+     * count as high-risk by name even if their riskLevel row was
+     * never classified, mirroring PermissionController.
+     *
+     * @return array<int, string>
+     */
+    public function highRiskPermissionNames(): array
+    {
+        return $this->permissions()->get()
+            ->filter(fn ($perm) => $perm->isHighRisk()
+                || in_array(strtolower((string) $perm->name), ['audit.view_restricted', 'admin-access'], true))
+            ->pluck('name')
+            ->values()
+            ->all();
+    }
 }

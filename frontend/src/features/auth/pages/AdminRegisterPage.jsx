@@ -13,6 +13,7 @@ const AdminRegisterPage = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [passwordConfirm, setPasswordConfirm] = useState('');
+  const [setupToken, setSetupToken] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showPasswordConfirm, setShowPasswordConfirm] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -98,7 +99,7 @@ const AdminRegisterPage = () => {
     setError('');
 
     try {
-      const res = await adminSetup(name, email, password, passwordConfirm);
+      const res = await adminSetup(name, email, password, passwordConfirm, setupToken);
       const msg = res?.message || 'Administrator account created successfully. You may now sign in.';
       navigate('/login', { state: { message: msg, messageType: 'success' } });
     } catch (err) {
@@ -304,6 +305,23 @@ const AdminRegisterPage = () => {
                   {showPasswordConfirm ? 'Hide' : 'Show'}
                 </button>
               </div>
+            </div>
+
+            <div className="admin-register-page__field">
+              <label htmlFor="admin-register-setup-token">
+                Setup Token
+              </label>
+              <input
+                id="admin-register-setup-token"
+                name="setupToken"
+                type="password"
+                value={setupToken}
+                onChange={(e) => setSetupToken(e.target.value)}
+                className="admin-register-page__input"
+                required
+                autoComplete="off"
+                placeholder="ADMIN_SETUP_TOKEN from the server environment"
+              />
             </div>
 
             {error && (

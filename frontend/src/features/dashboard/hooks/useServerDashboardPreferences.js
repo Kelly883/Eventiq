@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useDashboardPreferences } from './useDashboardPreferences';
+import { useAuthContext } from '../../auth/context/AuthContext';
 import {
   fetchDashboardPreferences,
   updateDashboardPreferences,
@@ -59,17 +60,44 @@ export function storeToServerPrefs(state) {
 }
 
 export function useServerDashboardPreferences() {
+  const { user } = useAuthContext();
+  const userId = user?.id != null ? String(user.id) : null;
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
   const loadedRef = useRef(false);
   const lastSavedRef = useRef(null);
+  const previousUserIdRef = useRef(undefined);
 
   useEffect(() => {
+    // Bind the whole load/apply/save cycle to the signed-in user.
+    // An in-place account switch (cross-tab sign-out/sign-in while
+    // this page stays mounted) re-runs this effect: cleanup cancels
+    // the previous user's pending save/unsubscribes, the store is
+    // reset so the previous organizer's preferences are not shown to
+    // the next user, and results/saves captured for a stale user id
+    // are dropped instead of overwriting the new user's server copy.
+    loadedRef.current = false;
+    lastSavedRef.current = null;
+    // Reset only on an actual account change (not first mount, where
+    // local preferences are this user's offline fallback if the
+    // server load fails; logout already reset the store).
+    if (previousUserIdRef.current !== undefined
+      && previousUserIdRef.current !== userId) {
+      useDashboardPreferences.getState().resetStore?.();
+    }
+    previousUserIdRef.current = userId;
+
+    if (!userId) return undefined;
+
+    const boundUserId = userId;
+    const stillBound = () => userIdRef.current === boundUserId;
     let cancelled = false;
     let timer = null;
     let unsubscribe = null;
 
     fetchDashboardPreferences()
       .then((body) => {
-        if (cancelled) return;
+        if (cancelled || !stillBound()) return;
         const patch = serverPrefsToStore(body?.preferences ?? body);
         if (patch) {
           const state = useDashboardPreferences.getState();
@@ -83,13 +111,15 @@ export function useServerDashboardPreferences() {
           storeToServerPrefs(useDashboardPreferences.getState()),
         );
         unsubscribe = useDashboardPreferences.subscribe((state) => {
+          if (!stillBound()) return;
           const payload = storeToServerPrefs(state);
           const key = JSON.stringify(payload);
           if (key === lastSavedRef.current) return;
           if (timer) clearTimeout(timer);
           timer = setTimeout(() => {
+            if (cancelled || !stillBound()) return;
             updateDashboardPreferences(payload)
-              .then(() => { lastSavedRef.current = key; })
+              .then(() => { if (stillBound()) lastSavedRef.current = key; })
               .catch(() => { /* local state stands; next change retries */ });
           }, 1000);
         });
@@ -101,5 +131,5 @@ export function useServerDashboardPreferences() {
       if (timer) clearTimeout(timer);
       if (unsubscribe) unsubscribe();
     };
-  }, []);
+  }, [userId]);
 }

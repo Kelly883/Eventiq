@@ -42,7 +42,7 @@ class EventController extends Controller
         $validated = $request->validate([
             'limit' => ['sometimes', 'integer'],
             'per_page' => ['sometimes', 'integer'],
-            'page' => ['sometimes', 'integer', 'min:1'],
+            'page' => ['sometimes', 'integer', 'min:1', 'max:1000'],
             'category' => ['sometimes', 'nullable', 'string', 'max:255'],
             'search' => ['sometimes', 'nullable', 'string', 'max:255'],
             'q' => ['sometimes', 'nullable', 'string', 'max:255'],

@@ -19,11 +19,14 @@ use Illuminate\Validation\ValidationException;
  * the account still re-resolves server-side in
  * OrganizerPayoutMethodController::store.
  *
- * Probing guard: when the organizer has ever had a payout method,
- * this is a destination change, so — mirroring verifyBank — the
- * current password is required BEFORE any gateway call, so a stolen
- * session cannot harvest account names. First-ever accounts need no
- * password, matching store. Attempts are throttled per user
+ * Probing guard (audit 2026-12-30 #10/#11): the current password
+ * is required BEFORE any gateway call for EVERY resolve, first
+ * account included — a fresh self-service organizer account was
+ * otherwise a holder-name oracle. The returned name is masked
+ * (initials only) so the endpoint confirms "this looks like your
+ * account" without disclosing third-party PII; the full name is
+ * resolved server-side again at store and never returned here.
+ * Attempts are throttled per user + IP + target account
  * (payout-account-resolve) and audited with last4 only; the full
  * account number is never stored or returned.
  */
@@ -51,15 +54,11 @@ class ResolvePayoutAccountController extends Controller
             'current_password' => ['sometimes', 'nullable', 'string'],
         ]);
 
-        $isChange = $organizer->payoutMethods()->exists()
-            || $organizer->everHadPayoutMethod();
-        if ($isChange) {
-            $password = $validated['current_password'] ?? null;
-            if (! $password || ! Hash::check($password, $request->user()->getAuthPassword())) {
-                throw ValidationException::withMessages([
-                    'current_password' => ['Enter your current password so we can check the account name.'],
-                ]);
-            }
+        $password = $validated['current_password'] ?? null;
+        if (! $password || ! Hash::check($password, $request->user()->getAuthPassword())) {
+            throw ValidationException::withMessages([
+                'current_password' => ['Enter your current password so we can check the account name.'],
+            ]);
         }
 
         try {
@@ -94,12 +93,26 @@ class ResolvePayoutAccountController extends Controller
         $this->audit($request, $organizer->id, $validated, 'resolved');
 
         return response()->json([
-            'account_name' => $accountName,
+            // Masked only (see docblock): initials per name part.
+            'account_name' => self::maskAccountName($accountName),
+            'account_name_masked' => true,
             'verified' => true,
             'gateway' => $validated['gateway'],
             'bank_code' => $validated['bank_code'],
             'account_number_last4' => substr($validated['account_number'], -4),
         ]);
+    }
+
+    /** "ADEWALE BELLO" -> "A. B." — enough to recognise your own account. */
+    public static function maskAccountName(string $name): string
+    {
+        $parts = preg_split('/\s+/', trim($name)) ?: [];
+        $initials = array_map(
+            fn ($part) => mb_strtoupper(mb_substr($part, 0, 1)) . '.',
+            array_filter($parts, fn ($part) => $part !== '')
+        );
+
+        return implode(' ', $initials);
     }
 
     /** Best-effort audit trail (last4 only) for name probing. */

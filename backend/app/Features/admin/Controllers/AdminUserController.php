@@ -93,6 +93,8 @@ class AdminUserController extends Controller
             'suspensionReason' => ['sometimes', 'nullable', 'string', 'max:1000'],
             'suspensionDate' => ['sometimes', 'nullable', 'date'],
             'suspendedUntil' => ['sometimes', 'nullable', 'date'],
+            'reason' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'confirmHighRisk' => ['sometimes', 'boolean'],
         ]);
 
         $user = User::findOrFail($id);
@@ -133,6 +135,31 @@ class AdminUserController extends Controller
 
             $grantingPrivilege = Role::isPrivilegedName($validated['role']);
             $demotingPrivilege = $user->isAdmin() && ! $grantingPrivilege;
+
+            // Audit 2026-12-30 #18: even a non-privileged role name
+            // (organizer/attendee/venue_staff) can carry high-risk
+            // permissions; assigning it is an indirect grant and
+            // needs the direct-grant policy.
+            if (! $grantingPrivilege) {
+                $targetRole = Role::where('name', $validated['role'])->first();
+                $highRisk = $targetRole?->highRiskPermissionNames() ?? [];
+                if ($highRisk !== []) {
+                    if (! $actor->isSuperAdmin()) {
+                        return response()->json([
+                            'message' => 'Only a superadmin can assign a role carrying high-risk permissions.',
+                            'highRiskPermissions' => $highRisk,
+                        ], 403);
+                    }
+                    if (! ($validated['confirmHighRisk'] ?? false) || trim((string) ($validated['reason'] ?? '')) === '') {
+                        return response()->json([
+                            'message' => 'Assigning a role with high-risk permissions requires explicit confirmation and a reason.',
+                            'highRiskPermissions' => $highRisk,
+                            'confirmHighRiskRequired' => true,
+                            'reasonRequired' => true,
+                        ], 400);
+                    }
+                }
+            }
 
             if ($grantingPrivilege || $demotingPrivilege) {
                 if (! $actor->isSuperAdmin()) {

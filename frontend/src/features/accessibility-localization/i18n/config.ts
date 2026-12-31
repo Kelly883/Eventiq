@@ -79,9 +79,14 @@ async function fetchUserPreferredLanguage() {
   }
 }
 
-const detectorOptions: DetectorOptions = {
-  order: ['localStorage', 'querystring', 'navigator'],
-  caches: ['localStorage'],
+export const detectorOptions: DetectorOptions = {
+  // No 'querystring' detector and no detector cache: an attacker link
+  // (?lng=ar) must not persistently change a victim's UI language/RTL
+  // direction. Only an explicit user selection persists, via
+  // applyLanguagePreference() writing localStorage directly; the
+  // detector still READS that saved value on boot.
+  order: ['localStorage', 'navigator'],
+  caches: [],
   lookupLocalStorage: 'language',
   // i18next-browser-languagedetector doesn't support async detection hooks directly
   // so we'll complement it via init()'s detection step below.

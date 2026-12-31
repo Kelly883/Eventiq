@@ -28,6 +28,34 @@ class ComplianceReportService
         return array_key_exists($reportCode, self::definitions());
     }
 
+    /** Filter keys a report may carry (generate + schedules). */
+    public const FILTER_KEYS = [
+        'status', 'action', 'action_prefix', 'classification',
+        'user_id', 'created_from', 'created_to', 'batch_size',
+    ];
+
+    public static function maxBatchSize(): int
+    {
+        return max(1, (int) config('compliance.reports.max_batch_size', 1000));
+    }
+
+    public static function maxRows(): int
+    {
+        return max(1, (int) config('compliance.reports.max_rows', 100000));
+    }
+
+    /** True (and summary flagged truncated) once the row cap is hit. */
+    private function rowBudgetExhausted(array &$summary): bool
+    {
+        if ($summary['processed'] >= self::maxRows()) {
+            $summary['truncated'] = true;
+
+            return true;
+        }
+
+        return false;
+    }
+
     /**
      * @return array{queued: bool, result_location: string, summary: array}
      */
@@ -37,12 +65,23 @@ class ComplianceReportService
             throw new InvalidArgumentException("Unsupported compliance report code: {$reportCode}");
         }
 
-        $batchSize = max(1, (int) ($filters['batch_size'] ?? config('compliance.reports.batch_size', 250)));
+        // Audit #96: batch_size and total rows are hard-capped no
+        // matter what a schedule/generate filter carries — one chunk
+        // must never hydrate a whole table, and the CSV accumulated
+        // in php://temp must never grow without bound. Unknown
+        // filter keys are dropped here as well as at validation.
+        $filters = array_intersect_key($filters, array_flip(self::FILTER_KEYS));
+        $batchSize = max(1, min(
+            self::maxBatchSize(),
+            (int) ($filters['batch_size'] ?? config('compliance.reports.batch_size', 250))
+        ));
         $summary = [
             'report_code' => $reportCode,
             'processed' => 0,
             'total_amount' => '0.00',
             'status_counts' => [],
+            'truncated' => false,
+            'max_rows' => self::maxRows(),
         ];
 
         $handle = fopen('php://temp', 'r+');
@@ -65,9 +104,13 @@ class ComplianceReportService
                 default => throw new InvalidArgumentException("Unsupported compliance report code: {$reportCode}"),
             };
 
+            // Unguessable object name (audit 2026-12-30 #3): the
+            // old generationId-code-timestamp path was enumerable
+            // if the bucket ever allowed public GET.
             $path = 'compliance-reports/'
                 . ($generationId !== null ? $generationId . '-' : '')
-                . $reportCode . '-' . now()->format('YmdHis') . '.csv';
+                . $reportCode . '-' . now()->format('YmdHis')
+                . '-' . \Illuminate\Support\Str::random(32) . '.csv';
 
             rewind($handle);
             \App\Support\ObjectStorage::privateDisk()->writeStream($path, $handle);
@@ -124,6 +167,7 @@ class ComplianceReportService
         // created_at ordering must be stable across pages.
         $query->chunk($batchSize, function ($logs) use ($handle, &$summary) {
             foreach ($logs as $log) {
+                if ($this->rowBudgetExhausted($summary)) return false;
                 fputcsv($handle, array_map($this->escapeCell(...), [
                     $log->id,
                     $this->enumValue($log->action),
@@ -159,6 +203,7 @@ class ComplianceReportService
         $total = '0';
         $query->chunkById($batchSize, function ($orders) use ($handle, &$summary, &$total) {
             foreach ($orders as $order) {
+                if ($this->rowBudgetExhausted($summary)) return false;
                 fputcsv($handle, array_map($this->escapeCell(...), [
                     $order->id,
                     $order->status,
@@ -210,6 +255,7 @@ class ComplianceReportService
         $total = '0';
         $query->chunk($batchSize, function ($rows) use ($handle, &$summary, &$total, $columns, $amountColumn) {
             foreach ($rows as $row) {
+                if ($this->rowBudgetExhausted($summary)) return false;
                 fputcsv($handle, array_map(
                     $this->escapeCell(...),
                     array_map(fn ($c) => $row->{$c} ?? null, $columns)

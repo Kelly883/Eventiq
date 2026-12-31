@@ -151,7 +151,11 @@ class TicketController extends Controller
 
         $this->authorizeTicketAccess($ticket, $request->user());
 
-        if ($ticket->fraudHeld() || in_array($ticket->status, ['void', 'purged', 'checked_in'], true)) {
+        // Valid-status gate via qrPayloadForOwner(): refunded /
+        // cancelled / void / purged / checked-in / fraud-held
+        // tickets get no wallet pass (previously refunded/cancelled
+        // passes embedded the raw QR payload).
+        if ($ticket->qrPayloadForOwner() === null) {
             return response()->json([
                 'message' => 'Cannot generate wallet pass for this ticket.',
                 'reason' => 'ticket_blocked',
@@ -211,7 +215,7 @@ class TicketController extends Controller
 
         $this->authorizeTicketAccess($ticket, $request->user());
 
-        if ($ticket->fraudHeld() || in_array($ticket->status, ['void', 'purged', 'checked_in'], true)) {
+        if ($ticket->qrPayloadForOwner() === null) {
             return response()->json([
                 'message' => 'Cannot generate wallet pass for this ticket.',
                 'reason' => 'ticket_blocked',
@@ -357,7 +361,9 @@ class TicketController extends Controller
                 ],
             ],
             'barcode' => [
-                'message' => $ticket->qr_code_data ?? $ticket->id,
+                // Owner-gated payload only (valid, not checked-in,
+                // not fraud-held); never the raw column.
+                'message' => $ticket->qrPayloadForOwner() ?? (string) $ticket->id,
                 'format' => 'PKBarcodeFormatQR',
                 'messageEncoding' => 'iso-8859-1',
                 'altText' => $ticket->ticket_id ?? $ticket->id,

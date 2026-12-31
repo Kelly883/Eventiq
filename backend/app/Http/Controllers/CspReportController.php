@@ -25,6 +25,19 @@ class CspReportController extends Controller
 
     private const MAX_ENTRIES = 100;
 
+    /** #70: cap on distinct stored fingerprints (overflow bucket). */
+    private const MAX_DISTINCT = 1000;
+
+    private const DIRECTIVES = [
+        'default-src', 'script-src', 'script-src-elem', 'script-src-attr',
+        'style-src', 'style-src-elem', 'style-src-attr', 'img-src',
+        'connect-src', 'font-src', 'object-src', 'media-src', 'frame-src',
+        'child-src', 'worker-src', 'manifest-src', 'base-uri', 'form-action',
+        'frame-ancestors', 'navigate-to', 'report-to', 'report-uri',
+        'upgrade-insecure-requests', 'block-all-mixed-content', 'sandbox',
+        'require-trusted-types-for', 'trusted-types', 'unknown',
+    ];
+
     public function store(Request $request): Response
     {
         // Bounded intake: reports are small; anything huge is noise.
@@ -43,6 +56,10 @@ class CspReportController extends Controller
             ?? $report['effectiveDirective']
             ?? $report['violated-directive']
             ?? $report['violatedDirective'] ?? 'unknown', 64);
+        // #70: only known directives get their own aggregate row.
+        if (! in_array(strtolower($directive), self::DIRECTIVES, true)) {
+            $directive = 'unknown';
+        }
         $blocked = self::originOf((string) ($report['blocked-uri']
             ?? $report['blockedURL'] ?? $report['blocked_uri'] ?? ''));
         $document = self::originOf((string) ($report['document-uri']
@@ -60,6 +77,17 @@ class CspReportController extends Controller
         try {
             if (Schema::hasTable('csp_violation_reports')) {
                 $fingerprint = hash('sha256', $directive.'|'.$blocked.'|'.$document);
+                // #70: beyond the distinct cap, new fingerprints fold
+                // into one overflow bucket (retention pruned daily in
+                // routes/console.php).
+                $exists = DB::table('csp_violation_reports')
+                    ->where('fingerprint', $fingerprint)->exists();
+                if (! $exists && DB::table('csp_violation_reports')->count() >= self::MAX_DISTINCT) {
+                    $fingerprint = hash('sha256', 'overflow');
+                    $directive = 'overflow';
+                    $blocked = 'overflow';
+                    $document = 'overflow';
+                }
                 DB::table('csp_violation_reports')->insertOrIgnore([
                     'fingerprint' => $fingerprint,
                     'directive' => $directive,

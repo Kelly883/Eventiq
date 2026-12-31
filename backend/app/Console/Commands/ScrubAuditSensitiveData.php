@@ -59,11 +59,12 @@ class ScrubAuditSensitiveData extends Command
         $scanned = 0;
         $changedRows = 0;
         $changedFields = 0;
+        $quarantinedFields = 0;
         $backfilled = 0;
 
-        $work = function () use ($dryRun, $backfill, $chunk, $hasTargetName, &$scanned, &$changedRows, &$changedFields, &$backfilled) {
+        $work = function () use ($dryRun, $backfill, $chunk, $hasTargetName, &$scanned, &$changedRows, &$changedFields, &$quarantinedFields, &$backfilled) {
             DB::table('audit_logs')->orderBy('id')->chunk($chunk, function ($rows) use (
-                $dryRun, $backfill, $hasTargetName, &$scanned, &$changedRows, &$changedFields, &$backfilled
+                $dryRun, $backfill, $hasTargetName, &$scanned, &$changedRows, &$changedFields, &$quarantinedFields, &$backfilled
             ) {
                 // Grouped target-name resolution for this chunk.
                 $names = [];
@@ -88,7 +89,18 @@ class ScrubAuditSensitiveData extends Command
                         }
                         $decoded = is_string($raw) ? json_decode($raw, true) : $raw;
                         if ($decoded === null && json_last_error() !== JSON_ERROR_NONE) {
-                            continue; // malformed legacy JSON: leave untouched
+                            // Malformed legacy JSON cannot be key-scrubbed,
+                            // so quarantine it: replace the whole field
+                            // with a marker (no raw preview) rather than
+                            // leaving possible secrets readable after a
+                            // "successful" scrub.
+                            $updates[$field] = json_encode(
+                                ['_quarantined_malformed_json' => true],
+                                JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+                            );
+                            $changedFields++;
+                            $quarantinedFields++;
+                            continue;
                         }
                         if (AuditSanitizer::needsScrub($decoded)) {
                             $updates[$field] = json_encode(
@@ -128,6 +140,7 @@ class ScrubAuditSensitiveData extends Command
         if ($dryRun) {
             $work();
             $this->info("Dry run: scanned {$scanned} row(s); {$changedRows} row(s) / {$changedFields} field(s) would be scrubbed"
+                .($quarantinedFields ? " ({$quarantinedFields} malformed JSON field(s) would be quarantined)" : '')
                 .($backfill ? "; {$backfilled} target_name(s) would be backfilled" : '').'.');
 
             return self::SUCCESS;
@@ -136,6 +149,7 @@ class ScrubAuditSensitiveData extends Command
         $this->withoutImmutabilityTrigger($driver, $work);
 
         $this->info("Scrubbed {$changedRows} row(s) / {$changedFields} field(s) of {$scanned} scanned"
+            .($quarantinedFields ? " ({$quarantinedFields} malformed JSON field(s) quarantined)" : '')
             .($backfill ? "; backfilled {$backfilled} target_name(s)" : '').'.');
 
         return self::SUCCESS;

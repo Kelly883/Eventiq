@@ -16,19 +16,20 @@ class NewsletterSubscriptionTest extends TestCase
             'email' => 'user@example.com',
         ]);
 
-        $response->assertStatus(201);
+        $response->assertStatus(202);
+        $this->assertDatabaseHas('newsletter_subscribers', ['email' => 'user@example.com', 'status' => 'pending']);
         $this->assertDatabaseHas('newsletter_subscribers', ['email' => 'user@example.com']);
     }
 
     public function test_subscribe_is_case_insensitive_and_idempotent(): void
     {
         $this->postJson('/api/newsletter/subscribe', ['email' => 'User@Example.com'])
-            ->assertStatus(201);
+            ->assertStatus(202);
 
         // Re-submitting the same address (different case) is not an error and
         // must not create a duplicate row because of the unique constraint.
         $this->postJson('/api/newsletter/subscribe', ['email' => 'user@example.com'])
-            ->assertStatus(201);
+            ->assertStatus(202);
 
         $this->assertEquals(1, NewsletterSubscriber::where('email', 'user@example.com')->count());
     }

@@ -245,7 +245,56 @@ class EmailTemplateController extends Controller
             'recipient_email' => ['sometimes', 'required_without:email', 'email', 'max:255', 'not_regex:/[\r\n]/'],
             'email' => ['sometimes', 'required_without:recipient_email', 'email', 'max:255', 'not_regex:/[\r\n]/'],
             'idempotency_key' => ['sometimes', 'nullable', 'string', 'max:128'],
-            'variables' => ['sometimes', 'nullable', 'array'],
+            // Bounded like the store path (max 100) plus per-key /
+            // per-value caps: an unbounded variables array was
+            // rendered/queued whole, bounded only by post_max_size.
+            'variables' => ['sometimes', 'nullable', 'array', 'max:100',
+                function (string $attribute, mixed $value, \Closure $fail) {
+                    if (! is_array($value)) {
+                        return;
+                    }
+                    $leaves = 0;
+                    $walk = function (array $items, int $depth) use (&$walk, &$leaves, $fail) {
+                        if ($depth > 3) {
+                            $fail('The variables may not be nested more than 3 levels deep.');
+
+                            return;
+                        }
+                        foreach ($items as $key => $item) {
+                            if (is_string($key) && strlen($key) > 128) {
+                                $fail('Variable names may not exceed 128 characters.');
+
+                                return;
+                            }
+                            if (is_array($item)) {
+                                if (count($item) > 100) {
+                                    $fail('The variables may not contain more than 100 entries per level.');
+
+                                    return;
+                                }
+                                $walk($item, $depth + 1);
+                            } else {
+                                $leaves++;
+                                if ($leaves > 100) {
+                                    $fail('The variables may not contain more than 100 values.');
+
+                                    return;
+                                }
+                                if (! is_scalar($item) && $item !== null) {
+                                    $fail('Variable values must be scalar.');
+
+                                    return;
+                                }
+                                if (is_string($item) && strlen($item) > 1000) {
+                                    $fail('Variable values may not exceed 1000 characters.');
+
+                                    return;
+                                }
+                            }
+                        }
+                    };
+                    $walk($value, 1);
+                }],
         ]);
         $template = $this->findTemplate($templateId ?? $validated['template_id']);
         if (! $template) {

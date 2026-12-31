@@ -5,6 +5,11 @@ return [
     'export_max_rows' => (int) env('COMPLIANCE_EXPORT_MAX_ROWS', 10000),
     'reports' => [
         'batch_size' => (int) env('COMPLIANCE_REPORT_BATCH_SIZE', 250),
+        // Audit #96 hard caps: a filter-supplied batch_size can
+        // never exceed max_batch_size, and a report writes at most
+        // max_rows rows (summary.truncated flags the cut).
+        'max_batch_size' => (int) env('COMPLIANCE_REPORT_MAX_BATCH_SIZE', 1000),
+        'max_rows' => (int) env('COMPLIANCE_REPORT_MAX_ROWS', 100000),
         // Report codes the generate endpoint accepts. Each maps to a
         // real CSV writer in ComplianceReportService; unknown codes
         // are rejected 422 instead of queueing a report that can

@@ -177,18 +177,38 @@ class EventCalendarService
 
         $this->applySummaryFilters($query, $filters);
 
-        $rows = $query->get([
-            'events.start_datetime', 'events.capacity',
-            DB::raw('COALESCE(inv.allocated_sum, 0) as allocated_sum'),
-            DB::raw('COALESCE(inv.available_sum, 0) as available_sum'),
-        ]);
+        // Aggregate in SQL, never materialize every matching event
+        // row in PHP (audit #46: cache-busting filter variations on
+        // this public endpoint forced repeated 365-day joins).
+        // Postgres groups by the exact user-local date; other
+        // drivers group by UTC minute (bounded by the range, exact
+        // across DST/minute-offset zones when re-bucketed below).
+        $driver = DB::connection()->getDriverName();
+        if ($driver === 'pgsql') {
+            // $tz is whitelisted against IANA identifiers in
+            // resolveTimezone(); a binding in both SELECT and
+            // GROUP BY would not be recognised as identical (42803).
+            $bucket = "to_char((events.start_datetime AT TIME ZONE 'UTC' AT TIME ZONE '{$tz}'), 'YYYY-MM-DD')";
+        } else {
+            $bucket = "substr(events.start_datetime, 1, 16)";
+        }
+        $rows = $query
+            ->selectRaw("{$bucket} as bucket")
+            ->selectRaw('COUNT(*) as event_count')
+            ->selectRaw('COALESCE(SUM(events.capacity), 0) as capacity_sum')
+            ->selectRaw('COALESCE(SUM(inv.allocated_sum), 0) as allocated_sum')
+            ->selectRaw('COALESCE(SUM(inv.available_sum), 0) as available_sum')
+            ->groupByRaw($bucket)
+            ->get();
 
         $byDate = [];
         foreach ($rows as $row) {
-            $localDate = Carbon::parse($row->start_datetime, 'UTC')->setTimezone($tz)->toDateString();
+            $localDate = $driver === 'pgsql'
+                ? (string) $row->bucket
+                : Carbon::parse($row->bucket, 'UTC')->setTimezone($tz)->toDateString();
             $byDate[$localDate] ??= ['count' => 0, 'capacity' => 0, 'allocated' => 0, 'available' => 0];
-            $byDate[$localDate]['count']++;
-            $byDate[$localDate]['capacity'] += (int) ($row->capacity ?? 0);
+            $byDate[$localDate]['count'] += (int) $row->event_count;
+            $byDate[$localDate]['capacity'] += (int) $row->capacity_sum;
             $byDate[$localDate]['allocated'] += (int) $row->allocated_sum;
             $byDate[$localDate]['available'] += (int) $row->available_sum;
         }

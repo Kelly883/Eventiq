@@ -36,14 +36,21 @@ class AdminApprovalService
         array $payload,
         ?string $reason = null,
     ): AdminApprovalRequest {
+        // #67: dedupe ONLY an identical repeat by the same maker.
+        // A different requester/payload/reason gets its own request,
+        // so nobody approves planted parameters believing they are
+        // the ones they asked for.
         $existing = AdminApprovalRequest::where('type', $type)
             ->where('target_type', $targetType)
             ->where('target_id', $targetId)
+            ->where('requester_id', $requester->id)
             ->where('status', AdminApprovalRequest::STATUS_PENDING)
             ->where(function ($q) {
                 $q->whereNull('expires_at')->orWhere('expires_at', '>', now());
             })
-            ->first();
+            ->get()
+            ->first(fn ($row) => self::canonical($row->payload ?? []) === self::canonical($payload)
+                && ($row->reason ?? null) === $reason);
         if ($existing) {
             return $existing;
         }
@@ -246,9 +253,20 @@ class AdminApprovalService
             throw new \RuntimeException('Setting not found', 404);
         }
 
+        // #68: revalidate at execution — editable flag, old-value
+        // compare-and-swap, and the endpoint's semantic rules. A
+        // stale approval must not overwrite a newer deliberate value.
+        if (! $setting->is_editable) {
+            throw new \RuntimeException('This setting is not editable.', 422);
+        }
         $oldValue = $setting->typedValue();
+        if (array_key_exists('old_value', $payload)
+            && self::canonical($oldValue) !== self::canonical($payload['old_value'])) {
+            throw new \RuntimeException('Setting has changed since this request was made; submit it again.', 409);
+        }
+        $value = self::validateSettingValue($setting, $payload['value'] ?? null);
         $setting->forceFill([
-            'setting_value' => $payload['value'],
+            'setting_value' => $value,
             'description' => $payload['description'] ?? $setting->description,
             'last_modified_by' => $approver->id,
             'last_modified_at' => now(),
@@ -258,12 +276,87 @@ class AdminApprovalService
         $this->auditLogService->log('admin_setting_changed', 'setting', $setting->id, [
             'setting_key' => $setting->setting_key,
             'oldValue' => $oldValue,
-            'newValue' => $payload['value'],
+            'newValue' => $value,
             'approval_id' => $approval->id,
             'requested_by' => $approval->requester_id,
         ], $approver->id, classification: 'restricted');
 
-        return ['setting_key' => $setting->setting_key, 'value' => $payload['value']];
+        return ['setting_key' => $setting->setting_key, 'value' => $value];
+    }
+
+    /** Canonical form for payload/old-value comparison (#67/#68). */
+    private static function canonical(mixed $value): string
+    {
+        if (is_array($value)) {
+            if (! array_is_list($value)) {
+                ksort($value);
+            }
+            $value = array_map(fn ($v) => json_decode(self::canonical($v), true), $value);
+        } elseif (is_numeric($value) && ! is_string($value)) {
+            $value = $value + 0;
+        }
+
+        return (string) json_encode($value);
+    }
+
+    /** Mirror of AdminSettingController::validateValue semantics (#68). */
+    private static function validateSettingValue(AdminSettings $setting, mixed $value): mixed
+    {
+        $fail = fn (string $m) => throw new \RuntimeException($m, 422);
+        $type = $setting->value_type ?: 'json';
+        $typed = match ($type) {
+            'string' => is_string($value) ? $value : $fail('Value must be a string.'),
+            'number' => is_numeric($value) ? $value + 0 : $fail('Value must be a number.'),
+            'boolean' => is_bool($value) ? $value : $fail('Value must be a boolean.'),
+            default => is_array($value) ? $value : $fail('Value must be a JSON object/array.'),
+        };
+        switch ($setting->setting_key) {
+            case 'payments.platform_commission_percentage':
+            case 'fraud.auto_block_threshold':
+            case 'fraud.review_threshold':
+                if ($typed < 0 || $typed > 100) {
+                    $fail('Value must be between 0 and 100.');
+                }
+                if ($setting->setting_key !== 'payments.platform_commission_percentage') {
+                    $review = $setting->setting_key === 'fraud.review_threshold'
+                        ? $typed : PlatformSettings::number('fraud.review_threshold', 40);
+                    $block = $setting->setting_key === 'fraud.auto_block_threshold'
+                        ? $typed : PlatformSettings::number('fraud.auto_block_threshold', 70);
+                    if ($review >= $block) {
+                        $fail('Review threshold must be below the auto-block threshold.');
+                    }
+                }
+                break;
+            case 'payments.default_currency':
+                if (! preg_match('/^[A-Z]{3}$/', (string) $typed)) {
+                    $fail('Currency must be a 3-letter ISO code (e.g. NGN).');
+                }
+                break;
+            case 'platform.support_email':
+                if (! filter_var($typed, FILTER_VALIDATE_EMAIL)) {
+                    $fail('Support email must be a valid email address.');
+                }
+                break;
+            case 'platform.name':
+                if (trim((string) $typed) === '' || strlen((string) $typed) > 100) {
+                    $fail('Platform name must be 1-100 characters.');
+                }
+                break;
+            case 'system.audit_retention_days':
+                if ($typed < 30 || $typed > 36500) {
+                    $fail('Audit retention must be between 30 and 36500 days.');
+                }
+                break;
+            default:
+                if ($type === 'string' && strlen((string) $typed) > 1000) {
+                    $fail('Value must be at most 1000 characters.');
+                }
+                if ($type === 'number' && ! is_finite((float) $typed)) {
+                    $fail('Value must be a finite number.');
+                }
+        }
+
+        return $typed;
     }
 
     private function executeRoleDelete(AdminApprovalRequest $approval, User $approver): array
@@ -316,7 +409,8 @@ class AdminApprovalService
         return app(EventCancellationService::class)->cancel(
             $event,
             (string) ($approval->payload['reason'] ?? $approval->reason ?? 'Cancelled by administrator'),
-            $approver
+            $approver,
+            approvalExecuted: true
         );
     }
 }

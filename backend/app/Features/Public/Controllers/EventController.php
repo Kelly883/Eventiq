@@ -45,7 +45,7 @@ class EventController extends Controller
             'max_price' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'sort' => ['sometimes', 'nullable', 'string', 'in:date,date_asc,date_desc,upcoming,price_asc,price_desc,popularity,popular,popularity_asc,trending,newest'],
             'per_page' => ['sometimes', 'integer'],
-            'page' => ['sometimes', 'integer', 'min:1'],
+            'page' => ['sometimes', 'integer', 'min:1', 'max:1000'],
             'include_past' => ['sometimes', 'boolean'],
             'location' => ['sometimes', 'nullable', 'string', 'max:255'],
             // PRD step 145 parameter vocabulary (aliases; canonical
@@ -335,8 +335,12 @@ class EventController extends Controller
 
         $tiers = $event->ticketTiers()
             ->publiclyVisible()
-            ->with('pricingWindows')
+            ->with(['pricingWindows' => fn ($q) => $q
+                ->where('is_active', true)
+                ->where('end_date_time', '>=', now())
+                ->orderBy('start_date_time')])
             ->orderBy('tier_order')->orderBy('id')
+            ->limit(100)
             ->get()
             ->map(function ($tier) use ($now) {
                 $nextTierWindow = $tier->pricingWindows
@@ -437,7 +441,7 @@ class EventController extends Controller
         $validated = $request->validate([
             'per_page' => ['sometimes', 'integer'],
             'limit' => ['sometimes', 'integer'],
-            'page' => ['sometimes', 'integer', 'min:1'],
+            'page' => ['sometimes', 'integer', 'min:1', 'max:1000'],
             'sort' => ['sometimes', 'nullable', 'string', 'in:date,date_asc,date_desc,popularity,popular,price_asc,price_desc'],
             'sortBy' => ['sometimes', 'nullable', 'string', 'in:relevance,date,price,popularity'],
             'sortOrder' => ['sometimes', 'nullable', 'string', 'in:asc,desc'],
@@ -496,7 +500,11 @@ class EventController extends Controller
      */
     public function categories(): JsonResponse
     {
-        return response()->json(['data' => Event::publicCategoryCounts()]);
+        // Cached like filters (audit #60): public, slowly changing.
+        $data = Cache::remember('public_categories_v1', 300,
+            fn () => Event::publicCategoryCounts()->all());
+
+        return response()->json(['data' => $data]);
     }
 
     /**
@@ -511,8 +519,12 @@ class EventController extends Controller
 
         $tiers = $event->ticketTiers()
             ->publiclyVisible()
-            ->with('pricingWindows')
+            ->with(['pricingWindows' => fn ($q) => $q
+                ->where('is_active', true)
+                ->where('end_date_time', '>=', now())
+                ->orderBy('start_date_time')])
             ->orderBy('tier_order')->orderBy('id')
+            ->limit(100)
             ->get()
             ->map(fn ($tier) => EventPublicResource::tierArray($tier));
 
@@ -550,6 +562,7 @@ class EventController extends Controller
                     });
             })
             ->orderBy('start_date_time')
+            ->limit(200)
             ->get()
             ->map(fn ($window) => [
                 'id' => $window->id,

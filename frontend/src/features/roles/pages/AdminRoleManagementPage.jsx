@@ -137,6 +137,8 @@ const AdminRoleManagementPage = () => {
           userIds: [assign.user.id],
           roleId: assign.roleId,
           reason: reason || assign.reason,
+          // This runs only from the confirm dialog (reason required).
+          confirmHighRisk: true,
         });
         setNotice(
           result.requiresSecondApproval

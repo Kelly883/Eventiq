@@ -23,6 +23,13 @@ import {
 } from '../utils/publicEvent';
 
 const PER_PAGE = 12;
+// Audit 2026-12-30 #25: hard cap for the ?page= parameter. An
+// unbounded page (e.g. a shared /events?page=100000 link) turned
+// the 30s silent refresh into page-many API requests per victim
+// tab. 100 pages x 12 = 1200 events is far beyond real browsing;
+// once pagination meta loads, page is also clamped to lastPage.
+const MAX_BROWSE_PAGE = 100;
+const REFRESH_CONCURRENCY = 5;
 // Backend contract (Public EventController): filter in today|week|month|popular.
 const VALID_FILTERS = ['today', 'week', 'month', 'popular'];
 const RATE_LIMIT_COOLDOWN_MS = 60000; // PRD step 301: 60s 429 cooldown
@@ -52,7 +59,9 @@ const EventBrowsePage = () => {
   const sortParam = searchParams.get('sort') || '';
   const sort = isValidSort(sortParam) ? sortParam : DEFAULT_SORT;
   const pageParam = Number(searchParams.get('page'));
-  const page = Number.isInteger(pageParam) && pageParam > 0 ? pageParam : 1;
+  const page = Number.isInteger(pageParam) && pageParam > 0
+    ? Math.min(pageParam, MAX_BROWSE_PAGE)
+    : 1;
 
   const [events, setEvents] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -75,6 +84,10 @@ const EventBrowsePage = () => {
   const invalidFilterNotifiedRef = useRef(null);
   const cooldownTimerRef = useRef(null);
   const loadedFilterKeyRef = useRef(null);
+  // Pages actually fetched for the current filter set — the 30s
+  // refresh refetches only these, never every page up to ?page=.
+  const loadedPagesRef = useRef(new Set([1]));
+  const refreshCooldownUntilRef = useRef(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const isOrganizer = getUserRoles(user).includes('organizer');
   // PRD 217: Zustand discovery store is the cross-page copy of filters
@@ -183,9 +196,22 @@ const EventBrowsePage = () => {
         } else {
           setEvents(rows);
         }
+        if (loadedFilterKeyRef.current !== filterKey) {
+          loadedPagesRef.current = new Set([page]);
+        } else {
+          loadedPagesRef.current.add(page);
+        }
         loadedFilterKeyRef.current = filterKey;
         const nextMeta = parsePaginationMeta(eventsRes.data, rows.length);
         setMeta(nextMeta);
+        // Clamp an out-of-range ?page= to the real last page once
+        // meta is known (replace, so Back does not return to it).
+        if (nextMeta.lastPage >= 1 && page > nextMeta.lastPage) {
+          updateParams(
+            { page: nextMeta.lastPage > 1 ? nextMeta.lastPage : null },
+            { replace: true },
+          );
+        }
         lastGoodSearchRef.current = searchParams.toString();
       })
       .catch((err) => {
@@ -221,7 +247,7 @@ const EventBrowsePage = () => {
     return () => {
       isActive = false;
     };
-    }, [q, category, validFilter, sort, page, reloadCount, dateRange, startDate, endDate, minPriceParam, maxPriceParam, location, searchParams, setSearchParams]);
+    }, [q, category, validFilter, sort, page, reloadCount, dateRange, startDate, endDate, minPriceParam, maxPriceParam, location, searchParams, setSearchParams, updateParams]);
 
   // Categories are static filter data: useEventFilters caches them for
   // the session (fetched once); a failure degrades to no options and
@@ -254,14 +280,25 @@ const EventBrowsePage = () => {
   useEffect(() => {
     const timer = setInterval(async () => {
       if (document.hidden || !lastParamsRef.current) return;
+      if (Date.now() < refreshCooldownUntilRef.current) return;
       const paramsAtDispatch = lastParamsRef.current;
-      const loadedPages = Math.max(1, paramsAtDispatch.page || 1);
+      // Only pages actually loaded for this filter set, hard-capped
+      // — never Array.from({length: page}) from the URL parameter.
+      const pagesToRefresh = [...loadedPagesRef.current]
+        .filter((p) => Number.isInteger(p) && p >= 1 && p <= MAX_BROWSE_PAGE)
+        .sort((a, b) => a - b)
+        .slice(0, MAX_BROWSE_PAGE);
+      if (pagesToRefresh.length === 0) return;
       try {
-        const responses = await Promise.all(
-          Array.from({ length: loadedPages }, (_, i) =>
-            api.get('/events', { params: { ...paramsAtDispatch, page: i + 1 } })),
-        );
-        if (lastParamsRef.current !== paramsAtDispatch) return;
+        const responses = [];
+        for (let i = 0; i < pagesToRefresh.length; i += REFRESH_CONCURRENCY) {
+          const batch = pagesToRefresh.slice(i, i + REFRESH_CONCURRENCY);
+          // Sequential batches cap concurrent refresh requests.
+          responses.push(...await Promise.all(
+            batch.map((p) => api.get('/events', { params: { ...paramsAtDispatch, page: p } })),
+          ));
+          if (lastParamsRef.current !== paramsAtDispatch) return;
+        }
         const seen = new Set(); const rows = [];
         for (const res of responses) {
           for (const row of extractRows(res.data)) {
@@ -271,7 +308,12 @@ const EventBrowsePage = () => {
         setEvents(rows);
         setMeta(parsePaginationMeta(responses[responses.length - 1].data, rows.length));
         setError(false);
-      } catch { /* keep showing last good results */ }
+      } catch (err) {
+        // Stop refreshing into a rate limit; keep last good results.
+        if (err?.response?.status === 429) {
+          refreshCooldownUntilRef.current = Date.now() + RATE_LIMIT_COOLDOWN_MS;
+        }
+      }
     }, 30000);
     return () => clearInterval(timer);
   }, []);

@@ -22,9 +22,12 @@ class OptionalBearer
                 // Same credential-freshness gate as BearerTokenAuth:
                 // a scoped PAT, or one predating password_changed_at,
                 // is a guest on public routes, never authenticated.
-                $header = (string) $request->header('Authorization', '');
-                if (str_starts_with($header, 'Bearer ') && str_contains(substr($header, 7), '|')) {
-                    $accessToken = \Laravel\Sanctum\PersonalAccessToken::findToken(substr($header, 7));
+                // Framework parsing (case-insensitive scheme), same
+                // as BearerTokenAuth: 'bearer <pat>' must not skip
+                // the scoped/stale PAT gate (audit 2026-12-30 #2).
+                $plainToken = $request->bearerToken();
+                if ($plainToken !== null && str_contains($plainToken, '|')) {
+                    $accessToken = \Laravel\Sanctum\PersonalAccessToken::findToken($plainToken);
                     $abilities = $accessToken?->abilities ?? ['*'];
                     if (! $accessToken
                         || ! is_array($abilities) || ! in_array('*', $abilities, true)
@@ -62,9 +65,8 @@ class OptionalBearer
             ]);
         }
 
-        $header = $request->header('Authorization', '');
-        if (str_starts_with($header, 'Bearer ')) {
-            $plainToken = substr($header, 7);
+        $plainToken = $request->bearerToken();
+        if ($plainToken !== null && $plainToken !== '') {
             if ($plainToken === '' || $plainToken === '0' || strlen($plainToken) > 256 || strlen($plainToken) < 32) {
                 // Invalid token format -> treat as unauthenticated, don't leak 401 for public endpoints
                 return $next($request);

@@ -1,5 +1,7 @@
 import type { CalendarApiEvent } from '../types';
 
+export declare const MAX_CALENDAR_PAGES: number;
+export declare const MAX_CALENDAR_EVENTS: number;
 export declare const eventsCalendarService: {
   fetchCalendarEvents: (
     visibleDate?: Date,

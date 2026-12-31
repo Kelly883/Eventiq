@@ -112,12 +112,19 @@ class PayoutSummaryService
         $failedCount = $counts[PayoutStatus::Failed->value] ?? 0;
         $successRate = ($completedCount + $failedCount) > 0
             ? round($completedCount / ($completedCount + $failedCount) * 100, 1) : null;
-        $completedRows = (clone $query)->where('status', PayoutStatus::Completed->value)
-            ->whereNotNull('completed_at')
-            ->get(['created_at', 'processing_started_at', 'completed_at']);
-        $avgProcessingHours = $completedRows->isEmpty() ? null : round(
-            $completedRows->avg(fn ($r) => ($r->processing_started_at ?? $r->created_at)
-                ->diffInMinutes($r->completed_at) / 60), 2);
+        // Audit #58: SQL-side AVG of the processing duration --
+        // never hydrate every completed payout row per currency
+        // just to average timestamps in PHP.
+        $driver = \Illuminate\Support\Facades\DB::connection()->getDriverName();
+        $durationHours = $driver === 'pgsql'
+            ? 'EXTRACT(EPOCH FROM (completed_at - COALESCE(processing_started_at, created_at))) / 3600'
+            : '(julianday(completed_at) - julianday(COALESCE(processing_started_at, created_at))) * 24';
+        $avgQuery = (clone $query)->reorder()->where('status', PayoutStatus::Completed->value)
+            ->whereNotNull('completed_at');
+        $avgQuery->getQuery()->columns = null;
+        $avg = $avgQuery->selectRaw("AVG({$durationHours}) as avg_hours")
+            ->value('avg_hours');
+        $avgProcessingHours = $avg === null ? null : round((float) $avg, 2);
 
         return [
             'currency' => $currency,

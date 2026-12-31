@@ -19,6 +19,31 @@ const debounce = (func: Function, wait: number) => {
   };
 };
 
+/**
+ * The optional activity SSE stream carries buyer emails/sales data.
+ * EventSource cannot send an Authorization header, so the only safe
+ * configuration is a SAME-ORIGIN endpoint that cookie-authenticates
+ * and scopes activities to the signed-in organizer server-side. A
+ * cross-origin (or protocol-relative) VITE_ACTIVITY_STREAM_URL is
+ * refused outright — polling remains the transport — rather than
+ * opening an unauthenticated, unscoped stream.
+ */
+export function allowedActivityStreamUrl(
+  streamUrl: string | undefined | null,
+  origin: string | undefined =
+    typeof window !== 'undefined' ? window.location.origin : undefined,
+): string | null {
+  if (!streamUrl || !origin) return null;
+  try {
+    const url = new URL(streamUrl, origin);
+    if (url.origin !== origin) return null;
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
 export type TrendDirection = 'up' | 'down' | 'neutral';
 
 export interface Trend {
@@ -279,9 +304,11 @@ export const normalizeActivity = (raw: any): SalesActivityItem => ({
 });
 
 export function useSalesActivity(filters: ActivityFilterInput, autoRefreshEnabled = true) {
-  const streamUrl = typeof import.meta !== 'undefined'
-    ? (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_ACTIVITY_STREAM_URL
-    : undefined;
+  const streamUrl = allowedActivityStreamUrl(
+    typeof import.meta !== 'undefined'
+      ? (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_ACTIVITY_STREAM_URL
+      : undefined,
+  );
 
   return useQuery({
     queryKey: ['sales', 'activity', filters],
@@ -307,9 +334,12 @@ const SSE_MAX_BACKOFF_MS = 30_000;
  * Optional real-time upgrade over the 30s poll.
  *
  * The backend does not ship an SSE endpoint yet, so the stream is opt-in via
- * `VITE_ACTIVITY_STREAM_URL`. Without it we never open a connection (and
- * never log a stream error); polling keeps the feed current. When a stream
- * IS configured we still fall back to polling if it keeps failing.
+ * `VITE_ACTIVITY_STREAM_URL` and must be same-origin (see
+ * allowedActivityStreamUrl): a cross-origin URL is ignored, never
+ * connected to unauthenticated. Without an allowed stream we never open
+ * a connection (and never log a stream error); polling keeps the feed
+ * current. When a stream IS configured we still fall back to polling if
+ * it keeps failing.
  */
 export interface SalesActivitySseError {
   message: string;
@@ -341,8 +371,10 @@ export function useSalesActivitySSE(
     const handleOnline = () => {
       isOnlineRef.current = true;
       // Trigger immediate reconnect if we have a stream URL and no active connection
-      const streamUrl = (import.meta as unknown as { env?: Record<string, string> }).env
-        ?.VITE_ACTIVITY_STREAM_URL;
+      const streamUrl = allowedActivityStreamUrl(
+        (import.meta as unknown as { env?: Record<string, string> }).env
+          ?.VITE_ACTIVITY_STREAM_URL,
+      );
       if (streamUrl && !eventSourceRef.current) {
         // The main effect will handle reconnection since disposed will be false
         // Force a re-run by using a state change or just let the existing logic handle it
@@ -370,8 +402,10 @@ export function useSalesActivitySSE(
       } else {
         // Tab is visible again - ask the main effect to reconnect if the
         // connection was closed while hidden (it owns connect()).
-        const streamUrl = (import.meta as unknown as { env?: Record<string, string> }).env
-          ?.VITE_ACTIVITY_STREAM_URL;
+        const streamUrl = allowedActivityStreamUrl(
+          (import.meta as unknown as { env?: Record<string, string> }).env
+            ?.VITE_ACTIVITY_STREAM_URL,
+        );
         if (streamUrl && !eventSourceRef.current) {
           window.dispatchEvent(new CustomEvent('network-recovered'));
         }
@@ -389,8 +423,10 @@ export function useSalesActivitySSE(
   useEffect(() => {
     if (typeof window === 'undefined' || typeof EventSource === 'undefined') return;
 
-    const streamUrl = (import.meta as unknown as { env?: Record<string, string> }).env
-      ?.VITE_ACTIVITY_STREAM_URL;
+    const streamUrl = allowedActivityStreamUrl(
+      (import.meta as unknown as { env?: Record<string, string> }).env
+        ?.VITE_ACTIVITY_STREAM_URL,
+    );
     if (!streamUrl) return;
 
     let disposed = false;
@@ -409,7 +445,9 @@ export function useSalesActivitySSE(
         scheduleReconnect();
         return;
       }
-      const eventSource = new EventSource(streamUrl);
+      // withCredentials: same-origin cookie auth is what lets the
+      // server scope the stream to the signed-in organizer.
+      const eventSource = new EventSource(streamUrl, { withCredentials: true });
       eventSourceRef.current = eventSource;
 
       eventSource.onopen = () => {

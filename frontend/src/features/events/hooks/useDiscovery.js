@@ -50,6 +50,11 @@ function useCachedQuery({ queryKey, queryFn, enabled = true, staleTime = 30000, 
   return { ...state, isError: Boolean(state.error), refetch: run };
 }
 
+/** Finding #89 (2026-12-30): retained-page cap for append lists.
+ * Without it, scrolling loaded unbounded pages into memory and the
+ * 30s poll re-fetched every one of them in parallel. */
+export const MAX_DISCOVERY_PAGES = 20;
+
 function useAppendList(url, params, keyParts, enabled = true) {
   const client = useContext(QueryClientContext);
   const paramsJson = JSON.stringify(params);
@@ -88,30 +93,37 @@ function useAppendList(url, params, keyParts, enabled = true) {
   }, [enabled, fetchPage]);
 
   useEffect(() => { void loadFirst(); }, [loadFirst]);
-  // 30s availability poll: refresh loaded pages in place (merge by page).
+  // 30s availability poll (finding #89): refresh only the first page
+  // — re-fetching every loaded page in parallel made request volume
+  // proportional to pages loaded x open tabs. Later pages keep their
+  // last-good rows; a tick is skipped while a poll is in flight.
+  const pollInFlightRef = useRef(false);
   useEffect(() => {
     if (!enabled) return undefined;
     const t = setInterval(async () => {
-      if (document.hidden) return;
+      if (document.hidden || pollInFlightRef.current) return;
+      if (pagesRef.current.length === 0) return;
+      pollInFlightRef.current = true;
       try {
-        const count = Math.max(1, pagesRef.current.length);
-        const fresh = await Promise.all(
-          Array.from({ length: count }, (_, i) => fetchPage(i + 1)),
-        );
-        setPages(fresh);
-      } catch { /* keep last good pages */ }
+        const freshFirst = await fetchPage(1);
+        setPages((prev) => (prev.length === 0 ? prev : [freshFirst, ...prev.slice(1)]));
+      } catch { /* keep last good pages */ } finally {
+        pollInFlightRef.current = false;
+      }
     }, 30000);
     return () => clearInterval(t);
   }, [enabled, fetchPage]);
 
   const lastMeta = pages[pages.length - 1]?.meta ?? null;
-  const hasNextPage = Boolean(lastMeta && lastMeta.currentPage < lastMeta.lastPage);
+  const hasNextPage = Boolean(
+    lastMeta && lastMeta.currentPage < lastMeta.lastPage && pages.length < MAX_DISCOVERY_PAGES,
+  );
   const fetchNextPage = useCallback(async () => {
     if (!hasNextPage || isFetchingNextPage) return;
     setIsFetchingNextPage(true);
     try {
       const next = await fetchPage((lastMeta?.currentPage ?? pages.length) + 1);
-      setPages((prev) => [...prev, next]); // append, never replace
+      setPages((prev) => [...prev, next].slice(0, MAX_DISCOVERY_PAGES)); // append, capped
     } catch (e) { setError(e); } finally { setIsFetchingNextPage(false); }
   }, [fetchPage, hasNextPage, isFetchingNextPage, lastMeta, pages.length]);
 

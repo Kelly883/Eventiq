@@ -663,10 +663,12 @@ class AuthController extends Controller
                 // can be absent/stale (guard caching, scoped or
                 // credential-stale PAT allowed through only for
                 // logout), and logout must always revoke it.
-                $authHeader = (string) $request->header('Authorization', '');
-                if (str_starts_with($authHeader, 'Bearer ')
-                    && str_contains(substr($authHeader, 7), '|')) {
-                    $presented = \Laravel\Sanctum\PersonalAccessToken::findToken(substr($authHeader, 7));
+                // bearerToken() is scheme-case-insensitive, matching
+                // BearerTokenAuth: an exact-case 'Bearer ' gate here
+                // let 'bearer <pat>' authenticate but survive logout.
+                $presentedToken = $request->bearerToken();
+                if ($presentedToken && str_contains($presentedToken, '|')) {
+                    $presented = \Laravel\Sanctum\PersonalAccessToken::findToken($presentedToken);
                     if ($presented && (string) $presented->tokenable_id === (string) $user->id) {
                         $presented->delete();
                     }
@@ -676,10 +678,9 @@ class AuthController extends Controller
             }
 
             // Revoke the current session credential if one was used.
-            $header = $request->header('Authorization', '');
-            if (str_starts_with($header, 'Bearer ')) {
-                $plainToken = substr($header, 7);
-                if ($plainToken !== '' && strlen($plainToken) >= 32) {
+            $plainToken = $request->bearerToken();
+            if ($plainToken) {
+                if (strlen($plainToken) >= 32) {
                     $session = Session::where('token', hash('sha256', $plainToken))
                         ->where('userId', $user->id)
                         ->whereNull('revokedAt')

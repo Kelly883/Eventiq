@@ -26,6 +26,9 @@ class PaymentMethod extends Model
 {
     use HasFactory, SoftDeletes;
 
+    /** Audit #54/#55: max active saved methods per user. */
+    public const MAX_PER_USER = 20;
+
     public $incrementing = false;
     protected $keyType = 'string';
 

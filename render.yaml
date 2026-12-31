@@ -125,7 +125,7 @@ services:
       - key: BCRYPT_ROUNDS
         value: 12
       - key: TRUSTED_PROXIES
-        value: "*"
+        value: "REMOTE_ADDR"
       - key: MJML_ENABLED
         value: "false"
       - key: CLAMAV_ENABLED
@@ -206,6 +206,8 @@ services:
       - key: AWS_SECRET_ACCESS_KEY
         sync: false
       - key: AWS_BUCKET
+        sync: false
+      - key: AWS_PRIVATE_BUCKET
         sync: false
       - key: AWS_ENDPOINT
         sync: false
@@ -275,7 +277,7 @@ services:
       - key: BCRYPT_ROUNDS
         value: 12
       - key: TRUSTED_PROXIES
-        value: "*"
+        value: "REMOTE_ADDR"
       - key: MJML_ENABLED
         value: "false"
       - key: CLAMAV_ENABLED
@@ -356,6 +358,8 @@ services:
       - key: AWS_SECRET_ACCESS_KEY
         sync: false
       - key: AWS_BUCKET
+        sync: false
+      - key: AWS_PRIVATE_BUCKET
         sync: false
       - key: AWS_ENDPOINT
         sync: false
@@ -422,7 +426,7 @@ services:
       - key: BCRYPT_ROUNDS
         value: 12
       - key: TRUSTED_PROXIES
-        value: "*"
+        value: "REMOTE_ADDR"
       - key: MJML_ENABLED
         value: "false"
       - key: CLAMAV_ENABLED
@@ -503,6 +507,8 @@ services:
       - key: AWS_SECRET_ACCESS_KEY
         sync: false
       - key: AWS_BUCKET
+        sync: false
+      - key: AWS_PRIVATE_BUCKET
         sync: false
       - key: AWS_ENDPOINT
         sync: false

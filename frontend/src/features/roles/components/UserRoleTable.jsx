@@ -108,6 +108,8 @@ const UserRoleTable = ({ roles = [], allPermissions = [], currentUserId = null }
     try {
       const result = await roleService.assignRole({
         userIds: [...selected], roleId: Number(bulkRoleId), reason: bulkReason.trim(),
+        // Bulk assign runs only from its confirm modal + reason.
+        confirmHighRisk: true,
       });
       showToast(
         result.requiresSecondApproval ? 'Approval requested' : 'Roles updated',

@@ -44,18 +44,43 @@ class InfraAudit20261229Test extends TestCase
         $this->assertTrue(ObjectStorage::publicUrlIsDurable());
     }
 
-    public function test_private_disk_is_s3_when_configured_local_otherwise(): void
+    public function test_private_disk_is_separate_bucket_and_fails_closed(): void
     {
         Storage::fake('s3');
+        Storage::fake('s3_private');
         Storage::fake('local');
 
-        $this->configureS3('https://eventiq-qvh2.onrender.com/storage');
-        // Compliance reports stream through the API, so app-host
-        // AWS_URL does not matter; shared disk is what counts.
-        ObjectStorage::privateDisk()->put('compliance-reports/x.csv', 'a,b');
-        Storage::disk('s3')->assertExists('compliance-reports/x.csv');
+        $this->configureS3('https://pub-example.r2.dev');
+        // Public bucket configured but no private bucket: fail
+        // closed instead of writing reports to the public bucket
+        // (audit 2026-12-30 #3).
+        try {
+            ObjectStorage::privateDisk();
+            $this->fail('privateDisk must throw when AWS_PRIVATE_BUCKET is unset');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('AWS_PRIVATE_BUCKET', $e->getMessage());
+        }
 
-        config(['filesystems.disks.s3.bucket' => null]);
+        // Same bucket name as public is not private.
+        config([
+            'filesystems.disks.s3_private.key' => 'test-key',
+            'filesystems.disks.s3_private.secret' => 'test-secret',
+            'filesystems.disks.s3_private.bucket' => 'eventiq',
+            'filesystems.disks.s3_private.endpoint' => config('filesystems.disks.s3.endpoint'),
+        ]);
+        $this->assertFalse(ObjectStorage::privateConfigured());
+
+        config(['filesystems.disks.s3_private.bucket' => 'eventiq-private']);
+        $this->assertTrue(ObjectStorage::privateConfigured());
+        ObjectStorage::privateDisk()->put('compliance-reports/x.csv', 'a,b');
+        Storage::disk('s3_private')->assertExists('compliance-reports/x.csv');
+        Storage::disk('s3')->assertMissing('compliance-reports/x.csv');
+
+        // No object storage at all: local dev path.
+        config([
+            'filesystems.disks.s3.bucket' => null,
+            'filesystems.disks.s3_private.bucket' => null,
+        ]);
         ObjectStorage::privateDisk()->put('compliance-reports/y.csv', 'a,b');
         Storage::disk('local')->assertExists('compliance-reports/y.csv');
     }

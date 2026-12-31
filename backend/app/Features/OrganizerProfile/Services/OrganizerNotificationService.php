@@ -34,7 +34,13 @@ class OrganizerNotificationService
             return;
         }
 
-        $recipient = $organizer->email ?: $organizer->user?->email;
+        // Audit #53: profile email is unverified; ticket-sale mail
+        // (title/count/total/order id) goes to the account email,
+        // or the profile email only when it is the account email.
+        $accountEmail = $organizer->user?->email;
+        $recipient = ($organizer->email && $accountEmail
+            && strcasecmp((string) $organizer->email, (string) $accountEmail) === 0)
+            ? $organizer->email : $accountEmail;
         if (! $recipient) {
             Log::warning('OrganizerNotificationService: Organizer has no email for ticket-sale notification', [
                 'order_id' => $order->id,

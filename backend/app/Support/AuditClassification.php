@@ -35,6 +35,8 @@ class AuditClassification
         'data_export_requested', 'role_created', 'role_updated',
         'role_deleted', 'role_permissions_updated',
         'permission_request_approved', 'permission_request_rejected',
+        // Credential issuance: who minted/rotated a live API key.
+        'api_key_created', 'api_key_rotated',
     ];
 
     private const CONFIDENTIAL = [
@@ -46,6 +48,10 @@ class AuditClassification
         'admin_tickets_viewed', 'admin_ticket_viewed',
         'compliance.audit_logs.viewed', 'compliance.audit_logs.bulk_tag',
         'fraud_approved', 'fraud_flagged', 'payout_list_viewed',
+        // Credential lifecycle, data export and webhook-security
+        // events: plain admins must not see these (key names/scopes,
+        // export activity, webhook URLs).
+        'api_key_revoked', 'check_in_export', 'webhook_auto_disabled',
     ];
 
     public static function forAction(string $action): string
@@ -54,6 +60,21 @@ class AuditClassification
             return 'restricted';
         }
         if (in_array($action, self::CONFIDENTIAL, true)) {
+            return 'confidential';
+        }
+
+        // Pattern floor for future writers: credential, export and
+        // webhook-security actions are confidential even when the
+        // exact action name is not listed above yet.
+        $normalized = strtolower($action);
+        if (str_starts_with($normalized, 'api_key_')
+            || str_starts_with($normalized, 'webhook_')
+            || str_ends_with($normalized, '_export')
+            || str_contains($normalized, '.export')
+            || str_contains($normalized, 'password')
+            || str_contains($normalized, 'two_factor')
+            || str_contains($normalized, '2fa')
+            || str_contains($normalized, 'credential')) {
             return 'confidential';
         }
 

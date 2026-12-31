@@ -78,7 +78,7 @@ describe('OrganizerPaymentSettingsPage', () => {
     expect(screen.getAllByText(/support@eventiq\.com/).length).toBeGreaterThan(0);
   });
 
-  it('adds a first bank account without a password prompt', async () => {
+  it('adds a first bank account; password prompt is for the name check only', async () => {
     let methods: unknown[] = [];
     apiGet.mockImplementation((url: string) =>
       url.includes('payment-settings')
@@ -91,7 +91,9 @@ describe('OrganizerPaymentSettingsPage', () => {
     });
     renderPage();
     await screen.findByText(/No payout bank account configured yet/);
-    expect(screen.queryByLabelText(/Current password/)).not.toBeInTheDocument();
+    // Password field is shown (name-check gate, audit #10/#11) but
+    // the first add itself does not send/require it.
+    expect(screen.getByLabelText(/Current password \(required to check the account name\)/)).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Bank name'), { target: { value: 'GTBank' } });
     fireEvent.change(screen.getByLabelText('Bank code'), { target: { value: '058' } });
@@ -297,18 +299,26 @@ describe('OrganizerPaymentSettingsPage', () => {
     expect(screen.getByLabelText(/Flutterwave/)).toBeChecked();
   });
 
-  it('auto-resolves the account name after a debounce and shows it verified', async () => {
+  it('auto-resolves the masked account name after password + debounce', async () => {
+    // Audit 2026-12-30 #10/#11: password required even for the
+    // first account; backend returns masked initials only.
     mockGets({ methods: [] });
-    apiPost.mockResolvedValue({ data: { account_name: 'ADEWALE BELLO', verified: true } });
+    apiPost.mockResolvedValue({
+      data: { account_name: 'A. B.', account_name_masked: true, verified: true },
+    });
     renderPage();
     await screen.findByText(/No payout bank account configured yet/);
 
     fireEvent.change(screen.getByLabelText('Choose your bank'), { target: { value: '058' } });
     fireEvent.change(screen.getByLabelText(/Account number/), { target: { value: '0123456789' } });
 
-    // Debounced: no gateway lookup on the keystroke itself.
+    // No password yet: no gateway lookup at all.
+    expect(
+      await screen.findByText(/Enter your current password below and we will check the account name/),
+    ).toBeInTheDocument();
     expect(apiPost).not.toHaveBeenCalled();
-    expect(screen.getByText(/Checking account name with Paystack/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Current password/), { target: { value: 'secret-pw' } });
 
     await waitFor(
       () =>
@@ -316,14 +326,15 @@ describe('OrganizerPaymentSettingsPage', () => {
           gateway: 'paystack',
           bank_code: '058',
           account_number: '0123456789',
+          current_password: 'secret-pw',
         }),
       { timeout: 3000 },
     );
-    expect(await screen.findByText(/Verified account name: ADEWALE BELLO/)).toBeInTheDocument();
-    expect(screen.getByLabelText('Account name')).toHaveValue('ADEWALE BELLO');
+    expect(await screen.findByText(/holder initials: A\. B\./)).toBeInTheDocument();
+    // Masked name is confirmation only, never filled/submitted.
+    expect(screen.getByLabelText('Account name')).toHaveValue('');
 
     // Switching gateway re-checks via that gateway.
-    apiPost.mockResolvedValue({ data: { account_name: 'ADEWALE BELLO', verified: true } });
     fireEvent.click(screen.getByLabelText(/Flutterwave/));
     await waitFor(
       () =>
@@ -331,6 +342,7 @@ describe('OrganizerPaymentSettingsPage', () => {
           gateway: 'flutterwave',
           bank_code: '058',
           account_number: '0123456789',
+          current_password: 'secret-pw',
         }),
       { timeout: 3000 },
     );
@@ -353,6 +365,7 @@ describe('OrganizerPaymentSettingsPage', () => {
 
     fireEvent.change(screen.getByLabelText('Choose your bank'), { target: { value: '058' } });
     fireEvent.change(screen.getByLabelText(/Account number/), { target: { value: '0123456789' } });
+    fireEvent.change(screen.getByLabelText(/Current password/), { target: { value: 'secret-pw' } });
 
     expect(
       await screen.findByText(/We could not find an account with those details/, {}, { timeout: 3000 }),
@@ -364,7 +377,7 @@ describe('OrganizerPaymentSettingsPage', () => {
 
   it('waits for the current password before auto-resolving a changed account', async () => {
     mockGets({ methods: [METHOD] });
-    apiPost.mockResolvedValue({ data: { account_name: 'NEW ACCOUNT', verified: true } });
+    apiPost.mockResolvedValue({ data: { account_name: 'N. A.', account_name_masked: true, verified: true } });
     renderPage();
     await screen.findByText(/GTBank · ••••••6789/);
 
@@ -388,6 +401,6 @@ describe('OrganizerPaymentSettingsPage', () => {
         }),
       { timeout: 3000 },
     );
-    expect(await screen.findByText(/Verified account name: NEW ACCOUNT/)).toBeInTheDocument();
+    expect(await screen.findByText(/holder initials: N\. A\./)).toBeInTheDocument();
   });
 });

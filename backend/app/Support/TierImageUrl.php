@@ -7,10 +7,11 @@ namespace App\Support;
  * ticket tiers (store event, update event, update tiers), so the
  * host allowlist cannot be bypassed by choosing a different endpoint.
  *
- * Allowed: raster image data URLs, or http(s) URLs on our own storage
+ * Allowed: raster image data URLs, or https URLs on our own storage
  * hosts (config ticketing.tier_image_allowed_hosts, else app/S3/AWS
- * hosts + localhost for dev). Everything else — external hosts,
- * userinfo, blob:, svg/html data URLs, non-http schemes — is rejected.
+ * hosts). localhost/127.0.0.1 + plain http are local/testing only
+ * (#73); non-local hosts must be https on port 443. Everything else
+ * — external hosts, userinfo, blob:, svg/html data URLs — rejected.
  */
 class TierImageUrl
 {
@@ -47,8 +48,25 @@ class TierImageUrl
         if (! in_array($host, self::allowedHosts(), true)) {
             return 'Tier image URL must be from our storage.';
         }
+        $isLocalHost = in_array($host, ['localhost', '127.0.0.1', '::1'], true);
+        if ($isLocalHost && ! self::isLocalEnv()) {
+            return 'Tier image URL must be from our storage.';
+        }
+        if (! $isLocalHost) {
+            if (strtolower($parts['scheme'] ?? '') !== 'https') {
+                return 'Tier image URL must use https.';
+            }
+            if (isset($parts['port']) && (int) $parts['port'] !== 443) {
+                return 'Tier image URL must be from our storage.';
+            }
+        }
 
         return null;
+    }
+
+    private static function isLocalEnv(): bool
+    {
+        return in_array((string) config('app.env', 'production'), ['local', 'testing'], true);
     }
 
     /** @return array<int,string> */
@@ -69,8 +87,9 @@ class TierImageUrl
                 parse_url((string) (config('filesystems.disks.s3.url') ?? ''), PHP_URL_HOST),
                 parse_url((string) (config('filesystems.disks.s3.endpoint') ?? ''), PHP_URL_HOST),
                 parse_url((string) env('AWS_URL', ''), PHP_URL_HOST),
-                'localhost',
-                '127.0.0.1',
+                // #73: localhost fallback only outside production.
+                self::isLocalEnv() ? 'localhost' : null,
+                self::isLocalEnv() ? '127.0.0.1' : null,
             ]
         )));
     }

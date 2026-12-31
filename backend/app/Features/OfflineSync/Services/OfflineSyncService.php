@@ -142,10 +142,23 @@ class OfflineSyncService
         $events = $this->eventsFor($eventIds, $since, $tickets->pluck('event_id')->all());
         $tiers = $this->tiersFor($eventIds, $since, $tickets->pluck('ticket_tier_id')->filter()->all());
 
-        $deletedTicketIds = array_values(array_unique(array_merge(
-            $this->tombstoneIds($user, $eventIds, $since),
-            $this->invalidTicketIds($eventIds, $since),
-        )));
+        // Audit #49: deleted ids page with the same cursor/limit
+        // discipline as tickets. Previously a full sync loaded and
+        // returned every invalid/tombstoned id unbounded. Deleted
+        // ids are uuid-ordered like tickets, so one cursor pages
+        // both sets; when either set overflows the cursor advances
+        // only to the earlier overflow point (the next page may
+        // repeat some ids, which clients apply idempotently) and
+        // nothing is skipped.
+        [$deletedTicketIds, $deletedOverflowCursor] = $this->deletedTicketIdsPage(
+            $user, $eventIds, $since, $cursor ? (string) $cursor : null, $perPage
+        );
+        if ($deletedOverflowCursor !== null) {
+            $hasMore = true;
+            $nextCursor = $nextCursor === null
+                ? $deletedOverflowCursor
+                : min($nextCursor, $deletedOverflowCursor);
+        }
 
         $serverTime = now();
         $syncVersion = $this->syncVersion($tickets, $events, $tiers, $deletedTicketIds, $since);
@@ -171,6 +184,7 @@ class OfflineSyncService
                             'ticketIds' => $group->pluck('id')->map(fn ($id) => (string) $id)->values()->all(),
                         ])->values()->all(),
                     'deletedTicketIds' => $deletedTicketIds,
+                    'deletedHasMore' => $deletedOverflowCursor !== null,
                     'hasMore' => $hasMore,
                     'nextCursor' => $nextCursor,
                     'maxCacheAgeHours' => (int) config('offline_sync.max_cache_age_hours', 24),
@@ -227,6 +241,8 @@ class OfflineSyncService
                             ->where('start_datetime', '>=', $cutoff);
                     });
             })
+            ->orderBy('events.id')
+            ->limit(200)
             ->pluck('id')
             ->all();
     }
@@ -238,7 +254,7 @@ class OfflineSyncService
      *
      * @return string[]
      */
-    private function invalidTicketIds(array $eventIds, ?Carbon $since): array
+    private function invalidTicketIds(array $eventIds, ?Carbon $since, ?string $cursor = null, ?int $limit = null): array
     {
         if ($eventIds === []) {
             return [];
@@ -248,8 +264,39 @@ class OfflineSyncService
         if ($since !== null) {
             $query->where('tickets.updated_at', '>', $since->format('Y-m-d H:i:s'));
         }
+        if ($cursor !== null) {
+            $query->where('tickets.id', '>', $cursor);
+        }
 
-        return $query->pluck('id')->map(fn ($id) => (string) $id)->all();
+        return $query->orderBy('tickets.id')
+            ->when($limit !== null, fn ($q) => $q->limit($limit))
+            ->pluck('id')->map(fn ($id) => (string) $id)->all();
+    }
+
+    /**
+     * One bounded page of deleted (invalid + tombstoned) ticket
+     * ids after $cursor, uuid-ordered. Returns [ids, overflowCursor]
+     * where overflowCursor is the last id of this page when more
+     * deleted ids remain beyond it, else null.
+     *
+     * @return array{0: string[], 1: ?string}
+     */
+    private function deletedTicketIdsPage(User $user, array $eventIds, ?Carbon $since, ?string $cursor, int $perPage): array
+    {
+        // Fetch one extra from each source to detect overflow
+        // without loading the whole set.
+        $merged = array_values(array_unique(array_merge(
+            $this->tombstoneIds($user, $eventIds, $since, $cursor, $perPage + 1),
+            $this->invalidTicketIds($eventIds, $since, $cursor, $perPage + 1),
+        )));
+        sort($merged, SORT_STRING);
+        if (count($merged) > $perPage) {
+            $page = array_slice($merged, 0, $perPage);
+
+            return [$page, (string) end($page)];
+        }
+
+        return [$merged, null];
     }
 
     private function eventsFor(array $eventIds, ?Carbon $since, array $referencedIds)
@@ -264,7 +311,9 @@ class OfflineSyncService
             });
         }
 
-        return $query->orderBy('id')->get();
+        // Bounded (audit #49): door-window events referenced by /
+        // changed for this page, capped -- never every event row.
+        return $query->orderBy('id')->limit(200)->get();
     }
 
     private function tiersFor(array $eventIds, ?Carbon $since, array $referencedIds)
@@ -279,57 +328,68 @@ class OfflineSyncService
             });
         }
 
-        return $query->orderBy('id')->get();
+        return $query->orderBy('id')->limit(1000)->get();
     }
 
-    private function tombstoneIds(User $user, array $eventIds, ?Carbon $since): array
+    private function tombstoneIds(User $user, array $eventIds, ?Carbon $since, ?string $cursor = null, ?int $limit = null): array
     {
         if (!Schema::hasTable('offline_ticket_tombstones')) {
             return [];
         }
 
-        $query = OfflineTicketTombstone::query()
-            ->where(function ($q) use ($user, $eventIds) {
-                $q->where('organizer_user_id', (string) $user->id)
-                    ->orWhereIn('event_id', $eventIds);
-            });
-
-        if ($since !== null) {
-            $query->where('deleted_at', '>', $since->format('Y-m-d H:i:s'));
-        }
-
-        $tombstones = $query->orderBy('deleted_at')->get();
-
-        if ($tombstones->isEmpty()) {
-            return [];
-        }
-
-        // Suppress transfer tombstones whose replacement row is still
-        // syncable for the same organizer (delta delivers the update;
-        // deleting it client-side would lose the valid ticket).
-        $liveTickets = Ticket::whereIn('id', $tombstones->pluck('ticket_id')->all())
-            ->where('status', 'valid')
-            ->with('event.organizer')
-            ->get()
-            ->keyBy(fn ($t) => (string) $t->id);
-
+        // Fetch in bounded batches until $limit unsuppressed ids
+        // are collected or the set is exhausted: suppressed
+        // transfer tombstones must not make a page look final
+        // while more tombstones remain beyond it (audit #49).
         $ids = [];
-        foreach ($tombstones as $tombstone) {
-            $live = $liveTickets->get((string) $tombstone->ticket_id);
-            if ($live
-                && $tombstone->reason === 'transfer'
-                && $live->event?->organizer?->user_id !== null
-                && (string) $live->event->organizer->user_id === (string) $tombstone->organizer_user_id
-                && $live->updated_at !== null
-                && $live->updated_at->greaterThanOrEqualTo($tombstone->deleted_at)
-            ) {
-                continue;
+        $batchCursor = $cursor;
+        do {
+            $query = OfflineTicketTombstone::query()
+                ->where(function ($q) use ($user, $eventIds) {
+                    $q->where('organizer_user_id', (string) $user->id)
+                        ->orWhereIn('event_id', $eventIds);
+                });
+            if ($since !== null) {
+                $query->where('deleted_at', '>', $since->format('Y-m-d H:i:s'));
             }
+            if ($batchCursor !== null) {
+                $query->where('ticket_id', '>', $batchCursor);
+            }
+            $batchSize = $limit === null ? 500 : max(1, min(500, $limit - count($ids) + 50));
+            $tombstones = $query->orderBy('ticket_id')->limit($batchSize)->get();
+            if ($tombstones->isEmpty()) {
+                break;
+            }
+            $batchCursor = (string) $tombstones->last()->ticket_id;
 
-            $ids[] = (string) $tombstone->ticket_id;
-        }
+            // Suppress transfer tombstones whose replacement row is
+            // still syncable for the same organizer (delta delivers
+            // the update; deleting it client-side would lose the
+            // valid ticket).
+            $liveTickets = Ticket::whereIn('id', $tombstones->pluck('ticket_id')->all())
+                ->where('status', 'valid')
+                ->with('event.organizer')
+                ->get()
+                ->keyBy(fn ($t) => (string) $t->id);
 
-        return array_values(array_unique($ids));
+            foreach ($tombstones as $tombstone) {
+                $live = $liveTickets->get((string) $tombstone->ticket_id);
+                if ($live
+                    && $tombstone->reason === 'transfer'
+                    && $live->event?->organizer?->user_id !== null
+                    && (string) $live->event->organizer->user_id === (string) $tombstone->organizer_user_id
+                    && $live->updated_at !== null
+                    && $live->updated_at->greaterThanOrEqualTo($tombstone->deleted_at)
+                ) {
+                    continue;
+                }
+                $ids[] = (string) $tombstone->ticket_id;
+            }
+            $ids = array_values(array_unique($ids));
+        } while ($tombstones->count() === $batchSize
+            && ($limit === null || count($ids) < $limit));
+
+        return $limit === null ? $ids : array_slice($ids, 0, $limit);
     }
 
     /**

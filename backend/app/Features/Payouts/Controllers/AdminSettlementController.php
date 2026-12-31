@@ -219,15 +219,18 @@ class AdminSettlementController extends Controller
         $baseline = $settlements->baselineFor($organizer, $periodStart, $request->user()?->id);
         $currency = strtoupper((string) ($validated['currency'] ?? $organizer->currency ?? 'NGN'));
 
-        $settledOrderIds = $settlements->settledIds('order_id', 'order');
+        // Audit #59: anti-join exclusion, not a platform-wide
+        // settled-id list; the organizer-scoped list below is only
+        // for scoping gateway deductions to already-settled orders.
+        $settledOrderIds = $settlements->settledIds('order_id', 'order', (int) $organizer->id);
         $ordersQuery = DB::table('orders')
             ->join('events', 'events.id', '=', 'orders.event_id')
             ->where('events.organizer_id', $organizer->id)
             ->whereIn('orders.status', SettlementService::PAID_ORDER_STATUSES)
             ->whereNull('orders.deleted_at')
             ->where('orders.created_at', '>=', $baseline)
-            ->where('orders.created_at', '<=', $periodEnd)
-            ->when($settledOrderIds, fn ($q) => $q->whereNotIn('orders.id', $settledOrderIds));
+            ->where('orders.created_at', '<=', $periodEnd);
+        $settlements->excludeSettled($ordersQuery, 'orders.id', 'order', 'order_id');
         if (! empty($validated['order_ids'])) {
             $ordersQuery->whereIn('orders.id', $validated['order_ids']);
         } else {
@@ -241,8 +244,7 @@ class AdminSettlementController extends Controller
             ]);
         }
 
-        $settledRefundIds = $settlements->settledIds('refund_request_id', 'refund');
-        $refunds = DB::table('refund_requests')
+        $refundsQuery = DB::table('refund_requests')
             ->join('events', 'events.id', '=', 'refund_requests.event_id')
             ->join('orders', 'orders.id', '=', 'refund_requests.order_id')
             ->where('events.organizer_id', $organizer->id)
@@ -250,8 +252,9 @@ class AdminSettlementController extends Controller
             ->whereNotNull('refund_requests.completed_at')
             ->where('refund_requests.completed_at', '<=', $periodEnd)
             ->where('orders.created_at', '>=', $baseline)
-            ->when($settledRefundIds, fn ($q) => $q->whereNotIn('refund_requests.id', $settledRefundIds))
-            ->whereNull('refund_requests.deleted_at')
+            ->whereNull('refund_requests.deleted_at');
+        $settlements->excludeSettled($refundsQuery, 'refund_requests.id', 'refund', 'refund_request_id');
+        $refunds = $refundsQuery
             ->get(['refund_requests.id', 'refund_requests.event_id', 'refund_requests.order_id',
                 'refund_requests.approved_amount', 'refund_requests.refund_amount', 'refund_requests.currency']);
 

@@ -103,8 +103,11 @@ class DashboardController extends Controller
         if (!empty($validated['category'])) {
             $eventQuery->where('category', $validated['category']);
         }
-        $eventIds = $eventQuery->pluck('id')->map(fn ($id) => (int) $id)->all();
-        $totalEvents = count($eventIds);
+        // No plucked id list: counts/aggregates run against the
+        // event query itself (subquery scope), so an organizer/admin
+        // with many events does not load every id into PHP and an
+        // unbounded IN list on one dashboard request.
+        $totalEvents = (clone $eventQuery)->count();
 
         // All-time has no previous period to compare against; its
         // trends are null (like pageViews) instead of a fabricated
@@ -124,24 +127,32 @@ class DashboardController extends Controller
         }
 
         $analytics = app(SalesAnalyticsService::class);
+        // Subquery scope + cross-event grouping: one totals row per
+        // currency comes back, however many events match.
+        $eventScope = fn () => (clone $eventQuery)->select('events.id');
         $current = $analytics->totalsAcrossEvents($analytics->aggregate(
-            $eventIds,
-            $analytics->rangeBetween($startDate->copy()->setTimezone('UTC'), $endDate->copy()->addSecond()->setTimezone('UTC'))
+            $eventScope(),
+            $analytics->rangeBetween($startDate->copy()->setTimezone('UTC'), $endDate->copy()->addSecond()->setTimezone('UTC')),
+            null, null, true
         ));
 
         $periodLength = max(1, $startDate->diffInSeconds($endDate));
         $prevEnd = $startDate->copy()->subSecond();
         $prevStart = $prevEnd->copy()->subSeconds($periodLength);
         $previous = $analytics->totalsAcrossEvents($analytics->aggregate(
-            $eventIds,
-            $analytics->rangeBetween($prevStart->copy()->setTimezone('UTC'), $startDate->copy()->setTimezone('UTC'))
+            $eventScope(),
+            $analytics->rangeBetween($prevStart->copy()->setTimezone('UTC'), $startDate->copy()->setTimezone('UTC')),
+            null, null, true
         ));
 
         $sum = fn (array $rows, string $field) => array_sum(array_column($rows, $field));
-        $eventsPublished = Event::whereIn('id', $eventIds)->where('status', 'published')->count();
-        $pendingReviewEvents = Event::whereIn('id', $eventIds)->where('status', 'pending_review')->count();
-        $draftEvents = Event::whereIn('id', $eventIds)->where('status', 'draft')->count();
-        $upcomingQuery = Event::whereIn('id', $eventIds);
+        $statusCounts = (clone $eventQuery)
+            ->selectRaw('status, COUNT(*) as aggregate_count')
+            ->groupBy('status')->pluck('aggregate_count', 'status');
+        $eventsPublished = (int) ($statusCounts['published'] ?? 0);
+        $pendingReviewEvents = (int) ($statusCounts['pending_review'] ?? 0);
+        $draftEvents = (int) ($statusCounts['draft'] ?? 0);
+        $upcomingQuery = clone $eventQuery;
         $this->applyEventBucket($upcomingQuery, 'upcoming');
         $upcomingEventCount = $upcomingQuery->count();
         $ticketsTrend = $isAllTime ? null : $this->calculateTrend((float) $sum($current, 'net_tickets'), (float) $sum($previous, 'net_tickets'));
@@ -260,29 +271,28 @@ class DashboardController extends Controller
         $analytics = app(SalesAnalyticsService::class);
 
         if ($sortBy === 'revenue' || $sortBy === 'tickets') {
-            // Net totals come from the orders aggregate, not a column,
-            // so rank the organizer's matching events in PHP. Bounded
-            // by the organizer's own event count; the aggregate itself
-            // is one grouped query.
-            $all = $query->orderBy('start_datetime')->orderBy('id')->get();
-            $aggregate = $analytics->aggregate(
-                $all->pluck('id')->map(fn ($id) => (int) $id)->all() ?: [0],
-                $analytics->allTimeRange()
-            );
-            $totalsByEvent = [];
-            foreach ($all as $event) {
-                $totalsByEvent[$event->id] = $analytics->totalsFor($aggregate, (int) $event->id);
-            }
-            $rank = fn ($event) => $sortBy === 'revenue'
-                ? (float) array_sum(array_column($totalsByEvent[$event->id] ?? [], 'net'))
-                : (float) array_sum(array_column($totalsByEvent[$event->id] ?? [], 'net_tickets'));
-            $sorted = $all->sortBy($rank, SORT_REGULAR, $sortOrder === 'desc')->values();
-            $total = $sorted->count();
-            $slice = $sorted->slice($offset ?? (($page - 1) * $perPage), $perPage)->values();
+            // Rank in SQL and paginate before materializing: loading
+            // every matching event row to sort in PHP made one
+            // dashboard request scale with the organizer's whole
+            // catalogue. The rank mirrors SalesAnalyticsService net
+            // totals (gross - completed refund_requests - residual
+            // gateway refunds; tickets likewise).
+            $total = (clone $query)->count();
+            $slice = $this->rankEventsByNet($query, $sortBy, $sortOrder)
+                ->offset($offset ?? (($page - 1) * $perPage))
+                ->limit($perPage)->get();
             $events = new \Illuminate\Pagination\LengthAwarePaginator(
                 $slice, $total, $perPage, $page,
                 ['path' => $request->url(), 'query' => $request->query()]
             );
+            $aggregate = $analytics->aggregate(
+                $events->getCollection()->pluck('id')->map(fn ($id) => (int) $id)->all() ?: [0],
+                $analytics->allTimeRange()
+            );
+            $totalsByEvent = [];
+            foreach ($events->getCollection() as $event) {
+                $totalsByEvent[$event->id] = $analytics->totalsFor($aggregate, (int) $event->id);
+            }
         } else {
             $sortColumn = match ($sortBy) {
                 'date' => 'start_datetime',
@@ -790,6 +800,95 @@ class DashboardController extends Controller
      * published/flagged already ended (mirrors the events list's
      * 'completed'); draft: status draft.
      */
+    /**
+     * Order an events query by all-time net revenue or net tickets
+     * in SQL (grouped subqueries, LEFT JOINed 1:1 per event).
+     * Semantics mirror SalesAnalyticsService::aggregate totals:
+     * gross = paid orders; refunds = completed refund_requests plus
+     * residual gateway refunds/chargebacks not covered by a
+     * refund_request; refunded tickets likewise.
+     */
+    private function rankEventsByNet($query, string $sortBy, string $sortOrder)
+    {
+        $paid = SalesAnalyticsService::PAID_STATUSES;
+        $covered = '(SELECT COALESCE(SUM(COALESCE(rr.approved_amount, rr.refund_amount, 0)), 0)
+            FROM refund_requests rr
+            WHERE rr.status = \'completed\' AND rr.deleted_at IS NULL
+              AND (rr.payment_id = payments.id
+                   OR (rr.payment_id IS NULL AND rr.order_id = payments.order_id)))';
+        $recorded = "(CASE WHEN payments.status = 'charged_back' THEN payments.amount
+                           ELSE COALESCE(payments.refunded_amount, 0) END)";
+        $residual = "(CASE WHEN {$recorded} - {$covered} > 0.004
+                           THEN {$recorded} - {$covered} ELSE 0 END)";
+
+        $gross = DB::table('orders')
+            ->whereIn('orders.status', $paid)
+            ->groupBy('orders.event_id')
+            ->selectRaw('orders.event_id as event_id, COALESCE(SUM(orders.total_amount), 0) as gross');
+        $items = DB::table('order_items')
+            ->join('orders', 'orders.id', '=', 'order_items.order_id')
+            ->whereIn('orders.status', $paid)
+            ->groupBy('orders.event_id')
+            ->selectRaw('orders.event_id as event_id, COALESCE(SUM(order_items.quantity), 0) as tickets_sold');
+        $refunds = DB::table('refund_requests')
+            ->leftJoin('orders', 'orders.id', '=', 'refund_requests.order_id')
+            ->where('refund_requests.status', 'completed')
+            ->whereNull('refund_requests.deleted_at')
+            ->groupByRaw('COALESCE(refund_requests.event_id, orders.event_id)')
+            ->selectRaw('COALESCE(refund_requests.event_id, orders.event_id) as event_id')
+            ->selectRaw('COALESCE(SUM(COALESCE(refund_requests.approved_amount, refund_requests.refund_amount, 0)), 0) as refunds')
+            ->selectRaw('COUNT(DISTINCT refund_requests.ticket_id) as tickets_refunded');
+        $residualRefunds = DB::table('payments')
+            ->join('orders', 'orders.id', '=', 'payments.order_id')
+            ->where(function ($q) {
+                $q->where(function ($q) {
+                    $q->whereIn('payments.status', ['refunded', 'partially_refunded'])
+                        ->where('payments.refunded_amount', '>', 0);
+                })->orWhere('payments.status', 'charged_back');
+            })
+            ->groupBy('orders.event_id')
+            ->selectRaw('orders.event_id as event_id')
+            ->selectRaw("COALESCE(SUM({$residual}), 0) as refunds");
+        $residualTickets = DB::table('tickets')
+            ->whereIn('tickets.refund_status', ['refunded', 'fully_refunded', 'charged_back'])
+            ->whereIn('tickets.order_id', function ($sub) use ($residual) {
+                $sub->select('payments.order_id')->from('payments')
+                    ->where(function ($q) {
+                        $q->where('payments.status', 'charged_back')
+                            ->orWhere(function ($q) {
+                                $q->whereIn('payments.status', ['refunded', 'partially_refunded'])
+                                    ->where('payments.refunded_amount', '>', 0)
+                                    ->where('payments.is_fully_refunded', true);
+                            });
+                    })
+                    ->whereRaw("{$residual} > 0");
+            })
+            ->whereNotExists(function ($q) {
+                $q->select(DB::raw(1))->from('refund_requests')
+                    ->whereColumn('refund_requests.ticket_id', 'tickets.id')
+                    ->where('refund_requests.status', 'completed')
+                    ->whereNull('refund_requests.deleted_at');
+            })
+            ->groupBy('tickets.event_id')
+            ->selectRaw('tickets.event_id as event_id, COUNT(*) as tickets_refunded');
+
+        $rank = $sortBy === 'revenue'
+            ? '(COALESCE(gross_agg.gross, 0) - COALESCE(refund_agg.refunds, 0) - COALESCE(residual_agg.refunds, 0))'
+            : '(COALESCE(items_agg.tickets_sold, 0) - COALESCE(refund_agg.tickets_refunded, 0) - COALESCE(residual_tickets_agg.tickets_refunded, 0))';
+        $direction = $sortOrder === 'asc' ? 'asc' : 'desc';
+
+        return $query->select('events.*')
+            ->leftJoinSub($gross, 'gross_agg', 'gross_agg.event_id', '=', 'events.id')
+            ->leftJoinSub($items, 'items_agg', 'items_agg.event_id', '=', 'events.id')
+            ->leftJoinSub($refunds, 'refund_agg', 'refund_agg.event_id', '=', 'events.id')
+            ->leftJoinSub($residualRefunds, 'residual_agg', 'residual_agg.event_id', '=', 'events.id')
+            ->leftJoinSub($residualTickets, 'residual_tickets_agg', 'residual_tickets_agg.event_id', '=', 'events.id')
+            ->orderByRaw("{$rank} {$direction}")
+            // Tie-break matches the previous stable PHP sort over
+            // start_datetime/id order.
+            ->orderBy('events.start_datetime')->orderBy('events.id');
+    }
+
     private function applyEventBucket($query, string $bucket): void
     {
         $now = Carbon::now();

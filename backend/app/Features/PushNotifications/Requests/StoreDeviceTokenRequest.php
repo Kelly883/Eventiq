@@ -44,7 +44,9 @@ class StoreDeviceTokenRequest extends FormRequest
             'previous_token' => ['nullable', 'string', 'max:255'],
             'user_id' => ['prohibited'], // owner is always the authenticated user (PRD 290)
             'offline_enabled' => ['nullable', 'boolean'],
-            // Explicit transfer of a live token from another user.
+            // Accepted for client compatibility, IGNORED: a live
+            // token owned by another user always conflicts; the
+            // owner must unregister first (audit 2026-12-30 #14).
             'transfer' => ['nullable', 'boolean'],
             'device_name' => ['nullable', 'string', 'max:255'],
             'model' => ['nullable', 'string', 'max:255'],

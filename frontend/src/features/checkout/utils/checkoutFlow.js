@@ -211,6 +211,53 @@ export function clearIdempotencyKey(storage) {
   }
 }
 
+export const PENDING_CHECKOUT_STORAGE_KEY = 'eventiq-pending-checkout';
+
+/**
+ * Finding #84 (2026-12-30): a successful-order link must not clear an
+ * unrelated current cart. When checkout creates an order, record a
+ * one-time pending-checkout marker (order id + cart fingerprint) in
+ * sessionStorage. The callback/confirmation pages may clear the cart
+ * only by claiming that marker for the same order while the cart
+ * still matches the fingerprint; merely opening someone else's (or
+ * an old) success link has no marker and clears nothing. The marker
+ * is consumed on claim either way, so it cannot be replayed after
+ * the buyer builds a new cart.
+ */
+export function recordPendingCheckout(orderId, cart, storage) {
+  if (orderId == null || orderId === '') return;
+  const store = storage ?? (typeof sessionStorage !== 'undefined' ? sessionStorage : null);
+  try {
+    store?.setItem(PENDING_CHECKOUT_STORAGE_KEY, JSON.stringify({
+      orderId: String(orderId),
+      fingerprint: cartFingerprint(cart),
+      at: Date.now(),
+    }));
+  } catch {
+    // Storage unavailable: callback/confirmation simply will not
+    // auto-clear; the buyer can clear the cart manually.
+  }
+}
+
+export function claimCartClearForOrder(orderId, cart, storage) {
+  if (orderId == null || orderId === '') return false;
+  const store = storage ?? (typeof sessionStorage !== 'undefined' ? sessionStorage : null);
+  let marker = null;
+  try {
+    const raw = store?.getItem(PENDING_CHECKOUT_STORAGE_KEY);
+    marker = raw ? JSON.parse(raw) : null;
+  } catch {
+    marker = null;
+  }
+  if (!marker || String(marker.orderId) !== String(orderId)) return false;
+  try {
+    store?.removeItem(PENDING_CHECKOUT_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+  return marker.fingerprint === cartFingerprint(cart);
+}
+
 const SUCCESS_STATUSES = ['completed', 'complete', 'paid', 'success', 'succeeded', 'confirmed'];
 const FAILED_STATUSES = ['failed', 'failure', 'cancelled', 'canceled', 'expired', 'void', 'declined'];
 

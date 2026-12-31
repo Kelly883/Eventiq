@@ -17,6 +17,18 @@ class RefundPolicy extends Model
     public $incrementing = false;
     protected $keyType = 'string';
 
+    /**
+     * Safe default (audit 2026-12-30 #23): a policy that does not
+     * explicitly opt out requires approval. The column was added
+     * with DEFAULT false, silently making legacy policies
+     * auto-approve refunds of any amount; the corrective
+     * migration backfills that shape, and this default keeps new
+     * rows fail-safe regardless of the database default.
+     */
+    protected $attributes = [
+        'requires_approval' => true,
+    ];
+
     protected $fillable = [
         'event_id', 'organizer_id', 'description', 'refund_window_days',
         'refund_percentage_before_event', 'refund_percentage_after_event_start',

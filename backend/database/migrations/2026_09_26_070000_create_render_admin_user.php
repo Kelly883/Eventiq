@@ -2,27 +2,37 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Str;
 
+/**
+ * NEUTRALIZED (security audit 2026-12-30 #1).
+ *
+ * This migration originally created a production admin account
+ * with a source-code-known password. It must never do that again:
+ * fresh databases get NO seeded admin from here — provision the
+ * first admin through the admin-setup flow (setup token required)
+ * or an operator-run command with an env-supplied one-time secret.
+ *
+ * Databases that already ran the original version are handled by
+ * 2026_12_31_000015, which invalidates the known credential and
+ * forces rotation via the forgot-password flow. The credential
+ * value is deliberately not reproduced anywhere in this file.
+ */
 return new class extends Migration
 {
-    // Disable the implicit transaction wrapper for this migration.
-    // On managed PostgreSQL (Render, RDS, etc.), a prior statement failure
-    // in the same transaction aborts the entire transaction, causing
-    // subsequent CREATE TABLE/ALTER TABLE to fail with "current transaction is aborted".
-    // By opting out, each statement runs in its own autocommit transaction.
     public $withinTransaction = false;
+
     public function up(): void
     {
         if (app()->environment('testing')) {
             return;
         }
 
+        // Keep only the harmless part of the original migration:
+        // ensure the admin role exists. No user, no password.
         $adminRoleId = DB::table('roles')->where('name', 'admin')->value('id');
 
-        if (!$adminRoleId) {
-            $adminRoleId = DB::table('roles')->insertGetId([
+        if (! $adminRoleId) {
+            DB::table('roles')->insert([
                 'name' => 'admin',
                 'description' => 'Administrator',
                 'isSystemRole' => true,
@@ -30,24 +40,11 @@ return new class extends Migration
                 'updated_at' => now(),
             ]);
         }
-
-        DB::table('users')->updateOrInsert(
-            ['email' => 'keltech2025@gmail.com'],
-            [
-                'id' => (string) Str::uuid(),
-                'name' => 'Kelechi',
-                'passwordHash' => Hash::make('Kelly94#_'),
-                'role' => 'admin',
-                'role_id' => $adminRoleId,
-                'emailVerified' => true,
-                'status' => 'active',
-                'updated_at' => now(),
-            ]
-        );
     }
 
     public function down(): void
     {
-        DB::table('users')->where('email', 'keltech2025@gmail.com')->delete();
+        // Never delete an account on rollback: the seeded account
+        // (where it exists) is the owner's, rotated by 2026_12_31_000015.
     }
 };

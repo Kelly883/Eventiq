@@ -156,13 +156,16 @@ class DeviceTokenController extends Controller
 
         if ($currentToken) {
             $currentToken = strtolower($currentToken);
-            PushNotificationDevice::where('token_hash', hash('sha256', $currentToken))
+            $deleted = PushNotificationDevice::where('token_hash', hash('sha256', $currentToken))
                 ->where('user_id', $request->user()->id)
                 ->delete();
 
-            // The rotated token no longer exists — its queued offline
-            // operations are orphaned.
-            (new OfflineSyncEngine())->purgeDeviceOperations([$currentToken]);
+            // Purge ONLY when the caller actually owned the device
+            // (audit 2026-12-30 #12): naming a victim's token must
+            // not destroy their queued offline operations.
+            if ($deleted > 0) {
+                (new OfflineSyncEngine())->purgeDeviceOperations([$currentToken]);
+            }
         }
 
         return response()->json([

@@ -81,6 +81,7 @@ class FlutterwaveService implements PaymentGatewayContract
         try {
             $response = Http::withToken($this->secretKey)
                 ->acceptJson()
+                ->timeout((int) config('payment.http_timeout', 10))
                 ->get("{$this->baseUrl}/transactions/" . urlencode($transactionId) . "/verify");
 
             if ($response->successful()) {
@@ -218,8 +219,16 @@ class FlutterwaveService implements PaymentGatewayContract
             }
             $comment = (string) ($refund['comment'] ?? $refund['comments'] ?? '');
             $refundTxId = (string) ($refund['transaction_id'] ?? $refund['tx_id'] ?? '');
-            if (str_contains($comment, $idempotencyReference)
-                && ($refundTxId === '' || $refundTxId === $transactionId)) {
+            // Audit #98: exact-token match only (rfnd-1 must not
+            // match a comment carrying rfnd-12 — the reference rides
+            // as the first whitespace-delimited token, see refund())
+            // and the refund must provably belong to this
+            // transaction: an empty transaction_id is not a match.
+            // Amount/status are compared by the caller's
+            // adoptableGatewayRefund before adoption.
+            $exactToken = $idempotencyReference !== ''
+                && preg_match('/(?<!\\S)' . preg_quote($idempotencyReference, '/') . '(?!\\S)/', $comment) === 1;
+            if ($exactToken && $refundTxId !== '' && $refundTxId === $transactionId) {
                 return $refund;
             }
         }
@@ -234,7 +243,7 @@ class FlutterwaveService implements PaymentGatewayContract
      */
     public function transfer(float $amount, array $bankDetails, string $narration, string $reference): array
     {
-        $response = Http::withToken($this->secretKey)->acceptJson()->post("{$this->baseUrl}/transfers", [
+        $response = Http::withToken($this->secretKey)->acceptJson()->timeout((int) config('payment.http_timeout', 10))->post("{$this->baseUrl}/transfers", [
             'account_bank' => $bankDetails['bank_code'],
             'account_number' => $bankDetails['account_number'],
             'amount' => $amount,
@@ -245,7 +254,7 @@ class FlutterwaveService implements PaymentGatewayContract
 
         if ($response->failed()) {
             Log::error('Flutterwave transfer failed: ' . 'status '.$response->status());
-            throw new \Exception('Flutterwave transfer failed: ' . $response->body());
+            throw new \Exception('Flutterwave transfer failed: ' . $this->gatewayErrorMessage($response));
         }
 
         return $response->json('data');
@@ -271,10 +280,10 @@ class FlutterwaveService implements PaymentGatewayContract
 
     public function checkTransferStatus(string $transferReference): array
     {
-        $response = Http::withToken($this->secretKey)->acceptJson()->get("{$this->baseUrl}/transfers/{$transferReference}");
+        $response = Http::withToken($this->secretKey)->acceptJson()->timeout((int) config('payment.http_timeout', 10))->get("{$this->baseUrl}/transfers/{$transferReference}");
 
         if ($response->failed()) {
-            throw new \Exception('Failed to check Flutterwave transfer status: ' . $response->body());
+            throw new \Exception('Failed to check Flutterwave transfer status: ' . $this->gatewayErrorMessage($response));
         }
 
         return $response->json('data');
@@ -292,5 +301,27 @@ class FlutterwaveService implements PaymentGatewayContract
         }
 
         return hash_equals($this->webhookSecretHash, $signatureHeader);
+    }
+
+    /**
+     * Audit #57: only the gateway 'message' field (plus status)
+     * may be thrown/logged/persisted as a payout failure_reason --
+     * never the raw body, which can echo recipient/account
+     * details. Long digit runs (account numbers) are masked to
+     * last4 and the message is length-capped.
+     */
+    private function gatewayErrorMessage($response): string
+    {
+        $message = $response->json('message');
+        if (! is_string($message) || trim($message) === '') {
+            return 'HTTP '.$response->status();
+        }
+        $message = preg_replace_callback('/\d[\d\s-]{5,}\d/', function ($m) {
+            $digits = preg_replace('/\D/', '', $m[0]);
+
+            return '***'.substr($digits, -4);
+        }, trim($message)) ?? 'HTTP '.$response->status();
+
+        return substr($message, 0, 300).' (HTTP '.$response->status().')';
     }
 }

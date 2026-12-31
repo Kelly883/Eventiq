@@ -98,12 +98,69 @@ class WebhookHttpClient
             return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | $flags) !== false;
         }
         if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
-            // IPv4-mapped IPv6: judge by the embedded IPv4.
-            if (preg_match('/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i', $ip, $m)) {
-                return $this->isPublicIp($m[1]);
-            }
             $packed = inet_pton($ip);
-            if ($packed !== false && (ord($packed[0]) & 0xfe) === 0xfc) { // fc00::/7 unique-local
+            if ($packed === false || strlen($packed) !== 16) {
+                return false;
+            }
+            $b = array_values(unpack('C16', $packed));
+            $embedded = fn (int $offset) => implode('.', array_slice($b, $offset, 4));
+            $zero = fn (int $from, int $to) => array_slice($b, $from, $to - $from + 1) === array_fill(0, $to - $from + 1, 0);
+
+            // Audit 2026-12-30 #26: judge embedded IPv4 at the BYTE
+            // level. The old dotted-only regex missed hex forms
+            // (::ffff:7f00:1), expanded forms, IPv4-translated
+            // (::ffff:0:7f00:1), NAT64, 6to4 and ISATAP embeddings
+            // of private/loopback addresses, which PHP's filter
+            // treats as ordinary public IPv6.
+            // IPv4-mapped ::ffff:a.b.c.d
+            if ($zero(0, 9) && $b[10] === 0xff && $b[11] === 0xff) {
+                return $this->isPublicIp($embedded(12));
+            }
+            // IPv4-translated ::ffff:0:a.b.c.d
+            if ($zero(0, 7) && $b[8] === 0xff && $b[9] === 0xff && $b[10] === 0 && $b[11] === 0) {
+                return $this->isPublicIp($embedded(12));
+            }
+            // IPv4-compatible ::a.b.c.d (incl. :: and ::1)
+            if ($zero(0, 11)) {
+                return $this->isPublicIp($embedded(12));
+            }
+            // NAT64 well-known prefix 64:ff9b::/96
+            if ($b[0] === 0x00 && $b[1] === 0x64 && $b[2] === 0xff && $b[3] === 0x9b && $zero(4, 11)) {
+                return $this->isPublicIp($embedded(12));
+            }
+            // NAT64 local-use 64:ff9b:1::/48 — embedding layout
+            // varies by prefix length; reject outright.
+            if ($b[0] === 0x00 && $b[1] === 0x64 && $b[2] === 0xff && $b[3] === 0x9b && $b[4] === 0x00 && $b[5] === 0x01) {
+                return false;
+            }
+            // 6to4 2002::/16 embeds the IPv4 in bytes 2-5.
+            if ($b[0] === 0x20 && $b[1] === 0x02) {
+                return $this->isPublicIp($embedded(2));
+            }
+            // Teredo 2001:0000::/32 tunnels to an XOR-obfuscated
+            // IPv4; never a legitimate webhook target.
+            if ($b[0] === 0x20 && $b[1] === 0x01 && $b[2] === 0x00 && $b[3] === 0x00) {
+                return false;
+            }
+            // ISATAP interface identifier ::0:5efe:a.b.c.d under any prefix.
+            if ($b[8] === 0x00 && $b[9] === 0x00 && $b[10] === 0x5e && $b[11] === 0xfe) {
+                return $this->isPublicIp($embedded(12));
+            }
+
+            // Global-unicast allowlist: 2000::/3 only. This rejects
+            // unique-local (fc00::/7), link-local (fe80::/10),
+            // multicast, loopback, unspecified and discard ranges
+            // even where PHP's reserved-range filter is lenient.
+            if (($b[0] & 0xe0) !== 0x20) {
+                return false;
+            }
+            // Special ranges inside global unicast: documentation
+            // 2001:db8::/32, benchmarking 2001:0002::/48, ORCHIDv2
+            // 2001:0020::/28.
+            if ($b[0] === 0x20 && $b[1] === 0x01
+                && (($b[2] === 0x0d && $b[3] === 0xb8)
+                    || ($b[2] === 0x00 && $b[3] === 0x02 && $b[4] === 0x00 && $b[5] === 0x00)
+                    || ($b[2] === 0x00 && ($b[3] & 0xf0) === 0x20))) {
                 return false;
             }
 

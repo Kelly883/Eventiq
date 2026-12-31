@@ -146,6 +146,11 @@ class PaymentMethodCaptureService
                         || \Illuminate\Support\Carbon::parse($orderCreatedAt)->lte($method->deleted_at)) {
                         return null;
                     }
+                    // Audit #54/#55 cap: capture is best-effort, so
+                    // at the cap the card simply is not re-saved.
+                    if (PaymentMethod::where('user_id', $user->id)->count() >= PaymentMethod::MAX_PER_USER) {
+                        return null;
+                    }
                     // A restored former default must not collide
                     // with the partial one-default unique index:
                     // clear the flag BEFORE restore, not after.
@@ -169,6 +174,9 @@ class PaymentMethodCaptureService
                 return $method;
             }
 
+            if (PaymentMethod::where('user_id', $user->id)->count() >= PaymentMethod::MAX_PER_USER) {
+                return null;
+            }
             $method = new PaymentMethod($attributes);
             $method->user_id = $user->id;
             $method->gateway = $gateway;

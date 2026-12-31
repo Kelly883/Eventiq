@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
 import { useCartContext } from '../context/CartContext';
 import { checkoutService } from '../services/checkoutService';
-import { normalizeOrder } from '../utils/checkoutFlow';
+import { normalizeOrder, claimCartClearForOrder } from '../utils/checkoutFlow';
 import { OrderConfirmationSkeleton } from '../components/Skeletons';
 import OrderConfirmation from '../components/OrderConfirmation';
 import {
@@ -15,7 +15,7 @@ const POLL_TIMEOUT_MS = 120000;
 const OrderConfirmationPage = () => {
   const { orderId } = useParams();
   const navigate = useNavigate();
-  const { clearCart } = useCartContext();
+  const { cart, loading: cartLoading, clearCart } = useCartContext();
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(false);
@@ -41,10 +41,6 @@ const OrderConfirmationPage = () => {
       }
       setOrder(normalized);
       setError(null);
-      if (normalized.normalizedStatus === 'success' && clearedForRef.current !== normalized.id) {
-        clearedForRef.current = normalized.id;
-        void clearCart();
-      }
       // PRD 270: payment-method-added toast on real capture signal.
       if (normalized.normalizedStatus === 'success' && normalized.paymentMethodSaved
         && claimPaymentMethodToast(normalized.id, normalized.savedPaymentMethodId)) {
@@ -75,12 +71,24 @@ const OrderConfirmationPage = () => {
       setLoading((prev) => (retryTimerRef.current && attempt === 0 ? prev : false));
       if (attempt > 0) retryTimerRef.current = null;
     }
-  }, [orderId, clearCart, navigate]);
+  }, [orderId, navigate]);
 
   useEffect(() => {
     pollStartedRef.current = Date.now();
     void fetchOrder();
   }, [fetchOrder]);
+
+  // Finding #84: clear the cart only when this successful order is the
+  // in-progress checkout attempt recorded for the current cart — never
+  // merely because a success link was opened.
+  useEffect(() => {
+    if (order?.normalizedStatus !== 'success' || cartLoading) return;
+    if (clearedForRef.current === order.id) return;
+    clearedForRef.current = order.id;
+    if (claimCartClearForOrder(order.id, cart)) {
+      void clearCart();
+    }
+  }, [order, cart, cartLoading, clearCart]);
 
   useEffect(() => () => {
     if (retryTimerRef.current) clearTimeout(retryTimerRef.current);

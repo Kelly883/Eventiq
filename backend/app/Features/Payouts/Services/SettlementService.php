@@ -135,19 +135,26 @@ class SettlementService
         }
 
         $baseline = $this->baselineFor($organizer, $periodStart, $calculatedByUserId);
-        $settledOrderIds = $this->settledIds('order_id', 'order');
-        $settledRefundIds = $this->settledIds('refund_request_id', 'refund');
 
-        $historicalExcluded = (int) DB::table('orders')
+        // Audit #59: settled-item exclusion is an organizer-scoped
+        // anti-join (excludeSettled), never a platform-wide id list
+        // materialized in PHP and bound into whereNotIn per
+        // organizer. Unsettled rows are processed in chunks; only
+        // ids (required for the calculation record) accumulate.
+        $historicalQuery = DB::table('orders')
             ->join('events', 'events.id', '=', 'orders.event_id')
             ->where('events.organizer_id', $organizer->id)
             ->whereIn('orders.status', self::PAID_ORDER_STATUSES)
             ->whereNull('orders.deleted_at')
-            ->where('orders.created_at', '<', $baseline)
-            ->when($settledOrderIds, fn ($q) => $q->whereNotIn('orders.id', $settledOrderIds))
-            ->count();
+            ->where('orders.created_at', '<', $baseline);
+        $this->excludeSettled($historicalQuery, 'orders.id', 'order', 'order_id');
+        $historicalExcluded = (int) $historicalQuery->count();
 
-        $orders = DB::table('orders')
+        $orderIds = [];
+        $orderEventIds = [];
+        $orderCurrencies = [];
+        $gross = '0';
+        $ordersQuery = DB::table('orders')
             ->join('events', 'events.id', '=', 'orders.event_id')
             ->where('events.organizer_id', $organizer->id)
             ->whereIn('orders.status', self::PAID_ORDER_STATUSES)
@@ -155,11 +162,25 @@ class SettlementService
             ->where('orders.created_at', '>=', $baseline)
             ->where('orders.created_at', '<=', $periodEnd)
             ->when(! $carryForward, fn ($q) => $q->where('orders.created_at', '>=', $periodStart))
-            ->when($settledOrderIds, fn ($q) => $q->whereNotIn('orders.id', $settledOrderIds))
-            ->orderBy('orders.created_at')
-            ->get(['orders.id', 'orders.event_id', 'orders.total_amount', 'orders.currency']);
+            ->orderBy('orders.created_at')->orderBy('orders.id')
+            ->select(['orders.id', 'orders.event_id', 'orders.total_amount', 'orders.currency']);
+        $this->excludeSettled($ordersQuery, 'orders.id', 'order', 'order_id');
+        $ordersQuery->chunk(500, function ($rows) use (&$orderIds, &$orderEventIds, &$orderCurrencies, &$gross) {
+            foreach ($rows as $row) {
+                $orderIds[] = $row->id;
+                $orderEventIds[] = $row->event_id;
+                if ($row->currency) {
+                    $orderCurrencies[] = $row->currency;
+                }
+                $gross = Money::add($gross, (string) $row->total_amount);
+            }
+        });
 
-        $refunds = DB::table('refund_requests')
+        $refundIds = [];
+        $refundEventIds = [];
+        $refundCurrencies = [];
+        $refundDeductions = '0';
+        $refundsQuery = DB::table('refund_requests')
             ->join('events', 'events.id', '=', 'refund_requests.event_id')
             ->join('orders', 'orders.id', '=', 'refund_requests.order_id')
             ->where('events.organizer_id', $organizer->id)
@@ -168,22 +189,32 @@ class SettlementService
             ->where('refund_requests.completed_at', '<=', $periodEnd)
             ->where('orders.created_at', '>=', $baseline)
             ->when(! $carryForward, fn ($q) => $q->where('refund_requests.completed_at', '>=', $periodStart))
-            ->when($settledRefundIds, fn ($q) => $q->whereNotIn('refund_requests.id', $settledRefundIds))
             ->whereNull('refund_requests.deleted_at')
-            ->orderBy('refund_requests.completed_at')
-            ->get([
+            ->orderBy('refund_requests.completed_at')->orderBy('refund_requests.id')
+            ->select([
                 'refund_requests.id', 'refund_requests.event_id', 'refund_requests.order_id',
                 'refund_requests.approved_amount', 'refund_requests.refund_amount',
                 'refund_requests.currency',
             ]);
+        $this->excludeSettled($refundsQuery, 'refund_requests.id', 'refund', 'refund_request_id');
+        $refundsQuery->chunk(500, function ($rows) use (&$refundIds, &$refundEventIds, &$refundCurrencies, &$refundDeductions) {
+            foreach ($rows as $row) {
+                $refundIds[] = $row->id;
+                $refundEventIds[] = $row->event_id;
+                if ($row->currency) {
+                    $refundCurrencies[] = $row->currency;
+                }
+                $refundDeductions = Money::add($refundDeductions, (string) ($row->approved_amount ?? $row->refund_amount));
+            }
+        });
 
         $deductions = $this->gatewayDeductions($organizer, $baseline, $periodEnd, $carryForward ? null : $periodStart);
 
-        if ($orders->isEmpty() && $refunds->isEmpty() && $deductions === []) {
+        if ($orderIds === [] && $refundIds === [] && $deductions === []) {
             return ['payout' => null, 'created' => false, 'skipped_reason' => 'no_earnings', 'historical_excluded' => $historicalExcluded];
         }
 
-        $currencies = $orders->pluck('currency')->merge($refunds->pluck('currency'))
+        $currencies = collect($orderCurrencies)->merge($refundCurrencies)
             ->merge(collect($deductions)->pluck('currency'))
             ->filter()->unique()->values();
         if ($currencies->count() > 1) {
@@ -191,10 +222,6 @@ class SettlementService
         }
         $currency = $currencies->first() ?? $organizer->currency ?? config('payouts.default_currency', 'NGN');
 
-        $gross = Money::add(...$orders->map(fn ($o) => (string) $o->total_amount)->all() ?: ['0']);
-        $refundDeductions = Money::add(...$refunds->map(
-            fn ($r) => (string) ($r->approved_amount ?? $r->refund_amount)
-        )->all() ?: ['0']);
         $gatewayDeductions = Money::add(...collect($deductions)->map(fn ($d) => $d['amount'])->all() ?: ['0']);
         $refundsDeducted = Money::add($refundDeductions, $gatewayDeductions);
         $net = Money::sub($gross, $refundsDeducted);
@@ -218,12 +245,14 @@ class SettlementService
             ? Money::max('0', Money::sub($balanceAfter, $priorBalance))
             : '0.00';
 
-        $ticketsSold = $orders->isEmpty() ? 0 : DB::table('tickets')
-            ->whereIn('order_id', $orders->pluck('id')->all())->count();
+        $ticketsSold = 0;
+        foreach (array_chunk($orderIds, 500) as $idChunk) {
+            $ticketsSold += DB::table('tickets')->whereIn('order_id', $idChunk)->count();
+        }
 
         try {
             $payout = DB::transaction(function () use (
-                $organizer, $policy, $periodStart, $periodEnd, $orders, $refunds, $deductions,
+                $organizer, $policy, $periodStart, $periodEnd, $orderIds, $orderEventIds, $refundIds, $refundEventIds, $deductions,
                 $gross, $refundsDeducted, $net, $commission, $processing, $tax,
                 $rawAmount, $payoutAmount, $carryForwardAmount, $carryApplied,
                 $priorBalance, $balanceAfter, $balanceDelta,
@@ -265,14 +294,14 @@ class SettlementService
                     'organizer_id' => $organizer->id,
                     'settlement_period_start_date' => $periodStart,
                     'settlement_period_end_date' => $periodEnd,
-                    'event_ids' => $orders->pluck('event_id')->merge($refunds->pluck('event_id'))
+                    'event_ids' => collect($orderEventIds)->merge($refundEventIds)
                         ->merge(collect($deductions)->pluck('event_id'))
                         ->unique()->values()->all(),
-                    'order_ids' => $orders->pluck('id')->all(),
-                    'refund_request_ids' => $refunds->pluck('id')->all(),
-                    'total_order_count' => $orders->count(),
+                    'order_ids' => $orderIds,
+                    'refund_request_ids' => $refundIds,
+                    'total_order_count' => count($orderIds),
                     'total_tickets_sold' => $ticketsSold,
-                    'total_refunds_processed' => $refunds->count() + count($deductions),
+                    'total_refunds_processed' => count($refundIds) + count($deductions),
                     'calculation_details' => [
                         'gross_revenue' => $gross,
                         'refunds_deducted' => $refundsDeducted,
@@ -299,7 +328,7 @@ class SettlementService
                     'is_current' => true,
                 ]);
 
-                foreach ($orders as $order) {
+                foreach ($this->rowsByIds('orders', $orderIds, ['id', 'event_id', 'total_amount'], 'created_at') as $order) {
                     $itemGross = Money::normalize((string) $order->total_amount);
                     $itemCommission = Money::percent($itemGross, $policy->effectiveCommissionPercentage());
                     $itemProcessing = Money::percent($itemGross, $policy->processing_fee_percentage ?? 0);
@@ -317,7 +346,7 @@ class SettlementService
                     ]);
                     $this->consume($payout, 'order', $order->id, null, null, $itemGross, $currency);
                 }
-                foreach ($refunds as $refund) {
+                foreach ($this->rowsByIds('refund_requests', $refundIds, ['id', 'event_id', 'order_id', 'approved_amount', 'refund_amount'], 'completed_at') as $refund) {
                     $amount = Money::normalize((string) ($refund->approved_amount ?? $refund->refund_amount));
                     PayoutCalculationItem::create([
                         'payout_calculation_id' => $calculation->id,
@@ -397,7 +426,12 @@ class SettlementService
         if (! Schema::hasTable('payments') || ! Schema::hasColumn('payments', 'refunded_amount')) {
             return [];
         }
-        $payments = DB::table('payments')
+        // Audit #59: payments processed in chunks; consumption
+        // lookups are scoped to this organizer + chunk payment ids
+        // (previously every chargeback/gateway-refund consumption
+        // platform-wide was plucked into memory).
+        $deductions = [];
+        $paymentsQuery = DB::table('payments')
             ->join('orders', 'orders.id', '=', 'payments.order_id')
             ->join('events', 'events.id', '=', 'orders.event_id')
             ->where('events.organizer_id', $organizer->id)
@@ -407,16 +441,23 @@ class SettlementService
                 $q->where('payments.status', 'charged_back')
                     ->orWhere('payments.refunded_amount', '>', 0);
             })
-            ->when($onlyOrderIds !== null, fn ($q) => $q->whereIn('payments.order_id', $onlyOrderIds))
-            ->get([
+            ->when($onlyOrderIds !== null, function ($q) use ($onlyOrderIds) {
+                $q->where(function ($sub) use ($onlyOrderIds) {
+                    foreach (array_chunk(array_values($onlyOrderIds), 500) as $idChunk) {
+                        $sub->orWhereIn('payments.order_id', $idChunk);
+                    }
+                    if ($onlyOrderIds === []) {
+                        $sub->whereRaw('1 = 0');
+                    }
+                });
+            })
+            ->orderBy('payments.id')
+            ->select([
                 'payments.id', 'payments.order_id', 'payments.amount', 'payments.currency',
                 'payments.status', 'payments.refunded_amount', 'payments.refunded_at',
                 'payments.updated_at', 'orders.event_id', 'orders.currency as order_currency',
             ]);
-        if ($payments->isEmpty()) {
-            return [];
-        }
-
+        $paymentsQuery->chunk(500, function ($payments) use ($organizer, $periodEnd, $notBefore, &$deductions) {
         $refundSums = DB::table('refund_requests')
             ->whereIn('order_id', $payments->pluck('order_id')->unique()->all())
             ->where('status', 'completed')->whereNull('deleted_at')
@@ -424,18 +465,22 @@ class SettlementService
             ->selectRaw('COALESCE(SUM(COALESCE(approved_amount, refund_amount)), 0) as total')
             ->groupBy('order_id')->pluck('total', 'order_id');
 
+        $paymentIds = $payments->pluck('id')->map(fn ($id) => (string) $id)->all();
         $consumedChargebacks = Schema::hasTable('settlement_consumptions')
             ? DB::table('settlement_consumptions')->where('kind', 'chargeback')
+                ->where('organizer_id', $organizer->id)
+                ->whereIn('payment_id', $paymentIds)
                 ->whereNull('released_at')->pluck('payment_id')->all()
             : [];
         $consumedGateway = Schema::hasTable('settlement_consumptions')
             ? DB::table('settlement_consumptions')->where('kind', 'gateway_refund')
+                ->where('organizer_id', $organizer->id)
+                ->whereIn('payment_id', $paymentIds)
                 ->whereNull('released_at')
                 ->select('payment_id')->selectRaw('COALESCE(SUM(amount),0) as total')
                 ->groupBy('payment_id')->pluck('total', 'payment_id')
             : collect();
 
-        $deductions = [];
         foreach ($payments as $payment) {
             $when = $payment->refunded_at ?? $payment->updated_at;
             if ($when && Carbon::parse($when)->greaterThan($periodEnd)) {
@@ -502,6 +547,7 @@ class SettlementService
                 ];
             }
         }
+        });
 
         return $deductions;
     }
@@ -580,7 +626,7 @@ class SettlementService
                 'payout_id' => $result['payout']?->id,
                 'historical_excluded' => $result['historical_excluded'],
             ];
-        });
+        }, 100);
 
         return $results;
     }
@@ -611,16 +657,62 @@ class SettlementService
     }
 
     /**
-     * Order/refund ids already settled: consumption ledger UNION
-     * legacy calculation items from non-cancelled payouts (pre-ledger
-     * settlements must never re-settle).
+     * Audit #59 anti-join: exclude rows already settled (consumption
+     * ledger UNION legacy calculation items from non-cancelled
+     * payouts) in SQL, scoped by the outer query's organizer --
+     * no platform-wide id list is materialized. $outerColumn,
+     * $kind and $column are internal literals only.
      */
-    public function settledIds(string $column, string $kind): array
+    public function excludeSettled($query, string $outerColumn, string $kind, string $column): void
+    {
+        if (Schema::hasTable('settlement_consumptions')) {
+            $query->whereNotExists(function ($sub) use ($outerColumn, $kind, $column) {
+                $sub->selectRaw('1')->from('settlement_consumptions')
+                    ->where('settlement_consumptions.kind', $kind)
+                    ->whereNull('settlement_consumptions.released_at')
+                    ->whereRaw("settlement_consumptions.{$column} = CAST({$outerColumn} AS TEXT)");
+            });
+        }
+        $query->whereNotExists(function ($sub) use ($outerColumn, $kind, $column) {
+            $sub->selectRaw('1')->from('payout_calculation_items')
+                ->join('payout_calculations', 'payout_calculations.id', '=', 'payout_calculation_items.payout_calculation_id')
+                ->join('payouts', 'payouts.id', '=', 'payout_calculations.payout_id')
+                ->whereNull('payouts.deleted_at')
+                ->where('payouts.status', '!=', PayoutStatus::Cancelled->value)
+                ->whereRaw("payout_calculation_items.{$column} = CAST({$outerColumn} AS TEXT)")
+                ->when($kind === 'order', fn ($q) => $q->whereNull('payout_calculation_items.refund_request_id'));
+        });
+    }
+
+    /**
+     * Yield rows for $ids in bounded chunks (audit #59), in
+     * $orderColumn order within each chunk.
+     */
+    private function rowsByIds(string $table, array $ids, array $columns, string $orderColumn): \Generator
+    {
+        foreach (array_chunk($ids, 500) as $idChunk) {
+            $rows = DB::table($table)->whereIn('id', $idChunk)
+                ->orderBy($orderColumn)->orderBy('id')
+                ->get($columns);
+            foreach ($rows as $row) {
+                yield $row;
+            }
+        }
+    }
+
+    /**
+     * Order/refund ids already settled FOR ONE ORGANIZER:
+     * consumption ledger UNION legacy calculation items from
+     * non-cancelled payouts (pre-ledger settlements must never
+     * re-settle). Audit #59: previously platform-wide.
+     */
+    public function settledIds(string $column, string $kind, ?int $organizerId = null): array
     {
         $ids = [];
         if (Schema::hasTable('settlement_consumptions')) {
             $ids = DB::table('settlement_consumptions')
                 ->where('kind', $kind)->whereNull('released_at')
+                ->when($organizerId !== null, fn ($q) => $q->where('organizer_id', $organizerId))
                 ->whereNotNull($column)->pluck($column)->all();
         }
         $legacy = DB::table('payout_calculation_items')
@@ -628,6 +720,7 @@ class SettlementService
             ->join('payouts', 'payouts.id', '=', 'payout_calculations.payout_id')
             ->whereNull('payouts.deleted_at')
             ->where('payouts.status', '!=', PayoutStatus::Cancelled->value)
+            ->when($organizerId !== null, fn ($q) => $q->where('payout_calculations.organizer_id', $organizerId))
             ->whereNotNull("payout_calculation_items.{$column}")
             ->when($kind === 'order', fn ($q) => $q->whereNull('payout_calculation_items.refund_request_id'))
             ->pluck("payout_calculation_items.{$column}")

@@ -144,10 +144,10 @@ export default function OrganizerPaymentSettingsPage() {
   // the account number reaches 10 digits, via the selected gateway.
   // Debounced so typing does not fire a gateway lookup per keystroke;
   // a sequence guard drops stale responses if the inputs change
-  // mid-flight, and the same tuple is never re-asked. When changing
-  // an existing destination the backend requires the current
-  // password before it will probe a name, so we wait for it (the
-  // password is part of the attempt key, so correcting it retries).
+  // mid-flight, and the same tuple is never re-asked. The backend
+  // requires the current password before it will probe a name
+  // (first account included), so we wait for it (the password is
+  // part of the attempt key, so correcting it retries).
   const resolveTuple = `${form.gateway}|${form.bank_code.trim()}|${form.account_number}`;
   const canResolve = /^\d{10}$/.test(form.account_number) && form.bank_code.trim() !== '';
 
@@ -160,7 +160,13 @@ export default function OrganizerPaymentSettingsPage() {
       if (resolveSeq.current !== seq) return;
       const name = (data?.account_name || '').trim();
       if (!name) throw new Error('empty account name');
-      setForm((prev) => ({ ...prev, account_name: name }));
+      // Backend returns a masked name (initials) so this endpoint
+      // cannot be used to harvest holder names; it is a
+      // confirmation cue only and must not be submitted as the
+      // account name (the add re-resolves the full name server-side).
+      if (!data?.account_name_masked) {
+        setForm((prev) => ({ ...prev, account_name: name }));
+      }
       setResolveState({ status: 'verified', message: name });
     } catch (err) {
       if (resolveSeq.current !== seq) return;
@@ -177,18 +183,18 @@ export default function OrganizerPaymentSettingsPage() {
       setResolveState((prev) => (prev.status === 'idle' ? prev : { status: 'idle', message: null }));
       return undefined;
     }
-    if (isChange && !form.current_password) {
+    if (!form.current_password) {
       setResolveState((prev) => (prev.status === 'needs-password' ? prev : { status: 'needs-password', message: null }));
       return undefined;
     }
-    const attemptKey = isChange ? `${resolveTuple}|${form.current_password}` : resolveTuple;
+    const attemptKey = `${resolveTuple}|${form.current_password}`;
     if (attemptedResolve.current === attemptKey) return undefined;
     setResolveState({ status: 'pending', message: null });
     const payload = {
       gateway: form.gateway,
       bank_code: form.bank_code.trim(),
       account_number: form.account_number,
-      ...(isChange ? { current_password: form.current_password } : {}),
+      current_password: form.current_password,
     };
     const timer = setTimeout(() => runResolve(attemptKey, payload), 800);
     return () => clearTimeout(timer);
@@ -197,12 +203,12 @@ export default function OrganizerPaymentSettingsPage() {
 
   const retryResolve = () => {
     attemptedResolve.current = null;
-    const attemptKey = isChange ? `${resolveTuple}|${form.current_password}` : resolveTuple;
+    const attemptKey = `${resolveTuple}|${form.current_password}`;
     runResolve(attemptKey, {
       gateway: form.gateway,
       bank_code: form.bank_code.trim(),
       account_number: form.account_number,
-      ...(isChange ? { current_password: form.current_password } : {}),
+      current_password: form.current_password,
     });
   };
 
@@ -828,7 +834,7 @@ export default function OrganizerPaymentSettingsPage() {
                         )}
                         {resolveState.status === 'verified' && (
                           <p className="mt-1.5 text-xs font-bold text-emerald-600" role="status">
-                            ✓ Verified account name: {resolveState.message}
+                            ✓ Account found — holder initials: {resolveState.message} (full name confirmed when you add it)
                           </p>
                         )}
                         {resolveState.status === 'needs-password' && (
@@ -896,10 +902,12 @@ export default function OrganizerPaymentSettingsPage() {
                     </div>
                   </fieldset>
 
-                  {isChange && (
+                  {(
                     <div className="mt-5 max-w-md">
                       <label htmlFor="payout-current-password" className="text-xs font-bold text-slate-700">
-                        Current password (required to change payout account)
+                        {isChange
+                          ? 'Current password (required to change payout account)'
+                          : 'Current password (required to check the account name)'}
                       </label>
                       <input
                         id="payout-current-password"
@@ -908,7 +916,7 @@ export default function OrganizerPaymentSettingsPage() {
                         value={form.current_password}
                         onChange={(e) => updateForm('current_password', e.target.value)}
                         autoComplete="current-password"
-                        required
+                        required={isChange}
                       />
                     </div>
                   )}

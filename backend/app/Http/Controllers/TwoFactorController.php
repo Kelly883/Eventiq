@@ -200,9 +200,9 @@ class TwoFactorController extends Controller
     {
         $currentSession = $request->attributes->get('auth_session');
         if (! $currentSession instanceof Session) {
-            $header = (string) $request->header('Authorization', '');
-            if (str_starts_with($header, 'Bearer ') && ! str_contains(substr($header, 7), '|')) {
-                $currentSession = Session::where('token', hash('sha256', substr($header, 7)))
+            $plain = $request->bearerToken();
+            if ($plain && ! str_contains($plain, '|')) {
+                $currentSession = Session::where('token', hash('sha256', $plain))
                     ->where('userId', $user->id)
                     ->first();
             }

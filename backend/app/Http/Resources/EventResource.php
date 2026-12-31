@@ -7,11 +7,53 @@ use Illuminate\Http\Resources\Json\JsonResource;
 
 class EventResource extends JsonResource
 {
+    /**
+     * Explicit field allowlist (audit 2026-12-30 #22).
+     *
+     * This resource serves both the owning organizer's dashboard
+     * and the delegated events:read API-key surface
+     * (GET /api/v1/events). It previously serialized the whole
+     * Event model via parent::toArray(), leaking moderation
+     * internals (flag_reason/flag_date/moderated_by/moderated_at/
+     * moderation_reason/status_before_flag) to a read-only
+     * delegated key, and always rendered the organizer with the
+     * PRIVATE shape (email, phone, paymentDefault,
+     * commissionRate, notificationPreferences). Admin surfaces
+     * that need moderation fields use AdminEventResource.
+     */
+    private const ALLOWED_FIELDS = [
+        'id',
+        'organizer_id',
+        'user_id',
+        'title',
+        'slug',
+        'description',
+        'start_datetime',
+        'end_datetime',
+        'venue_name',
+        'venue_address',
+        'latitude',
+        'longitude',
+        'banner_image_url',
+        'capacity',
+        'status',
+        'is_public',
+        'category',
+        'timezone',
+        'currency',
+        'version',
+        'tickets_count',
+        'created_at',
+        'updated_at',
+        'deleted_at',
+    ];
+
     public function toArray(Request $request): array
     {
-        // Use attributesToArray to avoid loading all $with relations if not needed; parent::toArray respects $with
-        // but we have already optimized queries with without('analyticsEventsMetric') for list endpoints.
-        $data = parent::toArray($request);
+        $data = array_intersect_key(
+            parent::toArray($request),
+            array_flip(self::ALLOWED_FIELDS)
+        );
 
         // Map DB status 'published' -> API 'live' for EventBrowsePage/CategoryBrowsePage which expect 'live'
         // Keep raw status as well for admin checks that expect 'published'
@@ -33,8 +75,20 @@ class EventResource extends JsonResource
         }
 
         $data['ticket_tiers'] = TicketTierResource::collection($this->whenLoaded('ticketTiers'));
-        $data['organizer'] = $this->whenLoaded('organizer', function () {
-            return new OrganizerPrivateResource($this->organizer);
+        $data['organizer'] = $this->whenLoaded('organizer', function () use ($request) {
+            // Private organizer shape only for the owning organizer
+            // or an admin. A delegated API key (no authenticated
+            // user, organizer in request attributes) and every
+            // other caller get the public/minimized profile, which
+            // honours isPublic/emailPublic/phonePublic.
+            $user = $request->user();
+            $ownerId = $this->organizer->user_id ?? $this->organizer->userId ?? null;
+            $isOwner = $user && $ownerId !== null && (string) $user->id === (string) $ownerId;
+            $isAdmin = $user && method_exists($user, 'isAdmin') && $user->isAdmin();
+
+            return ($isOwner || $isAdmin)
+                ? new OrganizerPrivateResource($this->organizer)
+                : new OrganizerPublicResource($this->organizer);
         });
         // analyticsEventsMetric is not exposed: revenue/page-view/
         // conversion columns have no writer and reported fake zeros.

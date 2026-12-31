@@ -2,7 +2,9 @@
 
 return [
 
-    'default' => env('MAIL_MAILER', 'log'),
+    // #75: never default to 'log' in production (reset links in logs,
+    // silent non-delivery); local/testing keep the log mailer.
+    'default' => env('MAIL_MAILER', env('APP_ENV', 'production') === 'production' ? 'smtp' : 'log'),
 
     'mailers' => [
 
@@ -29,12 +31,12 @@ return [
 
         'failover' => [
             'transport' => 'failover',
-            'mailers' => ['smtp', 'log'],
+            'mailers' => ['smtp'],
         ],
 
         'roundrobin' => [
             'transport' => 'roundrobin',
-            'mailers' => ['smtp', 'log'],
+            'mailers' => ['smtp'],
         ],
 
     ],

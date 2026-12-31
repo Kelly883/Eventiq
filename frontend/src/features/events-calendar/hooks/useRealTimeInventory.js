@@ -19,7 +19,11 @@ export function useRealTimeInventory(eventId, eventDate, intervalMs = 30_000, { 
     }
     let cancelled = false;
     let hasLoaded = false;
+    let inFlight = false;
     const load = async () => {
+      // Finding #88: never overlap polls.
+      if (inFlight) return;
+      inFlight = true;
       try {
         const events = await eventsCalendarService.fetchDayEvents(eventDate);
         if (cancelled) return;
@@ -41,6 +45,7 @@ export function useRealTimeInventory(eventId, eventDate, intervalMs = 30_000, { 
         // blanking the card with an error.
         if (!cancelled && !hasLoaded) setError(err);
       } finally {
+        inFlight = false;
         if (!cancelled) setLoading(false);
       }
     };
@@ -69,12 +74,18 @@ export function useDayInventoryPolling(dateKey, { enabled = true, intervalMs = 3
   useEffect(() => {
     if (!enabled || !dateKey) return undefined;
     let cancelled = false;
+    let inFlight = false;
     const poll = async () => {
+      // Finding #88: never overlap polls.
+      if (inFlight) return;
       if (typeof document !== 'undefined' && document.hidden) return;
+      inFlight = true;
       try {
         const events = await eventsCalendarService.fetchDayEvents(dateKey);
         if (!cancelled) onUpdate?.(events);
-      } catch { /* silent: keep last good availability */ }
+      } catch { /* silent: keep last good availability */ } finally {
+        inFlight = false;
+      }
     };
     const timer = setInterval(poll, intervalMs);
     return () => { cancelled = true; clearInterval(timer); };

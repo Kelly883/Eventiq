@@ -64,6 +64,7 @@ class PaystackService implements PaymentGatewayContract
         try {
             $response = Http::withToken($this->secretKey)
                 ->acceptJson()
+                ->timeout((int) config('payment.http_timeout', 10))
                 ->get("{$this->baseUrl}/transaction/verify/" . urlencode($reference));
 
             if ($response->successful()) {
@@ -205,7 +206,7 @@ class PaystackService implements PaymentGatewayContract
      */
     public function transfer(float $amount, array $bankDetails, string $narration, string $reference): array
     {
-        $recipientResponse = Http::withToken($this->secretKey)->acceptJson()->post("{$this->baseUrl}/transferrecipient", [
+        $recipientResponse = Http::withToken($this->secretKey)->acceptJson()->timeout((int) config('payment.http_timeout', 10))->post("{$this->baseUrl}/transferrecipient", [
             'type' => 'nuban',
             'name' => $bankDetails['account_name'] ?? 'Organizer',
             'account_number' => $bankDetails['account_number'],
@@ -214,13 +215,13 @@ class PaystackService implements PaymentGatewayContract
         ]);
 
         if ($recipientResponse->failed()) {
-            Log::error('Paystack transfer recipient creation failed: ' . $recipientResponse->body());
-            throw new \Exception('Paystack transfer recipient creation failed: ' . $recipientResponse->body());
+            Log::error('Paystack transfer recipient creation failed: ' . $this->gatewayErrorMessage($recipientResponse));
+            throw new \Exception('Paystack transfer recipient creation failed: ' . $this->gatewayErrorMessage($recipientResponse));
         }
 
         $recipientCode = $recipientResponse->json('data.recipient_code');
 
-        $transferResponse = Http::withToken($this->secretKey)->acceptJson()->post("{$this->baseUrl}/transfer", [
+        $transferResponse = Http::withToken($this->secretKey)->acceptJson()->timeout((int) config('payment.http_timeout', 10))->post("{$this->baseUrl}/transfer", [
             'source' => 'balance',
             'amount' => \App\Features\Payouts\Support\Money::toMinor($amount), // kobo
             'recipient' => $recipientCode,
@@ -229,8 +230,8 @@ class PaystackService implements PaymentGatewayContract
         ]);
 
         if ($transferResponse->failed()) {
-            Log::error('Paystack transfer failed: ' . $transferResponse->body());
-            throw new \Exception('Paystack transfer failed: ' . $transferResponse->body());
+            Log::error('Paystack transfer failed: ' . $this->gatewayErrorMessage($transferResponse));
+            throw new \Exception('Paystack transfer failed: ' . $this->gatewayErrorMessage($transferResponse));
         }
 
         return $transferResponse->json('data');
@@ -256,10 +257,10 @@ class PaystackService implements PaymentGatewayContract
 
     public function checkTransferStatus(string $transferReference): array
     {
-        $response = Http::withToken($this->secretKey)->acceptJson()->get("{$this->baseUrl}/transfer/verify/{$transferReference}");
+        $response = Http::withToken($this->secretKey)->acceptJson()->timeout((int) config('payment.http_timeout', 10))->get("{$this->baseUrl}/transfer/verify/{$transferReference}");
 
         if ($response->failed()) {
-            throw new \Exception('Failed to check Paystack transfer status: ' . $response->body());
+            throw new \Exception('Failed to check Paystack transfer status: ' . $this->gatewayErrorMessage($response));
         }
 
         return $response->json('data');
@@ -273,6 +274,7 @@ class PaystackService implements PaymentGatewayContract
         try {
             $response = Http::withToken($this->secretKey)
                 ->acceptJson()
+                ->timeout((int) config('payment.http_timeout', 10))
                 ->get("{$this->baseUrl}/customer/" . urlencode($customerCodeOrEmail));
 
             if ($response->successful()) {
@@ -306,5 +308,27 @@ class PaystackService implements PaymentGatewayContract
         $expected = hash_hmac('sha512', $rawPayload, $this->secretKey);
 
         return hash_equals($expected, $signatureHeader);
+    }
+
+    /**
+     * Audit #57: only the gateway 'message' field (plus status)
+     * may be thrown/logged/persisted as a payout failure_reason --
+     * never the raw body, which can echo recipient/account
+     * details. Long digit runs (account numbers) are masked to
+     * last4 and the message is length-capped.
+     */
+    private function gatewayErrorMessage($response): string
+    {
+        $message = $response->json('message');
+        if (! is_string($message) || trim($message) === '') {
+            return 'HTTP '.$response->status();
+        }
+        $message = preg_replace_callback('/\d[\d\s-]{5,}\d/', function ($m) {
+            $digits = preg_replace('/\D/', '', $m[0]);
+
+            return '***'.substr($digits, -4);
+        }, trim($message)) ?? 'HTTP '.$response->status();
+
+        return substr($message, 0, 300).' (HTTP '.$response->status().')';
     }
 }

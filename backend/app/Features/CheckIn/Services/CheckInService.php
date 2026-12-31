@@ -151,7 +151,11 @@ class CheckInService
 
         $method = $options['method'] ?? 'api';
         $scannedAt = isset($options['scanned_at']) ? Carbon::parse($options['scanned_at']) : now();
-        $checkedInAt = isset($options['checked_in_at']) ? Carbon::parse($options['checked_in_at']) : $scannedAt;
+        // Server receipt time is the stored checked_in_at unless a
+        // caller explicitly supplies one; the device claim lives in
+        // device_checked_in_at / audit metadata. Storing the claimed
+        // scanned_at falsified attendance for backdated scans.
+        $checkedInAt = isset($options['checked_in_at']) ? Carbon::parse($options['checked_in_at']) : now();
 
         // Autocommit (Neon pooler 25P02 shape): the conditional
         // UPDATE below is the duplicate race guard; an explicit
@@ -212,6 +216,36 @@ class CheckInService
             }
             if ($scannedAt->gt(now()->addMinutes(15))) {
                 return $this->result('invalid_status', $locked, 'Scan time is in the future.');
+            }
+            // Bounded past (audit 2026-12-30 #5/#7): expiry and
+            // event-ended are judged at scanned_at so a genuine
+            // offline scan applies when synced late — but only
+            // within a bounded sync age and the check-in window.
+            // Unbounded backdating resurrected expired QRs and
+            // ended events indefinitely.
+            $maxScanAgeHours = max(1, (int) config('offline_sync.max_scan_age_hours', 24));
+            if ($scannedAt->lt(now()->subHours($maxScanAgeHours))) {
+                $this->audit($locked, $actor, 'check_in_rejected', $method, [
+                    'reason' => 'scan_too_old',
+                    'scanned_at' => $scannedAt->toIso8601String(),
+                ]);
+
+                return $this->result('invalid_status', $locked, 'Scan time is too old to apply. Please rescan the ticket.');
+            }
+            $earlyWindowHours = max(0, (int) config('offline_sync.early_window_hours', 24));
+            if ($event->start_datetime
+                && $scannedAt->lt(Carbon::parse($event->start_datetime)->subHours($earlyWindowHours))
+                && $scannedAt->lt(now()->subMinutes(15))) {
+                // A claimed past scan from before the check-in
+                // window opened. (An online scan stamped ~now for a
+                // future event is existing door behaviour, not a
+                // backdated claim, and is not rejected here.)
+                $this->audit($locked, $actor, 'check_in_rejected', $method, [
+                    'reason' => 'scan_before_window',
+                    'scanned_at' => $scannedAt->toIso8601String(),
+                ]);
+
+                return $this->result('invalid_status', $locked, 'Scan time is before the check-in window for this event.');
             }
             if ($locked->status !== 'valid') {
                 return $this->result('invalid_status', $locked, 'Ticket is not valid for check-in.');
@@ -297,6 +331,7 @@ class CheckInService
 
             $this->audit($locked, $actor, $options['audit_action'] ?? 'check_in', $method, array_filter([
                 'scanned_at' => $scannedAt->toIso8601String(),
+                'server_received_at' => now()->toIso8601String(),
                 'client_mutation_id' => $options['client_mutation_id'] ?? null,
                 'device_scan_id' => $options['device_scan_id'] ?? null,
             ]));

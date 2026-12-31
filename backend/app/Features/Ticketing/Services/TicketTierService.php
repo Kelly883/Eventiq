@@ -44,6 +44,10 @@ class TicketTierService
         $snapshot = TicketTier::withTrashed()->where('event_id', $eventId)->get()
             ->mapWithKeys(fn ($t) => [$t->id => $t->getAttributes()])->all();
         $createdIds = [];
+        // Audit #101: compensation may only undo fields THIS sync
+        // wrote, and only while they still hold the value this sync
+        // set. sold_count is checkout-owned and never restored.
+        $syncWrites = [];
         try {
             $this->assertCanDeleteAllTiers($eventId, $tiers, 'ticketTiers');
             $existing = TicketTier::withTrashed()->where('event_id', $eventId)->get()->keyBy('id');
@@ -95,6 +99,7 @@ class TicketTierService
                         $this->logTierAudit('ticket_tier.deleted', $user, $eventId, $tier, $tier->toArray(), null, $request);
                     }
                     $tier->delete();
+                    $syncWrites[$tier->id]['deleted_at'] = $tier->deleted_at?->toDateTimeString();
                 }
             }
 
@@ -172,6 +177,9 @@ class TicketTierService
                         $payload['deleted_at'] = null;
                     }
                     $tier->forceFill($payload)->save();
+                    foreach ($payload as $field => $value) {
+                        $syncWrites[$tier->id][$field] = $tier->getAttributes()[$field] ?? $value;
+                    }
                     $keepIds[] = $tierId;
 
                     // Per-tier audit log
@@ -200,17 +208,57 @@ class TicketTierService
             try {
                 \App\Support\AbortedConnectionGuard::clear('ticket_tier_sync.compensate');
                 foreach ($createdIds as $cid) {
-                    TicketTier::withTrashed()->where('id', $cid)->forceDelete();
+                    // Never force-delete a tier a concurrent checkout
+                    // already sold from; leaving it is recoverable,
+                    // deleting sold inventory is not.
+                    TicketTier::withTrashed()->where('id', $cid)
+                        ->where(function ($q) {
+                            $q->whereNull('sold_count')->orWhere('sold_count', 0);
+                        })->forceDelete();
                 }
-                foreach ($snapshot as $id => $attrs) {
+                foreach ($syncWrites as $id => $fields) {
                     $row = TicketTier::withTrashed()->find($id);
-                    if ($row) { $row->forceFill($attrs)->saveQuietly(); }
+                    if (! $row || ! isset($snapshot[$id])) {
+                        continue;
+                    }
+                    $restore = [];
+                    foreach ($fields as $field => $setValue) {
+                        if (in_array($field, ['sold_count', 'updated_at'], true)) {
+                            continue;
+                        }
+                        // Restore only if the field still holds the
+                        // value this sync set — a concurrent change
+                        // (checkout counter, another edit) wins.
+                        $current = $row->getAttributes()[$field] ?? null;
+                        if (self::compensationValueEquals($current, $setValue)) {
+                            $restore[$field] = $snapshot[$id][$field] ?? null;
+                        }
+                    }
+                    if ($restore !== []) {
+                        $row->forceFill($restore)->saveQuietly();
+                    }
                 }
             } catch (\Throwable $ce) {
                 Log::error('ticket_tier_sync.compensation_failed', ['event_id' => $eventId, 'error' => $ce->getMessage()]);
             }
             throw $e;
         }
+    }
+
+    /** Loose equality for compensation guards (DB raw vs payload types). */
+    private static function compensationValueEquals(mixed $a, mixed $b): bool
+    {
+        if ($a === null || $b === null) {
+            return $a === $b;
+        }
+        if (is_bool($a) || is_bool($b)) {
+            return (bool) $a === (bool) $b;
+        }
+        if (is_numeric($a) && is_numeric($b)) {
+            return (float) $a === (float) $b;
+        }
+
+        return (string) $a === (string) $b;
     }
 
     private function logTierAudit(string $action, \App\Models\User $user, $eventId, TicketTier $tier, ?array $oldValues, ?array $newValues, ?\Illuminate\Http\Request $request): void

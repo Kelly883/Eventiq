@@ -47,11 +47,11 @@ class AdminSetupController extends Controller
      *
      * One-time bootstrap endpoint: creates the first platform
      * administrator(s), up to config('setup.admin_limit'). Once the
-     * limit is reached it returns a generic 404. If
-     * ADMIN_SETUP_TOKEN is configured, the caller must also present
-     * it via the X-Admin-Setup-Token header or a setup_token body
-     * field; a missing/wrong token gets the same generic 404 so the
-     * gate itself is not discoverable.
+     * limit is reached it returns a generic 404. The caller must
+     * also present the ADMIN_SETUP_TOKEN via the
+     * X-Admin-Setup-Token header or a setup_token body field; a
+     * missing/wrong token — or an unconfigured token — gets the
+     * same generic 404 so the gate itself is not discoverable.
      */
     public function store(Request $request): JsonResponse
     {
@@ -179,7 +179,15 @@ class AdminSetupController extends Controller
     {
         $expected = config('setup.setup_token');
         if (! is_string($expected) || $expected === '') {
-            return ! app()->environment('production');
+            // Audit 2026-12-30 #19: fail closed in EVERY
+            // environment. The old non-production exemption let
+            // anyone bootstrap a superadmin on an internet-facing
+            // staging/dev deployment with no token configured.
+            // Operators set ADMIN_SETUP_TOKEN before first setup
+            // (the admin-register page asks for it) and rotate /
+            // remove it afterwards; the CLI admin:create command
+            // remains the no-token recovery path.
+            return false;
         }
 
         $provided = $request->header('X-Admin-Setup-Token') ?? $request->input('setup_token');

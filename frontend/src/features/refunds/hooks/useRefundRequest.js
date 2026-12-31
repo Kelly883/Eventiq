@@ -49,6 +49,14 @@ export function useRefundRequest(ticketId) {
   const [prefetchNonce, setPrefetchNonce] = useState(0);
   const [prefetch, setPrefetch] = useState({ state: ticketId ? 'loading' : 'missing', info: null, message: null });
   const [eligibility, setEligibility] = useState(null);
+  // #64: guest token arrives in the URL fragment; capture + strip it
+  // immediately so it never persists in history/Referer.
+  const guestTokenRef = useRef(null);
+  if (guestTokenRef.current === null && typeof window !== 'undefined') {
+    const match = window.location.hash.match(/guest_token=([^&]+)/);
+    guestTokenRef.current = match ? decodeURIComponent(match[1]) : '';
+    if (match) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  }
   const idempotencyKey = useRef(
     globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `refund-${Date.now()}-${Math.random()}`,
   );
@@ -81,7 +89,7 @@ export function useRefundRequest(ticketId) {
   useEffect(() => {
     if (prefetch.state !== 'ready' || !ticketId) return undefined;
     let cancelled = false;
-    getRefundEligibility(ticketId)
+    getRefundEligibility(ticketId, { guestToken: guestTokenRef.current || undefined })
       .then((data) => { if (!cancelled && data) setEligibility(data); })
       .catch(() => { /* generic policy card + all options; server validates */ });
     return () => { cancelled = true; };
@@ -126,6 +134,7 @@ export function useRefundRequest(ticketId) {
         reason: form.reason,
         refundMethod: form.refundMethod,
         explanation: form.explanation,
+        guestToken: guestTokenRef.current || undefined,
         idempotencyKey: idempotencyKey.current,
       });
       const result = {

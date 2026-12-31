@@ -19,6 +19,10 @@ class PaymentMethodController
             ->orderByDesc('created_at')
             // Stable tie-break for same-second rows (flaky ordering).
             ->orderByDesc('id')
+            // Bounded list (audit #54/#55): cap matches the
+            // per-user creation cap; legacy over-cap accounts get
+            // their newest/default methods, never an unbounded set.
+            ->limit(PaymentMethod::MAX_PER_USER)
             ->get();
 
         return response()->json([
@@ -45,6 +49,17 @@ class PaymentMethodController
         unset($fillData['is_default']);
 
         $method = $this->findByToken($user->id, $data, withTrashed: true);
+
+        // Audit #54/#55: cap active saved methods per user.
+        // Idempotent re-add of an already-active method is always
+        // allowed; a new (or restored) row beyond the cap is 422.
+        if ((! $method || $method->trashed())
+            && PaymentMethod::forUser($user->id)->count() >= PaymentMethod::MAX_PER_USER) {
+            return response()->json([
+                'message' => 'You have reached the maximum of '.PaymentMethod::MAX_PER_USER.' saved payment methods. Delete one before adding another.',
+                'errors' => ['gateway_payment_method_id' => ['Saved payment method limit reached.']],
+            ], 422);
+        }
 
         if ($method && $method->trashed()) {
             // Re-adding a previously deleted token restores it

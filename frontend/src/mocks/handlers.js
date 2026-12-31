@@ -216,7 +216,7 @@ export const handlers = [
         422,
       )
     }
-    return json({ message: 'Subscribed successfully.' }, 201)
+    return json({ message: 'Please check your inbox to confirm your subscription.' }, 202)
   }),
 
   /* --------------------------- cart / checkout -------------------------- */

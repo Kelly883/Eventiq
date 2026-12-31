@@ -21,6 +21,31 @@ class OrganizerProfileController extends Controller
 {
     public function __construct(private AuditLogService $auditLogService) {}
 
+
+    /**
+     * Deleted/anonymized owner = no public profile (audit
+     * 2026-12-30 #9). Account deletion anonymizes the user row
+     * (status=deleted, anonymized_at) but historically left the
+     * organizer profile public and contactable indefinitely.
+     * Owner viewing own profile while merely inactive is handled
+     * by the isPublic branch; a deleted owner has no session.
+     */
+    private function ownerDeleted(Organizer $organizer): bool
+    {
+        $owner = $organizer->relationLoaded('user') ? $organizer->user : null;
+        if (! $owner) {
+            // Legacy rows may carry only userId (relation keys on user_id).
+            $ownerId = $organizer->user_id ?? $organizer->userId;
+            $owner = $ownerId ? \App\Models\User::find($ownerId) : null;
+        }
+        if (! $owner) {
+            return true;
+        }
+
+        return ($owner->status ?? null) === 'deleted'
+            || ! empty($owner->anonymized_at);
+    }
+
     /**
      * GET /api/organizers/:organizerId — Public, isPublic check, getPublicProfile
      * Rate limit 20/min per IP
@@ -29,7 +54,7 @@ class OrganizerProfileController extends Controller
     {
         $organizer = Organizer::with('user')->find($id);
 
-        if (!$organizer) {
+        if (!$organizer || $this->ownerDeleted($organizer)) {
             return response()->json(['message' => 'Organizer not found'], 404);
         }
 
@@ -66,8 +91,8 @@ class OrganizerProfileController extends Controller
      */
     public function events(Request $request, $id)
     {
-        $organizer = Organizer::find($id);
-        if (!$organizer) {
+        $organizer = Organizer::with('user')->find($id);
+        if (!$organizer || $this->ownerDeleted($organizer)) {
             return response()->json(['message' => 'Organizer not found'], 404);
         }
 
@@ -191,8 +216,8 @@ class OrganizerProfileController extends Controller
 
     private function followableOrganizer(Request $request, $id): Organizer|\Illuminate\Http\JsonResponse
     {
-        $organizer = Organizer::find($id);
-        if (! $organizer) {
+        $organizer = Organizer::with('user')->find($id);
+        if (! $organizer || $this->ownerDeleted($organizer)) {
             return response()->json(['message' => 'Organizer not found'], 404);
         }
         $ownerId = $organizer->user_id ?? $organizer->userId;
@@ -219,10 +244,18 @@ class OrganizerProfileController extends Controller
             'message' => 'required|string|min:10|max:2000',
         ]);
         $organizer = Organizer::with('user')->find($id);
-        if (! $organizer || ! $organizer->isPublic) {
+        if (! $organizer || ! $organizer->isPublic || $this->ownerDeleted($organizer)) {
             return response()->json(['message' => 'Organizer not found'], 404);
         }
-        $recipient = $organizer->email ?: $organizer->user?->email;
+        // Audit #53: organizer->email is unverified (no ownership
+        // proof), so contact mail goes to the account email only;
+        // a third-party address planted on the profile must never
+        // receive it. The profile email may be used only when it
+        // is the account email.
+        $accountEmail = $organizer->user?->email;
+        $recipient = ($organizer->email && $accountEmail
+            && strcasecmp((string) $organizer->email, (string) $accountEmail) === 0)
+            ? $organizer->email : $accountEmail;
         if (! $recipient) {
             return response()->json(['message' => 'This organizer cannot be contacted by email.'], 422);
         }
@@ -300,6 +333,18 @@ class OrganizerProfileController extends Controller
             }
 
             $validated = $request->validated();
+            // Audit #53: no ownership verification exists for a
+            // profile email, so it may only be cleared or set to
+            // the account's own email -- never a third party's
+            // (which would then receive contact/ticket-sale mail
+            // and could be published as the organizer's address).
+            if (array_key_exists('email', $validated) && $validated['email'] !== null
+                && strcasecmp((string) $validated['email'], (string) $user->email) !== 0) {
+                return response()->json([
+                    'message' => 'The organizer email must match your account email.',
+                    'errors' => ['email' => ['The organizer email must match your account email.']],
+                ], 422);
+            }
             $oldValues = $organizer->getPrivateProfile();
 
             $organizer->update($validated);
@@ -365,9 +410,25 @@ class OrganizerProfileController extends Controller
             'phonePublic' => 'sometimes|boolean',
             'hideSocialLinks' => 'sometimes|boolean',
             'hideBrandingColors' => 'sometimes|boolean',
-            'notificationPreferences' => 'sometimes|array',
+            // Audit #52: mirror UpdateOrganizerProfileRequest --
+            // bounded key count, known keys, boolean values only.
+            // Unknown keys are rejected below rather than merged
+            // into the stored JSON.
+            'notificationPreferences' => 'sometimes|array|max:10',
             'notificationPreferences.ticketSales' => 'sometimes|boolean',
+            'notificationPreferences.eventReminders' => 'sometimes|boolean',
+            'notificationPreferences.platformUpdates' => 'sometimes|boolean',
+            'notificationPreferences.*' => 'boolean',
         ]);
+
+        $knownPreferenceKeys = ['ticketSales', 'eventReminders', 'platformUpdates'];
+        if (isset($validated['notificationPreferences'])
+            && array_diff(array_keys($validated['notificationPreferences']), $knownPreferenceKeys) !== []) {
+            return response()->json([
+                'message' => 'Unknown notification preference.',
+                'errors' => ['notificationPreferences' => ['Only ticketSales, eventReminders and platformUpdates preferences are supported.']],
+            ], 422);
+        }
 
         $oldValues = $this->profileSettingsPayload($organizer);
 
@@ -376,10 +437,16 @@ class OrganizerProfileController extends Controller
         $fresh = Organizer::where('id', $organizer->id)->first() ?? $organizer;
         $updates = collect($validated)->except('notificationPreferences')->all();
         if (array_key_exists('notificationPreferences', $validated)) {
-            // Merge so unrelated stored preference keys survive.
+            // Merge known keys only, and sanitize any previously
+            // stored junk keys/values out of the JSON (audit #52).
+            $stored = is_array($fresh->notificationPreferences) ? $fresh->notificationPreferences : [];
+            $stored = array_filter(
+                array_intersect_key($stored, array_flip($knownPreferenceKeys)),
+                fn ($v) => is_bool($v)
+            );
             $updates['notificationPreferences'] = array_merge(
-                is_array($fresh->notificationPreferences) ? $fresh->notificationPreferences : [],
-                $validated['notificationPreferences'],
+                $stored,
+                array_intersect_key($validated['notificationPreferences'], array_flip($knownPreferenceKeys)),
             );
         }
         if ($updates !== []) {
@@ -436,46 +503,35 @@ class OrganizerProfileController extends Controller
         \App\Support\AbortedConnectionGuard::clear('organizer_profile.destroy', (string) $user->id);
         $locked = Organizer::where('id', $organizer->id)->first() ?? $organizer;
 
-        $activeEvents = Event::where('organizer_id', $locked->id)
-            ->where('status', 'published')
-            ->where(function ($q) {
-                $q->where('end_datetime', '>=', now())
-                    ->orWhere(function ($q2) {
-                        $q2->whereNull('end_datetime')->where('start_datetime', '>=', now());
-                    });
-            })
-            ->count();
+        // Audit #97: blockers include retryable FAILED payouts
+        // (PayoutStatus::Failed may return to Processing), paid
+        // orders not yet consumed by any settlement (no payout row
+        // exists for them yet), and a nonzero carry balance — not
+        // just in-flight payout rows.
+        $blockers = $this->profileDeletionBlockers((int) $locked->id);
+        if (array_sum($blockers) > 0) {
+            return $this->profileDeletionBlockedResponse($blockers);
+        }
 
-        $pendingPayouts = \Illuminate\Support\Facades\DB::table('payouts')
-            ->where('organizer_id', $locked->id)
-            ->whereIn('status', ['pending', 'calculated', 'approved', 'processing'])
-            ->count()
-            + \Illuminate\Support\Facades\DB::table('organizer_payouts')
-            ->where('organizer_id', $locked->id)
-            ->whereIn('status', ['initiated', 'pending', 'processing', 'refund_pending'])
-            ->count();
-
-        if ($activeEvents > 0 || $pendingPayouts > 0) {
-            $blockers = [];
-            if ($activeEvents > 0) {
-                $blockers[] = "{$activeEvents} published upcoming event(s) must finish or be cancelled first";
-            }
-            if ($pendingPayouts > 0) {
-                $blockers[] = "{$pendingPayouts} payout(s) are still pending settlement";
+        // Conditional soft-delete: the blocker checks are re-run
+        // inside the UPDATE (NOT EXISTS), so a payout/order/event
+        // landing between the count above and the delete cannot be
+        // orphaned by it. Autocommit single statement (pooler).
+        $deleted = $this->conditionalProfileDelete((int) $locked->id);
+        if ($deleted !== 1) {
+            $blockers = $this->profileDeletionBlockers((int) $locked->id);
+            if (array_sum($blockers) > 0) {
+                return $this->profileDeletionBlockedResponse($blockers);
             }
 
             return response()->json([
-                'message' => 'Your organizer profile cannot be deleted yet: '.implode('; ', $blockers).'.',
-                'blockers' => [
-                    'active_events' => $activeEvents,
-                    'pending_payouts' => $pendingPayouts,
-                ],
+                'message' => 'Your organizer profile is already being deleted.',
             ], 409);
         }
 
         // Anonymize public identity; keep the row (soft-deleted) so
         // historical events/orders/payouts keep their foreign keys.
-        $locked->forceFill([
+        Organizer::withTrashed()->where('id', $locked->id)->update([
             'displayName' => 'Deleted organizer',
             'bio' => null,
             'avatarUrl' => null,
@@ -486,8 +542,7 @@ class OrganizerProfileController extends Controller
             'isPublic' => false,
             'emailPublic' => false,
             'phonePublic' => false,
-        ])->save();
-        $locked->delete(); // SoftDeletes (deletedAt)
+        ]);
 
         OrganizerFollow::where('organizer_id', $locked->id)->delete();
 
@@ -509,6 +564,7 @@ class OrganizerProfileController extends Controller
             $this->auditLogService->log('organizer_profile_deleted', 'organizer', $locked->id, [
                 'active_events' => 0,
                 'pending_payouts' => 0,
+                'unsettled_orders' => 0,
             ], $user->id);
         } catch (\Throwable $e) {
         }
@@ -517,6 +573,210 @@ class OrganizerProfileController extends Controller
             'message' => 'Your organizer profile has been deleted. Your account remains active as an attendee, and records the platform must retain (such as completed transactions) are kept.',
             'data' => ['deleted' => true, 'organizerId' => $locked->id],
         ]);
+    }
+
+
+    /**
+     * Money/event blockers for profile deletion (audit #97).
+     *
+     * @return array{active_events:int,pending_payouts:int,unsettled_orders:int,nonzero_balances:int}
+     */
+    private function profileDeletionBlockers(int $organizerId): array
+    {
+        $db = \Illuminate\Support\Facades\DB::class;
+        $schema = \Illuminate\Support\Facades\Schema::class;
+
+        $activeEvents = Event::where('organizer_id', $organizerId)
+            ->where('status', 'published')
+            ->where(function ($q) {
+                $q->where('end_datetime', '>=', now())
+                    ->orWhere(function ($q2) {
+                        $q2->whereNull('end_datetime')->where('start_datetime', '>=', now());
+                    });
+            })
+            ->count();
+
+        // 'failed' included: a failed payout is retryable
+        // (Failed -> Processing), so its money is still owed.
+        $pendingPayouts = $db::table('payouts')
+            ->where('organizer_id', $organizerId)
+            ->whereIn('status', ['pending', 'calculated', 'approved', 'processing', 'failed'])
+            ->count()
+            + $db::table('organizer_payouts')
+            ->where('organizer_id', $organizerId)
+            ->whereIn('status', ['initiated', 'pending', 'processing', 'refund_pending', 'failed'])
+            ->count();
+
+        $unsettledOrders = $this->unsettledOrdersQuery($organizerId)->count();
+
+        $nonzeroBalances = $schema::hasTable('organizer_balances')
+            ? $db::table('organizer_balances')
+                ->where('organizer_id', $organizerId)
+                ->where('balance', '!=', 0)
+                ->count()
+            : 0;
+
+        return [
+            'active_events' => $activeEvents,
+            'pending_payouts' => $pendingPayouts,
+            'unsettled_orders' => $unsettledOrders,
+            'nonzero_balances' => $nonzeroBalances,
+        ];
+    }
+
+    /**
+     * Paid orders on the organizer's events that no settlement has
+     * consumed yet (consumption ledger UNION legacy calculation
+     * items, mirroring SettlementService::settledIds). Orders before
+     * an established settlement baseline are excluded by design
+     * (historical, possibly paid outside the system); with no
+     * baseline every unconsumed paid order counts — deleting would
+     * strand money no payout row represents yet.
+     */
+    private function unsettledOrdersQuery(int $organizerId)
+    {
+        $db = \Illuminate\Support\Facades\DB::class;
+        $schema = \Illuminate\Support\Facades\Schema::class;
+
+        $baseline = $schema::hasTable('settlement_baselines')
+            ? $db::table('settlement_baselines')->where('organizer_id', $organizerId)->value('baseline_at')
+            : null;
+
+        $query = $db::table('orders')
+            ->join('events', 'events.id', '=', 'orders.event_id')
+            ->where('events.organizer_id', $organizerId)
+            ->whereIn('orders.status', ['completed', 'paid', 'partially_refunded', 'refunded', 'chargeback'])
+            ->where('orders.total_amount', '>', 0)
+            ->whereNull('orders.deleted_at')
+            ->when($baseline, fn ($q) => $q->where('orders.created_at', '>=', $baseline));
+
+        if ($schema::hasTable('settlement_consumptions')) {
+            $query->whereNotExists(function ($sub) {
+                $sub->selectRaw('1')->from('settlement_consumptions')
+                    ->whereColumn('settlement_consumptions.order_id', 'orders.id')
+                    ->where('settlement_consumptions.kind', 'order')
+                    ->whereNull('settlement_consumptions.released_at');
+            });
+        }
+        if ($schema::hasTable('payout_calculation_items')) {
+            $query->whereNotExists(function ($sub) {
+                $sub->selectRaw('1')->from('payout_calculation_items')
+                    ->join('payout_calculations', 'payout_calculations.id', '=', 'payout_calculation_items.payout_calculation_id')
+                    ->join('payouts', 'payouts.id', '=', 'payout_calculations.payout_id')
+                    ->whereColumn('payout_calculation_items.order_id', 'orders.id')
+                    ->whereNull('payout_calculation_items.refund_request_id')
+                    ->whereNull('payouts.deleted_at')
+                    ->where('payouts.status', '!=', 'cancelled');
+            });
+        }
+
+        return $query;
+    }
+
+    /**
+     * Soft-delete only if no blocker exists at UPDATE time
+     * (audit #97): the counts above are advisory; this single
+     * conditional statement is authoritative.
+     */
+    private function conditionalProfileDelete(int $organizerId): int
+    {
+        $db = \Illuminate\Support\Facades\DB::class;
+        $schema = \Illuminate\Support\Facades\Schema::class;
+        $now = now();
+
+        $query = $db::table('organizers')
+            ->where('id', $organizerId)
+            ->whereNull('deletedAt')
+            ->whereNotExists(function ($sub) use ($now) {
+                $sub->selectRaw('1')->from('events')
+                    ->whereColumn('events.organizer_id', 'organizers.id')
+                    ->where('events.status', 'published')
+                    ->where(function ($q) use ($now) {
+                        $q->where('events.end_datetime', '>=', $now)
+                            ->orWhere(function ($q2) use ($now) {
+                                $q2->whereNull('events.end_datetime')
+                                    ->where('events.start_datetime', '>=', $now);
+                            });
+                    });
+            })
+            ->whereNotExists(function ($sub) {
+                $sub->selectRaw('1')->from('payouts')
+                    ->whereColumn('payouts.organizer_id', 'organizers.id')
+                    ->whereIn('payouts.status', ['pending', 'calculated', 'approved', 'processing', 'failed']);
+            })
+            ->whereNotExists(function ($sub) {
+                $sub->selectRaw('1')->from('organizer_payouts')
+                    ->whereColumn('organizer_payouts.organizer_id', 'organizers.id')
+                    ->whereIn('organizer_payouts.status', ['initiated', 'pending', 'processing', 'refund_pending', 'failed']);
+            });
+
+        // Unsettled paid orders: same predicate as the count, as a
+        // NOT EXISTS against this organizer row.
+        $baseline = $schema::hasTable('settlement_baselines')
+            ? $db::table('settlement_baselines')->where('organizer_id', $organizerId)->value('baseline_at')
+            : null;
+        $hasConsumptions = $schema::hasTable('settlement_consumptions');
+        $hasCalcItems = $schema::hasTable('payout_calculation_items');
+        $query->whereNotExists(function ($sub) use ($baseline, $hasConsumptions, $hasCalcItems) {
+            $sub->selectRaw('1')->from('orders')
+                ->join('events', 'events.id', '=', 'orders.event_id')
+                ->whereColumn('events.organizer_id', 'organizers.id')
+                ->whereIn('orders.status', ['completed', 'paid', 'partially_refunded', 'refunded', 'chargeback'])
+                ->where('orders.total_amount', '>', 0)
+                ->whereNull('orders.deleted_at')
+                ->when($baseline, fn ($q) => $q->where('orders.created_at', '>=', $baseline));
+            if ($hasConsumptions) {
+                $sub->whereNotExists(function ($inner) {
+                    $inner->selectRaw('1')->from('settlement_consumptions')
+                        ->whereColumn('settlement_consumptions.order_id', 'orders.id')
+                        ->where('settlement_consumptions.kind', 'order')
+                        ->whereNull('settlement_consumptions.released_at');
+                });
+            }
+            if ($hasCalcItems) {
+                $sub->whereNotExists(function ($inner) {
+                    $inner->selectRaw('1')->from('payout_calculation_items')
+                        ->join('payout_calculations', 'payout_calculations.id', '=', 'payout_calculation_items.payout_calculation_id')
+                        ->join('payouts', 'payouts.id', '=', 'payout_calculations.payout_id')
+                        ->whereColumn('payout_calculation_items.order_id', 'orders.id')
+                        ->whereNull('payout_calculation_items.refund_request_id')
+                        ->whereNull('payouts.deleted_at')
+                        ->where('payouts.status', '!=', 'cancelled');
+                });
+            }
+        });
+
+        if ($schema::hasTable('organizer_balances')) {
+            $query->whereNotExists(function ($sub) {
+                $sub->selectRaw('1')->from('organizer_balances')
+                    ->whereColumn('organizer_balances.organizer_id', 'organizers.id')
+                    ->where('organizer_balances.balance', '!=', 0);
+            });
+        }
+
+        return $query->update(['deletedAt' => $now, 'updated_at' => $now]);
+    }
+
+    private function profileDeletionBlockedResponse(array $blockers): \Illuminate\Http\JsonResponse
+    {
+        $reasons = [];
+        if ($blockers['active_events'] > 0) {
+            $reasons[] = "{$blockers['active_events']} published upcoming event(s) must finish or be cancelled first";
+        }
+        if ($blockers['pending_payouts'] > 0) {
+            $reasons[] = "{$blockers['pending_payouts']} payout(s) are still pending settlement";
+        }
+        if ($blockers['unsettled_orders'] > 0) {
+            $reasons[] = "{$blockers['unsettled_orders']} paid order(s) have not been settled yet";
+        }
+        if ($blockers['nonzero_balances'] > 0) {
+            $reasons[] = 'a settlement balance is still outstanding';
+        }
+
+        return response()->json([
+            'message' => 'Your organizer profile cannot be deleted yet: '.implode('; ', $reasons).'.',
+            'blockers' => $blockers,
+        ], 409);
     }
 
     private function profileSettingsPayload(Organizer $organizer): array

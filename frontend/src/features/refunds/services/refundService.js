@@ -58,8 +58,9 @@ export async function requestRefund({ ticketId, reason, refundMethod, explanatio
 }
 
 export async function getRefundStatus(refundRequestId, { guestEmail, guestToken } = {}) {
-  const params = guestToken ? { guest_token: guestToken } : guestEmail ? { guest_email: guestEmail } : undefined;
-  return unwrap(await api.get(`/refunds/status/${encodeURIComponent(refundRequestId)}`, { params }));
+  const params = guestEmail && !guestToken ? { guest_email: guestEmail } : undefined;
+  const headers = guestToken ? { 'X-Guest-Refund-Token': guestToken } : undefined;
+  return unwrap(await api.get(`/refunds/status/${encodeURIComponent(refundRequestId)}`, { params, headers }));
 }
 
 export async function appealRefund(refundRequestId, { reason, guestEmail, guestToken } = {}) {
@@ -114,8 +115,9 @@ export const REFUND_REASONS = ['event_cancelled', 'personal_circumstances', 'dup
 
 /** GET /refunds/eligibility/{ticketId} — policy, amounts, allowed reasons/methods. */
 export async function getRefundEligibility(ticketId, { guestEmail, guestToken } = {}) {
-  const params = guestToken ? { guest_token: guestToken } : guestEmail ? { guest_email: guestEmail } : undefined;
-  return unwrap(await api.get(`/refunds/eligibility/${encodeURIComponent(ticketId)}`, { params }));
+  const params = guestEmail && !guestToken ? { guest_email: guestEmail } : undefined;
+  const headers = guestToken ? { 'X-Guest-Refund-Token': guestToken } : undefined;
+  return unwrap(await api.get(`/refunds/eligibility/${encodeURIComponent(ticketId)}`, { params, headers }));
 }
 
 /** Validate admin list filters before they reach the API. */

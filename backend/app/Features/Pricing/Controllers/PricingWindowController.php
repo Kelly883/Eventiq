@@ -175,6 +175,19 @@ class PricingWindowController extends Controller
 
         $data = $request->validated();
 
+        // Audit #60: per-event/per-tier creation caps so a
+        // pathological event cannot make every public pricing
+        // request hydrate thousands of windows.
+        if (PricingWindow::where('event_id', $event)->count() >= 200
+            || PricingWindow::where('event_id', $event)
+                ->where('ticket_category_id', $data['ticket_category_id'] ?? null)
+                ->count() >= 50) {
+            return response()->json([
+                'message' => 'This event has reached the maximum number of pricing windows.',
+                'errors' => ['event_id' => ['Pricing window limit reached for this event or ticket tier.']],
+            ], 422);
+        }
+
         if ($error = $this->windowEndExceedsEvent($event, $data['end_date_time'])) {
             return $error;
         }

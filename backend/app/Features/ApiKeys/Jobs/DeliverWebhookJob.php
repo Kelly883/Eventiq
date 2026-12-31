@@ -29,6 +29,11 @@ class DeliverWebhookJob implements ShouldQueue
         public string $event,
         public array $payload,
         public int $attempt = 1,
+        // Explicit test-delivery bypass: a test send may deliver to a
+        // disabled/inactive webhook WITHOUT mutating its shared status
+        // row (concurrent real events must stay blocked, a crash must
+        // not leave it active, and restore must not undo auto-disable).
+        public bool $isTest = false,
     ) {
         // event_id is a uuid column; a caller-supplied non-UUID id is
         // mapped deterministically so idempotency still holds and
@@ -43,7 +48,7 @@ class DeliverWebhookJob implements ShouldQueue
     public function handle(WebhookHttpClient $client): void
     {
         $webhook = \App\Support\IdGuard::isUuid($this->webhookId) ? Webhook::find($this->webhookId) : null;
-        if (! $webhook || $webhook->status !== 'active') {
+        if (! $webhook || ($webhook->status !== 'active' && ! $this->isTest)) {
             return;
         }
         if (WebhookDeliveryLog::where('webhook_id', $webhook->id)
@@ -84,7 +89,12 @@ class DeliverWebhookJob implements ShouldQueue
         );
 
         if ($succeeded) {
-            $webhook->recordSuccess();
+            // A test send must not reactivate (or otherwise mutate) a
+            // disabled webhook: recordSuccess() flips non-disabled
+            // statuses back to active.
+            if (! $this->isTest) {
+                $webhook->recordSuccess();
+            }
 
             return;
         }
@@ -92,7 +102,7 @@ class DeliverWebhookJob implements ShouldQueue
         $maxAttempts = (int) ($webhook->retry_policy['max_attempts'] ?? config('webhooks.max_attempts', 5));
         $retryable = $statusCode === null || in_array($statusCode, [408, 429, 500, 502, 503, 504], true);
 
-        if ($retryable && $this->attempt < $maxAttempts) {
+        if (! $this->isTest && $retryable && $this->attempt < $maxAttempts) {
             $base = (int) ($webhook->retry_policy['backoff_seconds'] ?? config('webhooks.backoff_base_seconds', 60));
             $delay = min($base * (2 ** ($this->attempt - 1)), (int) config('webhooks.backoff_cap_seconds', 3600));
             self::dispatch($this->webhookId, $this->eventId, $this->event, $this->payload, $this->attempt + 1)
@@ -101,7 +111,10 @@ class DeliverWebhookJob implements ShouldQueue
             return;
         }
 
-        // Only terminal failure counts toward auto-disable.
-        $webhook->recordFailure($result['error'] ?? "HTTP {$statusCode}");
+        // Only terminal failure counts toward auto-disable; a test
+        // send never changes status/failure_count either way.
+        if (! $this->isTest) {
+            $webhook->recordFailure($result['error'] ?? "HTTP {$statusCode}");
+        }
     }
 }

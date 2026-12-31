@@ -31,6 +31,15 @@ class TicketResendService
     public const CHANNELS = ['email', 'sms', 'dashboard'];
 
     /**
+     * Rolling resend budget per ticket+channel (attempts in the
+     * last 24h, purchase delivery included). A successful delivery
+     * previously reset the cap: each resend created a fresh
+     * attempt_count=1 row, so email/SMS could be re-sent without
+     * bound beyond the route throttle.
+     */
+    public const RESEND_ATTEMPTS_PER_DAY = 5;
+
+    /**
      * @return array{ok: bool, http: int, reason: ?string, message: string, event: ?DeliveryEvent}
      */
     public function resend(Ticket $ticket, string $channel, ?string $recipient = null, ?User $actor = null): array
@@ -87,6 +96,18 @@ class TicketResendService
             // platform-cost spam). Owner phone on file or a verified
             // delivery-settings phone only.
             return $this->fail(400, 'recipient_mismatch', 'Recipient phone must match the phone number on file. Contact support for assistance.');
+        }
+
+        // Rolling budget regardless of latest status: sum attempts
+        // whose last attempt was within 24h (a sent latest row no
+        // longer resets the cap by spawning a fresh row).
+        $attemptsLastDay = (int) DeliveryEvent::where('ticket_id', $ticket->id)
+            ->where('channel', $channel)
+            ->where('last_attempt_at', '>=', now()->subDay())
+            ->sum('attempt_count');
+        if ($attemptsLastDay >= self::RESEND_ATTEMPTS_PER_DAY) {
+            return $this->fail(429, 'resend_budget_exceeded',
+                'Delivery resend limit reached for this ticket. Please try again later.');
         }
 
         // Autocommit conditional claim, no DB::transaction +
@@ -343,17 +364,33 @@ class TicketResendService
             return null;
         }
         try {
-            return \Illuminate\Support\Facades\Crypt::decryptString($stored);
+            $email = \Illuminate\Support\Facades\Crypt::decryptString($stored);
         } catch (\Throwable) {
-            return $stored; // legacy plaintext row
+            $email = $stored; // legacy plaintext row
         }
+        // Verified-contact gate (same rule the resend SMS path
+        // already applied): an unverified delivery-settings email
+        // must not receive purchase mail — that let a buyer point
+        // platform email at an arbitrary victim. Returning null
+        // makes the caller fall back to the account email. The
+        // account email itself counts as verified when the account
+        // email is verified (mirrors DeliverySettingsController).
+        $verified = ! empty($settings->email_verified)
+            || (strcasecmp($email, (string) $order->user?->email) === 0
+                && $order->user?->email_verified_at !== null);
+
+        return $verified ? $email : null;
     }
 
     private function deliveryPhone(\App\Features\Checkout\Models\Order $order): ?string
     {
         $settings = $this->deliverySettings($order);
         $stored = $settings->phone_number ?? null;
-        if ($stored) {
+        // Only a verified delivery-settings phone may receive
+        // purchase SMS/backup messages; an unverified stored number
+        // falls back to the account phone on file (the resend path
+        // already required phone_verified for the stored number).
+        if ($stored && ! empty($settings->phone_verified)) {
             try {
                 return \Illuminate\Support\Facades\Crypt::decryptString($stored);
             } catch (\Throwable) {

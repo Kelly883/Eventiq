@@ -327,7 +327,7 @@ class AdminDashboardController extends Controller
     {
         $validated = $request->validate([
             'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
-            'offset' => ['nullable', 'integer', 'min:0'],
+            'offset' => ['nullable', 'integer', 'min:0', 'max:10000'],
             'action' => ['nullable', 'string', 'max:100'],
             'status' => ['nullable', 'in:success,failure,warning'],
         ]);
@@ -393,7 +393,7 @@ class AdminDashboardController extends Controller
         $validated = $request->validate([
             'severity' => ['nullable', 'in:critical,warning,info'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
-            'offset' => ['nullable', 'integer', 'min:0'],
+            'offset' => ['nullable', 'integer', 'min:0', 'max:10000'],
         ]);
 
         $limit = (int) ($validated['limit'] ?? 50);
@@ -577,6 +577,7 @@ class AdminDashboardController extends Controller
                     NULL as error_message
                 FROM fraud_events
                 WHERE status IN ('pending','flagged','reviewed','escalated','auto_blocked','rejected','confirmed_fraud')
+                  AND created_at >= ?
                 
                 UNION ALL
                 
@@ -602,7 +603,7 @@ class AdminDashboardController extends Controller
                     NULL as description,
                     NULL as error_message
                 FROM payouts
-                WHERE status = 'failed'
+                WHERE status = 'failed' AND created_at >= ?
                 
                 UNION ALL
                 
@@ -628,7 +629,7 @@ class AdminDashboardController extends Controller
                     description,
                     error_message
                 FROM audit_logs
-                WHERE status IN ('failure', 'warning')
+                WHERE status IN ('failure', 'warning') AND created_at >= ?
                   AND deleted_at IS NULL
                   AND (? = 1 OR compliance_classification IN ('public', 'internal'))
 
@@ -654,7 +655,11 @@ class AdminDashboardController extends Controller
         // viewers allowed to see those rows (visibleTo parity).
         // Placeholder order: audit-visibility flag, then 24h payment-failure
         // window (payments has no retry counters; recent failures are the signal).
-        $bindings = [($viewer && $viewer->canViewRestrictedAudit()) ? 1 : 0, now()->subDay()->toDateTimeString()];
+        // #66: 30-day window on fraud/payout/audit branches (payment
+        // branch keeps 24h). Placeholder order follows the SQL above.
+        $window30 = now()->subDays(30)->toDateTimeString();
+        $bindings = [$window30, $window30, $window30,
+            ($viewer && $viewer->canViewRestrictedAudit()) ? 1 : 0, now()->subDay()->toDateTimeString()];
 
         if ($severityFilter) {
             $sql .= " WHERE severity = ?";
@@ -759,11 +764,11 @@ class AdminDashboardController extends Controller
 
         $countSql = "
             SELECT COUNT(*) as total FROM (
-                SELECT 1 FROM fraud_events WHERE status IN ('pending','flagged','reviewed','escalated','auto_blocked','rejected','confirmed_fraud')
+                SELECT 1 FROM fraud_events WHERE status IN ('pending','flagged','reviewed','escalated','auto_blocked','rejected','confirmed_fraud') AND created_at >= ?
                 UNION ALL
-                SELECT 1 FROM payouts WHERE status = 'failed'
+                SELECT 1 FROM payouts WHERE status = 'failed' AND created_at >= ?
                 UNION ALL
-                SELECT 1 FROM audit_logs WHERE status IN ('failure', 'warning') AND deleted_at IS NULL
+                SELECT 1 FROM audit_logs WHERE status IN ('failure', 'warning') AND created_at >= ? AND deleted_at IS NULL
                   AND (? = 1 OR compliance_classification IN ('public', 'internal'))
                 UNION ALL
                 SELECT 1 FROM payments WHERE status = 'failed' AND created_at >= ?
@@ -775,7 +780,8 @@ class AdminDashboardController extends Controller
             ) as count_alerts
         ";
 
-        $countBindings = [($viewer && $viewer->canViewRestrictedAudit()) ? 1 : 0, now()->subDay()->toDateTimeString()];
+        $countBindings = [$window30, $window30, $window30,
+            ($viewer && $viewer->canViewRestrictedAudit()) ? 1 : 0, now()->subDay()->toDateTimeString()];
         if ($severityFilter) {
             // Re-run the count with the same severity filter logic
             $countSql = "
@@ -783,20 +789,20 @@ class AdminDashboardController extends Controller
                     SELECT 
                         CASE risk_level WHEN 'high' THEN 'critical' WHEN 'medium' THEN 'warning' ELSE 'info' END as severity
                     FROM fraud_events
-                    WHERE status IN ('pending','flagged','reviewed','escalated','auto_blocked','rejected','confirmed_fraud')
+                    WHERE status IN ('pending','flagged','reviewed','escalated','auto_blocked','rejected','confirmed_fraud') AND created_at >= ?
                     
                     UNION ALL
                     
                     SELECT 'critical' as severity
                     FROM payouts
-                    WHERE status = 'failed'
+                    WHERE status = 'failed' AND created_at >= ?
                     
                     UNION ALL
                     
                     SELECT 
                         CASE status WHEN 'failure' THEN 'critical' WHEN 'warning' THEN 'warning' ELSE 'info' END as severity
                     FROM audit_logs
-                    WHERE status IN ('failure', 'warning')
+                    WHERE status IN ('failure', 'warning') AND created_at >= ?
                       AND deleted_at IS NULL
                       AND (? = 1 OR compliance_classification IN ('public', 'internal'))
                     UNION ALL

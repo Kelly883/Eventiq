@@ -14,15 +14,28 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
-        // Trust proxies only when explicitly configured. In production behind
-        // Cloudflare/ALB/Render, set TRUSTED_PROXIES="*" or CIDRs in .env.
-        // When null (default) no X-Forwarded-* is trusted, so rate limits
-        // keyed by $request->ip() cannot be bypassed via header spoofing.
+        // Trust proxies only when explicitly configured. When null
+        // (default) no X-Forwarded-* is trusted, so rate limits keyed
+        // by $request->ip() cannot be bypassed via header spoofing.
+        //
+        // '*' / 'REMOTE_ADDR' trust ONLY the immediate connecting peer
+        // (Symfony substitutes REMOTE_ADDR): exactly one proxy hop.
+        // Behind Render that means the client IP is the last
+        // X-Forwarded-For entry Render appended, and any spoofed
+        // entries a client prepended are ignored. Trusting '*' in
+        // Symfony instead trusts the whole chain, so a rotating
+        // spoofed X-Forwarded-For bypasses IP throttles/fraud checks
+        // and falsifies audit attribution. Multi-hop setups
+        // (e.g. Cloudflare in front of Render) must list the proxy
+        // CIDRs explicitly instead.
         $trustedProxies = env('TRUSTED_PROXIES', null);
         if ($trustedProxies !== null && $trustedProxies !== '') {
-            $middleware->trustProxies(
-                at: $trustedProxies === '*' ? '*' : array_map('trim', explode(',', (string) $trustedProxies))
+            $proxies = array_map('trim', explode(',', (string) $trustedProxies));
+            $proxies = array_map(
+                fn (string $proxy) => $proxy === '*' ? 'REMOTE_ADDR' : $proxy,
+                $proxies
             );
+            $middleware->trustProxies(at: $proxies);
         }
 
         // Global CORS handling so the browser at localhost:3000 can reach the

@@ -21,6 +21,10 @@ vi.mock('../../services/ticketingService', () => ({
 vi.mock('../../hooks/useUnsavedChangesBlocker', () => ({
   useUnsavedChangesBlocker: () => ({ state: 'unblocked' }),
 }));
+// Audit #92: preserved drafts are bound to the signed-in account.
+vi.mock('../../../auth/context/AuthContext', () => ({
+  useAuthContext: () => ({ user: { id: 'organizer-1' } }),
+}));
 
 // @ts-ignore JSX page
 import TicketTierManagementPage from '../TicketTierManagementPage';

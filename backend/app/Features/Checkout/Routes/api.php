@@ -25,7 +25,7 @@ Route::post('/cart/verify', [CartController::class, 'verify'])
 
 Route::middleware('bearer')->group(function () {
     Route::get('/cart', [CartController::class, 'index'])->middleware('throttle:60,1');
-    Route::put('/cart', [CartController::class, 'update']);
+    Route::put('/cart', [CartController::class, 'update'])->middleware('throttle:60,1');
     Route::post('/checkout/create-payment-intent', [CheckoutController::class, 'createPaymentIntent'])->middleware('throttle:checkout-create');
     Route::get('/orders/{orderId}', [OrderController::class, 'show'])->middleware('throttle:order-show');
     // GET /my-tickets is registered once in routes/api.php with

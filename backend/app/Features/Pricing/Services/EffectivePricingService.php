@@ -170,8 +170,26 @@ class EffectivePricingService
             $held = [];
 
             foreach ($this->unreservedWindowItems($order) as $item) {
+                // Audit #99: claim the item atomically BEFORE
+                // incrementing. Two concurrent re-reserve runs
+                // (duplicate webhook + reconciliation) previously
+                // both read the item unreserved and both incremented
+                // quantity_sold. A lost claim means the other run
+                // holds this item — skip it (and never compensate a
+                // hold we do not own).
+                $claimed = OrderItem::whereKey($item->id)
+                    ->where('pricing_window_reserved', false)
+                    ->update(['pricing_window_reserved' => true]);
+                if ($claimed !== 1) {
+                    continue;
+                }
+
                 $window = PricingWindow::withTrashed()->find($item->pricing_window_id);
                 if (! $window || ! $window->incrementSold((int) $item->quantity)) {
+                    // Release this claim plus every hold taken above.
+                    OrderItem::whereKey($item->id)
+                        ->where('pricing_window_reserved', true)
+                        ->update(['pricing_window_reserved' => false]);
                     foreach ($held as [$heldItem, $heldWindow]) {
                         OrderItem::whereKey($heldItem->id)
                             ->where('pricing_window_reserved', true)
@@ -182,7 +200,6 @@ class EffectivePricingService
                     return false;
                 }
 
-                OrderItem::whereKey($item->id)->update(['pricing_window_reserved' => true]);
                 $held[] = [$item, $window];
             }
 

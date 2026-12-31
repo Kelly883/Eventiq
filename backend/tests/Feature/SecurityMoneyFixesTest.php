@@ -451,7 +451,7 @@ class SecurityMoneyFixesTest extends TestCase
         $graph['payment']->forceFill(['status' => 'partially_refunded', 'refunded_amount' => 2000.00])->save();
         $graph['order']->forceFill(['status' => 'partially_refunded'])->save();
 
-        $result = app(EventCancellationService::class)->cancel($graph['event'], 'Venue closed', $admin);
+        $result = app(EventCancellationService::class)->cancel($graph['event'], 'Venue closed', $admin, approvalExecuted: true);
 
         $this->assertSame(1, $result['refunds_queued']);
         $topUp = RefundRequest::where('ticket_id', $graph['ticket']->id)
@@ -471,7 +471,7 @@ class SecurityMoneyFixesTest extends TestCase
             'order_status' => 'partially_refunded', 'payment_status' => 'partially_refunded',
             'refunded_amount' => 2000.00,
         ]);
-        app(EventCancellationService::class)->cancel($graph['event'], 'Venue closed', $admin);
+        app(EventCancellationService::class)->cancel($graph['event'], 'Venue closed', $admin, approvalExecuted: true);
         $topUp = RefundRequest::where('ticket_id', $graph['ticket']->id)->firstOrFail();
         $this->assertSame('3000.00', (string) $topUp->refund_amount);
 
@@ -483,7 +483,7 @@ class SecurityMoneyFixesTest extends TestCase
         ]);
         $graph2['payment']->forceFill(['status' => 'partially_refunded', 'refunded_amount' => 2000.00])->save();
         $graph2['order']->forceFill(['status' => 'partially_refunded'])->save();
-        app(EventCancellationService::class)->cancel($graph2['event'], 'Venue closed', $admin);
+        app(EventCancellationService::class)->cancel($graph2['event'], 'Venue closed', $admin, approvalExecuted: true);
         $topUp2 = RefundRequest::where('ticket_id', $graph2['ticket']->id)
             ->where('reason', 'event_cancelled')->firstOrFail();
         $this->assertSame('3000.00', (string) $topUp2->refund_amount);
@@ -498,7 +498,7 @@ class SecurityMoneyFixesTest extends TestCase
         $pending = $this->makeRefund($graph, [
             'status' => 'pending', 'refund_amount' => 2000.00, 'approved_amount' => null,
         ]);
-        app(EventCancellationService::class)->cancel($graph['event'], 'Venue closed', $admin);
+        app(EventCancellationService::class)->cancel($graph['event'], 'Venue closed', $admin, approvalExecuted: true);
         $pending->refresh();
         $this->assertSame('5000.00', (string) $pending->refund_amount);
         $this->assertSame('approved', $pending->status->value);
@@ -510,7 +510,7 @@ class SecurityMoneyFixesTest extends TestCase
         $approved = $this->makeRefund($graph2, [
             'status' => 'approved', 'refund_amount' => 2000.00, 'approved_amount' => 2000.00,
         ]);
-        app(EventCancellationService::class)->cancel($graph2['event'], 'Venue closed', $admin);
+        app(EventCancellationService::class)->cancel($graph2['event'], 'Venue closed', $admin, approvalExecuted: true);
         $this->assertStringContainsString('event_cancelled_topup_due=3000.00', (string) $approved->fresh()->admin_notes);
         $this->assertSame(1, RefundRequest::where('ticket_id', $graph2['ticket']->id)->count());
 

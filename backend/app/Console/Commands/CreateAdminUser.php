@@ -9,10 +9,15 @@ use Illuminate\Support\Facades\Hash;
 
 class CreateAdminUser extends Command
 {
+    // Audit 2026-12-30 #30: the password is never an argv
+    // argument (visible in the process list and shell history).
+    // It is read from a hidden prompt, or from stdin with
+    // --password-stdin for scripted provisioning
+    // (printf %s "$PW" | php artisan admin:create Name a@b.c --password-stdin).
     protected $signature = 'admin:create
                             {name : Admin name}
                             {email : Admin email}
-                            {password : Admin password}';
+                            {--password-stdin : Read the admin password from stdin instead of prompting}';
 
     protected $description = 'Create an admin user and output a bearer <redacted>';
 
@@ -20,7 +25,6 @@ class CreateAdminUser extends Command
     {
         $name = $this->argument('name');
         $email = $this->argument('email');
-        $password = $this->argument('password');
 
         $existing = User::whereRaw('LOWER(email) = ?', [mb_strtolower(trim((string) $email))])->first();
 
@@ -33,6 +37,11 @@ class CreateAdminUser extends Command
             $this->error('Refusing to reactivate a deleted account: ' . $email);
             $this->line('Restore the account deliberately first, or use a different email.');
 
+            return self::FAILURE;
+        }
+
+        $password = $this->readPassword();
+        if ($password === null) {
             return self::FAILURE;
         }
 
@@ -73,5 +82,31 @@ class CreateAdminUser extends Command
         $this->line('Bearer <redacted>: ' . $token);
 
         return self::SUCCESS;
+    }
+
+    private function readPassword(): ?string
+    {
+        if ($this->option('password-stdin')) {
+            $password = stream_get_contents(STDIN);
+            $password = $password === false ? '' : rtrim($password, "\r\n");
+        } else {
+            $password = (string) $this->secret('Admin password');
+            $confirmation = (string) $this->secret('Confirm admin password');
+            if (! hash_equals($password, $confirmation)) {
+                $this->error('Password confirmation does not match.');
+
+                return null;
+            }
+        }
+
+        // Same bounds as admin-setup: min 8, max 72 (bcrypt
+        // truncates beyond 72 bytes).
+        if (strlen($password) < 8 || strlen($password) > 72) {
+            $this->error('Admin password must be between 8 and 72 characters.');
+
+            return null;
+        }
+
+        return $password;
     }
 }

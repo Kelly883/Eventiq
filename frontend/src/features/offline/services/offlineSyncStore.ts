@@ -245,11 +245,20 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
           retryCount: 0,
         };
 
-        // Save to IndexedDB first for durability
+        // Save to IndexedDB first for durability. If persistence
+        // fails the scan is NOT queued: reporting 'Cached - will
+        // sync when online' for a memory-only record that vanishes
+        // on reload/crash would let staff rely on a check-in that
+        // does not exist. Fail closed and say so explicitly.
         try {
           await indexedDbStore.saveCheckIn(newScan);
         } catch (err) {
           console.warn('Failed to persist scan to IndexedDB:', err);
+          return {
+            status: 'failed' as const,
+            kind: 'persistence',
+            message: 'Could not save this scan on the device — not queued and not admitted. Keep the holder here and scan again.',
+          };
         }
 
         // Add to queue state
@@ -436,7 +445,14 @@ export const useOfflineSyncStore = create<OfflineCheckInStoreState>()(
               history: [completedItem, ...state.history].slice(0, 100), // keep last 100 scans in history
             }));
           } catch (err: any) {
-            console.error(`Failed to sync check-in for ticket ${item.ticketCode}:`, err);
+            // Audit #91: the ticket code is a bearer credential —
+            // never write it (or the raw error, which can echo it)
+            // to the console/log pipeline. Scan id + status only.
+            console.error('Failed to sync check-in', {
+              scanId: item.id,
+              status: err?.response?.status ?? null,
+              code: typeof err?.code === 'string' ? err.code : null,
+            });
             
             const isNetworkError = !err.response || err.code === 'ERR_NETWORK';
 

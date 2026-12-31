@@ -18,7 +18,7 @@ const NewsletterSection = () => {
       await api.post('/newsletter/subscribe', { email });
       setStatus('success');
       setEmail('');
-      showToast('Subscribed', "You're on the list. We'll keep you updated.", 'success', 5000);
+      showToast('Check your inbox', 'Click the confirmation link we emailed you to finish subscribing.', 'success', 5000);
     } catch {
       setStatus('error');
     } finally {
@@ -37,7 +37,7 @@ const NewsletterSection = () => {
             </p>
           </div>
           {status === 'success' ? (
-            <p className="newsletter-success" role="status">Thanks! We'll keep you updated.</p>
+            <p className="newsletter-success" role="status">Almost there — check your inbox and click the confirmation link.</p>
           ) : (
             <form className="newsletter-form" onSubmit={handleSubmit}>
               <input

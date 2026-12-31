@@ -170,18 +170,46 @@ class RoleController extends Controller
 
         $validated = $request->validate([
             'userId' => ['required', 'uuid', 'exists:users,id'],
+            'reason' => ['nullable', 'string', 'max:1000'],
+            'confirmHighRisk' => ['nullable', 'boolean'],
         ]);
 
         $user = User::findOrFail($validated['userId']);
         if ((string) $user->id === (string) $request->user()->id) {
             return response()->json(['message' => 'Cannot modify your own roles — requires second admin'], 403);
         }
+
+        // Audit 2026-12-30 #18: a non-system custom role can carry
+        // high-risk permissions; assigning it is an indirect grant
+        // and must meet the direct-grant policy (superadmin +
+        // explicit confirmation + recorded reason), not slip past
+        // on the role merely not being system/privileged by name.
+        $highRisk = $role->highRiskPermissionNames();
+        if ($highRisk !== []) {
+            if (! $request->user()->isSuperAdmin()) {
+                return response()->json([
+                    'message' => 'Only a superadmin can assign a role carrying high-risk permissions.',
+                    'highRiskPermissions' => $highRisk,
+                ], 403);
+            }
+            if (! ($validated['confirmHighRisk'] ?? false) || trim((string) ($validated['reason'] ?? '')) === '') {
+                return response()->json([
+                    'message' => 'Assigning a role with high-risk permissions requires explicit confirmation and a reason.',
+                    'highRiskPermissions' => $highRisk,
+                    'confirmHighRiskRequired' => true,
+                    'reasonRequired' => true,
+                ], 400);
+            }
+        }
+
         $user->roles()->syncWithoutDetaching($role->id);
         $user->revokeAllCredentials();
 
         $this->auditLogService->log('role_assigned', 'user', $user->id, [
             'new_role' => $role->id,
             'new_role_name' => $role->name,
+            'high_risk_permissions' => $highRisk,
+            'reason' => $validated['reason'] ?? null,
         ], $request->user()?->id);
 
         return response()->json([

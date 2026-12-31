@@ -126,7 +126,20 @@ class TierInventoryReservationService
                 ->get();
 
             foreach ($items as $item) {
+                // Same conditional-claim shape as pricing-window
+                // re-reserve (audit #99 sibling): claim before
+                // incrementing sold_count so concurrent runs cannot
+                // double-count; a lost claim is the other run's hold.
+                $claimed = OrderItem::whereKey($item->id)
+                    ->where('inventory_reserved', false)
+                    ->update(['inventory_reserved' => true]);
+                if ($claimed !== 1) {
+                    continue;
+                }
                 if (! $this->reserve((int) $item->ticket_tier_id, (int) $item->quantity)) {
+                    OrderItem::whereKey($item->id)
+                        ->where('inventory_reserved', true)
+                        ->update(['inventory_reserved' => false]);
                     foreach ($held as $heldItem) {
                         OrderItem::whereKey($heldItem->id)
                             ->where('inventory_reserved', true)
@@ -136,7 +149,6 @@ class TierInventoryReservationService
 
                     return false;
                 }
-                OrderItem::whereKey($item->id)->update(['inventory_reserved' => true]);
                 $held[] = $item;
             }
 

@@ -311,7 +311,13 @@ class CheckInController extends Controller
             $q->where('status', 'checked_in')->orWhere('checked_in', true)->orWhereNotNull('checked_in_at');
         })->count();
         $void = (clone $query)->whereIn('status', ['void', 'voided', 'cancelled', 'refunded'])->count();
-        $capacity = $eventId ? (int) (\App\Models\Event::whereKey($eventId)->value('capacity') ?? $total) : $total;
+        // Capacity through the same accessible-event scope as the
+        // counts: an unscoped lookup leaked capacity for events the
+        // caller cannot access. Inaccessible/nonexistent => total.
+        $capacity = $eventId
+            ? (int) ($this->checkInPolicy->scopeEvents(\App\Models\Event::query(), $request->user())
+                ->whereKey($eventId)->value('capacity') ?? $total)
+            : $total;
         $remaining = max(0, $total - $checkedIn);
         $rate = $total > 0 ? round(($checkedIn / $total) * 100, 1) : 0;
 
@@ -395,7 +401,9 @@ class CheckInController extends Controller
             'Content-Disposition' => 'attachment; filename="check-in-export.csv"',
         ];
 
-        $callback = function () use ($tickets) {
+        $exporter = $request->user();
+        $accessByEvent = [];
+        $callback = function () use ($tickets, $exporter, &$accessByEvent) {
             $handle = fopen('php://output', 'w');
             fputcsv($handle, [
                 'ticket_id', 'attendee_name', 'attendee_email',
@@ -405,10 +413,22 @@ class CheckInController extends Controller
             foreach ($tickets as $ticket) {
                 // CsvCell guards spreadsheet formula injection from
                 // user-controlled attendee/event names.
+                // Bulk export must not hand door staff (assigned-only
+                // access) unmasked attendee emails: TicketResource
+                // masks them, and the CSV must not bypass that.
+                // Admins and the event's own organizer keep raw emails.
+                // Cache per event: accessLevel() queries ownership /
+                // assignment, and the CSV can hold 5000 rows.
+                $access = $accessByEvent[$ticket->event_id] ??= ($ticket->event
+                    ? $this->checkInPolicy->accessLevel($exporter, $ticket->event)
+                    : null);
+                $email = in_array($access, ['admin', 'own'], true)
+                    ? ($ticket->attendee_email ?? '')
+                    : (\App\Features\Delivery\Controllers\DeliveryController::maskRecipient($ticket->attendee_email) ?? '');
                 fwrite($handle, CsvCell::line([
                     $ticket->ticket_id,
                     $ticket->attendee_name ?? '',
-                    $ticket->attendee_email ?? '',
+                    $email,
                     $ticket->event?->name ?? '',
                     $ticket->status,
                     $ticket->checked_in_at ?? '',

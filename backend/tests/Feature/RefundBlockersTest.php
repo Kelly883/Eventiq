@@ -383,7 +383,7 @@ class RefundBlockersTest extends TestCase
         $id = $response->json('data.refundRequestId');
         $statusToken = $svc->issue($ticket->id, 'guest@example.com');
         $this->actingAs($caller, 'sanctum')
-            ->getJson("/api/refunds/status/{$id}?guest_token={$statusToken}")
+            ->getJson("/api/refunds/status/{$id}", ['X-Guest-Refund-Token' => $statusToken])
             ->assertOk();
     }
 

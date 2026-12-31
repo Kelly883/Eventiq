@@ -185,10 +185,17 @@ class AuditLogService
             default => 'created_at',
         };
 
+        // Finding #83 (2026-12-30): clamp page/per_page server-side so
+        // ?page=999999999 cannot turn into a deep-offset query, whatever
+        // the client sends. paginate() would otherwise resolve the
+        // unbounded page straight from the request.
+        $perPage = max(1, min(100, (int) ($filters['per_page'] ?? 20)));
+        $page = max(1, min(10000, (int) ($filters['page'] ?? request()?->query('page', 1))));
+
         $results = $this->query($filters, $viewer)
             ->with('user:id,name,email')
             ->orderBy($sortColumn, $sortOrder)
-            ->paginate($filters['per_page'] ?? 20);
+            ->paginate($perPage, ['*'], 'page', $page);
 
         // Legacy rows without a target_name snapshot: one grouped
         // query per distinct type in the page, not one per row.

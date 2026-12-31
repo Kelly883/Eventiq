@@ -7,8 +7,8 @@ use RuntimeException;
 /**
  * A live device token is registered to a different user. Registration
  * must not silently reassign it (token knowledge != ownership); the
- * caller must explicitly transfer (transfer=true, authenticated) or
- * the previous owner must unregister/logout first.
+ * the previous owner must unregister/logout first; a self-asserted
+ * transfer flag never reassigns it (audit 2026-12-30 #14).
  */
 class DeviceTokenConflictException extends RuntimeException
 {

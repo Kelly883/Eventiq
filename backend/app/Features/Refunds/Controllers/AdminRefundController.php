@@ -35,7 +35,7 @@ class AdminRefundController extends Controller
             'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
             'amount_min' => ['nullable', 'numeric', 'min:0'],
             'amount_max' => ['nullable', 'numeric', 'min:0', 'gte:amount_min'],
-            'page' => ['nullable', 'integer', 'min:1'],
+            'page' => ['nullable', 'integer', 'min:1', 'max:1000'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
             // Step 236: server-side sort whitelist (422 unknown) and
             // keyset cursor pagination; offset page/per_page remains
@@ -100,10 +100,17 @@ class AdminRefundController extends Controller
         $decided = array_sum(array_intersect_key($byStatus,
             array_flip(['approved', 'processing', 'completed', 'failed', 'rejected'])));
         $approvedish = $decided - ($byStatus['rejected'] ?? 0);
-        $completedRows = (clone $agg)->where('status', 'completed')
-            ->whereNotNull('completed_at')->get(['created_at', 'completed_at']);
-        $avgDays = $completedRows->isEmpty() ? null : round(
-            $completedRows->avg(fn ($r) => $r->created_at->diffInMinutes($r->completed_at) / 1440), 2);
+        // #63: average in SQL, not by loading every completed row.
+        $driver = \Illuminate\Support\Facades\DB::connection()->getDriverName();
+        $avgExpr = match ($driver) {
+            'pgsql' => 'AVG(EXTRACT(EPOCH FROM (completed_at - created_at)) / 86400)',
+            'mysql', 'mariadb' => 'AVG(TIMESTAMPDIFF(SECOND, created_at, completed_at) / 86400)',
+            default => 'AVG(julianday(completed_at) - julianday(created_at))',
+        };
+        $avgRaw = (clone $agg)->where('status', 'completed')
+            ->whereNotNull('completed_at')
+            ->selectRaw($avgExpr.' as avg_days')->value('avg_days');
+        $avgDays = $avgRaw === null ? null : round((float) $avgRaw, 2);
         $byMethod = (clone $agg)->selectRaw('refund_method, COUNT(*) as c')->groupBy('refund_method')->get()
             ->mapWithKeys(fn ($r) => [($r->refund_method?->value ?? $r->refund_method) => (int) $r->c])->all();
 
@@ -181,9 +188,17 @@ class AdminRefundController extends Controller
             'amount_max' => ['nullable', 'numeric', 'min:0', 'gte:amount_min'],
         ]);
 
-        $rows = $this->filteredQuery($validated)->latest()->limit(5000)->get();
+        // #63: stream the capped export in chunks instead of loading
+        // 5000 eager-loaded rows at once.
         $csv = "reference,ticket_id,event_id,buyer_email,amount,currency,reason,method,status,submitted_at,completed_at\n";
+        $exported = 0;
+        $this->filteredQuery($validated)->latest()->limit(5000)
+            ->chunk(500, function ($rows) use (&$csv, &$exported) {
         foreach ($rows as $r) {
+            if ($exported >= 5000) {
+                return false; // chunk() overrides limit(); enforce cap here
+            }
+            $exported++;
             $cells = [
                 $r->reference_number, $r->ticket_id, $r->event_id,
                 $r->user?->email ?? $r->guest_email,
@@ -204,13 +219,14 @@ class AdminRefundController extends Controller
                 return '"'.str_replace('"', '""', $text).'"';
             }, $cells))."\n";
         }
+            });
 
         // PRD 291: exports of buyer PII are audit-logged (who/when/
         // filters/row count), never the exported rows themselves.
         try {
             app(\App\Features\Compliance\Services\AuditLogService::class)->log(
                 'refund.export', 'refund_request', null,
-                ['filters' => $validated, 'row_count' => $rows->count()],
+                ['filters' => $validated, 'row_count' => $exported],
                 $request->user()?->id,
             );
         } catch (\Throwable) {

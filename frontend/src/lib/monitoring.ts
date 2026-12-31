@@ -27,6 +27,66 @@ interface SentryLike {
 
 const MAX_BUFFERED = 20;
 
+// Audit #94: nothing leaves for the error service unscrubbed. Raw
+// Axios errors/URLs can carry reset/verify tokens, Authorization
+// headers and emails; caller context extras are arbitrary. Scrubbing
+// runs at capture time (sanitized error + context) AND in the SDK's
+// beforeSend/beforeBreadcrumb hooks, which also cover breadcrumbs
+// and request data the SDK attaches itself.
+const SENSITIVE_KEY = /(authorization|cookie|token|password|passwd|secret|api[-_]?key|email|phone|query_string|dsn|credential|session)/i;
+
+export function scrubMonitoringString(value: string): string {
+  return value
+    // URLs: drop query + fragment (reset/verify tokens live there)
+    // and redact long token-like path segments.
+    .replace(/https?:\/\/[^\s"'<>]+/gi, (url) => {
+      try {
+        const parsed = new URL(url);
+        const path = parsed.pathname.split('/')
+          .map((seg) => (seg.length >= 24 ? '[redacted]' : seg)).join('/');
+        return `${parsed.origin}${path}`;
+      } catch {
+        return '[redacted-url]';
+      }
+    })
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
+    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[redacted-jwt]')
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[redacted-email]')
+    .replace(/\b(token|password|secret|api[_-]?key|authorization|cookie)=([^\s&;]+)/gi, '$1=[redacted]');
+}
+
+export function scrubMonitoringValue(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') return scrubMonitoringString(value);
+  if (depth > 6 || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.slice(0, 50).map((v) => scrubMonitoringValue(v, depth + 1));
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([k, v]) => [
+      k,
+      SENSITIVE_KEY.test(k) ? '[redacted]' : scrubMonitoringValue(v, depth + 1),
+    ]),
+  );
+}
+
+/** Clone an error with scrubbed message/stack; raw Axios payloads
+ * (config/response/request with headers + URLs) never pass through. */
+function sanitizeError(error: unknown): Error {
+  const rawMessage = error instanceof Error
+    ? error.message
+    : (typeof error === 'string'
+      ? error
+      : String((error as { message?: unknown })?.message ?? 'Unknown error'));
+  const clean = new Error(scrubMonitoringString(rawMessage));
+  if (error instanceof Error) {
+    clean.name = scrubMonitoringString(error.name || 'Error');
+    if (error.stack) clean.stack = scrubMonitoringString(error.stack);
+  }
+  return clean;
+}
+
+function scrubSentryEvent<T>(event: T): T {
+  return scrubMonitoringValue(event) as T;
+}
+
 let sentry: SentryLike | null = null;
 let initStarted = false;
 let warnedMissingPackage = false;
@@ -51,8 +111,10 @@ function hintFor(context?: MonitoringContext): Record<string, unknown> | undefin
   if (!context) return undefined;
   const { area, ...extra } = context;
   return {
-    ...(area ? { tags: { area } } : {}),
-    ...(Object.keys(extra).length ? { extra } : {}),
+    ...(area ? { tags: { area: scrubMonitoringString(String(area)) } } : {}),
+    ...(Object.keys(extra).length
+      ? { extra: scrubMonitoringValue(extra) as Record<string, unknown> }
+      : {}),
   };
 }
 
@@ -76,10 +138,16 @@ export async function initMonitoring(): Promise<boolean> {
       environment: import.meta.env.MODE,
       // Errors only; no performance tracing quota burn by default.
       tracesSampleRate: 0,
+      // Audit #94: no default PII, and every event/breadcrumb the
+      // SDK assembles (request URL/headers, navigation crumbs) is
+      // scrubbed before transmission.
+      sendDefaultPii: false,
+      beforeSend: (event: unknown) => scrubSentryEvent(event),
+      beforeBreadcrumb: (breadcrumb: unknown) => scrubSentryEvent(breadcrumb),
     });
     sentry = mod;
     for (const item of buffered.splice(0)) {
-      sentry.captureException(item.error, hintFor(item.context));
+      sentry.captureException(sanitizeError(item.error), hintFor(item.context));
     }
     return true;
   } catch {
@@ -102,19 +170,25 @@ export async function initMonitoring(): Promise<boolean> {
  */
 export function captureException(error: unknown, context?: MonitoringContext): boolean {
   if (!monitoringConfigured()) return false;
+  // Keep the HTTP status (diagnostic, not sensitive) without
+  // handing the raw Axios error to the SDK.
+  const status = (error as { response?: { status?: number } })?.response?.status;
+  const mergedContext = status !== undefined && context?.status === undefined
+    ? { ...context, status }
+    : context;
   if (sentry) {
-    sentry.captureException(error, hintFor(context));
+    sentry.captureException(sanitizeError(error), hintFor(mergedContext));
     return true;
   }
   if (!initStarted) void initMonitoring();
-  if (buffered.length < MAX_BUFFERED) buffered.push({ error, context });
+  if (buffered.length < MAX_BUFFERED) buffered.push({ error, context: mergedContext });
   return true;
 }
 
 export function captureMessage(message: string, context?: MonitoringContext): boolean {
   if (!monitoringConfigured()) return false;
   if (sentry) {
-    sentry.captureMessage(message, hintFor(context));
+    sentry.captureMessage(scrubMonitoringString(message), hintFor(context));
     return true;
   }
   return captureException(new Error(message), context);

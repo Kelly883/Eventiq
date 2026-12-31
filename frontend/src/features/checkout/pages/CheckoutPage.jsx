@@ -21,6 +21,7 @@ import {
   formatMoney,
   getOrCreateIdempotencyKey,
   clearIdempotencyKey,
+  recordPendingCheckout,
   normalizeOrder,
   cartItemQuantity,
   cartItemTierId,
@@ -342,6 +343,7 @@ const CheckoutPage = () => {
           // Unknown saved-method outcome: do not repay. Poll/check.
           setUnknownOutcome(true);
           if (data?.order_id) {
+            recordPendingCheckout(data.order_id, cart);
             pollStartedRef.current = Date.now();
             setPendingCharge({ paymentId: data.payment_id ?? null, orderId: data.order_id, action: { type: 'pending' }, message: data.message });
           }
@@ -351,6 +353,10 @@ const CheckoutPage = () => {
       }
 
       const orderId = data?.order_id;
+      if (orderId) {
+        // Finding #84: bind the eventual cart clear to this attempt.
+        recordPendingCheckout(orderId, cart);
+      }
       if (!orderId) {
         setUnknownOutcome(true);
         setError('We could not confirm whether your order was created. Do not pay again yet — use the safe check below.');

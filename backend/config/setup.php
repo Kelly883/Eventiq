@@ -13,11 +13,12 @@ return [
     // returns 404. Additional admins are added by an existing admin.
     'admin_limit' => env('ADMIN_LIMIT', 1),
 
-    // Optional shared secret gating POST /api/auth/admin-setup. When
-    // set (non-empty), callers must present it via the
-    // X-Admin-Setup-Token header or a setup_token body field.
-    // Recommended in production before first bootstrap; remove/rotate
-    // it once the first admin exists. Empty = gate disabled.
+    // Shared secret gating POST /api/auth/admin-setup in every
+    // environment (audit 2026-12-30 #19). Callers must present it
+    // via the X-Admin-Setup-Token header or a setup_token body
+    // field. Set it before first bootstrap; remove/rotate it once
+    // the first admin exists. Empty = bootstrap disabled
+    // (fail closed; use the admin:create CLI instead).
     'setup_token' => env('ADMIN_SETUP_TOKEN'),
 
     // When true, admins are expected to enrol in TOTP two-factor

@@ -610,8 +610,16 @@ class PaymentGatewayService
             : (isset($existing['amount_refunded']) ? (float) $existing['amount_refunded']
                 : (isset($existing['amount']) ? (float) $existing['amount'] : null));
 
-        if ($gatewayAmount !== null
-            && (int) round($gatewayAmount * 100) !== (int) round($amount * 100)) {
+        // Audit #98: a matched refund with no readable amount cannot
+        // be verified as this intent's money movement — fail closed
+        // rather than adopting it and suppressing the real refund.
+        if ($gatewayAmount === null) {
+            throw new \RuntimeException(
+                "Gateway refund for intent {$reference} has no amount to verify against {$amount}; refusing to adopt or re-issue."
+            );
+        }
+
+        if ((int) round($gatewayAmount * 100) !== (int) round($amount * 100)) {
             throw new \RuntimeException(
                 "Gateway refund for intent {$reference} is for {$gatewayAmount}, expected {$amount}; refusing to adopt or re-issue."
             );

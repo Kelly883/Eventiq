@@ -56,6 +56,8 @@ class PricingController extends Controller
             })
             ->with(['ticketTier'])
             ->prioritized()
+            // Bounded public payload (audit #60).
+            ->limit(200)
             ->get();
 
         // Group by ticket category
@@ -68,7 +70,18 @@ class PricingController extends Controller
         $pricing = app(\App\Features\Pricing\Services\EffectivePricingService::class);
         // Publicly visible tiers only -- draft/deactivated tier prices
         // must not leak through effective_pricing.
-        $effectivePricing = $event->ticketTiers()->publiclyVisible()->with('pricingWindows')->get()->mapWithKeys(function ($tier) use ($pricing) {
+        // Bounded tiers + only not-yet-expired active windows
+        // eager-loaded (audit #60); creation caps keep the total
+        // per event bounded as well.
+        $effectivePricing = $event->ticketTiers()->publiclyVisible()
+            ->with(['pricingWindows' => fn ($q) => $q
+                ->where('is_active', true)
+                ->where('price', '>', 0)
+                ->where('end_date_time', '>=', now())
+                ->orderBy('start_date_time')])
+            ->orderBy('tier_order')->orderBy('id')
+            ->limit(100)
+            ->get()->mapWithKeys(function ($tier) use ($pricing) {
             $quote = $pricing->resolve($tier, 1);
 
             // PRD step 141: current price, next price, quantity available

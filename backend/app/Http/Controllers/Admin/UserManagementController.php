@@ -222,6 +222,7 @@ class UserManagementController extends Controller
             'userIds.*' => ['required', 'uuid'],
             'roleId' => ['required', 'integer'],
             'reason' => ['nullable', 'string', 'max:1000'],
+            'confirmHighRisk' => ['nullable', 'boolean'],
         ]);
 
         if ($validator->fails()) {
@@ -251,6 +252,31 @@ class UserManagementController extends Controller
         // grant to self (e.g., promote to admin if somehow not admin) and lateral moves open.
         if (in_array($admin->id, $userIds, true)) {
             return response()->json(['message' => 'Cannot modify own role — requires second admin'], 403);
+        }
+
+        // Audit 2026-12-30 #18: assigning a custom role carrying
+        // high-risk permissions is an indirect grant of them and
+        // must meet the direct-grant policy (superadmin + explicit
+        // confirmation + recorded reason). Name-based privilege
+        // checks alone let a plain admin hand an accomplice
+        // audit.view_restricted via a pre-existing custom role.
+        $highRisk = $role->highRiskPermissionNames();
+        $confirmHighRisk = (bool) ($validated['confirmHighRisk'] ?? false);
+        if ($highRisk !== []) {
+            if (! $admin->isSuperAdmin()) {
+                return response()->json([
+                    'message' => 'Only a superadmin can assign a role carrying high-risk permissions',
+                    'highRiskPermissions' => $highRisk,
+                ], 403);
+            }
+            if (! $confirmHighRisk || ! $reason || trim($reason) === '') {
+                return response()->json([
+                    'message' => 'Assigning a role with high-risk permissions requires explicit confirmation and a reason',
+                    'highRiskPermissions' => $highRisk,
+                    'confirmHighRiskRequired' => true,
+                    'reasonRequired' => true,
+                ], 400);
+            }
         }
 
         // Privilege grants AND demotions are maker-checker, and
@@ -315,7 +341,7 @@ class UserManagementController extends Controller
 
         try {
             $updated = 0;
-            DB::transaction(function () use ($userIds, $role, $admin, $reason, &$updated) {
+            DB::transaction(function () use ($userIds, $role, $admin, $reason, $confirmHighRisk, &$updated) {
                 // Row-level locking to prevent concurrent role changes (two admins, same user).
                 // Re-assert privilege/self rules on the LOCKED rows: the
                 // pre-transaction checks race with a concurrent promotion
@@ -341,6 +367,16 @@ class UserManagementController extends Controller
                     // never apply it on this direct path, even if the
                     // pre-checks saw a non-privileged state.
                     throw new \RuntimeException('Privileged role changes require second admin approval', 403);
+                }
+                // Re-assert the high-risk-role policy on locked state
+                // (permissions could have been added after pre-check).
+                if ($freshRole->highRiskPermissionNames() !== []) {
+                    if (! $freshAdmin->isSuperAdmin()) {
+                        throw new \RuntimeException('Only a superadmin can assign a role carrying high-risk permissions', 403);
+                    }
+                    if (! $confirmHighRisk || ! $reason || trim($reason) === '') {
+                        throw new \RuntimeException('Assigning a role with high-risk permissions requires explicit confirmation and a reason', 400);
+                    }
                 }
                 foreach ($users as $user) {
                     // Use relation to avoid attribute shadowing
@@ -729,6 +765,11 @@ class UserManagementController extends Controller
             && ! $request->user()->isSuperAdmin()) {
             return response()->json(['message' => 'Only a superadmin can approve admin/superadmin role changes'], 403);
         }
+        // Audit 2026-12-30 #18: approving assignment of a role
+        // carrying high-risk permissions is likewise superadmin-only.
+        if ($role->highRiskPermissionNames() !== [] && ! $request->user()->isSuperAdmin()) {
+            return response()->json(['message' => 'Only a superadmin can approve assigning a role carrying high-risk permissions'], 403);
+        }
 
         try {
             DB::transaction(function () use ($req, $request) {
@@ -757,6 +798,9 @@ class UserManagementController extends Controller
                 if (($role->isPrivileged() || $target->isAdmin())
                     && ! $freshApprover->isSuperAdmin()) {
                     throw new \RuntimeException('Only a superadmin can approve admin/superadmin role changes', 403);
+                }
+                if ($role->highRiskPermissionNames() !== [] && ! $freshApprover->isSuperAdmin()) {
+                    throw new \RuntimeException('Only a superadmin can approve assigning a role carrying high-risk permissions', 403);
                 }
 
                 if (! $role->isPrivileged() && $target->isAdmin()

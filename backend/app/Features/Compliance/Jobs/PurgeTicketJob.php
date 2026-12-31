@@ -35,10 +35,13 @@ class PurgeTicketJob implements ShouldQueue
         }
 
         DB::transaction(function () use ($ticket, $auditLogService) {
+            // Purge audit record must not retain the PII being
+            // purged (the sanitizer masks email but not name):
+            // presence flags only, never name/email values.
             $oldValues = [
                 'ticket_id' => $ticket->ticket_id,
-                'attendee_name' => $ticket->attendee_name,
-                'attendee_email' => $ticket->attendee_email,
+                'had_attendee_name' => $ticket->attendee_name !== null && $ticket->attendee_name !== '',
+                'had_attendee_email' => $ticket->attendee_email !== null && $ticket->attendee_email !== '',
                 'qr_code_data' => $ticket->qr_code_data ? '[REDACTED]' : null,
                 'qr_code_secret' => $ticket->qr_code_secret ? '[REDACTED]' : null,
                 'status' => $ticket->status,

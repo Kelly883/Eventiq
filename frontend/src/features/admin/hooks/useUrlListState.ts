@@ -35,6 +35,8 @@ export function useUrlListState<T extends Record<string, string | number>>(defau
           const touchesFilter = Object.keys(patch).some((k) => k !== 'page');
           const merged: Record<string, unknown> = { ...patch };
           if (touchesFilter && !('page' in patch) && 'page' in defaults) merged.page = 1;
+          // Finding #83: never write an unbounded page into the URL.
+          if ('page' in merged) merged.page = clampPage(merged.page);
           for (const [key, value] of Object.entries(merged)) {
             if (value === '' || value === null || value === undefined || value === defaults[key]) {
               next.delete(key);

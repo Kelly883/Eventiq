@@ -4,14 +4,22 @@ namespace App\Services\VirusScanning;
 
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Process;
 
 class ClamAvVirusScanner implements VirusScannerInterface
 {
     private string $clamscanPath;
 
+    private int $timeoutSeconds;
+
     public function __construct()
     {
         $this->clamscanPath = trim((string) config('services.clamav.path', '/usr/bin/clamscan'));
+        // Bound every clamscan invocation: a crafted file must not pin a
+        // PHP worker indefinitely (exec() has no timeout and
+        // max_execution_time does not cover time spent in child
+        // processes). Clamp config to a sane 1-60s window.
+        $this->timeoutSeconds = max(1, min(60, (int) config('services.clamav.timeout', 10)));
     }
 
     public function isAvailable(): bool
@@ -21,11 +29,10 @@ class ClamAvVirusScanner implements VirusScannerInterface
         }
 
         try {
-            $output = [];
-            $returnCode = 0;
-            exec(escapeshellarg($this->clamscanPath) . ' --version 2>&1', $output, $returnCode);
+            $result = Process::timeout($this->timeoutSeconds)
+                ->run([$this->clamscanPath, '--version']);
 
-            return $returnCode === 0 && !empty($output);
+            return $result->exitCode() === 0 && trim($result->output()) !== '';
         } catch (\Throwable $e) {
             Log::warning('ClamAV availability check failed', ['error' => $e->getMessage()]);
 
@@ -46,12 +53,13 @@ class ClamAvVirusScanner implements VirusScannerInterface
         }
 
         try {
-            $output = [];
-            $returnCode = 0;
-            $command = escapeshellarg($this->clamscanPath) . ' --no-summary ' . escapeshellarg($tempPath) . ' 2>&1';
-            exec($command, $output, $returnCode);
-
-            $rawOutput = implode("\n", $output);
+            // Argument array (no shell) + hard timeout. On timeout the
+            // Process facade throws ProcessTimedOutException, caught
+            // below and reported unavailable (fail-closed upstream).
+            $result = Process::timeout($this->timeoutSeconds)
+                ->run([$this->clamscanPath, '--no-summary', $tempPath]);
+            $returnCode = $result->exitCode();
+            $rawOutput = trim($result->output() . "\n" . $result->errorOutput());
 
             // ClamAV return codes: 0 = clean, 1 = infected, 2 = error
             if ($returnCode === 0) {

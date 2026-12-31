@@ -26,12 +26,15 @@ const RESIDUE_STORAGE_KEYS = [
   'dashboard-ui-preferences',
 ] as const;
 
-export async function clearOfflineData(): Promise<void> {
-  try {
-    for (const key of RESIDUE_STORAGE_KEYS) localStorage.removeItem(key);
-  } catch {
-    // storage unavailable — nothing to clear
-  }
+/**
+ * Finding #90 (2026-12-30): purge cached tickets/check-ins, sync
+ * state, the device token+secret and the encryption key when the
+ * owner turns offline mode OFF — without the logout-only residue
+ * wipe (push token, preferences). Enabled state elsewhere is
+ * inferred from secret presence, so removing the secret is what
+ * actually revokes offline access on this device. Never throws.
+ */
+export async function clearOfflineTicketData(): Promise<void> {
   useOfflineSyncStore.getState().resetOfflineState();
   await Promise.allSettled([
     offlineTicketStore.clearAllStores(),
@@ -39,4 +42,13 @@ export async function clearOfflineData(): Promise<void> {
   ]);
   await Promise.allSettled([clearStoredDeviceToken()]);
   await Promise.allSettled([deleteOfflineDeviceKey()]);
+}
+
+export async function clearOfflineData(): Promise<void> {
+  try {
+    for (const key of RESIDUE_STORAGE_KEYS) localStorage.removeItem(key);
+  } catch {
+    // storage unavailable — nothing to clear
+  }
+  await clearOfflineTicketData();
 }

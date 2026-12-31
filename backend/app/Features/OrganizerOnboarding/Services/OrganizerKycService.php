@@ -167,14 +167,30 @@ class OrganizerKycService
             if ($result['status'] === 'passed') {
                 $this->applyIdentityPass($organizer, $type, $number, $hash, $result, $actorUserId);
             } else {
-                $organizer->forceFill([
-                    'kyc_status' => $result['status'] === 'manual_review' ? 'manual_review' : 'failed',
-                ])->save();
+                // Audit #50: a failed/manual/provider-error attempt
+                // must not downgrade an existing unexpired verified
+                // identity -- record the attempt (check row above)
+                // and keep the verified status/tier.
+                if (! $this->hasUnexpiredVerified($snapshot, 'kyc_status', 'identity_expires_at')) {
+                    $organizer->forceFill([
+                        'kyc_status' => $result['status'] === 'manual_review' ? 'manual_review' : 'failed',
+                    ])->save();
+                }
                 $this->audit('organizer.kyc_'.$result['status'], $organizer, $actorUserId, [
                     'type' => $type, 'result_code' => $result['result_code'],
                     'identity_last4' => substr(preg_replace('/\D/', '', $number) ?? '', -4),
                 ]);
             }
+        } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+            // Lost the duplicate race (audit 2026-12-30 #8): the
+            // partial unique index on verified identity_hash is the
+            // atomic claim. Land as manual_review, not a 500 and
+            // never as verified.
+            $this->compensate($organizer, $snapshot, $check);
+            $check = $this->recordDuplicateRace($organizer, 'identity_'.$type, $number, $hash,
+                'duplicate_identity', $actorUserId, 'kyc_status');
+
+            return ['check' => $check, 'status' => 'manual_review'];
         } catch (\Throwable $e) {
             $this->compensate($organizer, $snapshot, $check);
             throw $e;
@@ -272,14 +288,25 @@ class OrganizerKycService
             if ($result['status'] === 'passed') {
                 $this->applyKybPass($organizer, $data, $cacHash, $result, $actorUserId);
             } else {
-                $organizer->forceFill([
-                    'kyb_status' => $result['status'] === 'manual_review' ? 'manual_review' : 'failed',
-                ])->save();
+                // Audit #50, as identity above.
+                if (! $this->hasUnexpiredVerified($snapshot, 'kyb_status', 'kyb_expires_at')) {
+                    $organizer->forceFill([
+                        'kyb_status' => $result['status'] === 'manual_review' ? 'manual_review' : 'failed',
+                    ])->save();
+                }
                 $this->audit('organizer.kyb_'.$result['status'], $organizer, $actorUserId, [
                     'result_code' => $result['result_code'],
                     'cac_last4' => substr(preg_replace('/\D/', '', $data['cacNumber']) ?? '', -4),
                 ]);
             }
+        } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+            // Duplicate CAC race lost at the partial unique index
+            // (audit 2026-12-30 #8): manual_review, never verified.
+            $this->compensate($organizer, $snapshot, $check);
+            $check = $this->recordDuplicateRace($organizer, 'business_kyb', $data['cacNumber'], $cacHash,
+                'duplicate_business', $actorUserId, 'kyb_status');
+
+            return ['check' => $check, 'status' => 'manual_review'];
         } catch (\Throwable $e) {
             $this->compensate($organizer, $snapshot, $check);
             throw $e;
@@ -344,6 +371,58 @@ class OrganizerKycService
         return ['check' => $check, 'status' => $status];
     }
 
+    /** Whether a snapshot holds an unexpired verified status. */
+    private function hasUnexpiredVerified(array $snapshot, string $statusField, string $expiryField): bool
+    {
+        if (($snapshot[$statusField] ?? null) !== 'verified') {
+            return false;
+        }
+        $expiry = $snapshot[$expiryField] ?? null;
+
+        return $expiry === null
+            || (method_exists($expiry, 'isFuture') ? $expiry->isFuture() : strtotime((string) $expiry) > time());
+    }
+
+    /**
+     * Audit #51: a manual-review decision must not land stale
+     * effects. Refuse when a newer check of the same family exists
+     * for this organizer (newer verification, AML screening or
+     * attempt supersedes this one), or when the organizer is
+     * currently verified under a different subject than this check
+     * (approving would resurrect the old identity/business,
+     * rejecting would downgrade the current one).
+     */
+    private function assertReviewFresh(OrganizerVerificationCheck $check, Organizer $organizer): void
+    {
+        $family = str_starts_with($check->type, 'identity_')
+            ? fn ($q) => $q->where('type', 'like', 'identity_%')
+            : fn ($q) => $q->where('type', $check->type);
+        $newerExists = OrganizerVerificationCheck::query()
+            ->where('organizer_id', $organizer->id)
+            ->where('id', '>', $check->id)
+            ->where($family)
+            ->exists();
+        if ($newerExists) {
+            throw ValidationException::withMessages([
+                'check' => ['This check has been superseded by a newer verification check and can no longer be decided.'],
+            ]);
+        }
+        if (str_starts_with($check->type, 'identity_')
+            && ($organizer->kyc_status ?? null) === 'verified'
+            && ($organizer->identity_hash ?? null) !== $check->subject_hash) {
+            throw ValidationException::withMessages([
+                'check' => ['The organizer is already verified under a different identity; this stale check can no longer be decided.'],
+            ]);
+        }
+        if ($check->type === 'business_kyb'
+            && ($organizer->kyb_status ?? null) === 'verified'
+            && ($organizer->cac_hash ?? null) !== $check->subject_hash) {
+            throw ValidationException::withMessages([
+                'check' => ['The organizer is already verified under a different business; this stale check can no longer be decided.'],
+            ]);
+        }
+    }
+
     /** Admin decision on a manual_review check (phase F). */
     public function reviewCheck(OrganizerVerificationCheck $check, string $decision,
         string $reason, string $adminUserId): OrganizerVerificationCheck
@@ -371,6 +450,7 @@ class OrganizerKycService
                     ]);
                 }
                 if (! $this->reviewEffectsApplied($locked, $organizer, $decision === 'approve')) {
+                    $this->assertReviewFresh($locked, $organizer);
                     $this->applyReviewEffects($locked, $organizer, $decision === 'approve', $adminUserId);
                     $this->verification->syncTier($organizer->fresh() ?? $organizer);
                     $this->audit('organizer.verification_check_'.$decision, $organizer, $adminUserId, [
@@ -382,6 +462,26 @@ class OrganizerKycService
                 return $locked->fresh();
             }
             $approved = $decision === 'approve';
+            $this->assertReviewFresh($locked, $organizer);
+            if ($approved && $locked->subject_hash) {
+                // Approving a duplicate must not verify a second
+                // organizer on one identity/business (audit
+                // 2026-12-30 #8); the partial unique index is the
+                // backstop, this keeps the check in manual_review
+                // with a clean refusal instead of a 500.
+                $duplicate = str_starts_with($locked->type, 'identity_')
+                    ? Organizer::query()->where('identity_hash', $locked->subject_hash)
+                        ->where('kyc_status', 'verified')->whereKeyNot($organizer->id)->exists()
+                    : ($locked->type === 'business_kyb'
+                        ? Organizer::query()->where('cac_hash', $locked->subject_hash)
+                            ->where('kyb_status', 'verified')->whereKeyNot($organizer->id)->exists()
+                        : false);
+                if ($duplicate) {
+                    throw ValidationException::withMessages([
+                        'check' => ['Another organizer is already verified with this identity/business; this check cannot be approved.'],
+                    ]);
+                }
+            }
             $claimed = OrganizerVerificationCheck::whereKey($locked->id)
                 ->where('status', 'manual_review')
                 ->update([
@@ -514,6 +614,27 @@ class OrganizerKycService
             'cac_last4' => $organizer->cac_last4,
             'provider' => $this->provider()->name(),
         ]);
+    }
+
+    /**
+     * Land a lost duplicate race as manual_review: fresh check row
+     * (the passed row was compensated away) + organizer status.
+     * The hash is NOT written to the organizer row, so the partial
+     * unique index stays satisfied by the winner alone.
+     */
+    private function recordDuplicateRace(Organizer $organizer, string $type, ?string $number,
+        string $hash, string $resultCode, ?string $actorUserId, string $statusField): OrganizerVerificationCheck
+    {
+        $check = $this->record($organizer, $type, [
+            'status' => 'manual_review', 'reference' => null,
+            'name_match' => null, 'dob_match' => null, 'risk_level' => 'high',
+            'result_code' => $resultCode,
+        ], $number, $hash, ['duplicate_race' => true]);
+        $organizer->forceFill([$statusField => 'manual_review'])->save();
+        $this->audit('organizer.'.($statusField === 'kyc_status' ? 'kyc' : 'kyb').'_manual_review',
+            $organizer, $actorUserId, ['type' => $type, 'result_code' => $resultCode]);
+
+        return $check;
     }
 
     private function record(Organizer $organizer, string $type, array $result,

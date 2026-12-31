@@ -59,6 +59,12 @@ class OfflineSyncEngine
     /**
      * Delete queued/conflicted/failed operations whose owning device no
      * longer exists. Applied rows are kept for audit/idempotency.
+     *
+     * OWNERSHIP CONTRACT (audit 2026-12-30 #12/#13): the inbox has
+     * no user column, so this cannot scope by owner. Callers MUST
+     * only pass tokens for device rows they have just deleted as
+     * the owner (or operator-pruned); naming another user's token
+     * here destroys their queued offline operations.
      */
     public function purgeDeviceOperations(array $clientIds): int
     {

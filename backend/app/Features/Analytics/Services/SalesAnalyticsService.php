@@ -219,30 +219,45 @@ class SalesAnalyticsService
 
     /**
      * Aggregate sales for the given events (null = all events, admin).
+     * $eventIds may be an id list OR a query builder selecting event
+     * ids (subquery scope): dashboard overview passes its organizer
+     * event query so no unbounded id list is plucked into PHP / an
+     * IN list. $groupAcrossEvents collapses totals/timeline/tiers
+     * to one row per currency/bucket (event_id 0) for callers that
+     * only need cross-event sums, instead of one row per event.
      *
-     * @param  int[]|null  $eventIds
+     * @param  int[]|\Illuminate\Database\Query\Builder|\Illuminate\Database\Eloquent\Builder|null  $eventIds
      * @return array{totals: array, timeline: array, tiers: array}
      *         Keyed internally; use the *For() formatters for output.
      */
-    public function aggregate(?array $eventIds, array $range, ?string $interval = null, ?int $tierId = null): array
+    public function aggregate(mixed $eventIds, array $range, ?string $interval = null, ?int $tierId = null, bool $groupAcrossEvents = false): array
     {
         $interval ??= $range['interval'];
         $totals = [];
         $timeline = [];
         $tiers = [];
 
-        $this->collectOrderGross($eventIds, $range, $interval, $totals, $timeline, $tierId);
-        $this->collectOrderItems($eventIds, $range, $interval, $totals, $timeline, $tiers, $tierId);
-        $this->collectRefundRequests($eventIds, $range, $interval, $totals, $timeline, $tiers, $tierId);
-        $this->collectResidualPaymentRefunds($eventIds, $range, $interval, $totals, $timeline, $tiers, $tierId);
+        $this->collectOrderGross($eventIds, $range, $interval, $totals, $timeline, $tierId, $groupAcrossEvents);
+        $this->collectOrderItems($eventIds, $range, $interval, $totals, $timeline, $tiers, $tierId, $groupAcrossEvents);
+        $this->collectRefundRequests($eventIds, $range, $interval, $totals, $timeline, $tiers, $tierId, $groupAcrossEvents);
+        $this->collectResidualPaymentRefunds($eventIds, $range, $interval, $totals, $timeline, $tiers, $tierId, $groupAcrossEvents);
 
         return ['totals' => $totals, 'timeline' => $timeline, 'tiers' => $tiers];
     }
 
-    private function collectOrderGross(?array $eventIds, array $range, string $interval, array &$totals, array &$timeline, ?int $tierId = null): void
+    /** SQL expression for the event grouping key. */
+    private function eventGroupExpr(string $column, bool $groupAcrossEvents): string
+    {
+        // '0 + 0', not '0': Postgres reads a bare integer in GROUP BY
+        // as a select-list ordinal (position 0 is an error there).
+        return $groupAcrossEvents ? '0 + 0' : $column;
+    }
+
+    private function collectOrderGross(mixed $eventIds, array $range, string $interval, array &$totals, array &$timeline, ?int $tierId = null, bool $groupAcrossEvents = false): void
     {
         [$bucketExpr, $bucketBindings] = $this->bucketExpression('orders.created_at', $interval, $range['timezone']);
         $currencyExpr = $this->currencyExpression('orders.currency');
+        $eventExpr = $this->eventGroupExpr('orders.event_id', $groupAcrossEvents);
 
         $rows = DB::table('orders')
             // PRD 225 tier filter: gross is that tier's line-item total
@@ -254,7 +269,7 @@ class SalesAnalyticsService
             ->whereIn('orders.status', self::PAID_STATUSES)
             ->where('orders.created_at', '>=', $this->dbTime($range['start_utc']))
             ->where('orders.created_at', '<', $this->dbTime($range['end_exclusive_utc']))
-            ->selectRaw('orders.event_id as event_id')
+            ->selectRaw("{$eventExpr} as event_id")
             ->selectRaw("{$bucketExpr} as bucket", $bucketBindings)
             ->selectRaw("{$currencyExpr} as currency")
             ->selectRaw($tierId !== null
@@ -263,7 +278,7 @@ class SalesAnalyticsService
             ->selectRaw($tierId !== null ? 'COUNT(DISTINCT orders.id) as orders_count' : 'COUNT(*) as orders_count')
             // Group by expression, not alias: Postgres resolves an
             // ambiguous GROUP BY name to the input column, not the alias.
-            ->groupBy('orders.event_id')
+            ->groupByRaw($eventExpr)
             ->groupByRaw($bucketExpr, $bucketBindings)
             ->groupByRaw($currencyExpr)
             ->get();
@@ -281,8 +296,9 @@ class SalesAnalyticsService
         }
     }
 
-    private function collectOrderItems(?array $eventIds, array $range, string $interval, array &$totals, array &$timeline, array &$tiers, ?int $tierId = null): void
+    private function collectOrderItems(mixed $eventIds, array $range, string $interval, array &$totals, array &$timeline, array &$tiers, ?int $tierId = null, bool $groupAcrossEvents = false): void
     {
+        $eventExpr = $this->eventGroupExpr('orders.event_id', $groupAcrossEvents);
         $base = fn () => DB::table('order_items')
             ->join('orders', 'orders.id', '=', 'order_items.order_id')
             ->when($eventIds !== null, fn ($q) => $q->whereIn('orders.event_id', $eventIds))
@@ -296,11 +312,11 @@ class SalesAnalyticsService
         // Tickets sold per timeline bucket.
         [$bucketExpr, $bucketBindings] = $this->bucketExpression('orders.created_at', $interval, $range['timezone']);
         $rows = $base()
-            ->selectRaw('orders.event_id as event_id')
+            ->selectRaw("{$eventExpr} as event_id")
             ->selectRaw("{$bucketExpr} as bucket", $bucketBindings)
             ->selectRaw("{$currencyExpr} as currency")
             ->selectRaw('COALESCE(SUM(order_items.quantity), 0) as tickets_sold')
-            ->groupBy('orders.event_id')
+            ->groupByRaw($eventExpr)
             ->groupByRaw($bucketExpr, $bucketBindings)
             ->groupByRaw($currencyExpr)
             ->get();
@@ -320,13 +336,14 @@ class SalesAnalyticsService
         // Tier breakdown. LEFT JOIN keeps soft-deleted tiers' names.
         $rows = $base()
             ->leftJoin('ticket_tiers', 'ticket_tiers.id', '=', 'order_items.ticket_tier_id')
-            ->selectRaw('orders.event_id as event_id')
+            ->selectRaw("{$eventExpr} as event_id")
             ->selectRaw('order_items.ticket_tier_id as tier_id')
             ->selectRaw("COALESCE(ticket_tiers.name, 'Unknown tier') as tier_name")
             ->selectRaw("{$currencyExpr} as currency")
             ->selectRaw('COALESCE(SUM(order_items.quantity), 0) as tickets_sold')
             ->selectRaw('COALESCE(SUM(order_items.quantity * order_items.unit_price), 0) as gross')
-            ->groupBy('orders.event_id', 'order_items.ticket_tier_id', 'ticket_tiers.name')
+            ->groupByRaw($eventExpr)
+            ->groupBy('order_items.ticket_tier_id', 'ticket_tiers.name')
             ->groupByRaw($currencyExpr)
             ->get();
 
@@ -340,11 +357,12 @@ class SalesAnalyticsService
         }
     }
 
-    private function collectRefundRequests(?array $eventIds, array $range, string $interval, array &$totals, array &$timeline, array &$tiers, ?int $tierId = null): void
+    private function collectRefundRequests(mixed $eventIds, array $range, string $interval, array &$totals, array &$timeline, array &$tiers, ?int $tierId = null, bool $groupAcrossEvents = false): void
     {
         $dateExpr = 'COALESCE(refund_requests.completed_at, refund_requests.updated_at)';
         $amountExpr = 'COALESCE(refund_requests.approved_amount, refund_requests.refund_amount, 0)';
         $eventExpr = 'COALESCE(refund_requests.event_id, orders.event_id)';
+        $groupExpr = $this->eventGroupExpr($eventExpr, $groupAcrossEvents);
         $currencyExpr = $this->currencyExpression('COALESCE(refund_requests.currency, orders.currency)');
 
         $base = function () use ($eventIds, $range, $dateExpr, $eventExpr, $tierId) {
@@ -354,9 +372,15 @@ class SalesAnalyticsService
                 ->whereNull('refund_requests.deleted_at')
                 ->whereRaw("{$dateExpr} >= ?", [$this->dbTime($range['start_utc'])])
                 ->whereRaw("{$dateExpr} < ?", [$this->dbTime($range['end_exclusive_utc'])]);
-            if ($eventIds !== null) {
+            if (is_array($eventIds)) {
                 $placeholders = implode(',', array_fill(0, count($eventIds), '?'));
                 $query->whereRaw("{$eventExpr} IN ({$placeholders})", $eventIds);
+            } elseif ($eventIds !== null) {
+                // Subquery scope (dashboard event query): embed its
+                // SQL + bindings instead of an unbounded IN list.
+                $sub = $eventIds instanceof \Illuminate\Database\Eloquent\Builder
+                    ? clone $eventIds->getQuery() : clone $eventIds;
+                $query->whereRaw("{$eventExpr} IN ({$sub->toSql()})", $sub->getBindings());
             } else {
                 $query->whereRaw("{$eventExpr} IS NOT NULL");
             }
@@ -371,12 +395,12 @@ class SalesAnalyticsService
 
         [$bucketExpr, $bucketBindings] = $this->bucketExpression($dateExpr, $interval, $range['timezone']);
         $rows = $base()
-            ->selectRaw("{$eventExpr} as event_id")
+            ->selectRaw("{$groupExpr} as event_id")
             ->selectRaw("{$bucketExpr} as bucket", $bucketBindings)
             ->selectRaw("{$currencyExpr} as currency")
             ->selectRaw("COALESCE(SUM({$amountExpr}), 0) as refunds")
             ->selectRaw('COUNT(DISTINCT refund_requests.ticket_id) as tickets_refunded')
-            ->groupByRaw($eventExpr)
+            ->groupByRaw($groupExpr)
             ->groupByRaw($bucketExpr, $bucketBindings)
             ->groupByRaw($currencyExpr)
             ->get();
@@ -397,13 +421,13 @@ class SalesAnalyticsService
         $rows = $base()
             ->leftJoin('tickets', 'tickets.id', '=', 'refund_requests.ticket_id')
             ->leftJoin('ticket_tiers', 'ticket_tiers.id', '=', 'tickets.ticket_tier_id')
-            ->selectRaw("{$eventExpr} as event_id")
+            ->selectRaw("{$groupExpr} as event_id")
             ->selectRaw('tickets.ticket_tier_id as tier_id')
             ->selectRaw("COALESCE(ticket_tiers.name, 'Unknown tier') as tier_name")
             ->selectRaw("{$currencyExpr} as currency")
             ->selectRaw("COALESCE(SUM({$amountExpr}), 0) as refunds")
             ->selectRaw('COUNT(DISTINCT refund_requests.ticket_id) as tickets_refunded')
-            ->groupByRaw($eventExpr)
+            ->groupByRaw($groupExpr)
             ->groupBy('tickets.ticket_tier_id', 'ticket_tiers.name')
             ->groupByRaw($currencyExpr)
             ->get();
@@ -425,8 +449,9 @@ class SalesAnalyticsService
      * Residual = payment refund counter minus completed refund_requests
      * already counted, so the in-app path is never double-counted.
      */
-    private function collectResidualPaymentRefunds(?array $eventIds, array $range, string $interval, array &$totals, array &$timeline, array &$tiers, ?int $tierId = null): void
+    private function collectResidualPaymentRefunds(mixed $eventIds, array $range, string $interval, array &$totals, array &$timeline, array &$tiers, ?int $tierId = null, bool $groupAcrossEvents = false): void
     {
+        $eventExpr = $this->eventGroupExpr('orders.event_id', $groupAcrossEvents);
         $covered = '(SELECT COALESCE(SUM(COALESCE(rr.approved_amount, rr.refund_amount, 0)), 0)
             FROM refund_requests rr
             WHERE rr.status = \'completed\' AND rr.deleted_at IS NULL
@@ -451,7 +476,7 @@ class SalesAnalyticsService
                         ->where('payments.updated_at', '<', $this->dbTime($range['end_exclusive_utc']));
                 });
             })
-            ->selectRaw('payments.id as payment_id, payments.order_id as order_id, orders.event_id as event_id')
+            ->selectRaw("payments.id as payment_id, payments.order_id as order_id, {$eventExpr} as event_id")
             ->selectRaw('payments.status as payment_status, payments.amount as amount')
             ->selectRaw('COALESCE(payments.refunded_amount, 0) as refunded_amount')
             ->selectRaw('COALESCE(payments.refunded_at, payments.updated_at) as refunded_at')
@@ -508,7 +533,7 @@ class SalesAnalyticsService
                     ->where('refund_requests.status', 'completed')
                     ->whereNull('refund_requests.deleted_at');
             })
-            ->selectRaw('tickets.order_id as order_id, tickets.event_id as event_id')
+            ->selectRaw('tickets.order_id as order_id, '.($groupAcrossEvents ? '0' : 'tickets.event_id').' as event_id')
             ->selectRaw('tickets.ticket_tier_id as tier_id')
             ->selectRaw("COALESCE(ticket_tiers.name, 'Unknown tier') as tier_name")
             ->selectRaw('COUNT(*) as tickets_refunded')
@@ -661,27 +686,37 @@ class SalesAnalyticsService
 
         // Cohorts: distinct paid buyers in range; repeat = paid order
         // for any of this organizer's events before the range start.
+        // Computed entirely in SQL: plucking every distinct buyer
+        // into PHP and building one placeholder per buyer made one
+        // analytics request load the whole cohort into memory.
         $buyerExpr = "COALESCE(CAST(orders.user_id AS TEXT), LOWER(TRIM(orders.billing_email)))";
-        $buyers = $inRange(DB::table('orders')->where('orders.event_id', $eventId)
+        $buyerCount = (int) $inRange(DB::table('orders')->where('orders.event_id', $eventId)
             ->whereIn('orders.status', self::PAID_STATUSES))
             ->whereRaw("{$buyerExpr} IS NOT NULL")
-            ->selectRaw("DISTINCT {$buyerExpr} as buyer")->pluck('buyer');
+            ->selectRaw("COUNT(DISTINCT {$buyerExpr}) as buyers")
+            ->value('buyers');
         $repeat = 0;
-        if ($organizerId !== null && $buyers->isNotEmpty()) {
-            $repeat = DB::table('orders')
-                ->join('events', 'events.id', '=', 'orders.event_id')
-                ->where('events.organizer_id', $organizerId)
-                ->whereIn('orders.status', self::PAID_STATUSES)
-                ->where('orders.created_at', '<', $start)
-                ->whereRaw("{$buyerExpr} IN (".implode(',', array_fill(0, $buyers->count(), '?')).')', $buyers->all())
+        if ($organizerId !== null && $buyerCount > 0) {
+            $priorBuyerExpr = "COALESCE(CAST(prior_orders.user_id AS TEXT), LOWER(TRIM(prior_orders.billing_email)))";
+            $repeat = (int) $inRange(DB::table('orders')->where('orders.event_id', $eventId)
+                ->whereIn('orders.status', self::PAID_STATUSES))
+                ->whereRaw("{$buyerExpr} IS NOT NULL")
+                ->whereExists(function ($sub) use ($organizerId, $start, $buyerExpr, $priorBuyerExpr) {
+                    $sub->select(DB::raw(1))
+                        ->from('orders as prior_orders')
+                        ->join('events as prior_events', 'prior_events.id', '=', 'prior_orders.event_id')
+                        ->where('prior_events.organizer_id', $organizerId)
+                        ->whereIn('prior_orders.status', self::PAID_STATUSES)
+                        ->where('prior_orders.created_at', '<', $start)
+                        ->whereRaw("{$priorBuyerExpr} = {$buyerExpr}");
+                })
                 ->selectRaw("COUNT(DISTINCT {$buyerExpr}) as repeat_buyers")
                 ->value('repeat_buyers');
-            $repeat = (int) $repeat;
         }
         $cohorts = [
-            'buyers' => $buyers->count(),
+            'buyers' => $buyerCount,
             'repeat_buyers' => $repeat,
-            'first_time_buyers' => max(0, $buyers->count() - $repeat),
+            'first_time_buyers' => max(0, $buyerCount - $repeat),
         ];
 
         $pricing = DB::table('ticket_tiers')

@@ -49,9 +49,12 @@ class BearerTokenAuth
             $sanctumUser = Auth::guard('sanctum')->user();
 
             if ($sanctumUser) {
-                $header = $request->header('Authorization', '');
-                if (str_starts_with($header, 'Bearer ')) {
-                    $plainToken = substr($header, 7);
+                // Framework parsing (case-insensitive scheme): an
+                // exact-case 'Bearer ' gate let 'bearer <pat>' skip
+                // every PAT restriction below while Sanctum still
+                // authenticated the request (audit 2026-12-30 #2).
+                $plainToken = $request->bearerToken();
+                if ($plainToken !== null && $plainToken !== '') {
 
                     if (str_contains($plainToken, '|')) {
                         $accessToken = \Laravel\Sanctum\PersonalAccessToken::findToken($plainToken);
@@ -143,10 +146,9 @@ class BearerTokenAuth
         }
 
         // 2. Try the custom Bearer <redacted> issued by POST /api/auth/login.
-        $header = $request->header('Authorization', '');
+        $plainToken = $request->bearerToken();
 
-        if (str_starts_with($header, 'Bearer ')) {
-            $plainToken = substr($header, 7);
+        if ($plainToken !== null && $plainToken !== '') {
 
             // Reject abnormally long tokens before hashing to avoid DoS
             // (10MB token → hash + DB lookup). Legit tokens are 64 chars.

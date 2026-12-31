@@ -58,8 +58,23 @@ return new class extends Migration
         }
 
         if (! $hasAllTables) {
-            // One or more tables are missing. Rebuild any that exist (empty),
-            // and create any that are missing.
+            // One or more tables are missing. Finding #79 (2026-12-30):
+            // this branch used to drop whichever of the four tables
+            // existed with no empty check, losing orders/tickets/
+            // payments data on schema-drifted installs. Refuse to drop
+            // any non-empty table here too; manual reconciliation is
+            // required instead of silent data loss.
+            foreach (['orders', 'order_items', 'tickets', 'payments'] as $table) {
+                if (Schema::hasTable($table) && DB::table($table)->exists()) {
+                    throw new \RuntimeException(
+                        "Step 66 reconciliation refused: {$table} is not empty "
+                        .'while another checkout table is missing. '
+                        .'Reconcile manually; no table was dropped.'
+                    );
+                }
+            }
+
+            // Rebuild any that exist (empty), and create any missing.
             DB::statement('PRAGMA foreign_keys = OFF');
             try {
                 DB::transaction(function () {
@@ -149,6 +164,14 @@ return new class extends Migration
         ];
 
         foreach ($tempTables as $tempTable) {
+            // Finding #79: never drop a temp rebuild table that still
+            // holds rows — it may be the only copy after a failed rebuild.
+            if (Schema::hasTable($tempTable) && DB::table($tempTable)->exists()) {
+                throw new \RuntimeException(
+                    "Step 66 reconciliation refused: {$tempTable} is not empty. "
+                    .'Reconcile manually; no table was dropped.'
+                );
+            }
             try {
                 Schema::dropIfExists($tempTable);
             } catch (\Throwable) {
@@ -171,23 +194,23 @@ return new class extends Migration
         $triggers = [
             'sync_inventory_on_ticket_change' => "
                 CREATE TRIGGER sync_inventory_on_ticket_change
-                AFTER UPDATE OF status, event_id ON tickets
+                AFTER UPDATE OF status, event_id, ticket_tier_id ON tickets
                 FOR EACH ROW
-                WHEN OLD.status != NEW.status OR OLD.event_id != NEW.event_id
+                WHEN OLD.status != NEW.status OR OLD.event_id != NEW.event_id OR OLD.ticket_tier_id != NEW.ticket_tier_id
                 BEGIN
                     UPDATE ticket_inventory
                     SET
-                        total_allocated = MAX(0, total_allocated - CASE WHEN OLD.status = 'checked_in' THEN 1 ELSE 0 END),
-                        total_sold = MAX(0, total_sold - CASE WHEN OLD.status = 'void' THEN 1 ELSE 0 END),
+                        total_checked_in = MAX(0, total_checked_in - CASE WHEN OLD.status = 'checked_in' THEN 1 ELSE 0 END),
+                        total_void = MAX(0, total_void - CASE WHEN OLD.status = 'void' THEN 1 ELSE 0 END),
                         last_updated_at = datetime('now')
-                    WHERE event_id = OLD.event_id;
+                    WHERE event_id = OLD.event_id AND ticket_tier_id = OLD.ticket_tier_id;
 
                     UPDATE ticket_inventory
                     SET
-                        total_allocated = total_allocated + CASE WHEN NEW.status = 'checked_in' THEN 1 ELSE 0 END,
-                        total_sold = total_sold + CASE WHEN NEW.status = 'void' THEN 1 ELSE 0 END,
+                        total_checked_in = total_checked_in + CASE WHEN NEW.status = 'checked_in' THEN 1 ELSE 0 END,
+                        total_void = total_void + CASE WHEN NEW.status = 'void' THEN 1 ELSE 0 END,
                         last_updated_at = datetime('now')
-                    WHERE event_id = NEW.event_id;
+                    WHERE event_id = NEW.event_id AND ticket_tier_id = NEW.ticket_tier_id;
                 END
             ",
             'set_checked_in_timestamp' => "

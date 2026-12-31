@@ -158,12 +158,38 @@ return new class extends Migration
             return;
         }
 
+        // Audit 2026-12-30 #28: never silently promote the
+        // earliest active admin — on a database seeded by the
+        // 2026_09_26 render-admin migration that account is the
+        // migration-seeded admin, and promoting it compounds the
+        // known-credential finding (#1). Promotion now requires
+        // the operator to name the account explicitly via
+        // BOOTSTRAP_SUPERADMIN_EMAIL or BOOTSTRAP_SUPERADMIN_USER_ID
+        // in the environment at migration time; unset = no
+        // promotion (use admin:create / admin-setup instead).
+        // Databases that already ran this migration are unaffected
+        // by the edit — operators must verify who holds superadmin
+        // there (the #1 corrective migration rotates the seeded
+        // credential).
+        $bootstrapEmail = trim((string) env('BOOTSTRAP_SUPERADMIN_EMAIL', ''));
+        $bootstrapUserId = trim((string) env('BOOTSTRAP_SUPERADMIN_USER_ID', ''));
+        if ($bootstrapEmail === '' && $bootstrapUserId === '') {
+            return;
+        }
+
         $adminRoleIds = DB::table('roles')
             ->whereIn('name', ['admin', ...$superNames])
             ->pluck('id')
             ->all();
         $hasRoleId = Schema::hasColumn('users', 'role_id');
         $earliestQuery = DB::table('users')
+            ->where(function ($q) use ($bootstrapEmail, $bootstrapUserId) {
+                if ($bootstrapUserId !== '') {
+                    $q->where('id', $bootstrapUserId);
+                } else {
+                    $q->whereRaw('LOWER(email) = ?', [mb_strtolower($bootstrapEmail)]);
+                }
+            })
             ->where(function ($q) use ($adminRoleIds, $hasRoleId) {
                 $q->where('role', 'admin');
                 if ($adminRoleIds) {

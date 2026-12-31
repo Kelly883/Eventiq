@@ -307,6 +307,16 @@ class VenueCheckInController extends Controller
             return response()->json(['success' => false, 'message' => 'You are not authorized to access this event.'], 403);
         }
 
+        // Audit 2026-12-30 #17: assigned door staff are the
+        // least-privileged event role — bulk export must not hand
+        // them unmasked attendee emails (search/sync mask them).
+        // Only admins and the event's own organizer keep raw emails,
+        // mirroring CheckInController::export.
+        $canSeeRawEmails = in_array($this->checkInPolicy->accessLevel($user, $event), ['admin', 'own'], true);
+        $exportEmail = fn ($ticket) => $canSeeRawEmails
+            ? $ticket->attendee_email
+            : \App\Features\Delivery\Controllers\DeliveryController::maskRecipient($ticket->attendee_email);
+
         $format = $validated['format'] ?? 'csv';
         $includeNoShows = $validated['include_no_shows'] ?? $validated['includeNoShows'] ?? false;
         $startTime = $validated['start_time'] ?? null;
@@ -353,7 +363,7 @@ class VenueCheckInController extends Controller
                 'ticket_id' => $t->id,
                 'ticket_reference' => $t->ticket_id,
                 'attendee_name' => $t->attendee_name,
-                'attendee_email' => $t->attendee_email,
+                'attendee_email' => $exportEmail($t),
                 'status' => $t->status,
                 'checked_in_at' => $t->checked_in_at?->toDateTimeString(),
                 'checked_in_by' => $t->checked_in_by,
@@ -417,7 +427,7 @@ class VenueCheckInController extends Controller
 
         // Stream in chunks instead of materializing the whole export in
         // memory; stops after the export cap.
-        return response()->stream(function () use ($query, $csvSafe, $exportCap) {
+        return response()->stream(function () use ($query, $csvSafe, $exportCap, $exportEmail) {
             $output = fopen('php://output', 'w');
 
             // Header row
@@ -425,7 +435,7 @@ class VenueCheckInController extends Controller
 
             $written = 0;
             $query->orderBy('checked_in_at', 'desc')
-                ->chunk(500, function ($tickets) use ($output, $csvSafe, &$written, $exportCap) {
+                ->chunk(500, function ($tickets) use ($output, $csvSafe, &$written, $exportCap, $exportEmail) {
                     foreach ($tickets as $t) {
                         if ($written >= $exportCap) {
                             return false;
@@ -434,7 +444,7 @@ class VenueCheckInController extends Controller
                             $csvSafe($t->id),
                             $csvSafe($t->ticket_id),
                             $csvSafe($t->attendee_name),
-                            $csvSafe($t->attendee_email),
+                            $csvSafe($exportEmail($t)),
                             $csvSafe($t->status),
                             $csvSafe($t->checked_in_at?->toDateTimeString() ?? ''),
                             $csvSafe($t->checked_in_by ?? ''),

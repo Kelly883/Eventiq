@@ -17,8 +17,9 @@ use Tests\TestCase;
  * Account-name auto-resolve for the payout bank form
  * (POST /api/organizer/payout-methods/resolve-account). Read-only:
  * creates no payout method, moves no money. Gateway is mocked; no
- * live calls. Changing an existing destination requires the current
- * password before any gateway lookup (name-probing guard).
+ * live calls. Every resolve requires the current password before
+ * any gateway lookup and returns a masked name only (audit
+ * 2026-12-30 #10/#11 name-probing guard).
  */
 class ResolvePayoutAccountTest extends TestCase
 {
@@ -76,11 +77,23 @@ class ResolvePayoutAccountTest extends TestCase
             ->andReturn(['account_name' => 'ADEWALE BELLO']);
         $this->app->instance(PaymentGatewayService::class, $mock);
 
+        // First-ever account: password still required, gateway
+        // untouched without it (once() above allows only one call).
         $this->actingAs($user, 'sanctum')
             ->postJson('/api/organizer/payout-methods/resolve-account', $this->payload(['gateway' => 'flutterwave']))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('current_password');
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/organizer/payout-methods/resolve-account', $this->payload([
+                'gateway' => 'flutterwave',
+                'current_password' => self::PASSWORD,
+            ]))
             ->assertOk()
             ->assertJson([
-                'account_name' => 'ADEWALE BELLO',
+                // Masked initials only — never the full holder name.
+                'account_name' => 'A. B.',
+                'account_name_masked' => true,
                 'verified' => true,
                 'gateway' => 'flutterwave',
                 'bank_code' => '058',
@@ -146,7 +159,7 @@ class ResolvePayoutAccountTest extends TestCase
         $this->actingAs($user, 'sanctum')
             ->postJson('/api/organizer/payout-methods/resolve-account', $change + ['current_password' => self::PASSWORD])
             ->assertOk()
-            ->assertJson(['account_name' => 'NEW ACCOUNT', 'verified' => true]);
+            ->assertJson(['account_name' => 'N. A.', 'account_name_masked' => true, 'verified' => true]);
     }
 
     public function test_unresolvable_account_is_422(): void
@@ -159,7 +172,7 @@ class ResolvePayoutAccountTest extends TestCase
         $this->app->instance(PaymentGatewayService::class, $mock);
 
         $this->actingAs($user, 'sanctum')
-            ->postJson('/api/organizer/payout-methods/resolve-account', $this->payload())
+            ->postJson('/api/organizer/payout-methods/resolve-account', $this->payload(['current_password' => self::PASSWORD]))
             ->assertUnprocessable()
             ->assertJsonValidationErrors('account_number');
     }
@@ -174,7 +187,7 @@ class ResolvePayoutAccountTest extends TestCase
         $this->app->instance(PaymentGatewayService::class, $mock);
 
         $this->actingAs($user, 'sanctum')
-            ->postJson('/api/organizer/payout-methods/resolve-account', $this->payload())
+            ->postJson('/api/organizer/payout-methods/resolve-account', $this->payload(['current_password' => self::PASSWORD]))
             ->assertStatus(503)
             ->assertJson(['error' => 'gateway_not_configured']);
     }

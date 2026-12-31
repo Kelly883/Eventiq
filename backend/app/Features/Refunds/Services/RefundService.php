@@ -253,7 +253,9 @@ class RefundService
                 }
             }
             try {
-                $organizerEmail = $event->organizer?->email;
+                // Audit #53: profile email is unverified; use the
+                // organizer account email as the recipient.
+                $organizerEmail = $event->organizer?->user?->email;
                 if ($organizerEmail) {
                     Mail::to($organizerEmail)->queue(new RefundRequestedOrganizer($refundRequest));
                 }
@@ -581,29 +583,7 @@ class RefundService
         $refundRequest = DB::transaction(function () use ($refundRequestId, $adminUserId, $approvedAmount, $adminNotes) {
             $refundRequest = RefundRequest::where('id', $refundRequestId)->lockForUpdate()->firstOrFail();
 
-            // Maker-checker: the requester never approves their
-            // own refund (an admin buying a ticket then refunding
-            // themselves was a single-actor money path).
-            if ($refundRequest->user_id !== null
-                && (string) $refundRequest->user_id === (string) $adminUserId) {
-                throw new \RuntimeException(
-                    'Cannot approve your own refund request — a second admin must review it.',
-                    403
-                );
-            }
-            // Guest refunds carry user_id=null: the same admin
-            // buying as a guest under their own email must not
-            // approve it either.
-            if ($refundRequest->guest_email !== null) {
-                $actorEmail = \App\Models\User::whereKey($adminUserId)->value('email');
-                if ($actorEmail !== null
-                    && strcasecmp(trim($refundRequest->guest_email), trim($actorEmail)) === 0) {
-                    throw new \RuntimeException(
-                        'Cannot approve your own refund request — a second admin must review it.',
-                        403
-                    );
-                }
-            }
+            $this->assertNotOwnRefund($refundRequest, $adminUserId, 'approve');
 
             if ($refundRequest->status !== RefundStatusEnum::PENDING) {
                 throw new \RuntimeException(
@@ -668,13 +648,7 @@ class RefundService
         $refundRequest = DB::transaction(function () use ($refundRequestId, $adminUserId, $adminNotes) {
             $refundRequest = RefundRequest::where('id', $refundRequestId)->lockForUpdate()->firstOrFail();
 
-            if ($refundRequest->user_id !== null
-                && (string) $refundRequest->user_id === (string) $adminUserId) {
-                throw new \RuntimeException(
-                    'Cannot reject your own refund request — a second admin must review it.',
-                    403
-                );
-            }
+            $this->assertNotOwnRefund($refundRequest, $adminUserId, 'reject');
 
             if ($refundRequest->status !== RefundStatusEnum::PENDING) {
                 throw new \RuntimeException(
@@ -833,13 +807,7 @@ class RefundService
     {
         $refundRequest = RefundRequest::findOrFail($refundRequestId);
 
-        if ($refundRequest->user_id !== null
-            && (string) $refundRequest->user_id === (string) $adminUserId) {
-            throw new \RuntimeException(
-                'Cannot retry your own refund request — a second admin must review it.',
-                403
-            );
-        }
+        $this->assertNotOwnRefund($refundRequest, $adminUserId, 'retry');
 
         if ($refundRequest->status !== RefundStatusEnum::FAILED) {
             throw new \RuntimeException(
@@ -867,6 +835,28 @@ class RefundService
         ], $adminUserId);
 
         return $refundRequest;
+    }
+
+    /**
+     * Maker-checker (#65): requester never approves/rejects/retries
+     * their own refund — including guest refunds (user_id=null)
+     * bought under the admin's own email.
+     */
+    private function assertNotOwnRefund(RefundRequest $refundRequest, string $adminUserId, string $verb): void
+    {
+        $own = $refundRequest->user_id !== null
+            && (string) $refundRequest->user_id === (string) $adminUserId;
+        if (! $own && $refundRequest->guest_email !== null) {
+            $actorEmail = \App\Models\User::whereKey($adminUserId)->value('email');
+            $own = $actorEmail !== null
+                && strcasecmp(trim($refundRequest->guest_email), trim($actorEmail)) === 0;
+        }
+        if ($own) {
+            throw new \RuntimeException(
+                "Cannot {$verb} your own refund request — a second admin must review it.",
+                403
+            );
+        }
     }
 
     private function isUniqueViolation(QueryException $e): bool

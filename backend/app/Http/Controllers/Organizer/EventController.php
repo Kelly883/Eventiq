@@ -602,7 +602,13 @@ class EventController extends Controller
                 // row lock is aborted server-side by Neon pooler
                 // (25P02, publish/checkout saga). Snapshot for
                 // compensation if tier sync fails after event update.
-                $eventSnapshot = $event->getAttributes();
+                // Audit #103: record only the fields THIS request
+                // writes (before + set values from the fresh row);
+                // compensation restores a field only while it still
+                // holds our value, so a concurrent admin flag/cancel
+                // or edit is never overwritten by a stale whole-row
+                // snapshot.
+                $eventWrites = [];
                 try {
                     $lockedEvent = Event::where('id', $event->id)->firstOrFail();
                     // Invariants against effective (merged) values, so
@@ -651,7 +657,15 @@ class EventController extends Controller
                         }
                     }
                     if (!empty($eventData)) {
+                        $beforeAttrs = $lockedEvent->getAttributes();
                         $lockedEvent->update($eventData);
+                        $afterAttrs = $lockedEvent->getAttributes();
+                        foreach (array_keys($eventData) as $field) {
+                            $eventWrites[$field] = [
+                                'before' => $beforeAttrs[$field] ?? null,
+                                'set' => $afterAttrs[$field] ?? null,
+                            ];
+                        }
                     }
 
                     // Handle ticket tiers if provided
@@ -707,7 +721,21 @@ AuditLogger::forEvent(
                     { // tier-sync validation after event update must also roll event back
                         try {
                             \App\Support\AbortedConnectionGuard::clear('event_update.compensate');
-                            Event::withTrashed()->where('id', $event->id)->first()?->forceFill($eventSnapshot)->saveQuietly();
+                            foreach ($eventWrites as $field => $write) {
+                                if (in_array($field, ['deleted_at', 'updated_at'], true)) {
+                                    continue;
+                                }
+                                $restore = DB::table('events')
+                                    ->where('id', $event->id)
+                                    ->whereNull('deleted_at');
+                                $restore = $write['set'] === null
+                                    ? $restore->whereNull($field)
+                                    : $restore->where($field, $write['set']);
+                                $restore->update([
+                                    $field => $write['before'],
+                                    'updated_at' => now(),
+                                ]);
+                            }
                         } catch (\Throwable $ce) {
                             \Illuminate\Support\Facades\Log::error('event_update.compensation_failed', ['event_id' => $event->id, 'error' => $ce->getMessage()]);
                         }
@@ -788,8 +816,56 @@ AuditLogger::forEvent(
                     ]);
                 }
 
-                // Soft delete (uses SoftDeletes trait)
-                $locked->delete();
+                // Audit #104: conditional soft-delete — the sales
+                // guard is re-evaluated inside the UPDATE, not just
+                // in the unlocked reads above, so a checkout landing
+                // in between cannot leave a paid order on a deleted
+                // event. The post-delete recheck below covers a
+                // reservation that commits after this statement's
+                // snapshot: checkout re-checks deleted_at after
+                // creating its order, and whichever side loses the
+                // race compensates (restore here, order removal
+                // there).
+                $deletedAt = now();
+                $deletedRows = DB::table('events')
+                    ->where('id', $locked->id)
+                    ->whereNull('deleted_at')
+                    ->whereNotExists(function ($sub) {
+                        $sub->selectRaw('1')->from('ticket_tiers')
+                            ->whereColumn('ticket_tiers.event_id', 'events.id')
+                            ->where('ticket_tiers.sold_count', '>', 0);
+                    })
+                    ->whereNotExists(function ($sub) {
+                        $sub->selectRaw('1')->from('orders')
+                            ->whereColumn('orders.event_id', 'events.id')
+                            ->whereIn('orders.status', ['completed', 'paid', 'partially_refunded'])
+                            ->where('orders.total_amount', '>', 0);
+                    })
+                    ->update(['deleted_at' => $deletedAt, 'updated_at' => $deletedAt]);
+                if ($deletedRows !== 1) {
+                    $fresh = Event::withTrashed()->where('id', $locked->id)->first();
+                    if (! $fresh || $fresh->trashed()) {
+                        return null;
+                    }
+                    throw ValidationException::withMessages([
+                        'event' => ['This event has ticket sales and cannot be deleted. Cancel the event instead so attendees are refunded and notified.'],
+                    ]);
+                }
+                $soldAfter = (int) TicketTier::where('event_id', $locked->id)->sum('sold_count');
+                $paidAfter = DB::table('orders')
+                    ->where('event_id', $locked->id)
+                    ->whereIn('status', ['completed', 'paid', 'partially_refunded'])
+                    ->where('total_amount', '>', 0)
+                    ->exists();
+                if ($soldAfter > 0 || $paidAfter) {
+                    DB::table('events')->where('id', $locked->id)
+                        ->where('deleted_at', $deletedAt)
+                        ->update(['deleted_at' => null, 'updated_at' => now()]);
+                    throw ValidationException::withMessages([
+                        'event' => ['This event has ticket sales and cannot be deleted. Cancel the event instead so attendees are refunded and notified.'],
+                    ]);
+                }
+                $locked->deleted_at = $deletedAt;
 
                 AuditLogger::forEvent(
                     action: 'event.deleted',

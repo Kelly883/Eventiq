@@ -50,10 +50,16 @@ export function pageWindow(currentPage: number, lastPage: number, radius = 2): A
 
 export const PER_PAGE_OPTIONS = [10, 20, 50, 100];
 
+/** Hard upper bound for any admin list page (finding #83): a crafted
+ * ?page=999999999 must not become a deep-offset API query. Matches the
+ * server-side clamp in AuditLogService. */
+export const MAX_PAGE = 10000;
+
 export function clampPage(value: unknown, lastPage = Number.POSITIVE_INFINITY): number {
   const page = Number.parseInt(String(value), 10);
   if (!Number.isFinite(page) || page < 1) return 1;
-  return Math.min(page, lastPage);
+  const cap = Number.isFinite(lastPage) ? Math.min(lastPage, MAX_PAGE) : MAX_PAGE;
+  return Math.min(page, Math.max(1, cap));
 }
 
 export function clampPerPage(value: unknown, fallback = 20): number {

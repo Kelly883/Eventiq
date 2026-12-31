@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { api } from '../../../lib/api';
 import { getDeviceToken, storeDeviceSecret } from '../services/deviceToken';
 import { registerOfflineDevice } from '../services/offlineSyncClient';
+import { clearOfflineTicketData } from '../services/clearOfflineData';
 import { relativeTime } from './relativeTime';
 
 export interface DeviceOfflineToggleProps {
@@ -39,12 +40,23 @@ export const DeviceOfflineToggle: React.FC<DeviceOfflineToggleProps> = ({
           { offline_enabled: next },
         );
         const secret = response?.data?.deviceSecret;
-        if (secret) storeDeviceSecret(secret);
+        // Finding #90: only store a secret when enabling; a secret
+        // returned on disable must not keep offline access alive.
+        if (next && secret) storeDeviceSecret(secret);
       } catch (err) {
         const status = (err as { response?: { status?: number } })?.response?.status;
         if (next && status === 404) {
           await registerOfflineDevice();
+        } else if (!next && status === 404) {
+          // Server doesn't know this device: offline is already off
+          // server-side; still purge the local cache below.
         } else throw err;
+      }
+      if (!next) {
+        // Finding #90: turning offline mode off revokes it on this
+        // device — purge cached tickets/check-ins, the device
+        // secret/token and the encryption key.
+        await clearOfflineTicketData();
       }
       onChange?.(next);
     } catch {

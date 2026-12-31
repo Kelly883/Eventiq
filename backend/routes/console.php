@@ -4,6 +4,14 @@ use Illuminate\Support\Facades\Schedule;
 
 Schedule::command('audit:prune')->dailyAt('02:15')->withoutOverlapping();
 
+// #70: CSP aggregate retention (90 days since last seen).
+Schedule::call(function () {
+    if (\Illuminate\Support\Facades\Schema::hasTable('csp_violation_reports')) {
+        \Illuminate\Support\Facades\DB::table('csp_violation_reports')
+            ->where('last_seen_at', '<', now()->subDays(90))->delete();
+    }
+})->dailyAt('02:20')->name('prune:csp-reports')->withoutOverlapping();
+
 // Prune expired password reset tokens. Keep 7 days after expiry for audit,
 // then delete. Without this the table grows unbounded (one row per forgot).
 // Matches the `DELETE FROM password_reset_tokens WHERE expiresAt < NOW()-7d`.

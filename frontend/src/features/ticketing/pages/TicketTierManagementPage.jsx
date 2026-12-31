@@ -6,6 +6,8 @@ import { ticketingService } from '../services/ticketingService';
 import { useUnsavedChangesBlocker } from '../hooks/useUnsavedChangesBlocker';
 import { useTicketTiers } from '../hooks/useTicketTiers';
 import { mapTicketingErrors, MAX_TICKET_TIERS, validateTicketTiers } from '../utils/ticketingErrors';
+import { clearTicketingDraft, consumeTicketingDraft, saveTicketingDraft } from '../utils/ticketingDraft';
+import { useAuthContext } from '../../auth/context/AuthContext';
 import { isoToLocalInput } from '../../pricing/utils';
 
 /**
@@ -19,6 +21,19 @@ const TicketTierManagementPage = () => {
   const navigate = useNavigate();
   // Present when rendered under OrganizerEventLayout; null standalone.
   const outletContext = useOutletContext();
+  // Audit #92: preserved drafts are bound to the account that wrote
+  // them. The hook throws without an AuthProvider (standalone tests);
+  // the app always renders this page inside one. The ref keeps the
+  // last known account id so a 401 that already cleared auth state
+  // still binds the draft to the expiring account, not to nobody.
+  let authUserId = null;
+  try {
+    authUserId = useAuthContext()?.user?.id ?? null;
+  } catch {
+    authUserId = null;
+  }
+  const authUserIdRef = useRef(null);
+  if (authUserId != null && authUserId !== '') authUserIdRef.current = authUserId;
 
   const [event, setEvent] = useState(null);
   // PRD 222: tiers + saved snapshot + reset live in useTicketTiers.
@@ -76,14 +91,10 @@ const TicketTierManagementPage = () => {
       setInitialTiers(normalized);
       // PRD 307: edits preserved across a session-expiry login redirect
       // are restored (still unsaved) when the organizer returns.
-      let restored = null;
-      try {
-        const draft = sessionStorage.getItem(`ticketing-draft-${eventId}`);
-        if (draft) {
-          restored = JSON.parse(draft);
-          sessionStorage.removeItem(`ticketing-draft-${eventId}`);
-        }
-      } catch { restored = null; }
+      // Audit #92: only for the account that wrote the draft — a
+      // different organizer in the same tab gets the saved tiers,
+      // and the foreign/legacy draft is discarded.
+      const restored = consumeTicketingDraft(sessionStorage, eventId, authUserId);
       setTiers(Array.isArray(restored) && restored.length ? restored : normalized);
     } catch (err) {
       const status = err?.response?.status;
@@ -95,7 +106,10 @@ const TicketTierManagementPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [eventId, navigate]);
+    // authUserId: if auth resolves after first load, re-run so a
+    // draft bound to this account is restored (and a foreign one
+    // discarded) instead of being stranded by the unknown account.
+  }, [eventId, navigate, authUserId]);
 
   useEffect(() => {
     fetchData();
@@ -207,8 +221,9 @@ const TicketTierManagementPage = () => {
           () => handleSaveRef.current?.(),
         );
       } else if (status === 401) {
-        // Session expired mid-save: preserve edits for after re-login.
-        try { sessionStorage.setItem(`ticketing-draft-${eventId}`, JSON.stringify(tiers)); } catch { /* ignore */ }
+        // Session expired mid-save: preserve edits for after
+        // re-login, bound to this account (audit #92).
+        saveTicketingDraft(sessionStorage, eventId, authUserIdRef.current, tiers);
         showToast('Session expired', 'Please log in again. Your tier edits are preserved.', 'warning');
         navigate('/login');
       } else if (status === 404) {
@@ -530,7 +545,7 @@ const TicketTierManagementPage = () => {
                     setDeletedSoldTier(false);
                     setFieldErrors({});
                     setSavedAt(null);
-                    try { sessionStorage.removeItem(`ticketing-draft-${eventId}`); } catch { /* ignore */ }
+                    clearTicketingDraft(sessionStorage, eventId);
                   }}
                   className="inline-flex items-center px-4 py-2 rounded-lg border border-[#D1D2D4] bg-white text-sm font-medium text-[#333333] hover:bg-[#F7F8FA]"
                 >

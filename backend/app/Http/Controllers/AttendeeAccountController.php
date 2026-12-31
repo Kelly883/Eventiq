@@ -445,10 +445,9 @@ class AttendeeAccountController extends Controller
             return $session;
         }
 
-        $header = (string) $request->header('Authorization', '');
-        if (str_starts_with($header, 'Bearer ')) {
-            $plain = substr($header, 7);
-            if ($plain !== '' && ! str_contains($plain, '|')) {
+        $plain = $request->bearerToken();
+        if ($plain) {
+            if (! str_contains($plain, '|')) {
                 return Session::where('token', hash('sha256', $plain))
                     ->where('userId', $request->user()?->id)
                     ->first();
@@ -627,8 +626,14 @@ class AttendeeAccountController extends Controller
      *  - Otherwise the account is anonymized in place: name/email/
      *    phone/avatar/password replaced, status=deleted, all
      *    sessions + Sanctum tokens revoked, favorites and
-     *    notification/dashboard preferences deleted, saved payment
-     *    methods and device tokens deleted.
+     *    notification/dashboard/accessibility/language preferences
+     *    deleted, saved payment methods and device tokens deleted,
+     *    roles/permissions detached, organizer profile unpublished
+     *    + anonymized with its API keys revoked and webhooks
+     *    disabled, newsletter subscription and follows deleted,
+     *    analytics buyer_email anonymized (audit 2026-12-30
+     *    #20/#21). two_factor_* retention is the owner's pending
+     *    decision and is deliberately not cleared here.
      *  - Orders, payments and tickets are PRESERVED for financial/
      *    tax records with their PII fields anonymized (billing and
      *    attendee name/email/phone, payment customer email).
@@ -689,11 +694,72 @@ class AttendeeAccountController extends Controller
         \App\Support\AbortedConnectionGuard::clear('account.destroy', (string) $user->id);
         $anonEmail = 'deleted+' . $user->id . '@deleted.invalid';
 
+        $originalEmail = $user->email;
+
         Favorite::where('user_id', $user->id)->delete();
         DeliveryPreferences::where('user_id', $user->id)->forceDelete();
         DB::table('user_dashboard_preferences')->where('user_id', $user->id)->delete();
         DB::table('push_notification_devices')->where('user_id', $user->id)->delete();
         DB::table('payment_methods')->where('user_id', $user->id)->delete();
+        // Audit 2026-12-30 #20/#21: remaining PII stores that used
+        // to survive deletion.
+        DB::table('accessibility_preferences')->where('user_id', $user->id)->delete();
+        DB::table('localization_preferences')->where('user_id', $user->id)->delete();
+        if ($originalEmail) {
+            DB::table('newsletter_subscribers')
+                ->whereRaw('LOWER(email) = ?', [mb_strtolower(trim((string) $originalEmail))])
+                ->delete();
+            DB::table('analytics_sales_timeline')
+                ->whereRaw('LOWER(buyer_email) = ?', [mb_strtolower(trim((string) $originalEmail))])
+                ->update(['buyer_email' => $anonEmail]);
+        }
+        DB::table('organizer_follows')->where('user_id', $user->id)->delete();
+
+        if ($organizer) {
+            // Revoke developer credentials first: a deleted
+            // organizer's API keys/webhooks must not keep acting.
+            DB::table('api_keys')
+                ->where('organizer_id', $organizer->id)
+                ->whereNull('revoked_at')
+                ->update(['revoked_at' => now()]);
+            DB::table('webhooks')
+                ->where('organizer_id', $organizer->id)
+                ->where('status', 'active')
+                ->update(['status' => 'disabled']);
+            DB::table('organizer_follows')->where('organizer_id', $organizer->id)->delete();
+
+            // Unpublish + anonymize the public profile. The row
+            // itself is retained (not soft-deleted) so historical
+            // events/payouts keep their organizer reference; with
+            // isPublic off the profile 404s for everyone but the
+            // (now deleted) owner, and no identity/contact data
+            // remains on it. KYC/KYB hashes and payout codes are
+            // retained for AML/duplicate-identity and financial
+            // records, as with orders/payments below.
+            $organizer->forceFill([
+                'displayName' => 'Deleted organizer',
+                'bio' => null,
+                'avatarUrl' => null,
+                'email' => null,
+                'phone' => null,
+                'website' => null,
+                'socialLinks' => null,
+                'brandingColors' => null,
+                'notificationPreferences' => null,
+                'bank_account_name' => null,
+                'isPublic' => false,
+                'emailPublic' => false,
+                'phonePublic' => false,
+                'hideSocialLinks' => true,
+                'hideBrandingColors' => true,
+            ])->save();
+        }
+
+        // Detach roles/permissions: a deleted account must not
+        // retain privilege pivots (also stops it counting toward
+        // the admin-bootstrap limit).
+        $user->roles()->detach();
+        $user->permissions()->detach();
 
         // Preserve financial records, anonymize their PII.
         Order::where('user_id', $user->id)->update([
@@ -728,6 +794,8 @@ class AttendeeAccountController extends Controller
             'pending_email_token_hash' => null,
             'pending_email_expires_at' => null,
             'status' => 'deleted',
+            'role' => 'attendee',
+            'role_id' => null,
             'anonymized_at' => now(),
         ])->save();
 
