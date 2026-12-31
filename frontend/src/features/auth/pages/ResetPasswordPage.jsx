@@ -24,6 +24,7 @@ const ResetPasswordPage = () => {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
+  const [touched, setTouched] = useState({});
   const [showPassword, setShowPassword] = useState(false);
   const [showPasswordConfirm, setShowPasswordConfirm] = useState(false);
   const [linkInvalid, setLinkInvalid] = useState(false);
@@ -37,6 +38,34 @@ const ResetPasswordPage = () => {
 
   const passwordRef = useRef(null);
   const passwordConfirmRef = useRef(null);
+
+  // Inline errors on blur, revalidated on change once touched (or an
+  // error is showing); empty-on-blur stays quiet. The submit itself
+  // stays gated off until the form is valid.
+  const passwordErrorFor = (value) => {
+    if (!value) return undefined;
+    if (value.length < 8) return 'Password must be at least 8 characters.';
+    if (value.length > 72) return 'Password must be at most 72 characters.';
+    return undefined;
+  };
+  const confirmErrorFor = (pw, confirm) => (confirm && pw !== confirm
+    ? 'Passwords do not match.' : undefined);
+  const validateAttempt = () => {
+    const errors = {};
+    if (password.length < 8) errors.password = 'Password must be at least 8 characters.';
+    else if (password.length > 72) errors.password = 'Password must be at most 72 characters.';
+    else if (password !== passwordConfirm) errors.passwordConfirm = 'Passwords do not match.';
+    return errors;
+  };
+  // A disabled submit fires no click of its own, so the wrapper around
+  // it catches the attempt and surfaces the error + focus instead.
+  const handleGatedSubmitAttempt = () => {
+    if (loading || formValid) return;
+    const errors = validateAttempt();
+    setTouched({ password: true, passwordConfirm: true });
+    setFieldErrors(errors);
+    (errors.password ? passwordRef : passwordConfirmRef).current?.focus();
+  };
 
   // PRD step 190: validate the link on mount so an expired token is
   // reported before the user types a new password.
@@ -63,9 +92,7 @@ const ResetPasswordPage = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    const errors = {};
-    if (password.length < 8) errors.password = 'Password must be at least 8 characters.';
-    else if (password !== passwordConfirm) errors.passwordConfirm = 'Passwords do not match.';
+    const errors = validateAttempt();
     setFieldErrors(errors);
     if (Object.keys(errors).length) {
       (errors.password ? passwordRef : passwordConfirmRef).current?.focus();
@@ -197,7 +224,20 @@ const ResetPasswordPage = () => {
                   id="reset-password"
                   type={showPassword ? 'text' : 'password'}
                   value={password}
-                  onChange={(e) => { setPassword(e.target.value); if (fieldErrors.password) setFieldErrors((prev) => ({ ...prev, password: undefined })); }}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    setFieldErrors((prev) => ({
+                      ...prev,
+                      password: touched.password || prev.password
+                        ? passwordErrorFor(e.target.value) : prev.password,
+                      passwordConfirm: touched.passwordConfirm || prev.passwordConfirm
+                        ? confirmErrorFor(e.target.value, passwordConfirm) : prev.passwordConfirm,
+                    }));
+                  }}
+                  onBlur={() => {
+                    setTouched((prev) => ({ ...prev, password: true }));
+                    setFieldErrors((prev) => ({ ...prev, password: passwordErrorFor(password) }));
+                  }}
                   aria-invalid={Boolean(fieldErrors.password)}
                   aria-describedby={fieldErrors.password ? 'reset-password-error' : undefined}
                   className="auth-page__input"
@@ -221,8 +261,22 @@ const ResetPasswordPage = () => {
                   id="reset-password-confirm"
                   type={showPasswordConfirm ? 'text' : 'password'}
                   value={passwordConfirm}
-                  onChange={(e) => { setPasswordConfirm(e.target.value); if (fieldErrors.passwordConfirm) setFieldErrors((prev) => ({ ...prev, passwordConfirm: undefined })); }}
-                  onBlur={() => setFieldErrors((prev) => ({ ...prev, passwordConfirm: password === passwordConfirm ? undefined : 'Passwords do not match.' }))}
+                  onChange={(e) => {
+                    setPasswordConfirm(e.target.value);
+                    if (touched.passwordConfirm || fieldErrors.passwordConfirm) {
+                      setFieldErrors((prev) => ({
+                        ...prev,
+                        passwordConfirm: confirmErrorFor(password, e.target.value),
+                      }));
+                    }
+                  }}
+                  onBlur={() => {
+                    setTouched((prev) => ({ ...prev, passwordConfirm: true }));
+                    setFieldErrors((prev) => ({
+                      ...prev,
+                      passwordConfirm: confirmErrorFor(password, passwordConfirm),
+                    }));
+                  }}
                   aria-invalid={Boolean(fieldErrors.passwordConfirm)}
                   aria-describedby={fieldErrors.passwordConfirm ? 'reset-password-confirm-error' : undefined}
                   className="auth-page__input"
@@ -251,20 +305,24 @@ const ResetPasswordPage = () => {
                 </div>
               )}
 
-              <button
-                type="submit"
-                disabled={loading || !formValid}
-                className="auth-page__submit"
-              >
-                {loading ? (
-                  <>
-                    <span className="auth-page__spinner" aria-hidden="true" />
-                    Resetting...
-                  </>
-                ) : (
-                  'Reset Password'
-                )}
-              </button>
+              {/* Wrapper catches clicks on the gated (disabled) submit
+                  so an invalid attempt shows the inline error. */}
+              <div onClick={handleGatedSubmitAttempt}>
+                <button
+                  type="submit"
+                  disabled={loading || !formValid}
+                  className="auth-page__submit"
+                >
+                  {loading ? (
+                    <>
+                      <span className="auth-page__spinner" aria-hidden="true" />
+                      Resetting...
+                    </>
+                  ) : (
+                    'Reset Password'
+                  )}
+                </button>
+              </div>
             </form>
           )}
 

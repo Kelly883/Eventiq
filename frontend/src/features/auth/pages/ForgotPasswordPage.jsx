@@ -12,11 +12,26 @@ const ForgotPasswordPage = () => {
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
   const [emailError, setEmailError] = useState('');
+  const [emailTouched, setEmailTouched] = useState(false);
   const [networkError, setNetworkError] = useState(false);
   const navigate = useNavigate();
   const emailRef = useRef(null);
   const { forgotPassword } = useAuthContext();
   const formValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  // Blur-empty stays quiet; once touched (or an error is showing),
+  // revalidate on change so the inline error tracks the input while
+  // the submit stays gated off until the email is valid.
+  const emailErrorFor = (value) => (!value.trim()
+    || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())
+    ? '' : 'Enter a valid email address.');
+  // A disabled submit fires no click of its own, so the wrapper around
+  // it catches the attempt and surfaces the error + focus instead.
+  const handleGatedSubmitAttempt = () => {
+    if (loading || formValid) return;
+    setEmailTouched(true);
+    setEmailError(email.trim() ? emailErrorFor(email) : 'Enter a valid email address.');
+    emailRef.current?.focus();
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -108,8 +123,11 @@ const ForgotPasswordPage = () => {
                   id="forgot-email"
                   type="email"
                   value={email}
-                  onChange={(e) => { setEmail(e.target.value); if (emailError) setEmailError(''); }}
-                  onBlur={() => setEmailError(!email.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? '' : 'Enter a valid email address.')}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (emailTouched || emailError) setEmailError(emailErrorFor(e.target.value));
+                  }}
+                  onBlur={() => { setEmailTouched(true); setEmailError(emailErrorFor(email)); }}
                   aria-invalid={Boolean(emailError)}
                   aria-describedby={emailError ? 'forgot-email-error' : undefined}
                   className="auth-page__input"
@@ -129,20 +147,24 @@ const ForgotPasswordPage = () => {
                 </div>
               )}
 
-              <button
-                type="submit"
-                disabled={loading || !formValid}
-                className="auth-page__submit"
-              >
-                {loading ? (
-                  <>
-                    <span className="auth-page__spinner" aria-hidden="true" />
-                    Sending...
-                  </>
-                ) : (
-                  'Send Reset Link'
-                )}
-              </button>
+              {/* Wrapper catches clicks on the gated (disabled) submit
+                  so an invalid attempt shows the inline error. */}
+              <div onClick={handleGatedSubmitAttempt}>
+                <button
+                  type="submit"
+                  disabled={loading || !formValid}
+                  className="auth-page__submit"
+                >
+                  {loading ? (
+                    <>
+                      <span className="auth-page__spinner" aria-hidden="true" />
+                      Sending...
+                    </>
+                  ) : (
+                    'Send Reset Link'
+                  )}
+                </button>
+              </div>
             </form>
           )}
 

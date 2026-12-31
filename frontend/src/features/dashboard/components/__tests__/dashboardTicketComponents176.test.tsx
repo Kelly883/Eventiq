@@ -33,7 +33,9 @@ describe('PRD 176 dashboard/ticket components', () => {
     render(<MemoryRouter><ActivityFeed items={[{ id: 5, eventTitle: 'Lagos Live', tierName: 'VIP', purchasedAt: '2026-12-01T00:00:00Z', deliveryStatus: 'sent', reference: 'TKT-5' }]} /></MemoryRouter>);
     expect(screen.getByRole('link', { name: /Lagos Live/ })).toHaveAttribute('href', '/my-tickets/5');
     expect(screen.getByText(/VIP/)).toBeInTheDocument();
-    expect(screen.getByText('Sent')).toBeInTheDocument();
+    // Delivery state is labelled as delivery (same pin as
+    // attendeeSliceA20261230), not a bare 'Sent'.
+    expect(screen.getByText('Delivery: sent')).toBeInTheDocument();
     render(<MemoryRouter><ActivityFeed items={[]} /></MemoryRouter>);
     expect(screen.getByText('No tickets yet')).toBeInTheDocument();
   });

@@ -399,7 +399,7 @@ const UserDashboardPage = () => {
                   )}
                   <div className="ud-ticket-body">
                     {countdown && <span className="ud-countdown">{countdown}</span>}
-                    <p className="mt-3 text-sm text-indigo-200">'Next upcoming event'</p>
+                    <p className="mt-3 text-sm text-indigo-200">Next upcoming event</p>
                     <h3 className="mt-1 break-words text-2xl font-extrabold text-white">{nextEvent.title}</h3>
                     <p className="mt-1 break-words text-sm text-indigo-100">
                       {nextEvent.start_datetime ? formatUserDate(nextEvent.start_datetime, { withTime: true, timeZone: nextEvent.timezone }) : ''}

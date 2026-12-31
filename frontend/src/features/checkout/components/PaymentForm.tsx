@@ -136,8 +136,13 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
     register,
     handleSubmit,
     watch,
+    trigger,
     formState: { errors },
   } = useForm<{ email: string; gateway: PaymentGateway }>({
+    // Inline email error on blur, revalidated on change; the pay
+    // button itself stays gated off until the email is valid.
+    mode: 'onBlur',
+    reValidateMode: 'onChange',
     resolver: zodResolver(paymentSchema),
     defaultValues: {
       email: defaultEmail ?? '',
@@ -148,6 +153,15 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
   // Gate the pay button on the schema's email rule so an empty/invalid
   // email cannot be submitted (zod validation remains the backstop).
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((watch('email') ?? '').trim());
+  // A disabled pay button fires no click of its own, so the wrapper
+  // around it catches the attempt and surfaces the inline email
+  // error (aria-describedby/aria-invalid) with focus instead. This
+  // also covers a parent-supplied invalid email, which is read-only
+  // here and so never gets a blur/change of its own.
+  const handleGatedSubmitAttempt = () => {
+    if (isLoading || disabled || emailValid) return;
+    void trigger('email', { shouldFocus: true });
+  };
 
   const onFormSubmit = useCallback(
     (data: { email: string; gateway: PaymentGateway }) => {
@@ -270,13 +284,17 @@ const PaymentForm: React.FC<PaymentFormProps> = ({
 
       {beforeSubmit}
 
-      <button
-        type="submit"
-        disabled={isLoading || disabled || !emailValid || (!onSubmitProp && !initiator?.isConfigured())}
-        className={isLoading ? buttonClass.loading : buttonClass.default}
-      >
-        {isLoading ? 'Processing…' : submitLabel || (initiator ? initiator.label : 'Pay')}
-      </button>
+      {/* Wrapper catches clicks on the gated (disabled) pay button
+          so an invalid-email attempt shows the inline error. */}
+      <div onClick={handleGatedSubmitAttempt}>
+        <button
+          type="submit"
+          disabled={isLoading || disabled || !emailValid || (!onSubmitProp && !initiator?.isConfigured())}
+          className={isLoading ? buttonClass.loading : buttonClass.default}
+        >
+          {isLoading ? 'Processing…' : submitLabel || (initiator ? initiator.label : 'Pay')}
+        </button>
+      </div>
 
       <div
         aria-live="polite"

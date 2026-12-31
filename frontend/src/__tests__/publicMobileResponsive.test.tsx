@@ -36,12 +36,14 @@ describe('public/attendee mobile responsiveness', () => {
     // layout, not squeezing, absorbs overflow: the NavLink renderer
     // and the sign-in link at px-3, plus the labelled cart action at
     // px-2 (sm:px-3) — the cart's tighter phone padding is what
-    // keeps logo + labelled cart + sign-in inside 320-360px.
-    expect(layout.match(/shrink-0 whitespace-nowrap rounded-lg px-3 py-2/g)).toHaveLength(2);
+    // keeps logo + labelled cart + sign-in inside 320-360px. All
+    // three are also inline-flex min-h-[44px] items-center (44px
+    // touch target, vertically centred label).
+    expect(layout.match(/inline-flex min-h-\[44px\] shrink-0 items-center whitespace-nowrap rounded-lg px-3 py-2/g)).toHaveLength(2);
     expect(
-      layout.match(/ml-auto shrink-0 whitespace-nowrap rounded-lg px-2 py-2 text-sm font-medium transition-colors sm:px-3/g),
+      layout.match(/ml-auto inline-flex min-h-\[44px\] shrink-0 items-center whitespace-nowrap rounded-lg px-2 py-2 text-sm font-medium transition-colors sm:px-3/g),
     ).toHaveLength(1);
-    expect(layout.match(/shrink-0 whitespace-nowrap/g)).toHaveLength(3);
+    expect(layout.match(/min-h-\[44px\] shrink-0 items-center whitespace-nowrap/g)).toHaveLength(3);
   });
 
   it('dashboard.css does not re-impose a 320px body min-width', () => {
