@@ -91,6 +91,7 @@ export const AdminHeader = ({ onSearch, onDateRangeChange, user, onLogout, searc
               className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:text-sm" />
           </form>
           {showDateRange && (
+          <>
           <div className="flex min-w-0 flex-1 flex-wrap items-end gap-2 md:flex-none">
             <span aria-hidden className="w-full text-xs font-bold uppercase tracking-wider text-slate-500 sm:w-auto sm:pb-3">Date range</span>
             <div className="min-w-0 flex-1 sm:flex-none">
@@ -113,6 +114,7 @@ export const AdminHeader = ({ onSearch, onDateRangeChange, user, onLogout, searc
               End date must be on or after the start date.
             </p>
           )}
+          </>
           )}
         </div>
       </div>

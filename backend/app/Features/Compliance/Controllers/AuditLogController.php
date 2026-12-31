@@ -68,12 +68,15 @@ class AuditLogController extends Controller
 
         $filters = $this->mapFilters($request->validated());
         $viewer = $request->user();
-        // Audit-of-audit-view, like show/export already do.
+        $results = $this->auditLogService->filter($filters, $viewer);
+        $summary = $this->auditLogService->summary($filters, $viewer);
+        // Audit-of-audit-view, like show/export already do. Written
+        // AFTER the listing/summary queries execute so the listed
+        // row does not appear in (or inflate the totals of) its own
+        // response; it is visible to the next listing.
         $this->auditLogService->log('compliance.audit_logs.listed', 'audit_log', null, [
             'filters' => $filters,
         ], $viewer?->id);
-        $results = $this->auditLogService->filter($filters, $viewer);
-        $summary = $this->auditLogService->summary($filters, $viewer);
 
         return response()->json([
             'data' => collect($results->items())

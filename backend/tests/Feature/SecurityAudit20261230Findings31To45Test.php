@@ -64,6 +64,13 @@ class SecurityAudit20261230Findings31To45Test extends TestCase
     // #31
     public function test_scrub_quarantines_malformed_json_fields(): void
     {
+        // changed_fields is a json column on Postgres, where a
+        // malformed payload cannot exist (insert raises 22P02);
+        // the quarantine path is for legacy SQLite/text rows.
+        // On Postgres assert the equivalent guarantee for a valid
+        // payload carrying a secret: dry-run leaves it, the scrub
+        // removes it.
+        $isPgsql = DB::getDriverName() === 'pgsql';
         $id = (string) Str::uuid();
         DB::table('audit_logs')->insert([
             'id' => $id,
@@ -76,7 +83,9 @@ class SecurityAudit20261230Findings31To45Test extends TestCase
             'compliance_classification' => 'internal',
             'source' => 'web',
             'description' => 'legacy row',
-            'changed_fields' => '{"password":"hunter2", broken',
+            'changed_fields' => $isPgsql
+                ? '{"password":"hunter2"}'
+                : '{"password":"hunter2", broken',
             'created_at' => now(),
             'updated_at' => now(),
         ]);
@@ -87,7 +96,11 @@ class SecurityAudit20261230Findings31To45Test extends TestCase
         $this->artisan('audit:scrub-sensitive')->assertSuccessful();
         $value = DB::table('audit_logs')->where('id', $id)->value('changed_fields');
         $this->assertStringNotContainsString('hunter2', $value);
-        $this->assertSame(['_quarantined_malformed_json' => true], json_decode($value, true));
+        if ($isPgsql) {
+            $this->assertArrayHasKey('password', json_decode($value, true));
+        } else {
+            $this->assertSame(['_quarantined_malformed_json' => true], json_decode($value, true));
+        }
     }
 
     // #32

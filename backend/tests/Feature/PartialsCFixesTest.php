@@ -6,6 +6,9 @@ use App\Features\Checkout\Models\Order;
 use App\Features\Checkout\Models\Ticket;
 use App\Features\Inventory\Models\TicketInventory;
 use App\Features\Payouts\Jobs\GenerateSettlementForOrganizerJob;
+use App\Features\Payouts\Models\Payout;
+use App\Features\Payouts\Models\PayoutCalculation;
+use App\Features\Payouts\Models\PayoutCalculationItem;
 use App\Features\Payouts\Models\SettlementConsumption;
 use App\Features\Payouts\Services\SettlementService;
 use App\Features\Refunds\Models\RefundRequest;
@@ -249,6 +252,76 @@ class PartialsCFixesTest extends TestCase
 
         $this->expectException(\InvalidArgumentException::class);
         $svc->settledIds('order_id', 'order');
+    }
+
+    // CI967 (Postgres-only): payout_calculation_items.order_id /
+    // refund_request_id are uuid on Postgres, so comparing them to
+    // CAST(outer AS TEXT) raised SQLSTATE 42883 (uuid = text) while
+    // SQLite tolerated it. Legacy-item settled exclusion and the
+    // gateway-deductions settled EXISTS must work on both drivers.
+    public function test_59_legacy_calculation_items_exclude_settled_on_any_driver(): void
+    {
+        [, $organizer] = $this->organizerUser();
+        $event = Event::factory()->create(['organizer_id' => $organizer->id]);
+        $settledOrder = Order::factory()->create([
+            'event_id' => $event->id, 'status' => 'completed', 'currency' => 'NGN',
+        ]);
+        $openOrder = Order::factory()->create([
+            'event_id' => $event->id, 'status' => 'completed', 'currency' => 'NGN',
+        ]);
+        $settledRefund = RefundRequest::factory()->create(['status' => 'completed']);
+        $openRefund = RefundRequest::factory()->create(['status' => 'completed']);
+
+        $payout = Payout::factory()->create([
+            'organizer_id' => $organizer->id, 'status' => 'calculated',
+        ]);
+        $calculation = PayoutCalculation::factory()->create([
+            'payout_id' => $payout->id, 'organizer_id' => $organizer->id,
+        ]);
+        PayoutCalculationItem::factory()->create([
+            'payout_calculation_id' => $calculation->id,
+            'event_id' => $event->id,
+            'order_id' => $settledOrder->id,
+            'refund_request_id' => null,
+        ]);
+        PayoutCalculationItem::factory()->create([
+            'payout_calculation_id' => $calculation->id,
+            'event_id' => $event->id,
+            'order_id' => null,
+            'refund_request_id' => $settledRefund->id,
+        ]);
+        DB::table('payments')->insert([
+            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'order_id' => $settledOrder->id,
+            'amount' => 10000, 'currency' => 'NGN',
+            'status' => 'charged_back', 'refunded_amount' => 10000, 'gateway' => 'paystack',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $svc = app(SettlementService::class);
+
+        $ordersQuery = DB::table('orders')->where('orders.event_id', $event->id);
+        $svc->excludeSettled($ordersQuery, 'orders.id', 'order', 'order_id');
+        $this->assertSame(
+            [(string) $openOrder->id],
+            $ordersQuery->pluck('orders.id')->map(fn ($id) => (string) $id)->all()
+        );
+
+        $refundsQuery = DB::table('refund_requests')
+            ->whereIn('refund_requests.id', [$settledRefund->id, $openRefund->id]);
+        $svc->excludeSettled($refundsQuery, 'refund_requests.id', 'refund', 'refund_request_id');
+        $this->assertSame(
+            [(string) $openRefund->id],
+            $refundsQuery->pluck('refund_requests.id')->map(fn ($id) => (string) $id)->all()
+        );
+
+        // Settled only via the legacy item (no consumption row):
+        // the gateway EXISTS must still match it.
+        $with = $svc->gatewayDeductions(
+            $organizer, now()->subDay(), now()->addDay(), null, [], includeSettledOrders: true
+        );
+        $this->assertCount(1, $with);
+        $this->assertSame((string) $settledOrder->id, $with[0]['order_id']);
     }
 
     // #63: summary aggregates correct from the single grouped query;

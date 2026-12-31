@@ -165,7 +165,8 @@ class OrganizerKycService
             ]);
 
             if ($result['status'] === 'passed') {
-                $this->applyIdentityPass($organizer, $type, $number, $hash, $result, $actorUserId);
+                $this->savepointWrapped(fn () => $this->applyIdentityPass(
+                    $organizer, $type, $number, $hash, $result, $actorUserId));
             } else {
                 // Audit #50: a failed/manual/provider-error attempt
                 // must not downgrade an existing unexpired verified
@@ -286,7 +287,8 @@ class OrganizerKycService
             ]);
 
             if ($result['status'] === 'passed') {
-                $this->applyKybPass($organizer, $data, $cacHash, $result, $actorUserId);
+                $this->savepointWrapped(fn () => $this->applyKybPass(
+                    $organizer, $data, $cacHash, $result, $actorUserId));
             } else {
                 // Audit #50, as identity above.
                 if (! $this->hasUnexpiredVerified($snapshot, 'kyb_status', 'kyb_expires_at')) {
@@ -585,6 +587,41 @@ class OrganizerKycService
         }
 
         return true;
+    }
+
+    /**
+     * Run a write that may lose a duplicate-identity unique-index
+     * race. In autocommit a unique violation poisons nothing, but
+     * inside a caller transaction Postgres aborts the whole
+     * transaction (25P02) and the manual_review compensation
+     * below could no longer write. Savepoint-wrap when a
+     * transaction exists so the failure rolls back to the
+     * savepoint only (same pattern as EventController::
+     * essentialInsert); SQLite needs no such recovery but
+     * supports savepoints identically.
+     */
+    private function savepointWrapped(callable $write): void
+    {
+        $db = \Illuminate\Support\Facades\DB::connection();
+        if ($db->transactionLevel() === 0
+            || ! in_array($db->getDriverName(), ['pgsql', 'sqlite'], true)) {
+            $write();
+
+            return;
+        }
+        $name = 'kyc_race_'.bin2hex(random_bytes(6));
+        $db->statement("SAVEPOINT {$name}");
+        try {
+            $write();
+            $db->statement("RELEASE SAVEPOINT {$name}");
+        } catch (\Throwable $e) {
+            try {
+                $db->statement("ROLLBACK TO SAVEPOINT {$name}");
+                $db->statement("RELEASE SAVEPOINT {$name}");
+            } catch (\Throwable) {
+            }
+            throw $e;
+        }
     }
 
     private function applyIdentityPass(Organizer $organizer, string $type, ?string $number,

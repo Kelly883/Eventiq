@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Tests\Concerns\UsesInMemorySqliteConnection;
 use Tests\TestCase;
 
 /**
@@ -19,6 +20,8 @@ use Tests\TestCase;
  */
 class SecurityAuditPartialsBMigrationsTest extends TestCase
 {
+    use UsesInMemorySqliteConnection;
+
     private function runMigration(string $file): void
     {
         $migration = require database_path('migrations/'.$file);

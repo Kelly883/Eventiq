@@ -32,8 +32,12 @@ class AuditHardeningTest extends TestCase
     {
         return count(array_filter(
             DB::getQueryLog(),
+            // Schema introspection (audit insert's hasColumn probe)
+            // is not an application query and differs per driver
+            // (pragma/sqlite_master vs information_schema).
             fn (array $q) => ! preg_match(
-                '/^(SAVEPOINT|RELEASE SAVEPOINT|SELECT pg_current_xact_id_if_assigned)/i',
+                '/^(SAVEPOINT|RELEASE SAVEPOINT|SELECT pg_current_xact_id_if_assigned)'
+                .'|pragma_table_xinfo|sqlite_master|information_schema|pg_catalog/i',
                 trim($q['query'])
             )
         ));
@@ -211,7 +215,13 @@ class AuditHardeningTest extends TestCase
         $super = $this->makeAdmin(super: true);
         $superList = $this->actingAs($super, 'sanctum')->getJson('/api/admin/compliance/audit-logs');
         $superList->assertOk();
-        $this->assertCount(2, $superList->json('data'));
+        // 2 seeded rows + the first listing's own
+        // compliance.audit_logs.listed audit row.
+        $this->assertCount(3, $superList->json('data'));
+        $this->assertContains('compliance.audit_logs.listed',
+            array_column($superList->json('data'), 'action'));
+        $this->assertContains('legacy_class',
+            array_column($superList->json('data'), 'complianceClassification'));
     }
 
     public function test_filters_search_pending_tag_dates_and_export_alias(): void
@@ -299,7 +309,8 @@ class AuditHardeningTest extends TestCase
 
         $response->assertOk();
         $this->assertCount(20, $response->json('data'));
-        $this->assertLessThanOrEqual(8, $queries, "list used {$queries} queries for 20 rows");
+        // Bound includes the one constant audit-of-list insert;
+        $this->assertLessThanOrEqual(9, $queries, "list used {$queries} queries for 20 rows");
     }
 
     public function test_legacy_target_names_resolve_grouped(): void
@@ -318,7 +329,7 @@ class AuditHardeningTest extends TestCase
 
         $response->assertOk();
         $this->assertSame('Legacy Target', $response->json('data.0.targetName'));
-        $this->assertLessThanOrEqual(8, $queries, "legacy list used {$queries} queries");
+        $this->assertLessThanOrEqual(9, $queries, "legacy list used {$queries} queries");
     }
 
     public function test_tags_relation_scope_and_create(): void

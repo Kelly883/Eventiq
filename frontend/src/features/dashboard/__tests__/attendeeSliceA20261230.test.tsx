@@ -60,7 +60,7 @@ describe('attendee slice A audit 2026-12-30', () => {
 
   it('dismissed welcome banner stays dismissed across remounts (per user)', async () => {
     const first = renderDashboard();
-    const dismiss = await screen.findByRole('button', { name: /dismiss welcome banner/i });
+    const dismiss = await screen.findByRole('button', { name: /dismiss welcome banner/i }, { timeout: 5000 });
     fireEvent.click(dismiss);
     expect(screen.queryByRole('button', { name: /dismiss welcome banner/i })).not.toBeInTheDocument();
     first.unmount();

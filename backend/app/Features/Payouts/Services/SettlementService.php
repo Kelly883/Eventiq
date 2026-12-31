@@ -511,7 +511,7 @@ class SettlementService
                                 ->whereNull('payouts.deleted_at')
                                 ->where('payouts.status', '!=', PayoutStatus::Cancelled->value)
                                 ->whereNull('payout_calculation_items.refund_request_id')
-                                ->whereRaw('payout_calculation_items.order_id = CAST(payments.order_id AS TEXT)');
+                                ->whereRaw('CAST(payout_calculation_items.order_id AS TEXT) = CAST(payments.order_id AS TEXT)');
                         });
                     }
                     if (($onlyOrderIds ?? []) === [] && ! $includeSettledOrders) {
@@ -731,7 +731,12 @@ class SettlementService
      * Audit #59 anti-join: exclude rows already settled (consumption
      * ledger UNION legacy calculation items from non-cancelled
      * payouts) in SQL, scoped by the outer query's organizer --
-     * no platform-wide id list is materialized. $outerColumn,
+     * no platform-wide id list is materialized. Both sides are
+     * cast to TEXT: payout_calculation_items.order_id /
+     * refund_request_id are uuid on Postgres (uuid = text has no
+     * operator, SQLSTATE 42883) but text on SQLite, while
+     * settlement_consumptions stores varchar ids.
+     * $outerColumn,
      * $kind and $column are internal literals only.
      */
     public function excludeSettled($query, string $outerColumn, string $kind, string $column): void
@@ -750,7 +755,7 @@ class SettlementService
                 ->join('payouts', 'payouts.id', '=', 'payout_calculations.payout_id')
                 ->whereNull('payouts.deleted_at')
                 ->where('payouts.status', '!=', PayoutStatus::Cancelled->value)
-                ->whereRaw("payout_calculation_items.{$column} = CAST({$outerColumn} AS TEXT)")
+                ->whereRaw("CAST(payout_calculation_items.{$column} AS TEXT) = CAST({$outerColumn} AS TEXT)")
                 ->when($kind === 'order', fn ($q) => $q->whereNull('payout_calculation_items.refund_request_id'));
         });
     }

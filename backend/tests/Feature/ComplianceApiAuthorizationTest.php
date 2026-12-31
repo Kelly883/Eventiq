@@ -512,6 +512,36 @@ class ComplianceApiAuthorizationTest extends TestCase
         $this->assertEquals(5, $response->json('meta.total'));
     }
 
+    // Audit-of-audit-view: listing writes a
+    // compliance.audit_logs.listed row, but that row must not
+    // appear in (or inflate the totals of) its own response; it
+    // is visible to the next listing.
+    public function test_list_writes_listed_audit_row_without_including_it(): void
+    {
+        $this->makeAuditLog(['action' => 'user_login']);
+        $admin = $this->makeAdmin();
+
+        $first = $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/admin/compliance/audit-logs');
+        $first->assertOk();
+        $this->assertCount(1, $first->json('data'));
+        $this->assertEquals(1, $first->json('meta.total'));
+        $this->assertEquals('user_login', $first->json('data.0.action'));
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'compliance.audit_logs.listed',
+            'user_id' => $admin->id,
+        ]);
+
+        $second = $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/admin/compliance/audit-logs');
+        $second->assertOk();
+        $this->assertEquals(2, $second->json('meta.total'));
+        $this->assertContains(
+            'compliance.audit_logs.listed',
+            array_column($second->json('data'), 'action')
+        );
+    }
+
     public function test_all_endpoints_reject_without_auth(): void
     {
         $endpoints = [

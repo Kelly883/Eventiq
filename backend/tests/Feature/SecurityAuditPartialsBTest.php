@@ -220,9 +220,14 @@ class SecurityAuditPartialsBTest extends TestCase
         $this->assertSame(PricingWindow::MAX_PER_TIER,
             $loaded->ticketTiers->first()->pricingWindows->count());
 
-        TicketTier::factory()->count(105)->create([
-            'event_id' => $event->id, 'status' => 'published', 'is_active' => true,
-        ]);
+        // Explicit unique names: faker names collide under the
+        // (event_id, name) active-tier unique index on Postgres.
+        for ($i = 0; $i < 105; $i++) {
+            TicketTier::factory()->create([
+                'event_id' => $event->id, 'name' => "Tier {$i}",
+                'status' => 'published', 'is_active' => true,
+            ]);
+        }
         $loaded = Event::with(['ticketTiers' => fn ($q) => $q->publicEager()])
             ->find($event->id);
         $this->assertSame(100, $loaded->ticketTiers->count());
@@ -346,10 +351,16 @@ class SecurityAuditPartialsBTest extends TestCase
         ]);
         $windows = [];
         $items = [];
-        foreach ($windowSpecs as $spec) {
+        foreach ($windowSpecs as $index => $spec) {
+            // Non-overlapping windows: Postgres enforces the
+            // pricing-window overlap trigger (SQLite has no
+            // equivalent), and reReserveOrder does not depend on
+            // the windows' dates.
             $window = PricingWindow::factory()->create(array_merge([
                 'event_id' => $event->id, 'ticket_category_id' => $tier->id,
                 'quantity_limit' => 10, 'quantity_sold' => 0,
+                'start_date_time' => now()->addDays($index)->subHour(),
+                'end_date_time' => now()->addDays($index)->addHours(3),
             ], $spec));
             $windows[] = $window;
             $items[] = $order->items()->create([
