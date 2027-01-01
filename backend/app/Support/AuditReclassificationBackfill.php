@@ -109,8 +109,17 @@ class AuditReclassificationBackfill
 
             return 'done';
         } finally {
-            DB::statement('RESET lock_timeout');
-            DB::statement('RESET statement_timeout');
+            // Guarded: if the connection is in an aborted
+            // transaction, RESET would throw 25P02 and mask the
+            // real outcome. Session settings die with the
+            // connection anyway.
+            foreach (['RESET lock_timeout', 'RESET statement_timeout'] as $reset) {
+                try {
+                    DB::statement($reset);
+                } catch (\Throwable) {
+                    // ignore
+                }
+            }
         }
     }
 
