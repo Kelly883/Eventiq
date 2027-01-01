@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTrendingEvents } from '../hooks/useHomepageData';
 import { formatEventPrice } from './eventPrice';
-import { eventPath } from '../../events/utils/eventUrl';
 
 const EVENT_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
   weekday: 'short',
@@ -15,20 +14,19 @@ const EVENT_TIME_FORMATTER = new Intl.DateTimeFormat('en-US', {
   hour12: true,
 });
 
-// Event-zone wall time: a Lagos 6 PM show must read 6:00 PM wherever the
-// visitor is, matching the event page. Falls back to viewer zone only
-// when the event carries no timezone.
-const zoned = (formatter, dateString, timeZone) => {
+const formatDate = (dateString) => {
   if (!dateString) return '';
   const date = new Date(dateString);
   if (Number.isNaN(date.getTime())) return '';
-  if (!timeZone) return formatter.format(date);
-  try {
-    return new Intl.DateTimeFormat('en-US', { ...formatter.resolvedOptions(), timeZone }).format(date);
-  } catch { return formatter.format(date); }
+  return EVENT_DATE_FORMATTER.format(date);
 };
-const formatDate = (d, tz) => zoned(EVENT_DATE_FORMATTER, d, tz);
-const formatTime = (d, tz) => zoned(EVENT_TIME_FORMATTER, d, tz);
+
+const formatTime = (dateString) => {
+  if (!dateString) return '';
+  const date = new Date(dateString);
+  if (Number.isNaN(date.getTime())) return '';
+  return EVENT_TIME_FORMATTER.format(date);
+};
 
 // Branded placeholder for events without imagery: category-tinted brand
 // gradient + category label, never a stock photo passed off as the event.
@@ -77,7 +75,7 @@ const isLiveThisWeek = (events) => {
 };
 
 const EventCard = ({ event }) => {
-  const [imageFailed, setImageFailed] = useState(false);
+  const [failedUrl, setFailedUrl] = useState(null);
   const ticketsRemaining = event.tickets_remaining ?? event.ticketsRemaining ?? null;
 
   // Real imagery only: a stock photo on a real listing misleads, so a
@@ -90,8 +88,8 @@ const EventCard = ({ event }) => {
   const rawPrice = event.ticket_price ?? event.min_price ?? null;
   const price = rawPrice != null && Number.isFinite(Number(rawPrice)) ? Number(rawPrice) : null;
   const isFree = event.is_free === true || price === 0;
-  const dateLabel = formatDate(start, event.timezone);
-  const timeLabel = formatTime(start, event.timezone);
+  const dateLabel = formatDate(start);
+  const timeLabel = formatTime(start);
 
   const badge = ticketsRemaining === 0
     ? { text: 'Sold Out', className: 'sold-out' }
@@ -110,10 +108,10 @@ const EventCard = ({ event }) => {
 
   return (
     <article className="event-card">
-      <Link to={eventPath(event)} className="event-card-link">
+      <Link to={`/events/${event.id}`} className="event-card-link">
         <div className="event-image-container">
-          {imageUrl && !imageFailed ? (
-            <img className="event-image" src={imageUrl} alt="" loading="lazy" onError={() => setImageFailed(true)} />
+          {imageUrl && failedUrl !== imageUrl ? (
+            <img className="event-image" src={imageUrl} alt={event.name || event.title || ''} loading="lazy" onError={() => setFailedUrl(imageUrl)} />
           ) : (
             <CategoryPlaceholder event={event} />
           )}

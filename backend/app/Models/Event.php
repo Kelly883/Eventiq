@@ -98,6 +98,19 @@ class Event extends Model
         });
     }
 
+    /**
+     * Display URL for the banner. Legacy app-host /storage URLs
+     * point at Render's ephemeral disk and 404 after redeploy
+     * (homepage grey boxes, events 15-18); BannerUrl reports those
+     * as null once the file is gone so clients render their
+     * placeholder. Raw value stays available via getRawOriginal()
+     * for upload cleanup/audit.
+     */
+    public function getBannerImageUrlAttribute($value): ?string
+    {
+        return \App\Support\BannerUrl::publicUrl($value);
+    }
+
     public function setVenueLatitudeAttribute($value): void
     {
         $this->attributes['latitude'] = $value;

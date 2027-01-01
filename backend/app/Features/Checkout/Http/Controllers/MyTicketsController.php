@@ -284,8 +284,10 @@ class MyTicketsController extends Controller
                     'is_happening_now' => $isHappeningNow($row->start_datetime, $row->end_datetime),
                     'timezone' => $row->timezone ?? null,
                     'venue_name' => $row->venue_name,
-                    'banner_image_url' => $row->banner_image_url,
-                    'image' => $row->banner_image_url,
+                    // Raw DB row bypasses the Event accessor: apply
+                    // the same dead-legacy-URL normalization.
+                    'banner_image_url' => \App\Support\BannerUrl::publicUrl($row->banner_image_url),
+                    'image' => \App\Support\BannerUrl::publicUrl($row->banner_image_url),
                     'ticket_count' => (int) $row->ticket_count,
                 ]);
 

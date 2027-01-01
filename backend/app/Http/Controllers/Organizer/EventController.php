@@ -1133,7 +1133,9 @@ AuditLogger::forEvent(
         // Choose disk: s3 if configured, else public
         $disk = $this->resolveDisk();
 
-        $oldUrl = $event->banner_image_url;
+        // Raw stored value: the accessor hides dead legacy /storage
+        // URLs for display, but cleanup still needs the real path.
+        $oldUrl = $event->getRawOriginal('banner_image_url');
         $bannerPersisted = false;
 
         try {
