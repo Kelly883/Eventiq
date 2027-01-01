@@ -212,7 +212,7 @@ class OrganizerPayoutMethodController extends Controller
             // Log the sanitized gateway reason (services mask digit
             // runs; never log the full account number) so a Verify
             // failure is diagnosable instead of a generic dead end —
-            // e.g. the OPay 999992-vs-100004 code mismatch.
+            // e.g. Paystack rejecting the NIP code 100004 for OPay.
             Log::warning('payout_method.verify_failed', [
                 'organizer_id' => $organizer->id,
                 'method_id' => $method->id,

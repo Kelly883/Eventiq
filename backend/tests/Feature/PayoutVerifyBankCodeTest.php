@@ -17,14 +17,13 @@ use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 /**
- * Payout Verify failure (2026-12-31, Kelechi's OPay account):
- * the bank form stored Flutterwave's OPay code 999992 on a method
- * whose stored gateway is Paystack, and Paystack lists OPay as
- * 100004, so /bank/resolve always failed and Verify showed the
- * generic gateway error. Bank codes are now translated per
- * gateway at resolve/transfer time, so the already-stored method
- * verifies without delete-and-re-add. Gateway HTTP is faked; no
- * live calls, no payout.
+ * Payout Verify failure (2027-01-01, Kelechi's OPay account):
+ * Paystack /bank/resolve rejected bank_code 100004 with
+ * "Unknown bank code". Paystack's own bank list codes OPay as
+ * 999992 and PalmPay as 999991 (same as Flutterwave); 100004 /
+ * 100033 are NIP institution codes from other directories.
+ * Aliases normalise to the gateway code at resolve/transfer
+ * time. Gateway HTTP is faked; no live calls, no payout.
  */
 class PayoutVerifyBankCodeTest extends TestCase
 {
@@ -32,15 +31,17 @@ class PayoutVerifyBankCodeTest extends TestCase
 
     public function test_bank_code_aliases_translate_both_ways_and_pass_through(): void
     {
-        $this->assertSame('100004', BankCodes::forGateway('paystack', '999992')); // OPay
+        $this->assertSame('999992', BankCodes::forGateway('paystack', '999992')); // OPay, Paystack list code
+        $this->assertSame('999992', BankCodes::forGateway('paystack', '100004')); // NIP alias normalised
         $this->assertSame('999992', BankCodes::forGateway('flutterwave', '100004'));
-        $this->assertSame('100033', BankCodes::forGateway('paystack', '999991')); // PalmPay
+        $this->assertSame('999991', BankCodes::forGateway('paystack', '999991')); // PalmPay, Paystack list code
+        $this->assertSame('999991', BankCodes::forGateway('paystack', '100033')); // NIP alias normalised
         $this->assertSame('999991', BankCodes::forGateway('flutterwave', '100033'));
         $this->assertSame('058', BankCodes::forGateway('paystack', '058'));
         $this->assertSame('058', BankCodes::forGateway('flutterwave', ' 058 '));
     }
 
-    public function test_paystack_resolve_sends_paystack_opay_code(): void
+    public function test_paystack_resolve_sends_paystack_list_opay_code(): void
     {
         Http::fake(['api.paystack.co/bank/resolve*' => Http::response([
             'status' => true,
@@ -51,7 +52,7 @@ class PayoutVerifyBankCodeTest extends TestCase
             ->resolveBankAccount('0123455254', '999992');
 
         $this->assertSame('KELECHI EXAMPLE', $resolved['account_name']);
-        Http::assertSent(fn (Request $r) => str_contains($r->url(), 'bank_code=100004'));
+        Http::assertSent(fn (Request $r) => str_contains($r->url(), 'bank_code=999992'));
     }
 
     public function test_flutterwave_resolve_sends_flutterwave_opay_code(): void
@@ -68,7 +69,7 @@ class PayoutVerifyBankCodeTest extends TestCase
         Http::assertSent(fn (Request $r) => ($r['account_bank'] ?? null) === '999992');
     }
 
-    public function test_paystack_transfer_recipient_uses_paystack_opay_code(): void
+    public function test_paystack_transfer_recipient_uses_paystack_list_opay_code(): void
     {
         Http::fake([
             'api.paystack.co/transferrecipient' => Http::response([
@@ -86,7 +87,7 @@ class PayoutVerifyBankCodeTest extends TestCase
         ], 'Payout', 'pay_test');
 
         Http::assertSent(fn (Request $r) => str_contains($r->url(), '/transferrecipient')
-            && ($r['bank_code'] ?? null) === '100004');
+            && ($r['bank_code'] ?? null) === '999992');
     }
 
     public function test_stored_opay_method_verifies_via_paystack_without_readd(): void
@@ -109,7 +110,7 @@ class PayoutVerifyBankCodeTest extends TestCase
             'currency' => 'NGN',
             'isPublic' => true,
         ]);
-        // Exactly the screenshot shape: OPay, Flutterwave code,
+        // Exactly the screenshot shape: OPay code 999992,
         // stored gateway Paystack, not verified, default.
         $method = OrganizerPayoutMethod::create([
             'organizer_id' => $organizer->id,
@@ -137,7 +138,7 @@ class PayoutVerifyBankCodeTest extends TestCase
             ->assertJsonPath('verification_status', 'verified')
             ->assertJsonPath('gateway', 'paystack');
 
-        Http::assertSent(fn (Request $r) => str_contains($r->url(), 'bank_code=100004'));
+        Http::assertSent(fn (Request $r) => str_contains($r->url(), 'bank_code=999992'));
         $this->assertSame('verified', $method->fresh()->verification_status);
     }
 }

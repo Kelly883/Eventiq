@@ -46,10 +46,10 @@ const inputClass =
 
 // Major Nigerian banks with their gateway (CBN) codes. Choosing one
 // fills Bank name + Bank code; both stay editable for banks not listed
-// or gateway-specific codes. OPay/PalmPay codes below are the
-// Flutterwave variants (999992/999991); Paystack uses 100004/100033
-// for the same institutions and the backend translates per gateway
-// (BankCodes), so either stored variant verifies on both.
+// or gateway-specific codes. OPay/PalmPay codes below (999992/
+// 999991) are the codes on Paystack's own bank list and the same
+// ones Flutterwave uses; 100004/100033 are NIP codes Paystack
+// rejects, and the backend normalises them (BankCodes).
 const NIGERIAN_BANKS = [
   ['Access Bank', '044'], ['Citibank Nigeria', '023'], ['Ecobank Nigeria', '050'],
   ['Fidelity Bank', '070'], ['First Bank of Nigeria', '011'],
