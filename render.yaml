@@ -191,6 +191,8 @@ services:
         sync: false
       - key: TERMII_API_KEY
         sync: false
+      - key: TICKET_DELIVERY_SMS_FROM
+        sync: false
       - key: PUSHER_APP_ID
         sync: false
       - key: PUSHER_APP_KEY
@@ -343,6 +345,8 @@ services:
         sync: false
       - key: TERMII_API_KEY
         sync: false
+      - key: TICKET_DELIVERY_SMS_FROM
+        sync: false
       - key: PUSHER_APP_ID
         sync: false
       - key: PUSHER_APP_KEY
@@ -491,6 +495,8 @@ services:
       - key: FIREBASE_CREDENTIALS_JSON
         sync: false
       - key: TERMII_API_KEY
+        sync: false
+      - key: TICKET_DELIVERY_SMS_FROM
         sync: false
       - key: PUSHER_APP_ID
         sync: false
