@@ -193,6 +193,12 @@ services:
         sync: false
       - key: TICKET_DELIVERY_SMS_FROM
         sync: false
+      - key: TICKET_DELIVERY_SMS_PROVIDER
+        value: bulksms
+      - key: BULKSMS_NIGERIA_API_KEY
+        sync: false
+      - key: BULKSMS_NIGERIA_GATEWAY
+        value: direct-corporate
       - key: PUSHER_APP_ID
         sync: false
       - key: PUSHER_APP_KEY
@@ -347,6 +353,12 @@ services:
         sync: false
       - key: TICKET_DELIVERY_SMS_FROM
         sync: false
+      - key: TICKET_DELIVERY_SMS_PROVIDER
+        value: bulksms
+      - key: BULKSMS_NIGERIA_API_KEY
+        sync: false
+      - key: BULKSMS_NIGERIA_GATEWAY
+        value: direct-corporate
       - key: PUSHER_APP_ID
         sync: false
       - key: PUSHER_APP_KEY
@@ -498,6 +510,12 @@ services:
         sync: false
       - key: TICKET_DELIVERY_SMS_FROM
         sync: false
+      - key: TICKET_DELIVERY_SMS_PROVIDER
+        value: bulksms
+      - key: BULKSMS_NIGERIA_API_KEY
+        sync: false
+      - key: BULKSMS_NIGERIA_GATEWAY
+        value: direct-corporate
       - key: PUSHER_APP_ID
         sync: false
       - key: PUSHER_APP_KEY

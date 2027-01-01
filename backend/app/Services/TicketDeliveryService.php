@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\Schema;
  *
  * Not built on "bam-ticketing-sdk" - see config/ticket-delivery.php for
  * why (that package doesn't exist for PHP). Email uses Laravel's Mail
- * facade directly; SMS uses Termii's REST API via the HTTP client.
+ * facade directly; SMS uses Termii's or BulkSMS Nigeria's REST API
+ * via the HTTP client, selected by TICKET_DELIVERY_SMS_PROVIDER.
  */
 class TicketDeliveryService
 {
@@ -72,20 +73,73 @@ class TicketDeliveryService
     }
 
     /**
-     * Send a ticket notification via SMS (Termii).
-     * Docs: https://developers.termii.com/messaging-api
+     * Whether the active SMS provider has everything it needs to send:
+     * its own API key/token plus the shared approved sender ID. The
+     * phone-verification endpoints gate on this and 501 honestly when
+     * it is false - there is no fake-verification fallback.
+     */
+    public static function smsConfigured(): bool
+    {
+        if (empty(config('ticket-delivery.sms.sender_id'))) {
+            return false;
+        }
+
+        return match (self::smsProvider()) {
+            'bulksms' => ! empty(config('ticket-delivery.sms.bulksms.api_key')),
+            'termii' => ! empty(self::termiiApiKey()),
+            default => false,
+        };
+    }
+
+    private static function smsProvider(): string
+    {
+        return strtolower(trim((string) config('ticket-delivery.sms.provider', 'termii')));
+    }
+
+    private static function termiiApiKey(): ?string
+    {
+        // Nested key wins; the legacy flat key stays honoured so
+        // existing envs/tests setting sms.api_key keep working.
+        return config('ticket-delivery.sms.termii.api_key')
+            ?: config('ticket-delivery.sms.api_key');
+    }
+
+    /**
+     * Send an SMS (OTP / ticket notification) via the configured
+     * provider: Termii by default, BulkSMS Nigeria when
+     * TICKET_DELIVERY_SMS_PROVIDER=bulksms.
      */
     public function sendViaSms(string $toPhone, string $message): array
     {
-        $apiKey = config('ticket-delivery.sms.api_key');
+        return match (self::smsProvider()) {
+            'bulksms' => $this->sendViaBulkSms($toPhone, $message),
+            'termii' => $this->sendViaTermii($toPhone, $message),
+            default => $this->unknownSmsProvider(),
+        };
+    }
 
-        if (! $apiKey) {
-            Log::warning('TicketDeliveryService::sendViaSms skipped - TERMII_API_KEY not configured.');
+    private function unknownSmsProvider(): array
+    {
+        Log::warning('TicketDeliveryService::sendViaSms skipped - unknown SMS provider configured.');
+
+        return ['sent' => false, 'reason' => 'unknown_provider'];
+    }
+
+    /**
+     * Termii. Docs: https://developers.termii.com/messaging-api
+     */
+    private function sendViaTermii(string $toPhone, string $message): array
+    {
+        $apiKey = self::termiiApiKey();
+
+        if (! $apiKey || empty(config('ticket-delivery.sms.sender_id'))) {
+            Log::warning('TicketDeliveryService::sendViaSms skipped - TERMII_API_KEY / sender ID not configured.');
 
             return ['sent' => false, 'reason' => 'not_configured'];
         }
 
-        $baseUrl = rtrim(config('ticket-delivery.sms.base_url'), '/');
+        $baseUrl = rtrim((string) (config('ticket-delivery.sms.termii.base_url')
+            ?: config('ticket-delivery.sms.base_url')), '/');
 
         try {
             $response = Http::asJson()->post("{$baseUrl}/api/sms/send", [
@@ -94,7 +148,8 @@ class TicketDeliveryService
                 'from' => config('ticket-delivery.sms.sender_id'),
                 'sms' => $message,
                 'type' => 'plain',
-                'channel' => config('ticket-delivery.sms.channel', 'dnd'),
+                'channel' => config('ticket-delivery.sms.termii.channel')
+                    ?: config('ticket-delivery.sms.channel', 'dnd'),
             ]);
 
             if ($response->failed()) {
@@ -109,6 +164,100 @@ class TicketDeliveryService
 
             return ['sent' => false, 'reason' => 'exception'];
         }
+    }
+
+    /**
+     * BulkSMS Nigeria. Bearer-token API; the corporate gateway is the
+     * transactional route required for OTPs to reach DND-listed
+     * numbers, and it needs an approved corporate sender ID.
+     * Docs: https://www.bulksmsnigeria.com/app/api/docs
+     */
+    private function sendViaBulkSms(string $toPhone, string $message): array
+    {
+        $apiKey = config('ticket-delivery.sms.bulksms.api_key');
+        $senderId = config('ticket-delivery.sms.sender_id');
+
+        if (! $apiKey || empty($senderId)) {
+            Log::warning('TicketDeliveryService::sendViaSms skipped - BULKSMS_NIGERIA_API_KEY / sender ID not configured.');
+
+            return ['sent' => false, 'reason' => 'not_configured'];
+        }
+
+        $baseUrl = rtrim((string) config(
+            'ticket-delivery.sms.bulksms.base_url',
+            'https://www.bulksmsnigeria.com'
+        ), '/');
+
+        // BulkSMS Nigeria expects international format without the
+        // leading '+' (234...), unlike the +234... form stored here.
+        $recipient = ltrim(preg_replace('/[\s\-()]/', '', $toPhone) ?? $toPhone, '+');
+
+        try {
+            $response = Http::withToken($apiKey)
+                ->acceptJson()
+                ->asJson()
+                ->timeout(15)
+                ->post("{$baseUrl}/api/v2/sms", [
+                    'from' => $senderId,
+                    'to' => $recipient,
+                    'body' => $message,
+                    'gateway' => config('ticket-delivery.sms.bulksms.gateway', 'direct-corporate'),
+                ]);
+
+            if ($response->failed() || ! $this->bulkSmsAccepted($response->json())) {
+                // Status only - never log the token, phone or body.
+                Log::error('BulkSMS Nigeria SMS send failed: status '.$response->status());
+
+                return ['sent' => false, 'reason' => 'provider_error'];
+            }
+
+            return ['sent' => true, 'message_id' => $this->bulkSmsMessageId($response->json())];
+        } catch (\Throwable $e) {
+            Log::error('TicketDeliveryService::sendViaSms exception: ' . $e->getMessage());
+
+            return ['sent' => false, 'reason' => 'exception'];
+        }
+    }
+
+    /**
+     * BulkSMS Nigeria can return HTTP 200 with an error payload, so a
+     * 2xx alone is not proof of acceptance: require an explicit
+     * success status/code, or a message id in the payload. Anything
+     * ambiguous is reported as a provider error so OTP callers fail
+     * honestly instead of telling the user a code is on its way.
+     */
+    private function bulkSmsAccepted(mixed $payload): bool
+    {
+        if (! is_array($payload)) {
+            return false;
+        }
+
+        $status = $payload['status'] ?? null;
+        if (is_string($status)) {
+            return in_array(strtolower(trim($status)), ['success', 'successful', 'ok', 'sent'], true);
+        }
+        if (is_bool($status)) {
+            return $status;
+        }
+
+        $code = $payload['code'] ?? null;
+        if ($code !== null) {
+            return in_array($code, [0, '0', 200, '200', 201, '201'], true);
+        }
+
+        return $this->bulkSmsMessageId($payload) !== null;
+    }
+
+    private function bulkSmsMessageId(mixed $payload): mixed
+    {
+        if (! is_array($payload)) {
+            return null;
+        }
+
+        return $payload['message_id']
+            ?? $payload['id']
+            ?? ($payload['data']['message_id'] ?? null)
+            ?? ($payload['data']['id'] ?? null);
     }
 
     /**

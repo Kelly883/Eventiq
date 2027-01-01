@@ -642,8 +642,9 @@ class OrganizerOnboardingController extends Controller
 
     private function smsConfigured(): bool
     {
-        return ! empty(config('ticket-delivery.sms.api_key'))
-            && ! empty(config('ticket-delivery.sms.sender_id'));
+        // Provider-aware (Termii key vs BulkSMS Nigeria token, plus the
+        // shared approved sender ID) - single source of truth.
+        return TicketDeliveryService::smsConfigured();
     }
 
     private function codeHash(string $target, string $code): string
