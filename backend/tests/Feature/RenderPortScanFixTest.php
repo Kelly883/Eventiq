@@ -59,6 +59,13 @@ class RenderPortScanFixTest extends TestCase
             'exec /usr/bin/supervisord',
             $entry
         );
+        // Neon pooler rejects lock_timeout as a libpq startup
+        // parameter; bounds must be SET after connecting instead.
+        $this->assertStringNotContainsString('PGOPTIONS="-c', $entry);
+        $this->assertStringContainsString('php artisan migrate:bounded', $entry);
+        $command = $this->read('app/Console/Commands/MigrateBounded.php');
+        $this->assertStringContainsString("SET lock_timeout = '15s'", $command);
+        $this->assertStringContainsString("SET statement_timeout = '300s'", $command);
     }
 
     public function test_both_dockerfiles_drop_debian_default_site(): void

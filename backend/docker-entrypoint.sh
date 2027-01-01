@@ -76,17 +76,17 @@ if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
     echo "==> Running database migrations..."
     # Errors are NOT suppressed: serving on an incomplete schema is worse
     # than failing the deploy (Render keeps the previous instance live).
-    # Lock waits are bounded (PGOPTIONS): a migration queued behind a
-    # lock held by the still-live previous instance must fail fast and
-    # visibly, never hang until Render's port-scan timeout kills the
-    # deploy with no diagnosis (2026-12-31, migration 000106). One
-    # retry after a pause covers transient contention.
-    if ! PGOPTIONS="-c lock_timeout=15000 -c statement_timeout=300000" \
-        php artisan migrate --force --no-interaction; then
+    # Lock waits are bounded by migrate:bounded, which SETs
+    # lock/statement timeouts after connecting. Never use PGOPTIONS
+    # startup parameters here: Neon's pooler rejects lock_timeout in
+    # the startup package and migrate cannot even connect. A bounded
+    # failure is visible; an unbounded lock wait hangs until Render's
+    # port-scan timeout kills the deploy (2026-12-31, migration
+    # 000106). One retry covers transient contention.
+    if ! php artisan migrate:bounded --no-interaction; then
         echo "WARNING: migrations failed; retrying once in 15s..."
         sleep 15
-        PGOPTIONS="-c lock_timeout=15000 -c statement_timeout=300000" \
-            php artisan migrate --force --no-interaction
+        php artisan migrate:bounded --no-interaction
     fi
     echo "==> Database migrations completed."
 else
