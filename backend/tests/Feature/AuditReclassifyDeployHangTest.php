@@ -72,7 +72,16 @@ class AuditReclassifyDeployHangTest extends TestCase
         $this->assertStringContainsString("SET lock_timeout = '3s'", $backfill);
         $this->assertStringContainsString("'deferred'", $backfill);
 
+        // Boot migrate bounds lock waits via migrate:bounded, which
+        // SETs timeouts after connecting. PGOPTIONS startup
+        // parameters are rejected by Neon's pooler (2026-12-31), so
+        // the entrypoint must never reintroduce them.
         $entry = (string) file_get_contents(base_path('docker-entrypoint.sh'));
-        $this->assertStringContainsString('lock_timeout=15000', $entry);
+        $this->assertStringContainsString('php artisan migrate:bounded', $entry);
+        $this->assertStringNotContainsString('PGOPTIONS="-c', $entry);
+
+        $bounded = (string) file_get_contents(app_path('Console/Commands/MigrateBounded.php'));
+        $this->assertStringContainsString("SET lock_timeout = '15s'", $bounded);
+        $this->assertStringContainsString("SET statement_timeout = '300s'", $bounded);
     }
 }
