@@ -156,15 +156,23 @@ const EventCreatePage = () => {
       timeout: 120_000,
     });
     try {
-      try {
-        await postBanner();
-      } catch (firstErr) {
-        if (firstErr?.response?.status !== 429) throw firstErr;
-        const waitSec = Math.min(65, Math.max(1,
-          Number(firstErr.response.headers?.['retry-after']) || 10));
-        showToast('Banner queued', `Rate limit hit — retrying in ${waitSec}s…`, 'warning');
-        await new Promise((r) => setTimeout(r, waitSec * 1000));
-        await postBanner();
+      // Bulk re-uploads can hit the banner throttle or the
+      // virus-scan quota (429/503) after the first file:
+      // wait out Retry-After and retry a few times instead
+      // of failing every remaining banner. Retry-After is
+      // CORS-exposed by the API; fall back to escalating
+      // waits when a proxy strips it.
+      for (let attempt = 0; ; attempt++) {
+        try { await postBanner(); break; } catch (err) {
+          const st = err?.response?.status;
+          if ((st !== 429 && st !== 503) || attempt >= 4) throw err;
+          const headerWait = Number(err.response.headers?.['retry-after']
+            ?? err.response.data?.retry_after);
+          const waitSec = Math.min(65, Math.max(5,
+            headerWait || [20, 40, 60, 60][attempt]));
+          showToast('Banner queued', `Rate limit hit — retrying in ${waitSec}s…`, 'warning');
+          await new Promise((r) => setTimeout(r, waitSec * 1000));
+        }
       }
       showToast('Banner uploaded', 'Event banner saved.', 'success');
     } catch (err) {

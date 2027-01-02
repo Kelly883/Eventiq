@@ -1050,6 +1050,21 @@ AuditLogger::forEvent(
                     'reason' => $scanResult->rawOutput,
                 ]);
 
+                // A rate-limited scanner (VirusTotal free tier:
+                // a few calls/minute, one unknown banner costs
+                // report + upload + polls) is a 429 with
+                // Retry-After, not a generic 503 — the frontend
+                // waits it out and retries instead of failing
+                // every banner after the first in a batch.
+                // Still fail-closed: nothing is stored unscanned.
+                if ($scanResult->retryAfterSeconds !== null) {
+                    return response()->json([
+                        'message' => 'Security scan rate-limited. Retry shortly.',
+                        'error' => $scanResult->rawOutput,
+                        'retry_after' => $scanResult->retryAfterSeconds,
+                    ], 429)->header('Retry-After', (string) $scanResult->retryAfterSeconds);
+                }
+
                 return response()->json([
                     'message' => 'Security scan unavailable. Upload rejected.',
                     'error' => $scanResult->rawOutput,

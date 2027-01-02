@@ -9,6 +9,7 @@ readonly class ScanResult
         public ?string $threatName = null,
         public ?string $scannerEngine = null,
         public ?string $rawOutput = null,
+        public ?int $retryAfterSeconds = null,
     ) {}
 
     public static function clean(string $engine = 'basic-validation'): self
@@ -21,12 +22,13 @@ readonly class ScanResult
         return new self(isClean: false, threatName: $threatName, rawOutput: $rawOutput);
     }
 
-    public static function unavailable(string $reason): self
+    public static function unavailable(string $reason, ?int $retryAfterSeconds = null): self
     {
         return new self(
             isClean: false,
             scannerEngine: 'unavailable',
             rawOutput: $reason,
+            retryAfterSeconds: $retryAfterSeconds,
         );
     }
 }

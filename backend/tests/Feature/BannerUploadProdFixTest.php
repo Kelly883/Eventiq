@@ -9,6 +9,7 @@ use App\Services\VirusScanning\VirusScanner;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Mockery;
 use Tests\TestCase;
@@ -288,5 +289,38 @@ class BannerUploadProdFixTest extends TestCase
         $this->assertStringContainsString('/api/events/' . $event->id . '/banner?v=', $event->refresh()->banner_image_url);
         $this->assertDatabaseHas('event_banners', ['event_id' => $event->id]);
         $this->assertEmpty(Storage::disk('public')->allFiles('events'), 'ephemeral public disk must not be written');
+    }
+
+    public function test_virustotal_rate_limit_returns_429_with_retry_after_and_stores_nothing(): void
+    {
+        // Bulk re-upload 2027-01-02: event 15 succeeded, the rest
+        // failed. A VirusTotal free-tier quota (a few calls/min;
+        // one unknown banner costs report + upload + polls) 429s
+        // mid-batch. That must surface as 429 + Retry-After so the
+        // frontend waits and retries — not a generic 503 failure —
+        // while still storing nothing unscanned (fail-closed).
+        config(['services.virustotal.api_key' => 'test-key']);
+        Http::fake([
+            'www.virustotal.com/*' => Http::response([], 429, ['Retry-After' => '42']),
+        ]);
+        $event = Event::factory()->create(['organizer_id' => $this->organizer->id, 'status' => 'published']);
+
+        $response = $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->post("/api/organizer/events/{$event->id}/upload-banner", [
+                'banner' => UploadedFile::fake()->image('banner.jpg', 1200, 628),
+            ]);
+
+        $response->assertStatus(429);
+        $response->assertHeader('Retry-After', '42');
+        $response->assertJsonPath('retry_after', 42);
+        $this->assertDatabaseMissing('event_banners', ['event_id' => $event->id]);
+    }
+
+    public function test_cors_exposes_retry_after_to_the_frontend(): void
+    {
+        // Cross-origin JS cannot read Retry-After unless CORS
+        // exposes it; without this the frontend retry guessed a
+        // 10s wait and re-hit the limit.
+        $this->assertContains('Retry-After', config('cors.exposed_headers'));
     }
 }
