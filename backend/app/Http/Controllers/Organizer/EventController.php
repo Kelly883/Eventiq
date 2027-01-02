@@ -1153,8 +1153,34 @@ AuditLogger::forEvent(
             $s3Configured = !empty(config('filesystems.disks.s3.key'))
                 && !empty(config('filesystems.disks.s3.secret'))
                 && !empty(config('filesystems.disks.s3.bucket'));
-            if ($s3Configured) {
-                $stored = $disk->put($path, $bannerBytes, 'public');
+            // resolveDisk() falls back to the ephemeral public disk
+            // when the S3 disk cannot be built at all (prod has AWS_*
+            // set but league/flysystem-aws-s3-v3 is not installed, so
+            // Storage::disk('s3') throws). Writing the banner there
+            // first only to delete it again means a public-disk write
+            // failure (read-only/full container) 500s an upload the
+            // DB path would have served. Only attempt the S3 write
+            // on a disk that really is S3.
+            $diskDriver = null;
+            try { $diskDriver = $disk->getConfig()['driver'] ?? null; } catch (\Throwable $e) {}
+            if ($s3Configured && $diskDriver !== 's3') {
+                \Illuminate\Support\Facades\Log::warning('Banner S3 configured but disk is not S3, falling back to DB storage', [
+                    'event_id' => $event->id, 'driver' => $diskDriver,
+                ]);
+            }
+            if ($s3Configured && $diskDriver === 's3') {
+                // throw=false only converts UnableToWriteFile into a
+                // false return; connection/config errors still throw.
+                // A thrown put must fall back to DB storage exactly
+                // like a false one, not 500 the whole upload.
+                try {
+                    $stored = $disk->put($path, $bannerBytes, 'public');
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::error('Banner S3 put threw, falling back to DB storage', [
+                        'event_id' => $event->id, 'path' => $path, 'error' => $e->getMessage(),
+                    ]);
+                    $stored = false;
+                }
                 if ($stored === true) {
                     try {
                         $candidate = $disk->url($path);

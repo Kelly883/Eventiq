@@ -160,6 +160,10 @@ const EventEditPage = () => {
         fd.append('banner', bannerFile);
         const postBanner = () => api.post(`/organizer/events/${eventId}/upload-banner`, fd, {
           headers: { 'Content-Type': 'multipart/form-data' },
+          // Free-tier backend wake + re-encode + DB store can exceed
+          // the shared 30s client timeout; an aborted upload reads
+          // as a failure even when the server would have saved it.
+          timeout: 120_000,
         });
         try {
           try {

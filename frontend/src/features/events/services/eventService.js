@@ -73,7 +73,9 @@ export const eventService = {
     const res = await api.post(
       `/organizer/events/${encodeURIComponent(String(eventId))}/upload-banner`,
       formData,
-      { headers: { 'Content-Type': 'multipart/form-data' } },
+      // Banner uploads outlast the shared 30s client timeout on a
+      // cold free-tier backend (wake + re-encode + DB store).
+      { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120_000 },
     );
     return res.data;
   },

@@ -722,7 +722,9 @@ class OrganizerEventControllerTest extends TestCase
         $mockAdapter->shouldReceive('put')->andReturn(true);
         $mockAdapter->shouldReceive('url')->andReturn('https://evil.example.com/malicious.jpg');
         $mockAdapter->shouldReceive('delete')->once()->andReturn(true);
-        $mockAdapter->shouldReceive('getConfig')->andReturn(['driver' => 'local']);
+        // Simulates the S3 disk: driver must say so, or the upload
+        // (correctly) skips straight to DB storage without a put.
+        $mockAdapter->shouldReceive('getConfig')->andReturn(['driver' => 's3']);
         Storage::set('s3', $mockAdapter);
 
         $response = $this->withHeader('Authorization', 'Bearer ' . $this->token)

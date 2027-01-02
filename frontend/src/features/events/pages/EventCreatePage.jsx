@@ -151,6 +151,9 @@ const EventCreatePage = () => {
     fd.append('banner', bannerFile);
     const postBanner = () => api.post(`/organizer/events/${eventId}/upload-banner`, fd, {
       headers: { 'Content-Type': 'multipart/form-data' },
+      // See EventEditPage: banner uploads outlast the 30s default
+      // on a cold free-tier backend.
+      timeout: 120_000,
     });
     try {
       try {

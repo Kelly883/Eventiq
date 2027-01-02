@@ -136,7 +136,7 @@ class BannerUploadProdFixTest extends TestCase
         $disk->shouldReceive('put')->andReturn(false);
         $disk->shouldReceive('exists')->andReturn(false);
         $disk->shouldReceive('delete')->andReturn(true);
-        $disk->shouldReceive('getConfig')->andReturn(['driver' => 'local']);
+        $disk->shouldReceive('getConfig')->andReturn(['driver' => 's3']);
         Storage::set('public', $disk);
         config([
             'filesystems.disks.s3.key' => 'key',
@@ -233,5 +233,60 @@ class BannerUploadProdFixTest extends TestCase
 
         $this->assertStringContainsString('/api/events/' . $event->id . '/banner?v=', $event->refresh()->banner_image_url);
         $this->assertDatabaseHas('event_banners', ['event_id' => $event->id]);
+    }
+
+    public function test_throwing_s3_put_falls_back_to_db_storage(): void
+    {
+        // throw=false only turns UnableToWriteFile into false;
+        // connection/config errors still throw out of put(). That
+        // must fall back to DB storage like a false return, not 500.
+        $disk = Mockery::mock(FilesystemAdapter::class);
+        $disk->shouldReceive('put')->andThrow(new \RuntimeException('S3 connection refused'));
+        $disk->shouldReceive('delete')->andReturn(true);
+        $disk->shouldReceive('getConfig')->andReturn(['driver' => 's3']);
+        Storage::set('s3', $disk);
+        Storage::fake('public');
+        config([
+            'filesystems.disks.s3.key' => 'key',
+            'filesystems.disks.s3.secret' => 'secret',
+            'filesystems.disks.s3.bucket' => 'eventiq',
+        ]);
+        $event = Event::factory()->create(['organizer_id' => $this->organizer->id, 'status' => 'published']);
+
+        $response = $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->post("/api/organizer/events/{$event->id}/upload-banner", [
+                'banner' => UploadedFile::fake()->image('banner.jpg', 1200, 628),
+            ]);
+
+        $response->assertStatus(200);
+        $this->assertStringContainsString('/api/events/' . $event->id . '/banner?v=', $event->refresh()->banner_image_url);
+        $this->assertDatabaseHas('event_banners', ['event_id' => $event->id]);
+    }
+
+    public function test_s3_configured_but_disk_not_s3_skips_ephemeral_write(): void
+    {
+        // Prod shape: AWS_* set but the S3 Flysystem adapter is not
+        // installed, so resolveDisk() returns the ephemeral public
+        // disk. The upload must go straight to DB storage without
+        // writing (and possibly failing on) the public disk first.
+        Storage::fake('public');
+        config([
+            'filesystems.disks.s3.key' => 'key',
+            'filesystems.disks.s3.secret' => 'secret',
+            'filesystems.disks.s3.bucket' => 'eventiq',
+            'filesystems.disks.s3.url' => 'https://eventiq-qvh2.onrender.com/storage',
+            'app.url' => 'https://eventiq-qvh2.onrender.com',
+        ]);
+        $event = Event::factory()->create(['organizer_id' => $this->organizer->id, 'status' => 'published']);
+
+        $response = $this->withHeader('Authorization', 'Bearer ' . $this->token)
+            ->post("/api/organizer/events/{$event->id}/upload-banner", [
+                'banner' => UploadedFile::fake()->image('banner.jpg', 1200, 628),
+            ]);
+
+        $response->assertStatus(200);
+        $this->assertStringContainsString('/api/events/' . $event->id . '/banner?v=', $event->refresh()->banner_image_url);
+        $this->assertDatabaseHas('event_banners', ['event_id' => $event->id]);
+        $this->assertEmpty(Storage::disk('public')->allFiles('events'), 'ephemeral public disk must not be written');
     }
 }
